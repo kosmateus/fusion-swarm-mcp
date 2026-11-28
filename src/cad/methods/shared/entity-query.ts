@@ -36,6 +36,11 @@ const geometryDefinitions: readonly CadSourceDefinition[] = geometryKinds.map(
 export const cadEntityQueryFacetDefinitions: readonly CadSourceDefinition[] = [
   ...geometryDefinitions,
   {
+    symbol: "_entity_metric_stats",
+    sourceId: "shared.entity-query.metric-stats",
+    dependencies: [],
+  },
+  {
     symbol: "_entity_name_filter",
     sourceId: "shared.entity-query.name-filter",
     dependencies: [],
@@ -425,6 +430,7 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
     symbol: "_entity_stats",
     sourceId: "shared.entity-query.entity-stats",
     dependencies: [
+      { symbol: "_entity_metric_stats" },
       { symbol: "_entity_geometry" },
       { symbol: "_entity_quantity" },
     ],

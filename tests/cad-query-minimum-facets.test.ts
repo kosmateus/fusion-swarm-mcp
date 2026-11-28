@@ -43,6 +43,8 @@ test("name-filter preparation emits no unrelated query or context capabilities",
     "_entity_candidate_bodies",
     "_entity_neighbors",
     "_entity_frame",
+    "_entity_group_rows",
+    "_entity_stats",
     "radius",
     "adjacency",
     "groupBy",
@@ -64,6 +66,50 @@ test("name-filter preparation emits no unrelated query or context capabilities",
   );
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /NAME_FILTER_PASS/);
+});
+
+test("one metric aggregates known and missing values without geometry or query code", async () => {
+  const runtime = createCadRuntime({
+    sourceRoot: process.cwd(),
+    methods: [
+      {
+        operation: "fixture.query-metric",
+        roots: ["_entity_metric_stats"],
+        conditions: {},
+        definitions: cadEntityQueryFacetDefinitions,
+        sources: cadEntityQueryFacetSources,
+        typingSources: cadEntityQueryFacetTypingSources,
+        buildWrapper: () =>
+          [
+            'assert _entity_metric_stats([2, None, 4.0], "cm") == {"count": 2, "missing": 1, "units": "cm", "min": 2, "max": 4, "sum": 6, "mean": 3}',
+            'assert _entity_metric_stats([None], "cm") == {"count": 0, "missing": 1, "units": "cm", "min": None, "max": None, "sum": None, "mean": None}',
+            'assert _entity_metric_stats([], "cm")["missing"] == 0',
+            'print("METRIC_STATS_PASS")',
+            "",
+          ].join("\n"),
+      },
+    ],
+  });
+  const prepared = runtime.prepare({
+    operation: "fixture.query-metric",
+    data: {},
+    document: { name: "Owned", creationId: "offline-owned-query" },
+  });
+  assert.doesNotMatch(
+    prepared.request.code,
+    /CadContext|JsonValue|JsonRecord|Mapping|adsk|_entity_geometry|_entity_quantity|_entity_group_rows|_entity_stats\(/
+  );
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(prepared.request.code));
+  const result = spawnSync(
+    "python3",
+    ["-I", "-S", "-B", "-c", prepared.request.code],
+    { encoding: "utf8" }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /METRIC_STATS_PASS/);
 });
 
 test("native body enumeration does not emit other entity collections or filters", async () => {
