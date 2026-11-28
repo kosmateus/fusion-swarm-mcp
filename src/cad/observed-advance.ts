@@ -1,4 +1,5 @@
 import type { BrokerPort, JobView, JsonValue } from "../contracts";
+import { createHash } from "node:crypto";
 import type { CadOperationInput, PreparedCadOperation } from "./types";
 
 /** Immutable records: an interrupted claim is deliberately not a retry permit. */
@@ -114,9 +115,13 @@ export const advanceObservedCad = async (
     const childId = `${root.requestId}/cad/${index}`;
     if (
       prepared.request.requestId !== childId ||
-      !same(prepared.request.document, root.input.document)
+      !same(prepared.request.document, root.input.document) ||
+      createHash("sha256").update(prepared.request.code).digest("hex") !==
+        prepared.sourceHash
     )
-      conflict("Planner changed the child request identity or exact target.");
+      conflict(
+        "Planner changed the child request identity, exact target or source hash."
+      );
     const intent: JsonValue = canonical({
       kind: step.kind,
       request: prepared.request,

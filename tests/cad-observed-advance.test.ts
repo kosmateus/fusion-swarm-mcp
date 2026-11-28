@@ -244,9 +244,31 @@ test("accepted observations and deterministic child sources cannot change", asyn
     };
     await assert.rejects(
       advanceObservedCad(f.journal(), f.broker, changed, root),
-      /different child/
+      /source hash/
     );
     assert.equal(f.submits(), 1);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a mismatched prepared hash is refused before any SDK child submission", async () => {
+  const f = fixture();
+  try {
+    const changed: CadObservedPlanner = {
+      next: (bound, observations) => {
+        const step = planner.next(bound, observations);
+        return {
+          ...step,
+          prepared: { ...step.prepared, sourceHash: "invalid" },
+        };
+      },
+    };
+    await assert.rejects(
+      advanceObservedCad(f.journal(), f.broker, changed, root),
+      /source hash/
+    );
+    assert.equal(f.submits(), 0);
   } finally {
     f.cleanup();
   }
