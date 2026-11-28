@@ -117,6 +117,9 @@ const exactDead = (owner: BrokerOwner): boolean => {
   return !alive;
 };
 
+const recoveryMarker = (directory: string, nonce: string): string =>
+  path.join(directory, `broker-recovery-${nonce}.lock`);
+
 /**
  * Claims a private local-process lock. It does not infer remote SDK settlement,
  * perform recovery, or authorize replay of work from a previous owner.
@@ -127,7 +130,6 @@ export const claimBrokerLifetime = (options: {
 }): BrokerLifetime => {
   const directory = ensurePrivateDirectory(options.dir);
   const lock = path.join(directory, "broker.lock");
-  const recoveryLock = path.join(directory, "broker-recovery.lock");
   const owner: BrokerOwner = Object.freeze({
     pid: process.pid,
     birth: processBirth(),
@@ -149,48 +151,92 @@ export const claimBrokerLifetime = (options: {
     if (!exactDead(previous.owner))
       throw failure("BROKER_ALREADY_RUNNING", "The previous broker owner is still alive");
 
-    const recoveryOwner: BrokerOwner = Object.freeze({
-      ...owner,
-      nonce: randomUUID(),
-    });
-    try {
-      options.store.durable(recoveryLock, recoveryOwner, true);
-    } catch (recoveryCause) {
-      // No check-then-unlink of an existing marker: exclusive creation elects its releaser.
-      if ((recoveryCause as NodeJS.ErrnoException).code === "EEXIST")
-        throw failure("BROKER_RECOVERY_IN_PROGRESS", "Another broker is reclaiming its lock");
-      throw recoveryCause;
-    }
-
-    const recoveryIdentity = identityOf(recoveryLock);
-    const assertRecovery = () => {
-      const current = readFencedOwner(
-        recoveryLock,
-        options.store,
-        recoveryIdentity,
-      );
-      if (!isDeepStrictEqual(current.owner, recoveryOwner))
-        throw failure("LOCK_CHANGED", "Broker recovery marker changed");
-    };
-    try {
-      assertRecovery();
+    const assertPreviousDead = () => {
       const current = readFencedOwner(lock, options.store, previous.identity);
       if (
         !isDeepStrictEqual(current.owner, previous.owner) ||
         !exactDead(current.owner)
       )
         throw failure("LOCK_CHANGED", "Previous broker owner changed");
+    };
+    const recoveryOwner: BrokerOwner = Object.freeze({
+      ...owner,
+      nonce: randomUUID(),
+    });
+    const seen = new Set([previous.owner.nonce]);
+    let recoveryFile = recoveryMarker(directory, previous.owner.nonce);
+    let recoveryIdentity: fs.Stats;
+    for (;;) {
+      assertPreviousDead();
+      try {
+        options.store.durable(recoveryFile, recoveryOwner, true);
+        recoveryIdentity = identityOf(recoveryFile);
+        break;
+      } catch (recoveryCause) {
+        if ((recoveryCause as NodeJS.ErrnoException).code !== "EEXIST")
+          throw recoveryCause;
+        const current = readFencedOwner(recoveryFile, options.store);
+        assertPreviousDead();
+        if (!exactDead(current.owner))
+          throw failure(
+            "BROKER_RECOVERY_IN_PROGRESS",
+            "Another broker is reclaiming its lock",
+          );
+        if (seen.has(current.owner.nonce))
+          throw failure("INVALID_LOCK", "Broker recovery marker chain is cyclic");
+        seen.add(current.owner.nonce);
+        recoveryFile = recoveryMarker(directory, current.owner.nonce);
+      }
+    }
+
+    const assertRecovery = () => {
+      const current = readFencedOwner(
+        recoveryFile,
+        options.store,
+        recoveryIdentity,
+      );
+      if (!isDeepStrictEqual(current.owner, recoveryOwner))
+        throw failure("LOCK_CHANGED", "Broker recovery marker changed");
+    };
+    let claimed = false;
+    try {
+      assertRecovery();
+      assertPreviousDead();
       assertRecovery();
       if (!sameFile(lock, previous.identity))
         throw failure("LOCK_CHANGED", "Previous broker lock changed");
       fs.unlinkSync(lock);
       options.store.syncDirectory(directory);
       assertRecovery();
-      lockIdentity = createOwnerLock();
+      try {
+        lockIdentity = createOwnerLock();
+      } catch (ownerCause) {
+        if ((ownerCause as NodeJS.ErrnoException).code !== "EEXIST")
+          throw ownerCause;
+        const current = readFencedOwner(lock, options.store);
+        if (!exactDead(current.owner))
+          throw failure(
+            "BROKER_ALREADY_RUNNING",
+            "Another broker claimed the recovered lock",
+          );
+        throw failure(
+          "BROKER_RECOVERY_IN_PROGRESS",
+          "Another broker interrupted lock recovery",
+        );
+      }
+      claimed = true;
     } finally {
-      assertRecovery();
-      fs.unlinkSync(recoveryLock);
-      options.store.syncDirectory(directory);
+      try {
+        assertRecovery();
+        if (!sameFile(recoveryFile, recoveryIdentity))
+          throw failure("LOCK_CHANGED", "Broker recovery marker changed");
+        fs.unlinkSync(recoveryFile);
+        options.store.syncDirectory(directory);
+      } catch (recoveryCause) {
+        // A marker left by a crash is superseded through the nonce chain.
+        // Once the owner lock exists, that older marker cannot block a restart.
+        if (!claimed) throw recoveryCause;
+      }
     }
   }
 
