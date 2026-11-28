@@ -53,7 +53,7 @@ test("normal discovery verifies the native source and interpreter before returni
       assert.deepEqual(request.descriptor, f.config.descriptor);
       assert.match(String(request.pins["nativePythonSha256"]), /^[a-f0-9]{64}$/);
       assert.deepEqual(Object.keys(request.pins["installedPackageFiles"] as object), ["lib/normal_runtime.py"]);
-      return JSON.stringify(f.config);
+      return JSON.stringify({ config: f.config, ownerQueueDirectory: null });
     },
   });
   assert.equal(reads, 2);
@@ -81,7 +81,7 @@ test("changed native projection and symlinked source fail closed", async (t) => 
     environment: { WSL_DISTRO_NAME: "test" }, mapPath: f.mapPath,
     run: async () => ++reads === 1
       ? JSON.stringify(f.metadata)
-      : JSON.stringify({ ...f.config, kind: "foreign-runtime" }),
+      : JSON.stringify({ config: { ...f.config, kind: "foreign-runtime" }, ownerQueueDirectory: null }),
   }), { code: "NATIVE_RUNTIME_DISCOVERY_REJECTED" });
   fs.symlinkSync(f.python, path.join(f.installed, "unowned.py"));
   reads = 0;

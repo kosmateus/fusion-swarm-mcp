@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { decodeAdmissionJson } from "./admission-json";
 import { nativePhysicalGuard } from "./physical-generation-provision";
 import type { NativeRuntimeProfile } from "./runtime-types";
+import { nativeOwnerDiscovery } from "./owner-discovery";
 
 const powershell = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
 const normalStartupTimeoutMs = 5000;
@@ -234,14 +235,19 @@ export const discoverNormalNativeRuntime = async (
     WSL_DISTRO_NAME: environment["WSL_DISTRO_NAME"],
     ...(environment["WSL_INTEROP"] ? { WSL_INTEROP: environment["WSL_INTEROP"] } : {}),
   };
-  const verified = decodeAdmissionJson(await run(nativeProvision.mappedNativePython,
+  const observed = object(decodeAdmissionJson(await run(nativeProvision.mappedNativePython,
     ["-I", "-S", "-B", "-c", nativePhysicalGuard +
-      "\nfrom lib.normal_runtime import discover\nprint(json.dumps(discover()))\n"],
-    JSON.stringify({ pins: nativeProvision, descriptor, attempt: randomUUID() }) + "\n", env,
-    mappedInstalled));
-  if (!isDeepStrictEqual(verified, config)) refused();
+      nativeOwnerDiscovery],
+    JSON.stringify({ pins: nativeProvision, descriptor, config, attempt: randomUUID() }) + "\n", env,
+    mappedInstalled)));
+  exactKeys(observed, ["config", "ownerQueueDirectory"]);
+  if (!isDeepStrictEqual(observed["config"], config)) refused();
+  const ownerQueue = observed["ownerQueueDirectory"];
+  if (ownerQueue !== null && (typeof ownerQueue !== "string" ||
+      !path.isAbsolute(ownerQueue) || path.normalize(ownerQueue) !== ownerQueue)) refused();
   return {
     clientId: "fusion-swarm-normal-broker", transport: "windows-curl",
+    ...(typeof ownerQueue === "string" ? { ownerQueueDirectory: ownerQueue } : {}),
     runtime: {
       ...descriptor,
       kind: "fmcad-physical-grant", version: 1,

@@ -8,6 +8,7 @@ import { decodeExecuteRequest } from "../contracts";
 import { claimBrokerLifetime } from "../lifecycle";
 import { listenBrokerIpc, resolveBrokerIpcEndpoint } from "../ipc";
 import { prepareNativeRuntime } from "../native/runtime";
+import { discoverNormalNativeRuntime } from "../native/normal-native-runtime";
 import { createPythonAdmission } from "../python";
 import { bootstrapPython } from "./bootstrap";
 import { createNativeExecutor } from "./native-executor";
@@ -23,6 +24,7 @@ export const startBrokerRuntime = async (options: {
   const directory = path.resolve(options.directory);
   ensurePrivateDirectory(directory);
   const lifetime = claimBrokerLifetime({ dir: directory, store: records });
+  let physicalLifetime: ReturnType<typeof claimBrokerLifetime> | undefined;
   let ipc: Awaited<ReturnType<typeof listenBrokerIpc>> | undefined;
   let createdBroker: Awaited<ReturnType<typeof createBroker>> | undefined;
   const drain = async () => {
@@ -30,22 +32,33 @@ export const startBrokerRuntime = async (options: {
     await createdBroker.internal.shutdown();
   };
   try {
+    const profile = await discoverNormalNativeRuntime(directory);
+    if (!profile) throw new Error("The supported Fusion ADDIN runtime is unavailable");
+    // Native authority is global to Fusion, not a second producer per logical
+    // queue. Retain its observed namespace instead of bypassing it with a store.
+    const physicalDirectory = profile.ownerQueueDirectory ?? directory;
+    if (physicalDirectory !== directory)
+      physicalLifetime = claimBrokerLifetime({ dir: physicalDirectory, store: records });
+    const physicalOwner = physicalLifetime ?? lifetime;
     // Claim first: concurrent clients must not refresh shared resources under a
     // broker that has already taken its source/checker fingerprint.
     await bootstrapPython(root);
     lifetime.assertOwned();
+    physicalOwner.assertOwned();
     const admission = createPythonAdmission({ typingRoot: path.join(root, "runtime/python/typing") });
     const probe = admission.prepare("pass\n");
     (await admission.check(probe)).fence(probe.source);
     const source = createSourceFence(root);
-    const assertOwner = () => { lifetime.assertOwned(); source.assert(); };
+    const assertOwner = () => {
+      lifetime.assertOwned(); physicalOwner.assertOwned(); source.assert();
+    };
     const runtime = await prepareNativeRuntime({
-      directory, owner: lifetime.owner, buildHash: source.hash,
+      directory: physicalDirectory, owner: physicalOwner.owner, buildHash: source.hash,
       configHash: createHash("sha256").update(JSON.stringify({
-        directory, prepareConcurrency: options.prepareConcurrency ?? 10,
+        directory, physicalDirectory, prepareConcurrency: options.prepareConcurrency ?? 10,
       })).digest("hex"),
       assertBrokerOwner: assertOwner,
-    });
+    }, { discover: async () => profile });
     const snapshot = createSnapshotStore(directory);
     const evidence = createBrokerEvidenceStore(directory);
     const evidenceStore: BrokerEvidenceStore = {
@@ -86,12 +99,14 @@ export const startBrokerRuntime = async (options: {
       // reason to release ownership under still-running asynchronous callbacks.
       await drain();
       await ipc?.close();
+      physicalLifetime?.release();
       lifetime.release();
     };
     return Object.freeze({ broker, close, directory, endpoint: resolveBrokerIpcEndpoint(directory) });
   } catch (error) {
     await drain();
     await ipc?.close();
+    physicalLifetime?.release();
     lifetime.release();
     throw error;
   }
