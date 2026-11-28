@@ -40,7 +40,6 @@ export class McpFrameWriter {
   #closeRequested = false;
   #streamClosed = false;
   #awaitingErrorEvent = false;
-  #awaitingCloseAfterError = false;
   #inFlight = 0;
 
   constructor(output: Writable, onClosed: (error?: Error) => void) {
@@ -66,7 +65,6 @@ export class McpFrameWriter {
     const notify = !this.#closed;
     this.#closed = true;
     this.#awaitingErrorEvent = false;
-    this.#awaitingCloseAfterError = true;
     if (notify) this.#onClosed(error);
     this.#removeListenersIfReady();
   };
@@ -76,7 +74,6 @@ export class McpFrameWriter {
     this.#closed = true;
     this.#streamClosed = true;
     this.#awaitingErrorEvent = false;
-    this.#awaitingCloseAfterError = false;
     if (notify) this.#onClosed();
     this.#removeListenersIfReady();
   };
@@ -135,7 +132,6 @@ export class McpFrameWriter {
         const onWrite = (error?: Error | null) => {
           if (error) {
             this.#awaitingErrorEvent = true;
-            this.#awaitingCloseAfterError = true;
             finish(error);
             return;
           }
@@ -149,7 +145,6 @@ export class McpFrameWriter {
           );
           this.#closed = true;
           this.#awaitingErrorEvent = true;
-          this.#awaitingCloseAfterError = true;
           this.#onClosed(error);
           this.#output.destroy(error);
           finish(error);
@@ -178,8 +173,7 @@ export class McpFrameWriter {
       !this.#streamClosed &&
       (!this.#closeRequested ||
         this.#inFlight > 0 ||
-        this.#awaitingErrorEvent ||
-        this.#awaitingCloseAfterError)
+        this.#awaitingErrorEvent)
     )
       return;
     this.#output.removeListener("error", this.#onError);

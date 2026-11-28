@@ -481,6 +481,51 @@ test("stdio waits for a write callback and handles its late stream error after E
   assert.equal(output.listenerCount("error"), 1);
 });
 
+test("stdio removes writer listeners after an error when stdout disables close events", async () => {
+  let completeWrite!: (error?: Error | null) => void;
+  let signalWriteStarted!: () => void;
+  const writeStarted = new Promise<void>((resolve) => {
+    signalWriteStarted = resolve;
+  });
+  const output = new Writable({
+    emitClose: false,
+    write(_chunk, _encoding, callback) {
+      completeWrite = callback;
+      signalWriteStarted();
+    },
+  });
+  let signalOutputError!: (error: Error) => void;
+  const outputError = new Promise<Error>((resolve) => {
+    signalOutputError = resolve;
+  });
+  output.on("error", signalOutputError);
+  const initialErrorListeners = output.listenerCount("error");
+  let closeEvents = 0;
+  output.on("close", () => {
+    closeEvents++;
+  });
+  const initialCloseListeners = output.listenerCount("close");
+
+  const input = new PassThrough();
+  const session = serveStdio(new FakeBroker(), {
+    input,
+    output,
+    stderr: new PassThrough(),
+  });
+  input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 4, method: "ping" })}\n`);
+  await writeStarted;
+
+  const failure = new Error("controlled output failure without close");
+  completeWrite(failure);
+  const observedError = await outputError;
+  await session.closed;
+
+  assert.equal(observedError, failure);
+  assert.equal(output.listenerCount("error"), initialErrorListeners);
+  assert.equal(output.listenerCount("close"), initialCloseListeners);
+  assert.equal(closeEvents, 0);
+});
+
 test("stdio waits for the callback and drain when stdout is backpressured", async () => {
   let completeWrite!: (error?: Error | null) => void;
   let signalWriteStarted!: () => void;
