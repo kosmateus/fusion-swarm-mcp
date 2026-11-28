@@ -5,7 +5,9 @@
   "description": "A shared Autodesk Fusion broker and MCP server.",
   "license": "MIT",
   "type": "commonjs",
-  "engines": { "node": ">=24.15.0" },
+  "engines": {
+    "node": ">=24.15.0"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && tsc -p tsconfig.test.json && node --test .test-build/tests/*.test.js"
@@ -13,5 +15,8 @@
   "devDependencies": {
     "@types/node": "24.19.2",
     "typescript": "6.0.3"
+  },
+  "dependencies": {
+    "undici": "^6.29.1"
   }
 }

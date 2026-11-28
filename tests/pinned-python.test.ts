@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import test from "node:test";
+import { preparePinnedPython } from "../src/runtime/python";
+
+const sdk = `
+import sys, types
+class Document:
+    def __init__(self, name, creationId):
+        self.name, self.creationId = name, creationId
+        self.dataFile = None
+    def activate(self):
+        app.activeDocument = self
+        return True
+class Documents:
+    def __init__(self):
+        self.items = [Document("peer", "peer"), Document("target", "target")]
+        self.count = len(self.items)
+    def item(self, i): return self.items[i]
+class Application:
+    @staticmethod
+    def get(): return app
+app = types.SimpleNamespace(documents=Documents(), activeDocument=None)
+adsk = types.ModuleType("adsk")
+core = types.ModuleType("adsk.core")
+core.Application = Application
+adsk.core = core
+sys.modules["adsk"] = adsk
+sys.modules["adsk.core"] = core
+`;
+
+test("exact pinned document is activated and literal caller retains future imports and globals", () => {
+  const caller = 'from __future__ import annotations\nimport adsk.core\nassert __name__ == "__main__"\nassert adsk.core.Application.get().activeDocument.creationId == "target"\nprint("CALLER_OK")\n';
+  const prepared = preparePinnedPython(caller, { name: "target", creationId: "target" });
+  const run = spawnSync("python3", ["-I", "-c", sdk + prepared.code + "\nprint(_mcp_result)\n"], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /CALLER_OK/);
+  assert.match(run.stdout, new RegExp(prepared.sourceHash));
+});
+
+test("wrong document identity refuses caller before any side effect", () => {
+  const prepared = preparePinnedPython('print("MUST_NOT_RUN")', { name: "target", creationId: "foreign" });
+  const run = spawnSync("python3", ["-I", "-c", sdk + prepared.code], { encoding: "utf8" });
+  assert.notEqual(run.status, 0);
+  assert.doesNotMatch(run.stdout, /MUST_NOT_RUN/);
+  assert.match(run.stderr, /DOCUMENT_IDENTITY_MISMATCH/);
+});
+
+test("peer focus changes are not identity failures but target substitution is", () => {
+  for (const [caller, success] of [
+    ['import adsk.core\nadsk.core.Application.get().documents.item(0).activate()', true],
+    ['import adsk.core\nadsk.core.Application.get().activeDocument.creationId = "foreign"', false],
+  ] as const) {
+    const prepared = preparePinnedPython(caller, { name: "target", creationId: "target" });
+    const run = spawnSync("python3", ["-I", "-c", sdk + prepared.code], { encoding: "utf8" });
+    assert.equal(run.status === 0, success, run.stderr);
+  }
+});

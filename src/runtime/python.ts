@@ -1,0 +1,48 @@
+import { createHash } from "node:crypto";
+import type { DocumentPin } from "../contracts";
+
+/** Literal caller unit stays intact, including future imports and its own globals.
+ * The admission checker analyzes both the wrapper and the literal compile unit. */
+export function preparePinnedPython(code: string, document: DocumentPin) {
+  const sourceHash = createHash("sha256").update(code, "utf8").digest("hex");
+  const source = `import adsk.core
+import os as _swarm_os
+import json as _swarm_json
+
+_swarm_app = adsk.core.Application.get()
+_swarm_documents = _swarm_app.documents
+_swarm_matches = [
+    _swarm_documents.item(i)
+    for i in range(_swarm_documents.count)
+    if _swarm_documents.item(i).name == ${JSON.stringify(document.name)}
+    and _swarm_documents.item(i).creationId == ${JSON.stringify(document.creationId)}
+]
+if len(_swarm_matches) != 1:
+    raise ValueError("DOCUMENT_IDENTITY_MISMATCH")
+_swarm_document = _swarm_matches[0]
+
+def _swarm_assert_target() -> None:
+    if _swarm_document.name != ${JSON.stringify(document.name)} or _swarm_document.creationId != ${JSON.stringify(document.creationId)}:
+        raise ValueError("DOCUMENT_IDENTITY_MISMATCH")
+${document.fileId === undefined ? "" : `    _swarm_file = _swarm_document.dataFile
+    if _swarm_file is None or _swarm_file.id != ${JSON.stringify(document.fileId)}:
+        raise ValueError("DOCUMENT_FILE_MISMATCH")
+${document.version === undefined ? "" : `    if _swarm_file.versionNumber != ${document.version}:
+        raise ValueError("DOCUMENT_VERSION_MISMATCH")
+`}`}
+_swarm_assert_target()
+if _swarm_app.activeDocument != _swarm_document:
+    if not _swarm_document.activate():
+        raise ValueError("DOCUMENT_ACTIVATION_FAILED")
+_swarm_assert_target()
+_swarm_scope: dict[str, object] = {"__name__": "__main__"}
+exec(compile(${JSON.stringify(code)}, "<swarm-caller>", "exec"), _swarm_scope)
+_swarm_assert_target()
+_mcp_result = _swarm_json.dumps({"swarmSourceHash": ${JSON.stringify(sourceHash)}, "pid": _swarm_os.getpid(), "document": {"name": _swarm_document.name, "creationId": _swarm_document.creationId}, "returnValue": str(_swarm_scope["_mcp_result"]) if _swarm_scope.get("_mcp_result") is not None else None})
+`;
+  return Object.freeze({
+    code: source,
+    sourceHash,
+    wireHash: createHash("sha256").update(source, "utf8").digest("hex"),
+  });
+}
