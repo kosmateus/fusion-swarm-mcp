@@ -95,7 +95,6 @@ export class McpFrameWriter {
         let callbackComplete = false;
         let needsDrain = false;
         let drainComplete = false;
-        let timer: NodeJS.Timeout;
         const cleanup = () => {
           clearTimeout(timer);
           this.#output.removeListener("drain", onDrain);
@@ -127,7 +126,7 @@ export class McpFrameWriter {
           finish(
             Object.assign(new Error("MCP stdout closed during write"), {
               code: "EPIPE",
-            }),
+            })
           );
         const onWrite = (error?: Error | null) => {
           if (error) {
@@ -138,11 +137,10 @@ export class McpFrameWriter {
           callbackComplete = true;
           maybeFinish();
         };
-        timer = setTimeout(() => {
-          const error = Object.assign(
-            new Error("MCP stdout write timed out"),
-            { code: "ETIMEDOUT" },
-          );
+        const timer = setTimeout(() => {
+          const error = Object.assign(new Error("MCP stdout write timed out"), {
+            code: "ETIMEDOUT",
+          });
           this.#closed = true;
           this.#awaitingErrorEvent = true;
           this.#onClosed(error);
@@ -171,9 +169,7 @@ export class McpFrameWriter {
   #removeListenersIfReady(): void {
     if (
       !this.#streamClosed &&
-      (!this.#closeRequested ||
-        this.#inFlight > 0 ||
-        this.#awaitingErrorEvent)
+      (!this.#closeRequested || this.#inFlight > 0 || this.#awaitingErrorEvent)
     )
       return;
     this.#output.removeListener("error", this.#onError);

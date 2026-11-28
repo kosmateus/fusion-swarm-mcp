@@ -43,7 +43,8 @@ export const tools = [
   },
   {
     name: "cancel_request",
-    description: "Ask the broker to cancel a request; this does not abort its transport.",
+    description:
+      "Ask the broker to cancel a request; this does not abort its transport.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

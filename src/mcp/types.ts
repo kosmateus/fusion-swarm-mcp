@@ -17,9 +17,8 @@ export type JsonRpcResponse =
     };
 
 export type ParsedJsonRpcRequest =
-  | { request: JsonRpcRequest }
-  | { error: JsonRpcResponse };
+  { request: JsonRpcRequest } | { error: JsonRpcResponse };
 
 export type McpDispatcher = (
-  request: JsonRpcRequest,
+  request: JsonRpcRequest
 ) => Promise<JsonRpcResponse | undefined>;

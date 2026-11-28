@@ -25,7 +25,7 @@ export class JsonLineDecoder {
 
   async push(
     chunk: Uint8Array,
-    consume: (frame: InputFrame) => void | Promise<void>,
+    consume: (frame: InputFrame) => void | Promise<void>
   ): Promise<void> {
     const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     let cursor = 0;
@@ -71,7 +71,7 @@ export class JsonLineDecoder {
   }
 
   async end(
-    consume: (frame: InputFrame) => void | Promise<void>,
+    consume: (frame: InputFrame) => void | Promise<void>
   ): Promise<void> {
     if (this.#discarding) {
       this.#discarding = false;
@@ -92,12 +92,12 @@ export class JsonLineDecoder {
 
   async #consumeLine(
     bytes: Buffer,
-    consume: (frame: InputFrame) => void | Promise<void>,
+    consume: (frame: InputFrame) => void | Promise<void>
   ): Promise<void> {
     const line = bytes.at(-1) === 0x0d ? bytes.subarray(0, -1) : bytes;
     const text = parseUtf8(line);
     await consume(
-      text === undefined ? { kind: "invalid-utf8" } : { kind: "line", text },
+      text === undefined ? { kind: "invalid-utf8" } : { kind: "line", text }
     );
   }
 }

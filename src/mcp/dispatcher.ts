@@ -5,23 +5,15 @@ import {
   type ExecuteRequest,
   type JobView,
 } from "../contracts";
-import {
-  errorResponse,
-  isObject,
-  type JsonObject,
-} from "./jsonrpc";
+import { errorResponse, isObject, type JsonObject } from "./jsonrpc";
 import { MCP_PROTOCOL_VERSIONS } from "./constants";
-import type {
-  JsonRpcRequest,
-  JsonRpcResponse,
-  McpDispatcher,
-} from "./types";
+import type { JsonRpcRequest, JsonRpcResponse, McpDispatcher } from "./types";
 import { tools } from "./tools";
 
 class RpcFault extends Error {
   constructor(
     readonly code: number,
-    message: string,
+    message: string
   ) {
     super(message);
   }
@@ -34,24 +26,17 @@ const invalid = (message: string): never => {
 const exactObject = (
   value: unknown,
   keys: readonly string[],
-  label: string,
+  label: string
 ): JsonObject => {
-  if (
-    !isObject(value) ||
-    Object.keys(value).some((key) => !keys.includes(key))
-  )
+  if (!isObject(value) || Object.keys(value).some((key) => !keys.includes(key)))
     return invalid(
-      `${label} must be an object containing only ${keys.join(", ")}`,
+      `${label} must be an object containing only ${keys.join(", ")}`
     );
   return value;
 };
 
 const requestId = (value: unknown): string => {
-  if (
-    typeof value !== "string" ||
-    !value.trim() ||
-    value.length > 256
-  )
+  if (typeof value !== "string" || !value.trim() || value.length > 256)
     return invalid("requestId must contain 1..256 characters");
   return value;
 };
@@ -74,11 +59,13 @@ const terminalFailure = (job: JobView): boolean =>
  */
 export const createMcpDispatcher = (
   broker: BrokerPort,
-  clientId: string,
+  clientId: string
 ): McpDispatcher => {
   if (!clientId.trim()) throw new TypeError("clientId must be nonempty");
 
-  return async (request: JsonRpcRequest): Promise<JsonRpcResponse | undefined> => {
+  return async (
+    request: JsonRpcRequest
+  ): Promise<JsonRpcResponse | undefined> => {
     if (!Object.hasOwn(request, "id")) return undefined;
     const id = request.id ?? null;
     let requestIdForFailure: string | undefined;
@@ -94,7 +81,9 @@ export const createMcpDispatcher = (
             typeof params["protocolVersion"] !== "string" ||
             !isObject(params["capabilities"])
           )
-            return invalid("initialize requires protocolVersion and capabilities");
+            return invalid(
+              "initialize requires protocolVersion and capabilities"
+            );
           const requested = params["protocolVersion"];
           const protocolVersion = (
             MCP_PROTOCOL_VERSIONS as readonly string[]
@@ -112,7 +101,10 @@ export const createMcpDispatcher = (
           };
         }
         case "notifications/initialized":
-          throw new RpcFault(-32601, "Method not found: notifications/initialized");
+          throw new RpcFault(
+            -32601,
+            "Method not found: notifications/initialized"
+          );
         case "ping":
           return { jsonrpc: "2.0", id, result: {} };
         case "tools/list":
@@ -121,14 +113,11 @@ export const createMcpDispatcher = (
           const params = exactObject(
             request.params,
             ["name", "arguments", "_meta"],
-            "tools/call params",
+            "tools/call params"
           );
           if (typeof params["name"] !== "string")
             invalid("Tool name must be a string");
-          if (
-            params["_meta"] !== undefined &&
-            !isObject(params["_meta"])
-          )
+          if (params["_meta"] !== undefined && !isObject(params["_meta"]))
             invalid("_meta must be an object");
           const args = params["arguments"] ?? {};
           let value: object;
@@ -139,7 +128,7 @@ export const createMcpDispatcher = (
               const input = exactObject(
                 args,
                 ["requestId", "code", "document", "timeoutMs"],
-                "execute_python arguments",
+                "execute_python arguments"
               );
               const candidate = {
                 ...input,
@@ -152,7 +141,7 @@ export const createMcpDispatcher = (
                 execution = decodeExecuteRequest(candidate);
               } catch (error) {
                 return invalid(
-                  error instanceof Error ? error.message : "Invalid request",
+                  error instanceof Error ? error.message : "Invalid request"
                 );
               }
               requestIdForFailure = execution.requestId;
@@ -162,7 +151,11 @@ export const createMcpDispatcher = (
               break;
             }
             case "get_request": {
-              const input = exactObject(args, ["requestId"], "get_request arguments");
+              const input = exactObject(
+                args,
+                ["requestId"],
+                "get_request arguments"
+              );
               requestIdForFailure = requestId(input["requestId"]);
               const job = await broker.get(clientId, requestIdForFailure);
               value = job;
@@ -173,7 +166,7 @@ export const createMcpDispatcher = (
               const input = exactObject(
                 args,
                 ["requestId"],
-                "cancel_request arguments",
+                "cancel_request arguments"
               );
               requestIdForFailure = requestId(input["requestId"]);
               const job = await broker.cancel(clientId, requestIdForFailure);
@@ -191,14 +184,14 @@ export const createMcpDispatcher = (
               const input = exactObject(
                 args,
                 ["requestId"],
-                `${params["name"]} arguments`,
+                `${params["name"]} arguments`
               );
               requestIdForFailure = Object.hasOwn(input, "requestId")
                 ? requestId(input["requestId"])
                 : randomUUID();
               const snapshot = await broker.control(
                 params["name"] === "pause_queue" ? "pause" : "resume",
-                requestIdForFailure,
+                requestIdForFailure
               );
               value = { requestId: requestIdForFailure, ...snapshot };
               break;
@@ -226,7 +219,7 @@ export const createMcpDispatcher = (
         {
           retry: false,
           ...(requestIdForFailure ? { requestId: requestIdForFailure } : {}),
-        },
+        }
       );
     }
   };

@@ -1,7 +1,7 @@
 import type { RequestOptions, Response } from "./contracts.js";
 
 export const parseCurlBytes = (
-  output: Buffer | string,
+  output: Buffer | string
 ): {
   status: number;
   headers: Readonly<Record<string, string>>;
@@ -23,7 +23,7 @@ export const parseCurlBytes = (
       .toString("latin1")
       .split(/\r?\n/);
     const match = /^HTTP\/\d+(?:\.\d+)?\s+(\d{3})(?:\s|$)/.exec(
-      lines.shift() ?? "",
+      lines.shift() ?? ""
     );
     if (!match) break;
     const status = Number(match[1]);
@@ -54,7 +54,7 @@ export const parseCurlBytes = (
 
 export const responseFromCurl = (
   response: ReturnType<typeof parseCurlBytes>,
-  options: RequestOptions,
+  options: RequestOptions
 ): Response => {
   if (
     options.protocolVersion &&
