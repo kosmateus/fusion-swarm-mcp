@@ -94,11 +94,17 @@ def compilation_mode(name, node):
     return literal(mode) if mode is not None else None
 
 
-def assigned_names(target):
+def assigned_values(target, value):
     if isinstance(target, ast.Name):
-        return [target.id]
-    if isinstance(target, (ast.Tuple, ast.List)):
-        return [name for item in target.elts for name in assigned_names(item)]
+        return [(target.id, value)]
+    if (isinstance(target, (ast.Tuple, ast.List))
+            and isinstance(value, (ast.Tuple, ast.List))
+            and len(target.elts) == len(value.elts)):
+        return [
+            binding
+            for target_item, value_item in zip(target.elts, value.elts)
+            for binding in assigned_values(target_item, value_item)
+        ]
     return []
 
 
@@ -119,19 +125,22 @@ def propagate_builtin_aliases(tree, builtin_modules, dynamic_aliases):
             else:
                 continue
 
-            names = [name for target in targets for name in assigned_names(target)]
-            if not names:
+            bindings = [
+                binding
+                for target in targets
+                for binding in assigned_values(target, value)
+            ]
+            if not bindings:
                 continue
-            if builtin_reference(value, builtin_modules):
-                for name in names:
+            for name, assigned_value in bindings:
+                if builtin_reference(assigned_value, builtin_modules):
                     if name not in builtin_modules:
                         builtin_modules.add(name)
                         changed = True
-            dynamic_name = dynamic_code_name(
-                value, dynamic_aliases, builtin_modules
-            )
-            if dynamic_name in ('exec', 'compile', 'eval'):
-                for name in names:
+                dynamic_name = dynamic_code_name(
+                    assigned_value, dynamic_aliases, builtin_modules
+                )
+                if dynamic_name in ('exec', 'compile', 'eval'):
                     if dynamic_aliases.get(name) != dynamic_name:
                         dynamic_aliases[name] = dynamic_name
                         changed = True

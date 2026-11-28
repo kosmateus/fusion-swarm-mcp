@@ -286,6 +286,9 @@ test("secondary builtins module and function aliases keep dynamic code incomplet
       "_secondary = _builtins\n" +
       "_secondary.exec(input())\n",
     "import builtins as _builtins\n" +
+      "_secondary, = (_builtins,)\n" +
+      "_secondary.exec(input())\n",
+    "import builtins as _builtins\n" +
       "_secondary = _builtins\n" +
       "_execute = _secondary.exec\n" +
       "_execute(input())\n",
@@ -301,7 +304,13 @@ test("secondary builtins module and function aliases keep dynamic code incomplet
       },
       (error: unknown) => {
         const value = assertDenied(error, "PYTHON_CHECK_REJECTED");
-        assert.equal(record(value["pythonCheck"])["status"], "incomplete");
+        const report = record(value["pythonCheck"]);
+        assert.equal(report["status"], "incomplete");
+        assert.ok(
+          (report["reasons"] as string[]).some((reason) =>
+            reason.includes("unresolved dynamic exec/compile/eval")
+          )
+        );
         return true;
       }
     );
