@@ -67,14 +67,18 @@ def _cad_direction(value: object) -> list[float]:
     return [item / norm for item in values]
 
 
-def _cad_parameter_info(ctx: 'CadContext', parameter: 'adsk.fusion.Parameter') -> 'JsonRecord':
-    attribute = _cad_cast('adsk.core.Attribute | None', parameter.attributes.itemByName(_ENTITY_PARAMETER_GROUP, 'metadata'))
+def _cad_parameter_snapshot(parameter: 'adsk.fusion.Parameter') -> 'JsonRecord':
+    attribute = _cad_cast('_EntityCoreTypes.Attribute | None', parameter.attributes.itemByName(_ENTITY_PARAMETER_GROUP, 'metadata'))
     is_text = parameter.unit.lower() == 'text'
     return {'name': parameter.name, 'expression': parameter.expression, 'unit': parameter.unit,
             'value': parameter.textValue if is_text else parameter.value,
             'valueType': 'text' if is_text else 'numeric',
             'valueUnits': None if is_text else 'Fusion internal units (cm, rad, kg, s)',
             'comment': parameter.comment, 'metadata': _cad_cast('JsonValue', json.loads(attribute.value)) if attribute else {}}
+
+
+def _cad_parameter_info(ctx: 'CadContext', parameter: 'adsk.fusion.Parameter') -> 'JsonRecord':
+    return _cad_parameter_snapshot(parameter)
 
 
 _ENTITY_FRAME_GROUP = 'fmcad.frames'
@@ -91,12 +95,30 @@ def _entity_fields(data: "Mapping[str, object]", required: tuple[str, ...]=(), o
             raise ValueError(key + ' must be boolean')
 
 
+_ENTITY_GEOMETRY_PLANE = ('Plane',)
+_ENTITY_GEOMETRY_CYLINDER = ('Cylinder',)
+_ENTITY_GEOMETRY_CONE = ('Cone',)
+_ENTITY_GEOMETRY_SPHERE = ('Sphere',)
+_ENTITY_GEOMETRY_TORUS = ('Torus',)
+_ENTITY_GEOMETRY_CIRCLE = ('Circle3D', 'Arc3D')
+_ENTITY_GEOMETRY_ELLIPSE = ('Ellipse3D', 'EllipticalArc3D')
+_ENTITY_GEOMETRY_LINE = ('Line3D', 'InfiniteLine3D')
+_ENTITY_GEOMETRY_POINT = ('Point3D',)
+_ENTITY_GEOMETRY_NURBS_CURVE = ('NurbsCurve3D',)
+_ENTITY_GEOMETRY_NURBS_SURFACE = ('NurbsSurface',)
+
 _ENTITY_TYPES = {
-    'plane': ('Plane',), 'cylinder': ('Cylinder',), 'cone': ('Cone',),
-    'sphere': ('Sphere',), 'torus': ('Torus',), 'circle': ('Circle3D', 'Arc3D'),
-    'ellipse': ('Ellipse3D', 'EllipticalArc3D'),
-    'line': ('Line3D', 'InfiniteLine3D'), 'point': ('Point3D',),
-    'nurbsCurve': ('NurbsCurve3D',), 'nurbsSurface': ('NurbsSurface',),
+    'plane': _ENTITY_GEOMETRY_PLANE,
+    'cylinder': _ENTITY_GEOMETRY_CYLINDER,
+    'cone': _ENTITY_GEOMETRY_CONE,
+    'sphere': _ENTITY_GEOMETRY_SPHERE,
+    'torus': _ENTITY_GEOMETRY_TORUS,
+    'circle': _ENTITY_GEOMETRY_CIRCLE,
+    'ellipse': _ENTITY_GEOMETRY_ELLIPSE,
+    'line': _ENTITY_GEOMETRY_LINE,
+    'point': _ENTITY_GEOMETRY_POINT,
+    'nurbsCurve': _ENTITY_GEOMETRY_NURBS_CURVE,
+    'nurbsSurface': _ENTITY_GEOMETRY_NURBS_SURFACE,
 }
 
 
@@ -132,6 +154,7 @@ def _cad_context_entities(ctx: "CadContext", kind: "str | None",
 
 
 if _CAD_TYPE_CHECKING:
+    import adsk.core as _EntityCoreTypes
     from typing import Iterable, Literal, NotRequired as _EntityNotRequired, Protocol as _EntityProtocol, TypedDict as _EntityTypedDict
 
     class _EntityEnumValue(_EntityProtocol):
@@ -521,6 +544,16 @@ def _entity_name_reasons(name: object, expected: str) -> list[str]:
     return ['name'] if name != expected else []
 
 
+def _entity_geometry_filter(value: object, supported: "Sequence[str]") -> str:
+    if not isinstance(value, str) or value not in supported:
+        raise ValueError('Unsupported geometry type')
+    return value
+
+
+def _entity_geometry_type_reasons(actual: object, allowed: "Sequence[str]") -> list[str]:
+    return [] if actual in allowed else ['geometry']
+
+
 def _entity_candidate_bodies(component: "adsk.fusion.Component") -> list["adsk.fusion.BRepBody"]:
     bodies = component.bRepBodies
     return [bodies.item(index) for index in range(bodies.count)]
@@ -562,9 +595,7 @@ def _entity_filters(ctx: "CadContext", filters: "JsonValue", adjacency: bool = T
     if 'name' in out:
         out['name'] = _entity_name_filter(out['name'])
     if 'geometry' in out:
-        geometry_type = out['geometry']
-        if not isinstance(geometry_type, str) or geometry_type not in _ENTITY_TYPES:
-            raise ValueError('Unsupported geometry type')
+        out['geometry'] = _entity_geometry_filter(out['geometry'], tuple(_ENTITY_TYPES))
     tolerance = ctx.length(filters.get('tolerance', '0.001 mm'))
     angle_tolerance = ctx.angle(filters.get('angleTolerance', '0.01 deg'))
     out['tolerance'] = tolerance
@@ -886,8 +917,9 @@ def _entity_reasons(ctx: "CadContext", entity: "adsk.core.Base", row: "JsonRecor
         reasons.extend(_entity_name_reasons(row.get('name'), filters['name']))
     if 'attributes' in filters:
         reasons.extend(_entity_attribute_reasons(entity, filters['attributes']))
-    if 'geometry' in filters and geometry.get('type') not in _ENTITY_TYPES[filters['geometry']]:
-        reasons.append('geometry')
+    if 'geometry' in filters:
+        reasons.extend(_entity_geometry_type_reasons(
+            geometry.get('type'), _ENTITY_TYPES[filters['geometry']]))
     radius_interval = filters.get('radius')
     if radius_interval is not None and not _entity_in(geometry.get('radius'), radius_interval, tolerance):
         reasons.append('radius')
@@ -989,6 +1021,51 @@ def _entity_stats(rows: "Sequence[JsonRecord]") -> "JsonRecord":
     return result
 
 
+def _entity_group_rows(rows: "Sequence[JsonRecord]", group_by: "Sequence[str]",
+                       filters: "_EntityNormalizedFilters") -> "dict[str, tuple[JsonRecord, list[JsonRecord]]]":
+    groups: dict[str, tuple[JsonRecord, list[JsonRecord]]] = {}
+    for row in rows:
+        keys: JsonRecord = {}
+        for key in group_by:
+            geometry_value = row.get('geometry')
+            geometry = _entity_geometry(geometry_value)
+            value: JsonValue = row.get(key)
+            if key == 'geometry':
+                value = geometry.get('type')
+            elif key == 'radius':
+                value = {'value': _cad_cast("int | float", geometry['radius']), 'units': 'cm'} if 'radius' in geometry else None
+            elif key == 'axis':
+                value = geometry.get('axis', geometry.get('normal', geometry.get('direction')))
+                if value is not None:
+                    value = _cad_direction(value)
+                    sign = next((1 if v > 0 else -1 for v in value if abs(v) > 1e-12), 1)
+                    value = {'direction': [round(sign * v, 12) or 0.0 for v in value], 'units': 'unitless', 'frame': row['frame']}
+            elif key == 'level':
+                box_value = row.get('boundingBox')
+                box = _entity_bounds(box_value) if box_value is not None else None
+                level = filters.get('level')
+                axis = level['axis'] if level is not None else 'z'
+                at = level.get('at', 'center') if level is not None else 'center'
+                i = 'xyz'.index(axis)
+                if box is None:
+                    value = None
+                elif at == 'center':
+                    value = {'value': (box['min'][i] + box['max'][i]) / 2, 'units': 'cm', 'frame': row['frame']}
+                elif at == 'min':
+                    value = {'value': box['min'][i], 'units': 'cm', 'frame': row['frame']}
+                else:
+                    value = {'value': box['max'][i], 'units': 'cm', 'frame': row['frame']}
+            keys[key] = value
+        if group_by:
+            key = json.dumps(keys, sort_keys=True)
+            group: tuple[JsonRecord, list[JsonRecord]] | None = groups.get(key)
+            if group is None:
+                group = (keys, [])
+                groups[key] = group
+            group[1].append(row)
+    return groups
+
+
 def _entity_query(ctx: "CadContext", data: "JsonObject") -> tuple[list["adsk.core.Base"], "JsonRecord"]:
     """Return the actual entity set and its serializable snapshot, even on expect failure."""
     _entity_fields(data, optional=_ENTITY_QUERY_FIELDS)
@@ -1034,46 +1111,7 @@ def _entity_query(ctx: "CadContext", data: "JsonObject") -> tuple[list["adsk.cor
         else:
             matches.append(entity)
             rows.append(row)
-    groups: dict[str, tuple[JsonRecord, list[JsonRecord]]] = {}
-    for row in rows:
-        keys: JsonRecord = {}
-        for key in group_by:
-            geometry_value = row.get('geometry')
-            geometry = _entity_geometry(geometry_value)
-            value: JsonValue = row.get(key)
-            if key == 'geometry':
-                value = geometry.get('type')
-            elif key == 'radius':
-                value = {'value': _cad_cast("int | float", geometry['radius']), 'units': 'cm'} if 'radius' in geometry else None
-            elif key == 'axis':
-                value = geometry.get('axis', geometry.get('normal', geometry.get('direction')))
-                if value is not None:
-                    value = _cad_direction(value)
-                    sign = next((1 if v > 0 else -1 for v in value if abs(v) > 1e-12), 1)
-                    value = {'direction': [round(sign * v, 12) or 0.0 for v in value], 'units': 'unitless', 'frame': row['frame']}
-            elif key == 'level':
-                box_value = row.get('boundingBox')
-                box = _entity_bounds(box_value) if box_value is not None else None
-                level = filters.get('level')
-                axis = level['axis'] if level is not None else 'z'
-                at = level.get('at', 'center') if level is not None else 'center'
-                i = 'xyz'.index(axis)
-                if box is None:
-                    value = None
-                elif at == 'center':
-                    value = {'value': (box['min'][i] + box['max'][i]) / 2, 'units': 'cm', 'frame': row['frame']}
-                elif at == 'min':
-                    value = {'value': box['min'][i], 'units': 'cm', 'frame': row['frame']}
-                else:
-                    value = {'value': box['max'][i], 'units': 'cm', 'frame': row['frame']}
-            keys[key] = value
-        if group_by:
-            key = json.dumps(keys, sort_keys=True)
-            group: tuple[JsonRecord, list[JsonRecord]] | None = groups.get(key)
-            if group is None:
-                group = (keys, [])
-                groups[key] = group
-            group[1].append(row)
+    groups = _entity_group_rows(rows, group_by, filters)
     passed = _entity_in(len(matches), expect)
     doc = ctx.doc
     file = doc.dataFile

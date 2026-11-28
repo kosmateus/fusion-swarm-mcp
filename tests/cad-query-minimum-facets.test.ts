@@ -7,6 +7,7 @@ import {
   cadEntityQueryFacetDefinitions,
   cadEntityQueryFacetSources,
   cadEntityQueryFacetTypingSources,
+  entityGeometrySourceSymbol,
 } from "../src/cad/methods/shared/entity-query";
 import { createPythonAdmission } from "../src/python";
 
@@ -165,4 +166,81 @@ test("body snapshot keeps historical output without general geometry and context
   );
   assert.equal(behavior.status, 0, behavior.stderr);
   assert.match(behavior.stdout, /BODY_SNAPSHOT_PASS/);
+});
+
+test("geometry selection emits one canonical type tuple instead of the entire catalog", async () => {
+  const runtime = createCadRuntime({
+    sourceRoot: process.cwd(),
+    methods: [
+      {
+        operation: "fixture.geometry-kind",
+        roots: ({ data }) => [
+          "_entity_geometry_type_reasons",
+          "_entity_geometry_filter",
+          entityGeometrySourceSymbol(data),
+        ],
+        conditions: {},
+        definitions: cadEntityQueryFacetDefinitions,
+        sources: cadEntityQueryFacetSources,
+        typingSources: cadEntityQueryFacetTypingSources,
+        buildWrapper: ({ data }) =>
+          [
+            `allowed = ${entityGeometrySourceSymbol(data)}`,
+            `assert _entity_geometry_filter(${JSON.stringify(data)}, (${JSON.stringify(data)},)) == ${JSON.stringify(data)}`,
+            "for invalid in (None, False, 7, 'unsupported'):",
+            "    try:",
+            `        _entity_geometry_filter(invalid, (${JSON.stringify(data)},))`,
+            "    except ValueError:",
+            "        pass",
+            "    else:",
+            "        raise AssertionError('invalid geometry was accepted')",
+            `assert _entity_geometry_type_reasons(${JSON.stringify(data === "circle" ? "Circle3D" : "Plane")}, allowed) == []`,
+            'assert _entity_geometry_type_reasons("NotGeometry", allowed) == ["geometry"]',
+            'print("GEOMETRY_KIND_PASS")',
+            "",
+          ].join("\n"),
+      },
+    ],
+  });
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  for (const data of ["circle", "plane"]) {
+    const prepared = runtime.prepare({
+      operation: "fixture.geometry-kind",
+      data,
+      document: { name: "Owned", creationId: "offline-owned-query" },
+    });
+    assert.doesNotMatch(
+      prepared.request.code,
+      /_ENTITY_TYPES|NurbsSurface|Cylinder|CadContext|_entity_neighbors/
+    );
+    assert.equal(
+      prepared.request.code.includes("_ENTITY_GEOMETRY_CIRCLE"),
+      data === "circle"
+    );
+    assert.equal(
+      prepared.request.code.includes("_ENTITY_GEOMETRY_PLANE"),
+      data === "plane"
+    );
+    await admission.check(admission.prepare(prepared.request.code));
+    const result = spawnSync(
+      "python3",
+      ["-I", "-S", "-B", "-c", prepared.request.code],
+      { encoding: "utf8" }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /GEOMETRY_KIND_PASS/);
+  }
+  for (const data of [null, false, {}, "not-a-kind", "circle; injected()"]) {
+    assert.throws(
+      () =>
+        runtime.prepare({
+          operation: "fixture.geometry-kind",
+          data,
+          document: { name: "Owned", creationId: "offline-owned-query" },
+        }),
+      /Unsupported geometry type/
+    );
+  }
 });
