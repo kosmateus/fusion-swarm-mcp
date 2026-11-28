@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { createSnapshotStore } from "../src/broker/adapters/fs-store";
 import { prepareQueueNamespace } from "../src/runtime/queue-namespace";
 
 test("namespace migration preserves old evidence and refuses dropping quarantine or a lost snapshot", (t) => {
@@ -117,5 +118,142 @@ test("an existing Native owner cannot be silently rebound when its logical state
   assert.equal(
     fs.existsSync(path.join(physicalDirectory, "swarm-queue.json")),
     false
+  );
+});
+
+test("an established swarm owner cannot be rebound after its namespace mapping is lost", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-namespace-pin-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const physicalDirectory = path.join(root, "physical");
+  const a = path.join(root, "queue-a");
+  const b = path.join(root, "queue-b");
+  for (const directory of [physicalDirectory, a, b])
+    fs.mkdirSync(directory, { mode: 0o700 });
+  fs.writeFileSync(
+    path.join(physicalDirectory, "queue-state.json"),
+    JSON.stringify({
+      version: 1,
+      jobs: { old: { state: "succeeded" } },
+    })
+  );
+  const bind = (directory: string, existingPhysicalOwner = false) =>
+    prepareQueueNamespace({
+      physicalDirectory,
+      directory,
+      existingPhysicalOwner,
+      assertOwned: () => {},
+    });
+  const first = bind(a);
+  fs.writeFileSync(
+    path.join(a, "queue-state.json"),
+    JSON.stringify({
+      version: 1,
+      instanceId: "instance-a",
+      jobs: { unknown: { state: "needs_reconciliation" } },
+    })
+  );
+  first.ready("instance-a");
+  fs.unlinkSync(path.join(physicalDirectory, "swarm-queue.json"));
+  assert.throws(() => bind(b, true), {
+    code: "BROKER_NAMESPACE_REQUIRES_RECONCILIATION",
+  });
+  assert.equal(
+    fs.existsSync(path.join(physicalDirectory, "swarm-queue.json")),
+    false
+  );
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(a, "queue-state.json"), "utf8")).jobs
+      .unknown.state,
+    "needs_reconciliation"
+  );
+});
+
+test("namespace migration refuses a previous queue with an unresolved snapshot journal", (t) => {
+  const root = fs.mkdtempSync(
+    path.join(os.tmpdir(), "swarm-namespace-journal-")
+  );
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const physicalDirectory = path.join(root, "physical");
+  const previous = path.join(root, "queue-a");
+  const next = path.join(root, "queue-b");
+  fs.mkdirSync(physicalDirectory, { mode: 0o700 });
+  fs.mkdirSync(previous, { mode: 0o700 });
+  fs.mkdirSync(next, { mode: 0o700 });
+  fs.writeFileSync(
+    path.join(physicalDirectory, "queue-state.json"),
+    JSON.stringify({
+      version: 1,
+      jobs: { old: { state: "succeeded" } },
+    })
+  );
+  const initial = prepareQueueNamespace({
+    physicalDirectory,
+    directory: previous,
+    assertOwned: () => {},
+  });
+  fs.writeFileSync(
+    path.join(previous, "queue-state.json"),
+    JSON.stringify({
+      version: 1,
+      instanceId: "instance-a",
+      jobs: { old: { state: "succeeded" } },
+    })
+  );
+  initial.ready("instance-a");
+  fs.writeFileSync(
+    path.join(previous, "queue-state.pending.json"),
+    '{"recoveryRequired":true}'
+  );
+  assert.throws(() => createSnapshotStore(previous).restore(), {
+    code: "STORAGE_UNAVAILABLE",
+  });
+  assert.throws(
+    () =>
+      prepareQueueNamespace({
+        physicalDirectory,
+        directory: next,
+        assertOwned: () => {},
+      }),
+    { code: "STORAGE_UNAVAILABLE" }
+  );
+  assert.deepEqual(
+    JSON.parse(
+      fs.readFileSync(path.join(physicalDirectory, "swarm-queue.json"), "utf8")
+    ),
+    {
+      version: 1,
+      directory: previous,
+      state: "ready",
+      instanceId: "instance-a",
+    }
+  );
+});
+
+test("namespace migration accepts the snapshot store's 128 MiB snapshot limit", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-namespace-large-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const physicalDirectory = path.join(root, "physical");
+  const next = path.join(root, "queue");
+  fs.mkdirSync(physicalDirectory, { mode: 0o700 });
+  fs.mkdirSync(next, { mode: 0o700 });
+  const serialized = JSON.stringify({
+    version: 1,
+    jobs: {
+      first: { state: "succeeded", result: "a".repeat(9 * 1024 * 1024) },
+      second: { state: "succeeded", result: "b".repeat(9 * 1024 * 1024) },
+    },
+  });
+  assert.ok(Buffer.byteLength(serialized) > 16 * 1024 * 1024);
+  fs.writeFileSync(
+    path.join(physicalDirectory, "queue-state.json"),
+    serialized
+  );
+  assert.equal(createSnapshotStore(physicalDirectory).restore(), serialized);
+  assert.doesNotThrow(() =>
+    prepareQueueNamespace({
+      physicalDirectory,
+      directory: next,
+      assertOwned: () => {},
+    })
   );
 });

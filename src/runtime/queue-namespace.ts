@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { createSnapshotStore } from "../broker/adapters/fs-store";
 import { durable, readBytes } from "../broker/adapters/records";
 import { decodeAdmissionJson } from "../native/admission-json";
 
@@ -24,10 +25,9 @@ const read = (file: string, maximum: number): unknown => {
   }
 };
 const snapshot = (directory: string) => {
-  const value = read(
-    path.join(directory, "queue-state.json"),
-    16 * 1024 * 1024
-  );
+  const serialized = createSnapshotStore(directory).restore();
+  if (serialized === null) return undefined;
+  const value = decodeAdmissionJson(serialized);
   if (
     value !== undefined &&
     (!object(value) || value["version"] !== 1 || !object(value["jobs"]))
@@ -87,6 +87,21 @@ export const prepareQueueNamespace = (options: {
 }) => {
   options.assertOwned();
   const file = path.join(options.physicalDirectory, "swarm-queue.json");
+  const establishedFile = path.join(
+    options.physicalDirectory,
+    "swarm-queue-established.json"
+  );
+  const established = read(establishedFile, 4096);
+  if (
+    established !== undefined &&
+    (!object(established) ||
+      established["version"] !== 1 ||
+      typeof established["directory"] !== "string" ||
+      !path.isAbsolute(established["directory"]) ||
+      path.normalize(established["directory"]) !== established["directory"] ||
+      typeof established["instanceId"] !== "string")
+  )
+    refuse("The physical queue establishment pin is invalid");
   const previous = read(file, 4096);
   if (previous !== undefined) {
     if (
@@ -98,6 +113,26 @@ export const prepareQueueNamespace = (options: {
       !["initializing", "ready"].includes(String(previous["state"]))
     )
       refuse("The physical queue namespace binding is invalid");
+    if (previous["state"] === "ready") {
+      if (typeof previous["instanceId"] !== "string")
+        refuse("The established queue namespace has no instance identity");
+      if (
+        established !== undefined &&
+        (established["directory"] !== previous["directory"] ||
+          established["instanceId"] !== previous["instanceId"])
+      )
+        refuse(
+          "The physical queue establishment pin does not match its binding"
+        );
+      if (established === undefined) {
+        options.assertOwned();
+        durable(establishedFile, {
+          version: 1,
+          directory: previous["directory"],
+          instanceId: previous["instanceId"],
+        });
+      }
+    }
     const prior = snapshot(previous["directory"]);
     if (prior === undefined) {
       if (previous["state"] === "ready" || hasEvidence(previous["directory"]))
@@ -115,6 +150,10 @@ export const prepareQueueNamespace = (options: {
       if (previous["directory"] !== options.directory) settled(prior);
     }
   } else {
+    if (established !== undefined)
+      refuse(
+        "The established physical queue namespace mapping is missing; its prior queue cannot be verified"
+      );
     // One bounded legacy snapshot, never a recursive walk of historical fences.
     const legacy = snapshot(options.physicalDirectory);
     if (!legacy && options.existingPhysicalOwner)
@@ -147,6 +186,12 @@ export const prepareQueueNamespace = (options: {
   durable(file, binding);
   return {
     ready: (instanceId: string) => {
+      options.assertOwned();
+      durable(establishedFile, {
+        version: 1,
+        directory: options.directory,
+        instanceId,
+      });
       options.assertOwned();
       durable(file, { ...binding, state: "ready", instanceId });
     },
