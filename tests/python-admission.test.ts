@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,6 +8,43 @@ import { test } from "node:test";
 import { createPythonAdmission } from "../src/python/index.js";
 
 const typingRoot = path.resolve("runtime/python/typing");
+
+const nativeSourceEnvelope = (
+  source: string,
+  invokeRun = false
+): string => {
+  const script =
+    "import base64, hashlib, sys, zlib\n" +
+    "sys.path.insert(0, sys.argv[1])\n" +
+    "from source_codec import _expected_envelope\n" +
+    "source = sys.stdin.buffer.read()\n" +
+    "payload = base64.b64encode(zlib.compress(source)).decode('ascii')\n" +
+    "digest = hashlib.sha256(source).hexdigest()\n" +
+    "wire = _expected_envelope(payload, len(source), digest)\n" +
+    "sys.stdout.write(wire + ('\\nrun(\"\")\\n' if sys.argv[2] == 'true' else ''))\n";
+  const result = spawnSync(
+    process.env["PYTHON"] ?? "python3",
+    [
+      "-I",
+      "-S",
+      "-c",
+      script,
+      typingRoot,
+      String(invokeRun),
+    ],
+    {
+      input: source,
+      encoding: "utf8",
+      timeout: 15_000,
+      maxBuffer: 16 * 1024 * 1024,
+    }
+  );
+  if (result.error || result.status !== 0)
+    throw new Error(
+      `Native source fixture preparation failed: ${result.error?.message ?? result.stderr}`
+    );
+  return result.stdout;
+};
 
 const admission = (
   options: {
@@ -123,6 +161,212 @@ test("official checker accepts exact SDK code and final fence rejects changed by
       return true;
     }
   );
+});
+
+test("Native execute_python envelope does not implicitly call a decoded run function", async () => {
+  const source = nativeSourceEnvelope("def run() -> None:\n    pass\n");
+  const checker = admission();
+  const certificate = await checker.check(checker.prepare(source));
+
+  assert.equal(certificate.report.status, "passed");
+  certificate.fence(source);
+});
+
+test("ADDIN run string argument is checked against the decoded entrypoint", async () => {
+  const source = nativeSourceEnvelope(
+    "def run() -> None:\n    pass\n",
+    true
+  );
+  const checker = admission();
+  let dispatched = false;
+
+  await assert.rejects(
+    async () => {
+      const certificate = await checker.check(checker.prepare(source));
+      certificate.fence(source);
+      dispatched = true;
+    },
+    (error: unknown) => {
+      const value = assertDenied(error, "PYTHON_CHECK_REJECTED");
+      const report = record(value["pythonCheck"]);
+      assert.equal(report["status"], "failed");
+      assert.ok((report["diagnostics"] as unknown[]).length > 0);
+      return true;
+    }
+  );
+  assert.equal(dispatched, false);
+});
+
+test("eval source is validated using Python expression compilation mode", async () => {
+  const checker = admission();
+  const source = "eval('x = 1')\n";
+  let dispatched = false;
+
+  await assert.rejects(
+    async () => {
+      const certificate = await checker.check(checker.prepare(source));
+      certificate.fence(source);
+      dispatched = true;
+    },
+    (error: unknown) => {
+      const value = assertDenied(error, "PYTHON_CHECK_REJECTED");
+      const report = record(value["pythonCheck"]);
+      assert.equal(report["status"], "failed");
+      assert.ok(
+        (report["diagnostics"] as Record<string, unknown>[]).some(
+          (diagnostic) =>
+            diagnostic["rule"] === "syntax" &&
+            String(diagnostic["message"]).includes("eval")
+        )
+      );
+      return true;
+    }
+  );
+  assert.equal(dispatched, false);
+});
+
+test("literal compile source is checked using its selected evaluation mode", async () => {
+  const checker = admission();
+  const source = "compile('x = 1', '<compile>', 'eval')\n";
+  let dispatched = false;
+
+  await assert.rejects(
+    async () => {
+      const certificate = await checker.check(checker.prepare(source));
+      certificate.fence(source);
+      dispatched = true;
+    },
+    (error: unknown) => {
+      const value = assertDenied(error, "PYTHON_CHECK_REJECTED");
+      const report = record(value["pythonCheck"]);
+      assert.equal(report["status"], "failed");
+      assert.ok(
+        (report["diagnostics"] as Record<string, unknown>[]).some(
+          (diagnostic) =>
+            diagnostic["rule"] === "syntax" &&
+            String(diagnostic["message"]).includes("eval")
+        )
+      );
+      return true;
+    }
+  );
+  assert.equal(dispatched, false);
+});
+
+test("literal compile with an unresolved mode is incomplete", async () => {
+  const checker = admission();
+  const source = "compile('x = 1', '<compile>', input())\n";
+  let dispatched = false;
+
+  await assert.rejects(
+    async () => {
+      const certificate = await checker.check(checker.prepare(source));
+      certificate.fence(source);
+      dispatched = true;
+    },
+    (error: unknown) => {
+      const value = assertDenied(error, "PYTHON_CHECK_REJECTED");
+      const report = record(value["pythonCheck"]);
+      assert.equal(report["status"], "incomplete");
+      assert.ok(
+        (report["reasons"] as string[]).some((reason) =>
+          reason.includes("mode")
+        )
+      );
+      return true;
+    }
+  );
+  assert.equal(dispatched, false);
+});
+
+test("secondary builtins module and function aliases keep dynamic code incomplete", async () => {
+  const checker = admission();
+  const sources = [
+    "import builtins as _builtins\n" +
+      "_secondary = _builtins\n" +
+      "_secondary.exec(input())\n",
+    "import builtins as _builtins\n" +
+      "_secondary, = (_builtins,)\n" +
+      "_secondary.exec(input())\n",
+    "import builtins as _builtins\n" +
+      "_secondary = _builtins\n" +
+      "_execute = _secondary.exec\n" +
+      "_execute(input())\n",
+  ];
+
+  for (const source of sources) {
+    let dispatched = false;
+    await assert.rejects(
+      async () => {
+        const certificate = await checker.check(checker.prepare(source));
+        certificate.fence(source);
+        dispatched = true;
+      },
+      (error: unknown) => {
+        const value = assertDenied(error, "PYTHON_CHECK_REJECTED");
+        const report = record(value["pythonCheck"]);
+        assert.equal(report["status"], "incomplete");
+        assert.ok(
+          (report["reasons"] as string[]).some((reason) =>
+            reason.includes("unresolved dynamic exec/compile/eval")
+          )
+        );
+        return true;
+      }
+    );
+    assert.equal(dispatched, false);
+  }
+});
+
+test("checker severity summary cannot omit warnings while issuing a certificate", async () => {
+  const directory = fs.mkdtempSync(
+    path.join(os.tmpdir(), "python-admission-warning-summary-")
+  );
+  const fakeCheckerRoot = path.join(directory, "basedpyright");
+  fs.mkdirSync(path.join(fakeCheckerRoot, "dist", "typeshed-fallback"), {
+    recursive: true,
+  });
+  fs.writeFileSync(
+    path.join(fakeCheckerRoot, "package.json"),
+    JSON.stringify({ name: "basedpyright", version: "1.40.2" })
+  );
+  fs.writeFileSync(path.join(fakeCheckerRoot, "dist", "pyright.js"), "");
+  fs.writeFileSync(
+    path.join(fakeCheckerRoot, "index.js"),
+    "process.stdout.write(JSON.stringify({version:'1.40.2',generalDiagnostics:[],summary:{filesAnalyzed:1,errorCount:0,warningCount:1,informationCount:0}}));\n"
+  );
+
+  try {
+    const checker = createPythonAdmission({
+      typingRoot,
+      definitionsRoot: typingRoot,
+      checkerPackageRoot: fakeCheckerRoot,
+    });
+    const source = "print('warning summary mismatch')\n";
+    let dispatched = false;
+
+    await assert.rejects(
+      async () => {
+        const certificate = await checker.check(checker.prepare(source));
+        certificate.fence(source);
+        dispatched = true;
+      },
+      (error: unknown) => {
+        const value = assertDenied(error, "PYTHON_CHECK_TOOL_ERROR");
+        const report = record(value["pythonCheck"]);
+        assert.equal(report["status"], "tool_error");
+        assert.ok(
+          (report["reasons"] as string[]).some((reason) =>
+            reason.includes("severity")
+          )
+        );
+        return true;
+      }
+    );
+    assert.equal(dispatched, false);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("SDK resource tampering invalidates an issued certificate before dispatch", async () => {

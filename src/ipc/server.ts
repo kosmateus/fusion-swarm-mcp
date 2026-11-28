@@ -1,7 +1,8 @@
 import * as fs from "node:fs";
 import * as net from "node:net";
+import * as os from "node:os";
 import * as path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { decodeBrokerIpcRequest } from "./protocol";
 import type { BrokerIpcRequest } from "./protocol";
 
@@ -73,10 +74,47 @@ const sameEndpointLink = (
   }
 };
 
-/** Node removes the bound path at close; keep it distinct from the public endpoint. */
-const endpointSocketPath = (endpoint: string): string => {
+const endpointKey = (endpoint: string): string =>
+  createHash("sha256")
+    .update(`${process.getuid?.() ?? process.pid}\0${endpoint}`)
+    .digest("hex")
+    .slice(0, 16);
+
+const legacyEndpointSocketPath = (endpoint: string): string => {
   const key = createHash("sha256").update(endpoint).digest("hex").slice(0, 8);
   return path.join(path.dirname(endpoint), `.s${key}`);
+};
+
+const fallbackSocketDirectory = (endpoint: string): string =>
+  path.join(
+    fs.realpathSync(os.tmpdir()),
+    `fmcad-ipc-${process.getuid?.() ?? process.pid}-${endpointKey(endpoint)}`,
+  );
+
+/** Each server gets a pathname Node can safely remove when that server closes. */
+const endpointSocketPath = (endpoint: string): string => {
+  const basename = `.s${endpointKey(endpoint)}-${randomUUID()}`;
+  const local = path.join(path.dirname(endpoint), basename);
+  if (Buffer.byteLength(local, "utf8") <= 103) return local;
+
+  const directory = fallbackSocketDirectory(endpoint);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  ensurePrivateSocketDirectory(directory);
+  const fallback = path.join(directory, basename);
+  if (Buffer.byteLength(fallback, "utf8") > 103)
+    throw error("IPC_ENDPOINT_TOO_LONG", "Broker backing socket path exceeds 103 bytes");
+  return fallback;
+};
+
+const isBackingSocketPath = (endpoint: string, socketPath: string): boolean => {
+  if (socketPath === legacyEndpointSocketPath(endpoint)) return true;
+  const basename = path.basename(socketPath);
+  if (!new RegExp(`^\\.s${endpointKey(endpoint)}-[a-f0-9-]{36}$`, "i").test(basename))
+    return false;
+  return (
+    path.dirname(socketPath) === path.dirname(endpoint) ||
+    path.dirname(socketPath) === fallbackSocketDirectory(endpoint)
+  );
 };
 
 const ensurePrivateSocketDirectory = (directory: string): void => {
@@ -97,9 +135,6 @@ const ensurePrivateSocketDirectory = (directory: string): void => {
 
 const closeServer = async (
   server: net.Server,
-  endpoint: string,
-  endpointIdentity: fs.Stats,
-  socketPath: string,
   assertOwner: () => void,
 ): Promise<void> => {
   let ownerError: unknown;
@@ -118,14 +153,13 @@ const closeServer = async (
   if (closeError) throw closeError;
   if (ownerError !== undefined) throw ownerError;
   assertOwner();
-  if (!sameEndpointLink(endpoint, endpointIdentity, socketPath))
-    throw error("IPC_ENDPOINT_CHANGED", "Broker endpoint changed during shutdown");
 };
 
-/** Only reclaim the private backing socket after a refused probe and inode recheck. */
+/** Reclaim a stale private socket only after a refused probe and inode recheck. */
 const removeStaleSocket = async (
   endpoint: string,
   assertOwner: () => void,
+  allowListening = false,
 ): Promise<void> => {
   let original: fs.Stats;
   try {
@@ -159,8 +193,9 @@ const removeStaleSocket = async (
       else finish(() => reject(cause));
     });
   });
-  if (listening)
+  if (listening && !allowListening)
     throw error("EADDRINUSE", "Broker backing socket is already listening");
+  if (listening) return;
 
   assertOwner();
   if (!sameSocket(endpoint, original))
@@ -168,18 +203,67 @@ const removeStaleSocket = async (
   fs.unlinkSync(endpoint);
 };
 
-const ensureEndpointLink = (
+const removeStaleBackingSockets = async (
+  directory: string,
+  prefix: string,
+  assertOwner: () => void,
+): Promise<void> => {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    if (!entry.isSocket() || !entry.name.startsWith(prefix)) continue;
+    await removeStaleSocket(path.join(directory, entry.name), assertOwner, true);
+  }
+};
+
+const installEndpointLink = async (
   endpoint: string,
   socketPath: string,
   assertOwner: () => void,
-): fs.Stats => {
+): Promise<fs.Stats> => {
   assertOwner();
-  // Retain this stable link across shutdown; unlinking it cannot be inode-conditional.
+  let current: fs.Stats | undefined;
+  let previousPath: string | undefined;
   try {
-    fs.symlinkSync(socketPath, endpoint);
+    current = fs.lstatSync(endpoint);
   } catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause;
+    if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
   }
+
+  if (current?.isSymbolicLink()) {
+    previousPath = fs.readlinkSync(endpoint);
+    if (!isBackingSocketPath(endpoint, previousPath))
+      throw error("IPC_ENDPOINT_CHANGED", "Broker endpoint link is not recognized");
+    await removeStaleSocket(previousPath, assertOwner, true);
+    assertOwner();
+    if (!sameEndpointLink(endpoint, current, previousPath))
+      throw error("IPC_ENDPOINT_CHANGED", "Broker endpoint changed during startup");
+
+    const temporaryLink = path.join(
+      path.dirname(endpoint),
+      `.${path.basename(endpoint)}-${randomUUID()}`,
+    );
+    fs.symlinkSync(socketPath, temporaryLink);
+    const temporaryIdentity = fs.lstatSync(temporaryLink);
+    try {
+      assertOwner();
+      if (!sameEndpointLink(endpoint, current, previousPath))
+        throw error("IPC_ENDPOINT_CHANGED", "Broker endpoint changed during startup");
+      fs.renameSync(temporaryLink, endpoint);
+    } finally {
+      if (sameEndpointLink(temporaryLink, temporaryIdentity, socketPath)) {
+        fs.unlinkSync(temporaryLink);
+      }
+    }
+  } else if (current?.isSocket()) {
+    await removeStaleSocket(endpoint, assertOwner);
+    assertOwner();
+    fs.symlinkSync(socketPath, endpoint);
+  } else {
+    if (current)
+      throw error("IPC_ENDPOINT_CHANGED", "Broker endpoint is not a Unix socket link");
+    fs.symlinkSync(socketPath, endpoint);
+  }
+
+  assertOwner();
   let identity: fs.Stats;
   try {
     identity = fs.lstatSync(endpoint);
@@ -224,11 +308,6 @@ export const listenBrokerIpc = async (
   );
   if (Buffer.byteLength(endpointPath, "utf8") > 103)
     throw error("IPC_ENDPOINT_TOO_LONG", "Broker Unix socket path exceeds 103 bytes");
-  const socketPath = endpointSocketPath(endpointPath);
-  if (socketPath === endpointPath)
-    throw error("IPC_ENDPOINT_TOO_LONG", "Broker backing socket path collides with its endpoint");
-  if (Buffer.byteLength(socketPath, "utf8") > 103)
-    throw error("IPC_ENDPOINT_TOO_LONG", "Broker backing socket path exceeds 103 bytes");
   if (
     !Number.isSafeInteger(options.socketTimeoutMs ?? DEFAULT_SOCKET_TIMEOUT_MS) ||
     (options.socketTimeoutMs ?? DEFAULT_SOCKET_TIMEOUT_MS) < 1 ||
@@ -238,17 +317,23 @@ export const listenBrokerIpc = async (
 
   options.assertOwner();
   ensurePrivateSocketDirectory(path.dirname(endpointPath));
-  const endpointIdentity = ensureEndpointLink(
-    endpointPath,
-    socketPath,
+  const socketPath = endpointSocketPath(endpointPath);
+  if (socketPath === endpointPath)
+    throw error("IPC_ENDPOINT_TOO_LONG", "Broker backing socket path collides with its endpoint");
+  if (Buffer.byteLength(socketPath, "utf8") > 103)
+    throw error("IPC_ENDPOINT_TOO_LONG", "Broker backing socket path exceeds 103 bytes");
+  ensurePrivateSocketDirectory(path.dirname(socketPath));
+  await removeStaleBackingSockets(
+    path.dirname(socketPath),
+    `.s${endpointKey(endpointPath)}-`,
     options.assertOwner,
   );
-  await removeStaleSocket(socketPath, options.assertOwner);
   options.assertOwner();
 
   const sockets = new Set<net.Socket>();
   const pendingReplies = new Set<net.Socket>();
   let closing: Promise<void> | undefined;
+  let endpointIdentity: fs.Stats | undefined;
   const server = net.createServer({ allowHalfOpen: true }, (socket) => {
     if (closing || sockets.size >= MAX_BROKER_IPC_CONNECTIONS) {
       socket.destroy();
@@ -372,6 +457,11 @@ export const listenBrokerIpc = async (
     fs.chmodSync(socketPath, 0o600);
     if (!sameSocket(socketPath, socketIdentity))
       throw error("IPC_ENDPOINT_CHANGED", "Broker socket changed while setting permissions");
+    endpointIdentity = await installEndpointLink(
+      endpointPath,
+      socketPath,
+      options.assertOwner,
+    );
     if (!sameEndpointLink(endpointPath, endpointIdentity, socketPath))
       throw error("IPC_ENDPOINT_CHANGED", "Broker endpoint changed while binding");
     options.assertOwner();
@@ -379,9 +469,6 @@ export const listenBrokerIpc = async (
     try {
       await closeServer(
         server,
-        endpointPath,
-        endpointIdentity,
-        socketPath,
         options.assertOwner,
       );
     } catch {
@@ -401,9 +488,6 @@ export const listenBrokerIpc = async (
           if (!pendingReplies.has(socket)) socket.destroySoon();
         void closeServer(
           server,
-          endpointPath,
-          endpointIdentity,
-          socketPath,
           options.assertOwner,
         ).then(resolve, reject);
       });

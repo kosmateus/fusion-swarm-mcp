@@ -112,9 +112,20 @@ export const createBroker = async (
       fail("BROKER_SHUTTING_DOWN", "The broker is shutting down");
   };
 
-  const trackOperation = <T>(operation: Promise<T>): Promise<T> => {
+  const trackOperation = <T>(start: () => Promise<T>): Promise<T> => {
+    let resolveOperation!: (value: T | PromiseLike<T>) => void;
+    let rejectOperation!: (reason?: unknown) => void;
+    const operation = new Promise<T>((resolve, reject) => {
+      resolveOperation = resolve;
+      rejectOperation = reject;
+    });
     const tracked = operation.finally(() => inFlight.delete(tracked));
     inFlight.add(tracked);
+    try {
+      Promise.resolve(start()).then(resolveOperation, rejectOperation);
+    } catch (error) {
+      rejectOperation(error);
+    }
     return tracked;
   };
 
@@ -587,7 +598,9 @@ export const createBroker = async (
   };
 
   verifyLoadedJobs();
-  const startupTurn = await recoverPhysicalTurn(options.executor);
+  const startupTurn = await trackOperation(() =>
+    recoverPhysicalTurn(options.executor),
+  );
   if (startupTurn.kind !== "released")
     holdPhysical(null, startupTurn.reason ?? "Startup runtime state is unknown");
 
@@ -613,7 +626,7 @@ export const createBroker = async (
       Object.values(state.jobs)
         .filter((job) => job.state === "queued")
         .sort((left, right) => left.queueOrder - right.queueOrder)[0] ?? null,
-    start: (job) => trackOperation(execution.execute(job.id)),
+    start: (job) => trackOperation(() => execution.execute(job.id)),
     defer: (wake) => {
       setImmediate(wake);
     },
@@ -625,7 +638,7 @@ export const createBroker = async (
 
   for (const job of Object.values(state.jobs)) {
     if (job.state === "preparing")
-      void trackOperation(execution.prepareJob(job)).catch(() => {});
+      void trackOperation(() => execution.prepareJob(job)).catch(() => {});
   }
 
   const findOwned = (clientId: string, requestId: string): StoredJob => {
@@ -754,11 +767,11 @@ export const createBroker = async (
   const internal: BrokerInternalPort = Object.freeze({
     reconcile: async (jobId: string) => {
       assertOpen();
-      return await trackOperation(reconcile(jobId));
+      return await trackOperation(() => reconcile(jobId));
     },
     refreshPhysicalTurn: async () => {
       assertOpen();
-      return await trackOperation(refreshPhysicalTurn());
+      return await trackOperation(() => refreshPhysicalTurn());
     },
     shutdown,
   });
@@ -788,7 +801,7 @@ export const createBroker = async (
         commit(denyQuarantined(job));
         return view(getJob(job.id));
       }
-      await trackOperation(execution.prepareJob(job));
+      await trackOperation(() => execution.prepareJob(job));
       scheduler.wakeup();
       return view(getJob(job.id));
     },

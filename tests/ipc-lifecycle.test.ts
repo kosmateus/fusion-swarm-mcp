@@ -190,13 +190,90 @@ test(
       );
     });
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-    await assert.rejects(ipc.close(), { code: "IPC_ENDPOINT_CHANGED" });
+    const foreignIdentity = fs.lstatSync(endpoint);
+    await ipc.close();
     endpointClosed = true;
-    assert.ok(fs.lstatSync(endpoint).isSocket());
+    const afterClose = fs.lstatSync(endpoint);
+    assert.ok(afterClose.isSocket());
+    assert.equal(afterClose.dev, foreignIdentity.dev);
+    assert.equal(afterClose.ino, foreignIdentity.ino);
     await new Promise<void>((resolve, reject) =>
       foreign.close((cause) => (cause ? reject(cause) : resolve())),
     );
     lifetime.release();
+  },
+);
+
+test(
+  "long endpoint restart atomically replaces a dangling public link",
+  { skip: process.platform === "win32", timeout: 10_000 },
+  async (t) => {
+    const dir = directory(t);
+    const socketDirectory = path.join(dir, "x".repeat(58));
+    fs.mkdirSync(socketDirectory, { mode: 0o700 });
+    const endpoint = path.join(socketDirectory, "broker.sock");
+    assert.ok(Buffer.byteLength(endpoint, "utf8") <= 103);
+
+    const lifetime = claimBrokerLifetime({ dir, store: lifecycleStore });
+    const expected = {
+      instanceId: "long-endpoint",
+      generation: 1,
+      paused: false,
+      active: null,
+      unresolved: 0,
+    };
+    const ipc = await listenBrokerIpc(endpoint, async () => expected, {
+      assertOwner: lifetime.assertOwned,
+    });
+    let nextLifetime: ReturnType<typeof claimBrokerLifetime> | undefined;
+    let nextIpc: Awaited<ReturnType<typeof listenBrokerIpc>> | undefined;
+    t.after(async () => {
+      await ipc.close().catch(() => {});
+      await nextIpc?.close().catch(() => {});
+      try {
+        lifetime.release();
+      } catch {
+        // Preserve any replacement owner marker.
+      }
+      try {
+        nextLifetime?.release();
+      } catch {
+        // Preserve any replacement owner marker.
+      }
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const backing = fs.readlinkSync(endpoint);
+    assert.ok(Buffer.byteLength(backing, "utf8") <= 103);
+    assert.notEqual(path.dirname(backing), socketDirectory);
+    assert.deepEqual(
+      await createBrokerIpcClient(endpoint, { rpcTimeoutMs: 1_000 }).status(),
+      expected,
+    );
+    await ipc.close();
+    assert.ok(fs.lstatSync(endpoint).isSymbolicLink());
+    assert.equal(fs.existsSync(backing), false);
+    lifetime.release();
+    await assert.rejects(
+      createBrokerIpcClient(endpoint, { rpcTimeoutMs: 1_000 }).status(),
+      { code: "IPC_UNAVAILABLE" },
+    );
+
+    nextLifetime = claimBrokerLifetime({ dir, store: lifecycleStore });
+    const nextSnapshot = { ...expected, instanceId: "restarted", generation: 2 };
+    nextIpc = await listenBrokerIpc(endpoint, async () => nextSnapshot, {
+      assertOwner: nextLifetime.assertOwned,
+    });
+    const nextBacking = fs.readlinkSync(endpoint);
+    assert.notEqual(nextBacking, backing);
+    assert.deepEqual(
+      await createBrokerIpcClient(endpoint, { rpcTimeoutMs: 1_000 }).status(),
+      nextSnapshot,
+    );
+    await nextIpc.close();
+    nextLifetime.release();
+    assert.ok(fs.lstatSync(endpoint).isSymbolicLink());
+    assert.equal(fs.existsSync(nextBacking), false);
   },
 );
 
@@ -243,6 +320,7 @@ test(
     fs.unlinkSync(endpoint);
     const replacement = net.createServer((socket) => socket.end("replacement"));
     await new Promise<void>((resolve) => replacement.listen(endpoint, resolve));
+    const replacementIdentity = fs.lstatSync(endpoint);
     t.after(async () => {
       if (replacement.listening)
         await new Promise<void>((resolve) => replacement.close(() => resolve()));
@@ -265,17 +343,101 @@ test(
     );
     await once(replacementSocket, "connect");
     assert.equal(await replacementReply, "replacement");
+    assert.ok(replacementIdentity.isSocket());
     assert.equal(closeFinished, false, "the old accepted request is still draining");
     finish();
     assert.deepEqual(await pending, snapshot);
-    assert.equal(await closing, "IPC_ENDPOINT_CHANGED");
-    assert.ok(fs.lstatSync(endpoint).isSocket());
+    assert.equal(await closing, undefined);
+    const afterClose = fs.lstatSync(endpoint);
+    assert.ok(afterClose.isSocket());
+    assert.equal(afterClose.dev, replacementIdentity.dev);
+    assert.equal(afterClose.ino, replacementIdentity.ino);
 
     replacementSocket.destroy();
     await new Promise<void>((resolve, reject) =>
       replacement.close((cause) => (cause ? reject(cause) : resolve())),
     );
     lifetime.release();
+  },
+);
+
+test(
+  "closing an old listener cannot unlink a replacement listener's backing socket",
+  { skip: process.platform === "win32", timeout: 15_000 },
+  async (t) => {
+    const dir = directory(t);
+    const endpoint = path.join(dir, "broker.sock");
+    const oldLifetime = claimBrokerLifetime({ dir, store: lifecycleStore });
+    const oldSnapshot = {
+      instanceId: "old-listener",
+      generation: 1,
+      paused: false,
+      active: null,
+      unresolved: 0,
+    };
+    const oldServer = await listenBrokerIpc(
+      endpoint,
+      async () => oldSnapshot,
+      { assertOwner: oldLifetime.assertOwned },
+    );
+    let newLifetime: ReturnType<typeof claimBrokerLifetime> | undefined;
+    let newServer: Awaited<ReturnType<typeof listenBrokerIpc>> | undefined;
+    t.after(async () => {
+      await oldServer.close().catch(() => {});
+      await newServer?.close().catch(() => {});
+      try {
+        oldLifetime.release();
+      } catch {
+        // Preserve any replacement owner marker.
+      }
+      try {
+        newLifetime?.release();
+      } catch {
+        // Preserve any replacement owner marker.
+      }
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const oldBacking = path.resolve(dir, fs.readlinkSync(endpoint));
+    assert.ok(fs.lstatSync(oldBacking).isSocket());
+    oldLifetime.release();
+    fs.renameSync(oldBacking, `${oldBacking}.moved`);
+
+    newLifetime = claimBrokerLifetime({ dir, store: lifecycleStore });
+    const newSnapshot = {
+      instanceId: "new-listener",
+      generation: 2,
+      paused: false,
+      active: null,
+      unresolved: 0,
+    };
+    newServer = await listenBrokerIpc(
+      endpoint,
+      async () => newSnapshot,
+      { assertOwner: newLifetime.assertOwned },
+    );
+    const newBacking = path.resolve(dir, fs.readlinkSync(endpoint));
+    const newBackingIdentity = fs.lstatSync(newBacking);
+    assert.ok(newBackingIdentity.isSocket());
+    assert.notEqual(newBacking, oldBacking);
+    assert.deepEqual(
+      await createBrokerIpcClient(endpoint, { rpcTimeoutMs: 1_000 }).status(),
+      newSnapshot,
+    );
+
+    await assert.rejects(oldServer.close(), { code: "LOCK_RELEASED" });
+    const afterOldClose = fs.lstatSync(newBacking);
+    assert.equal(afterOldClose.dev, newBackingIdentity.dev);
+    assert.equal(afterOldClose.ino, newBackingIdentity.ino);
+    assert.deepEqual(
+      await createBrokerIpcClient(endpoint, { rpcTimeoutMs: 1_000 }).status(),
+      newSnapshot,
+    );
+
+    await newServer.close();
+    newLifetime.release();
+    assert.ok(fs.lstatSync(endpoint).isSymbolicLink());
+    assert.equal(fs.existsSync(newBacking), false);
   },
 );
 
@@ -331,12 +493,11 @@ test(
 );
 
 test(
-  "two processes fail closed on an abandoned recovery marker without replacing it",
+  "two processes supersede a crashed recovery marker and elect one owner",
   { skip: process.platform === "win32", timeout: 15_000 },
   async (t) => {
     const dir = directory(t);
     const lock = path.join(dir, "broker.lock");
-    const recoveryLock = path.join(dir, "broker-recovery.lock");
     const [bootId, ticks] = processBirth().split(":");
     assert.ok(bootId && ticks);
     const abandonedOwner = {
@@ -350,9 +511,12 @@ test(
       birth: `${bootId}:${BigInt(ticks) + 2n}`,
       nonce: randomUUID(),
     };
+    const recoveryLock = path.join(
+      dir,
+      `broker-recovery-${abandonedOwner.nonce}.lock`,
+    );
     lifecycleStore.durable(lock, abandonedOwner, true);
     lifecycleStore.durable(recoveryLock, abandonedRecovery, true);
-    const lockBytes = fs.readFileSync(lock);
     const recoveryBytes = fs.readFileSync(recoveryLock);
 
     const first = startChild(t, "claim-wait", dir);
@@ -363,16 +527,69 @@ test(
       receiveCommand(first.child, "claim"),
       receiveCommand(second.child, "claim"),
     ]);
-    assert.deepEqual(
-      outcomes.map((outcome) => outcome["code"]),
-      ["BROKER_RECOVERY_IN_PROGRESS", "BROKER_RECOVERY_IN_PROGRESS"],
-    );
-    assert.deepEqual(fs.readFileSync(lock), lockBytes);
+    const winnerIndex = outcomes.findIndex((outcome) => outcome["ok"] === true);
+    assert.notEqual(winnerIndex, -1, "one process must supersede the dead recovery owner");
+    assert.equal(outcomes.filter((outcome) => outcome["ok"] === true).length, 1);
+    const winner = winnerIndex === 0 ? first : second;
+    const loser = winnerIndex === 0 ? second : first;
+    const winningOutcome = outcomes[winnerIndex];
+    assert.ok(winningOutcome);
+    assert.deepEqual(JSON.parse(fs.readFileSync(lock, "utf8")), winningOutcome["owner"]);
     assert.deepEqual(fs.readFileSync(recoveryLock), recoveryBytes);
+    assert.equal(
+      fs.existsSync(
+        path.join(dir, `broker-recovery-${abandonedRecovery.nonce}.lock`),
+      ),
+      false,
+      "the live winner removes only its own recovery marker after claiming",
+    );
 
-    first.child.send({ command: "exit" });
-    second.child.send({ command: "exit" });
-    await Promise.all([first.exited, second.exited]);
+    assert.deepEqual(await receiveCommand(winner.child, "assert"), {
+      command: "assert",
+      ok: true,
+    });
+    assert.deepEqual(await receiveCommand(winner.child, "release"), {
+      command: "release",
+      ok: true,
+    });
+    winner.child.send({ command: "exit" });
+    loser.child.send({ command: "exit" });
+    await Promise.all([winner.exited, loser.exited]);
+    assert.equal(fs.existsSync(lock), false);
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  },
+);
+
+test(
+  "a successor claims after its predecessor crashes immediately after recovery-marker creation",
+  { skip: process.platform === "win32", timeout: 15_000 },
+  async (t) => {
+    const dir = directory(t);
+    const lock = path.join(dir, "broker.lock");
+    const [bootId, ticks] = processBirth().split(":");
+    assert.ok(bootId && ticks);
+    const abandonedOwner = {
+      pid: process.pid,
+      birth: `${bootId}:${BigInt(ticks) + 1n}`,
+      nonce: randomUUID(),
+      protocol: 2,
+    };
+    lifecycleStore.durable(lock, abandonedOwner, true);
+    const recoveryLock = path.join(
+      dir,
+      `broker-recovery-${abandonedOwner.nonce}.lock`,
+    );
+
+    const crashed = startChild(t, "claim-crash-recovery", dir);
+    assert.deepEqual(await crashed.exited, [73, null]);
+    const abandonedRecoveryBytes = fs.readFileSync(recoveryLock);
+
+    const successor = claimBrokerLifetime({ dir, store: lifecycleStore });
+    assert.deepEqual(JSON.parse(fs.readFileSync(lock, "utf8")), successor.owner);
+    assert.deepEqual(fs.readFileSync(recoveryLock), abandonedRecoveryBytes);
+    successor.assertOwned();
+    successor.release();
+    assert.equal(fs.existsSync(lock), false);
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   },
 );

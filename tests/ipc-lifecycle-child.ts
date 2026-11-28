@@ -80,6 +80,17 @@ if (mode === "claim" || mode === "claim-exit") {
       process.exit(0);
     }
   });
+} else if (mode === "claim-crash-recovery") {
+  const crashStore = Object.freeze({
+    ...lifecycleStore,
+    durable(file: string, value: object, exclusive: true): void {
+      lifecycleStore.durable(file, value, exclusive);
+      if (path.basename(file).startsWith("broker-recovery-"))
+        process.exit(73);
+    },
+  });
+  claimBrokerLifetime({ dir: directory, store: crashStore });
+  throw new Error("crash fixture did not exit during recovery");
 } else if (mode === "stale-socket") {
   const lifetime = claimBrokerLifetime({ dir: directory, store: lifecycleStore });
   const endpoint = path.join(directory, "broker.sock");
