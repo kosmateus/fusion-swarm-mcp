@@ -59,6 +59,22 @@ const canonical = (value: unknown): string => {
 const same = (left: unknown, right: unknown): boolean =>
   canonical(left) === canonical(right);
 
+const freeze = <T>(value: T): T => {
+  if (value !== null && typeof value === "object") {
+    for (const nested of Object.values(value)) freeze(nested);
+    Object.freeze(value);
+  }
+  return value;
+};
+
+export const cadObservedChildRequestId = (
+  root: Pick<CadObservedRoot, "clientId" | "requestId">,
+  index: number
+): string =>
+  `cad-observed:${createHash("sha256")
+    .update(canonical([root.clientId, root.requestId, index]))
+    .digest("hex")}`;
+
 const checkJob = (
   job: JobView,
   prepared: CadObservedStep["prepared"],
@@ -91,8 +107,13 @@ export const advanceObservedCad = async (
 ): Promise<CadObservedAdvance> => {
   // Detach before crossing the first async boundary.
   const binding = canonical(supplied);
-  const root = JSON.parse(binding) as CadObservedRoot;
-  if (!root.clientId || !root.requestId || !root.buildId)
+  const root = freeze(JSON.parse(binding) as CadObservedRoot);
+  if (
+    [root.clientId, root.requestId, root.buildId].some(
+      (value) =>
+        typeof value !== "string" || !value.trim() || value.length > 256
+    )
+  )
     conflict(
       "Observed execution requires host client, root and build identity."
     );
@@ -110,9 +131,23 @@ export const advanceObservedCad = async (
 
   const observations: JsonValue[] = [];
   for (let index = 0; ; index += 1) {
-    const step = planner.next(root, observations);
+    const planned = planner.next(root, Object.freeze([...observations]));
+    // The planner cannot change a request while durable intent I/O is pending.
+    const step = freeze(
+      JSON.parse(
+        canonical({
+          kind: planned.kind,
+          prepared: {
+            request: planned.prepared.request,
+            sourceHash: planned.prepared.sourceHash,
+          },
+        })
+      ) as CadObservedStep
+    );
+    if (step.kind !== "observe" && step.kind !== "execute")
+      conflict("Planner emitted an unknown observation step kind.");
     const prepared = step.prepared;
-    const childId = `${root.requestId}/cad/${index}`;
+    const childId = cadObservedChildRequestId(root, index);
     if (
       prepared.request.requestId !== childId ||
       !same(prepared.request.document, root.input.document) ||
@@ -179,6 +214,6 @@ export const advanceObservedCad = async (
     }
     if (!same(accepted, result))
       conflict("Accepted observation differs from the broker result.");
-    observations.push(accepted);
+    observations.push(freeze(JSON.parse(canonical(accepted)) as JsonValue));
   }
 };

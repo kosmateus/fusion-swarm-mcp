@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import type { BrokerPort, JobView } from "../src/contracts";
 import {
   advanceObservedCad,
+  cadObservedChildRequestId,
   type CadObservedPlanner,
   type CadObservedRoot,
 } from "../src/cad/observed-advance";
@@ -31,7 +32,7 @@ const planner: CadObservedPlanner = {
       kind: observations.length ? "execute" : "observe",
       prepared: {
         request: {
-          requestId: `${bound.requestId}/cad/${observations.length}`,
+          requestId: cadObservedChildRequestId(bound, observations.length),
           document: bound.input.document,
           code,
         },
@@ -171,7 +172,7 @@ test("UNKNOWN observation and changed broker identity block final execution", as
   const f = fixture();
   try {
     await advanceObservedCad(f.journal(), f.broker, planner, root);
-    const job = f.jobs.get("root/cad/0");
+    const job = f.jobs.get(cadObservedChildRequestId(root, 0));
     assert.ok(job);
     f.jobs.set(job.requestId, { ...job, state: "needs_reconciliation" });
     assert.equal(
@@ -225,7 +226,7 @@ test("accepted observations and deterministic child sources cannot change", asyn
   try {
     await advanceObservedCad(f.journal(), f.broker, planner, root);
     await advanceObservedCad(f.journal(), f.broker, planner, root);
-    const job = f.jobs.get("root/cad/0");
+    const job = f.jobs.get(cadObservedChildRequestId(root, 0));
     assert.ok(job);
     f.jobs.set(job.requestId, { ...job, result: { aliasRaw: "changed" } });
     await assert.rejects(
@@ -274,6 +275,89 @@ test("a mismatched prepared hash is refused before any SDK child submission", as
   }
 });
 
+test("bounded child identities preserve maximum-length roots and client isolation", async () => {
+  const f = fixture();
+  try {
+    const longRoot = { ...root, requestId: "x".repeat(256) };
+    const childId = cadObservedChildRequestId(longRoot, 0);
+    assert.ok(childId.length <= 256);
+    assert.notEqual(
+      childId,
+      cadObservedChildRequestId({ ...longRoot, clientId: "other-host" }, 0)
+    );
+    assert.notEqual(childId, cadObservedChildRequestId(longRoot, 1));
+    assert.equal(
+      (await advanceObservedCad(f.journal(), f.broker, planner, longRoot))
+        .state,
+      "pending"
+    );
+    assert.ok(f.jobs.has(childId));
+    await assert.rejects(
+      advanceObservedCad(f.journal(), f.broker, planner, {
+        ...root,
+        requestId: "x".repeat(257),
+      }),
+      /requires host client/
+    );
+    assert.equal(f.submits(), 1);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("planner-held request mutation during journal I/O cannot change admitted bytes", async () => {
+  const f = fixture();
+  try {
+    const original = planner.next(root, []);
+    const held = {
+      ...original,
+      prepared: {
+        ...original.prepared,
+        request: {
+          ...original.prepared.request,
+          document: { ...root.input.document },
+        },
+      },
+    };
+    const journal = f.journal();
+    const mutatingJournal = {
+      ...journal,
+      read: async (key: string) => {
+        if (key.endsWith("/intent")) {
+          held.prepared.request.code = "print('foreign')";
+          held.prepared.request.document.creationId = "foreign-id";
+        }
+        return journal.read(key);
+      },
+    };
+    const guardedBroker: BrokerPort = {
+      ...f.broker,
+      submit: async (client, request) => {
+        assert.equal(request.code, original.prepared.request.code);
+        assert.deepEqual(request.document, root.input.document);
+        assert.ok(Object.isFrozen(request));
+        assert.ok(Object.isFrozen(request.document));
+        return f.broker.submit(client, request);
+      },
+    };
+    await advanceObservedCad(
+      mutatingJournal,
+      guardedBroker,
+      {
+        next: (bound, observations) => {
+          assert.ok(Object.isFrozen(bound.input.document));
+          assert.ok(Object.isFrozen(observations));
+          return held;
+        },
+      },
+      root
+    );
+    assert.equal(f.submits(), 1);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("a fresh host process sees an interrupted intent without resubmitting", async () => {
   const f = fixture();
   try {
@@ -298,7 +382,7 @@ test("a fresh host process sees an interrupted intent without resubmitting", asy
       [
         "-e",
         `
-const { advanceObservedCad } = require('./.test-build/src/cad/observed-advance');
+const { advanceObservedCad, cadObservedChildRequestId } = require('./.test-build/src/cad/observed-advance');
 const { createCadObservationJournal } = require('./.test-build/src/cad/observed-journal');
 const { createHash } = require('node:crypto');
 const root = JSON.parse(process.argv[2]);
@@ -307,7 +391,7 @@ const planner = {
     kind: 'observe',
     prepared: {
       request: {
-        requestId: bound.requestId + '/cad/0',
+        requestId: cadObservedChildRequestId(bound, 0),
         document: bound.input.document,
         code: "print('observe')"
       },
@@ -334,7 +418,7 @@ advanceObservedCad(createCadObservationJournal(process.argv[1]), broker, planner
     assert.equal(child.status, 0, child.stderr);
     assert.deepEqual(JSON.parse(child.stdout), {
       state: "needs_reconciliation",
-      requestId: "root/cad/0",
+      requestId: cadObservedChildRequestId(root, 0),
     });
     assert.equal(f.submits(), 0);
   } finally {

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { JsonValue } from "../src/contracts";
-import type { CadObservedRoot } from "../src/cad/observed-advance";
+import {
+  cadObservedChildRequestId,
+  type CadObservedRoot,
+} from "../src/cad/observed-advance";
 import { createCadObservedAliasPlanner } from "../src/cad/observed-alias-planner";
 
 const root: CadObservedRoot = {
@@ -29,7 +32,7 @@ test("each alias round carries previous raw guards before a query-specific final
   const calls: unknown[] = [];
   const prepared = (index: number) => ({
     request: {
-      requestId: `root/cad/${index}`,
+      requestId: cadObservedChildRequestId(root, index),
       code: "# selected canonical fragment",
       document: root.input.document,
     },
@@ -79,7 +82,7 @@ test("absence suppresses hidden queries but unexpected observations never author
       final += 1;
       return {
         request: {
-          requestId: "root/cad/1",
+          requestId: cadObservedChildRequestId(root, 1),
           document: root.input.document,
           code: "# physical name selection with raw absence guard",
         },
