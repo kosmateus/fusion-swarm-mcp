@@ -10,7 +10,7 @@ import type {
   RecoveryRequest,
   TerminalExecution,
 } from "../broker/executor";
-import { durable, readJson } from "../broker/adapters/records";
+import { durable, readJson, syncDirectory } from "../broker/adapters/records";
 import type { PhysicalTurnBinding } from "../native/generation-contracts";
 import { createNativeMcpClient } from "../native/mcp-client";
 import type { prepareNativeRuntime } from "../native/runtime";
@@ -109,6 +109,14 @@ export const createNativeExecutor = (options: {
     });
   let dispatching = false;
   let pendingPhysicalTurn = false;
+  const releaseActive = (jobId: string) => {
+    options.assertOwner();
+    const pointer = readJson(activeFile, 4096) as { jobId?: unknown };
+    if (pointer?.jobId !== jobId)
+      throw new Error("Native active execution identity changed");
+    fs.unlinkSync(activeFile);
+    syncDirectory(directory);
+  };
 
   const readRecord = (jobId: string): ExecutionRecord | null => {
     let value: unknown;
@@ -161,8 +169,12 @@ export const createNativeExecutor = (options: {
         kind: "unknown",
         reason: "Native execution evidence is unavailable",
       };
-    if (record.notDispatched) return { kind: "released" };
+    if (record.notDispatched) {
+      releaseActive(record.jobId);
+      return { kind: "released" };
+    }
     const turn = await turnFor(record.binding);
+    if (turn.kind === "released") releaseActive(record.jobId);
     pendingPhysicalTurn = turn.kind !== "released";
     return turn;
   };
@@ -297,6 +309,8 @@ export const createNativeExecutor = (options: {
           ? { kind: "released" }
           : await turnFor(binding);
         pendingPhysicalTurn = turn.kind !== "released";
+        if (intentWritten && turn.kind === "released")
+          releaseActive(input.jobId);
         if (outcome && turn.kind === "released") return { ...outcome, turn };
         return {
           kind: "unknown",

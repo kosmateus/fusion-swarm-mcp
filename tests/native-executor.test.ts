@@ -208,6 +208,11 @@ test("real checker → private journal → Native protocol → Python → bound 
   });
   assert.equal(outcomeA.kind, "unknown");
   assert.equal(outcomeA.turn.kind, "released", errors);
+  assert.equal(
+    fs.existsSync(path.join(directory, "native-execution/active.json")),
+    false,
+    "A released SDK turn must not remain active even when its result is UNKNOWN"
+  );
   loseReply = false;
   const b = input("b", "target-b");
   const attemptB = { attempt: 1, attemptId: randomUUID() };
@@ -248,7 +253,17 @@ test("real checker → private journal → Native protocol → Python → bound 
   assert.equal(calls, 2);
   const restarted = createNativeExecutor({
     directory,
-    runtime,
+    runtime: {
+      ...runtime,
+      physical: {
+        ...runtime.physical,
+        physicalTurnQuiescence: async () => {
+          assert.fail(
+            "A restart must not recover an already released active turn"
+          );
+        },
+      },
+    },
     admission,
     client,
     assertOwner: () => {},
@@ -256,7 +271,7 @@ test("real checker → private journal → Native protocol → Python → bound 
   assert.equal((await restarted.recover()).kind, "released");
   assert.equal(
     (
-      await restarted.reconcile({
+      await executor.reconcile({
         jobId: "a",
         requestId: "a",
         document: a.request.document,
