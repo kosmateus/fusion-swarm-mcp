@@ -87,4 +87,7 @@ def decoded_envelope(source, tree):
                    and node.name == 'run' for node in decoded_tree.body):
             raise ValueError('ADDIN source envelope has no run entrypoint')
         tree.body.pop()
-    return decoded
+    return {
+        'source': decoded,
+        'entrypoint': 'run-empty-string' if addin_entrypoint else None,
+    }

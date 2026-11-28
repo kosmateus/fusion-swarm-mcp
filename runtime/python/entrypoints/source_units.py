@@ -34,7 +34,8 @@ def extract(source, filename, units, seen, budget, depth=0):
     except SyntaxError:
         # The checker reports syntax diagnostics for the unchanged source.
         return
-    decoded = decoded_envelope(source, tree)
+    envelope = decoded_envelope(source, tree)
+    decoded = envelope['source'] if envelope is not None else None
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
             continue

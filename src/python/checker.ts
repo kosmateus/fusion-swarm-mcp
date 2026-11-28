@@ -53,6 +53,13 @@ interface Unit {
   context: PythonCheckContext;
   gaps: number[];
   directives: number[];
+  executionModeGaps: number[];
+  executionModeErrors: {
+    line: number;
+    column: number;
+    mode: string;
+    message: string;
+  }[];
   analysisColumnAdjustments?: {
     line: number;
     afterColumn: number;
@@ -63,7 +70,11 @@ interface Unit {
     unitId: string;
     sourceHash: string;
   }[];
-  decodedSource?: { filename: string; sha256: string };
+  decodedSource?: {
+    filename: string;
+    sha256: string;
+    entrypoint: "run-empty-string" | null;
+  };
 }
 const defaults: CheckerProcessLimits = {
   timeoutMs: 30_000,
@@ -325,6 +336,26 @@ export const createPythonChecker = (
       const units = prepared["units"] as Unit[];
       if (!Array.isArray(units) || units.length > 256)
         throw new Error("Invalid AST inventory");
+      for (const unit of units) {
+        const modeGaps = unit.executionModeGaps;
+        const modeErrors = unit.executionModeErrors;
+        if (
+          !Array.isArray(modeGaps) ||
+          !modeGaps.every((line) => Number.isSafeInteger(line) && line > 0) ||
+          !Array.isArray(modeErrors) ||
+          !modeErrors.every(
+            (error) =>
+              error !== null &&
+              Number.isSafeInteger(error.line) &&
+              error.line > 0 &&
+              Number.isSafeInteger(error.column) &&
+              error.column > 0 &&
+              ["exec", "eval", "single"].includes(error.mode) &&
+              typeof error.message === "string"
+          )
+        )
+          throw new Error("Invalid Python execution-mode diagnostics");
+      }
       const seedsById = new Map(seeds.map((seed) => [seed.id, seed]));
       for (const unit of units) {
         const literals = unit.sanitizedLiterals ?? [];
@@ -357,10 +388,15 @@ export const createPythonChecker = (
             );
         }
       }
-      const decodedTargets = new Set<number>();
+      const decodedTargets = new Map<number, "run-empty-string" | null>();
       for (const [index, unit] of units.entries()) {
         if (unit.decodedSource === undefined) continue;
         const decoded = unit.decodedSource;
+        if (
+          decoded.entrypoint !== null &&
+          decoded.entrypoint !== "run-empty-string"
+        )
+          throw new Error("Invalid native source entrypoint metadata");
         const targets = units
           .map((target, targetIndex) => ({ target, targetIndex }))
           .filter(
@@ -372,12 +408,13 @@ export const createPythonChecker = (
         if (
           decoded.filename !== "<fmcad-native-source>" ||
           targets.length !== 1 ||
-          targets[0]!.targetIndex === index
+          targets[0]!.targetIndex === index ||
+          decodedTargets.has(targets[0]!.targetIndex)
         )
           throw new Error(
             "Decoded source is not bound to one exact checked source namespace"
           );
-        decodedTargets.add(targets[0]!.targetIndex);
+        decodedTargets.set(targets[0]!.targetIndex, decoded.entrypoint);
       }
       let analysisBytes = 0;
       for (const [index, unit] of units.entries()) {
@@ -392,6 +429,8 @@ export const createPythonChecker = (
         )
           throw new Error("Analyzed source inventory content/size mismatch");
         unit.source = source.toString("utf8");
+        if (decodedTargets.get(index) === "run-empty-string")
+          unit.source += '\nrun("")\n';
       }
       if (
         seeds.some(
@@ -448,6 +487,18 @@ export const createPythonChecker = (
           addReason(
             `${unit.filename}: unresolved dynamic exec/compile/eval at ${unit.gaps.join(",")}`
           );
+        if (unit.executionModeGaps.length)
+          addReason(
+            `${unit.filename}: unresolved Python compilation mode at ${unit.executionModeGaps.join(",")}`
+          );
+        for (const error of unit.executionModeErrors) {
+          addDiagnostic({
+            severity: "error",
+            message: `Invalid Python ${error.mode} compilation source: ${error.message}`,
+            rule: "syntax",
+            ...locate(unit, error.line, error.column),
+          });
+        }
         if (unit.directives.length)
           addReason(
             `${unit.filename}: checker suppression directives were neutralized at ${unit.directives.join(",")}`
@@ -573,7 +624,7 @@ export const createPythonChecker = (
         throw new Error("Diagnostic limit exceeded");
       if (summary["filesAnalyzed"] !== units.length)
         throw new Error("Checker did not analyze every declared unit");
-      let errors = 0;
+      const severityCounts = { error: 0, warning: 0, information: 0 };
       for (const raw of rawDiagnostics) {
         const item = checkerObject(raw);
         const range = checkerObject(item["range"]);
@@ -597,7 +648,9 @@ export const createPythonChecker = (
           character < 0
         )
           throw new Error("Malformed checker diagnostic");
-        if (severity === "error") errors++;
+        if (severity === "error") severityCounts.error++;
+        else if (severity === "warning") severityCounts.warning++;
+        else severityCounts.information++;
         const location = locations.get(basename(file));
         if (!location || resolve(file) !== join(directory, basename(file))) {
           addReason(
@@ -628,10 +681,12 @@ export const createPythonChecker = (
           addReason(`${diagnosticLocation.filename}: ${rule}`);
       }
       if (
-        summary["errorCount"] !== errors ||
-        (result.code === 1) !== errors > 0
+        summary["errorCount"] !== severityCounts.error ||
+        summary["warningCount"] !== severityCounts.warning ||
+        summary["informationCount"] !== severityCounts.information ||
+        (result.code === 1) !== (severityCounts.error > 0)
       )
-        throw new Error("Inconsistent checker summary/exit");
+        throw new Error("Inconsistent checker severity totals/diagnostics/exit");
       if (
         diagnostics.some(
           (item) =>

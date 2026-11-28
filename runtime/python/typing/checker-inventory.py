@@ -78,6 +78,67 @@ def dynamic_code_name(node, aliases, builtin_modules):
     return None
 
 
+def compilation_mode(name, node):
+    if name == 'exec':
+        return 'exec'
+    if name == 'eval':
+        return 'eval'
+    if name != 'compile':
+        return None
+    positional = node.args[2] if len(node.args) > 2 else None
+    keywords = [keyword.value for keyword in node.keywords
+                if keyword.arg == 'mode']
+    if len(keywords) > 1 or (positional is not None and keywords):
+        return None
+    mode = positional if positional is not None else (keywords[0] if keywords else None)
+    return literal(mode) if mode is not None else None
+
+
+def assigned_names(target):
+    if isinstance(target, ast.Name):
+        return [target.id]
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return [name for item in target.elts for name in assigned_names(item)]
+    return []
+
+
+def propagate_builtin_aliases(tree, builtin_modules, dynamic_aliases):
+    nodes = list(ast.walk(tree))
+    for _ in range(len(nodes) + 1):
+        changed = False
+        for node in nodes:
+            if isinstance(node, ast.Assign):
+                value = node.value
+                targets = node.targets
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                value = node.value
+                targets = [node.target]
+            elif isinstance(node, ast.NamedExpr):
+                value = node.value
+                targets = [node.target]
+            else:
+                continue
+
+            names = [name for target in targets for name in assigned_names(target)]
+            if not names:
+                continue
+            if builtin_reference(value, builtin_modules):
+                for name in names:
+                    if name not in builtin_modules:
+                        builtin_modules.add(name)
+                        changed = True
+            dynamic_name = dynamic_code_name(
+                value, dynamic_aliases, builtin_modules
+            )
+            if dynamic_name in ('exec', 'compile', 'eval'):
+                for name in names:
+                    if dynamic_aliases.get(name) != dynamic_name:
+                        dynamic_aliases[name] = dynamic_name
+                        changed = True
+        if not changed:
+            break
+
+
 def inspect(unit, declared_units):
     source = unit['source']
     original_source = source
@@ -100,9 +161,18 @@ def inspect(unit, declared_units):
         tree = ast.parse(source, filename=unit['filename'])
     except SyntaxError:
         # The real typechecker owns syntax diagnostics and positions.
-        return dict(unit, originalSource=original_source, embedded=[], gaps=[])
-    decoded = decoded_envelope(original_source, tree)
+        return dict(
+            unit,
+            originalSource=original_source,
+            embedded=[],
+            gaps=[],
+            executionModeGaps=[],
+            executionModeErrors=[],
+        )
+    envelope = decoded_envelope(original_source, tree)
+    decoded = envelope['source'] if envelope is not None else None
     embedded, gaps, replacements = [], [], []
+    execution_mode_gaps, execution_mode_errors = [], []
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
     builtin_modules = set()
     dynamic_aliases = {}
@@ -117,6 +187,7 @@ def inspect(unit, declared_units):
             for alias in node.names:
                 if alias.name in ('exec', 'compile', 'eval', 'getattr', 'vars'):
                     dynamic_aliases[alias.asname or alias.name] = alias.name
+    propagate_builtin_aliases(tree, builtin_modules, dynamic_aliases)
     for node in ast.walk(tree):
         dynamic_name = dynamic_code_name(node, dynamic_aliases, builtin_modules)
         if dynamic_name == 'dynamic':
@@ -134,7 +205,8 @@ def inspect(unit, declared_units):
         name = dynamic_code_name(node.func, dynamic_aliases, builtin_modules)
         if name not in ('exec', 'compile', 'eval'):
             continue
-        if (name == 'exec' and node.args and isinstance(node.args[0], ast.Call)
+        if (name in ('exec', 'eval') and node.args
+                and isinstance(node.args[0], ast.Call)
                 and dynamic_code_name(node.args[0].func, dynamic_aliases, builtin_modules) == 'compile'):
             continue  # compile is visited independently
         code = (decoded if decoded is not None and node is tree.body[-1].value.args[0]
@@ -144,6 +216,26 @@ def inspect(unit, declared_units):
             gaps.append(node.lineno)
         else:
             embedded.append({'filename': filename or unit['filename'] + ':literal:' + str(node.lineno), 'source': code})
+            mode = compilation_mode(name, node)
+            if mode not in ('exec', 'eval', 'single'):
+                execution_mode_gaps.append(node.lineno)
+            elif mode in ('eval', 'single'):
+                try:
+                    ast.parse(
+                        code,
+                        filename=filename or unit['filename'],
+                        mode=mode,
+                    )
+                except SyntaxError as error:
+                    execution_mode_errors.append({
+                        'line': node.lineno,
+                        'column': node.col_offset + 1,
+                        'mode': mode,
+                        'message': (
+                            f"source line {error.lineno or 1}, "
+                            f"column {error.offset or 1}: {error.msg}"
+                        ),
+                    })
             parent = parents.get(node)
             declared = declared_units.get(filename)
             expression = node.args[0] if node.args else None
@@ -175,10 +267,13 @@ def inspect(unit, declared_units):
         originalSource=original_source,
         embedded=embedded,
         gaps=sorted(set(gaps)),
+        executionModeGaps=sorted(set(execution_mode_gaps)),
+        executionModeErrors=execution_mode_errors,
     )
     if decoded is not None:
         unit['decodedSource'] = {'filename': tree.body[-1].value.args[0].args[1].value,
-                                 'sha256': hashlib.sha256(decoded.encode('utf-8')).hexdigest()}
+                                 'sha256': hashlib.sha256(decoded.encode('utf-8')).hexdigest(),
+                                 'entrypoint': envelope['entrypoint']}
     if replacements:
         source_bytes = source.encode('utf-8')
         analysis_bytes = source_bytes
