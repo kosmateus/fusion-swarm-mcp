@@ -122,7 +122,9 @@ const sourceText = (node) => {
     return node.argument.literal.value;
   }
   if (node.type === "TSImportEqualsDeclaration") {
-    return node.moduleReference.expression.value;
+    return node.moduleReference.type === "TSExternalModuleReference"
+      ? node.moduleReference.expression.value
+      : undefined;
   }
   return undefined;
 };

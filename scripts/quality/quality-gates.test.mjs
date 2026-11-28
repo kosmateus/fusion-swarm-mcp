@@ -157,6 +157,29 @@ test("core rule blocks filesystem modules and concrete storage factories", async
   );
 });
 
+test("core rule accepts namespace aliases and still blocks external requires", async () => {
+  const eslint = new ESLint({ cwd: projectRoot });
+  const [namespaceAlias] = await eslint.lintText(
+    "import Alias = API.Result;\nexport type Value = Alias;",
+    { filePath: "src/broker/import-alias.ts" }
+  );
+  const [filesystemRequire] = await eslint.lintText(
+    'import fs = require("node:fs");',
+    { filePath: "src/broker/import-require.ts" }
+  );
+  const violations = (result) =>
+    result.messages.filter(
+      (message) => message.ruleId === "quality/no-core-storage-import"
+    );
+
+  assert.deepEqual(violations(namespaceAlias), []);
+  assert.ok(
+    violations(filesystemRequire).some((message) =>
+      message.message.includes("node:fs")
+    )
+  );
+});
+
 test("core may re-export the persistence port as a type only", async () => {
   const eslint = new ESLint({ cwd: projectRoot });
   const [result] = await eslint.lintText(
