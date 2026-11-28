@@ -3,7 +3,6 @@ import { isDeepStrictEqual } from "node:util";
 import {
   decodeExecuteRequest,
   type DocumentPin,
-  type ExecuteRequest,
   type JobState,
   type JobView,
   type JsonValue,
@@ -15,7 +14,16 @@ import type {
   PhysicalTurn,
   Reconciliation,
   TerminalExecution,
-} from "./executor";
+} from "./contracts/executor";
+import type { RequestEvidence, ResponseEvidence } from "./persistence";
+
+export type {
+  DispatchEvidence,
+  EventEvidence,
+  ReconciliationEvidence,
+  RequestEvidence,
+  ResponseEvidence,
+} from "./persistence";
 
 export interface StoredJob {
   readonly id: string;
@@ -30,7 +38,8 @@ export interface StoredJob {
   readonly attemptId: string | null;
   readonly reconciliationSequence: number;
   readonly result?: JsonValue | undefined;
-  readonly error?: { readonly code: string; readonly message: string } | undefined;
+  readonly error?:
+    { readonly code: string; readonly message: string } | undefined;
 }
 
 export interface BrokerState {
@@ -41,55 +50,6 @@ export interface BrokerState {
   readonly paused: boolean;
   readonly controls: Readonly<Record<string, "pause" | "resume">>;
   readonly jobs: Readonly<Record<string, StoredJob>>;
-}
-
-export interface RequestEvidence {
-  readonly version: 1;
-  readonly request: ExecuteRequest;
-  readonly clientId: string;
-  readonly requestId: string;
-  readonly hashes: BrokerHashes;
-}
-
-export interface ResponseEvidence {
-  readonly version: 1;
-  readonly jobId: string;
-  readonly requestId: string;
-  readonly attempt: number;
-  readonly attemptId: string | null;
-  readonly hashes: BrokerHashes;
-  readonly outcome: JsonValue;
-}
-
-export interface DispatchEvidence {
-  readonly version: 1;
-  readonly jobId: string;
-  readonly requestId: string;
-  readonly attempt: number;
-  readonly attemptId: string;
-  readonly document: DocumentPin;
-  readonly hashes: BrokerHashes;
-  readonly at: number;
-}
-
-export interface EventEvidence {
-  readonly version: 1;
-  readonly requestId: string;
-  readonly attempt: number;
-  readonly attemptId: string | null;
-  readonly hashes: BrokerHashes;
-  readonly outcome: JsonValue;
-}
-
-export interface ReconciliationEvidence {
-  readonly version: 1;
-  readonly jobId: string;
-  readonly requestId: string;
-  readonly attempt: number;
-  readonly attemptId: string;
-  readonly sequence: number;
-  readonly hashes: BrokerHashes;
-  readonly result: Reconciliation;
 }
 
 export interface PreparedJob {
@@ -109,8 +69,7 @@ export const fail = (code: string, message: string): never => {
 
 const freezeJson = <T extends JsonValue>(value: T): T => {
   if (value !== null && typeof value === "object") {
-    for (const child of Object.values(value))
-      freezeJson(child as JsonValue);
+    for (const child of Object.values(value)) freezeJson(child as JsonValue);
     Object.freeze(value);
   }
   return value;
@@ -129,7 +88,7 @@ export const copyJson = (value: unknown): JsonValue => {
 
 export const safeError = (
   code: string,
-  message: string,
+  message: string
 ): { readonly code: string; readonly message: string } => {
   return Object.freeze({ code, message });
 };
@@ -145,7 +104,7 @@ export const sameTarget = (left: DocumentPin, right: DocumentPin): boolean => {
 
 export const assertRequestEvidence = (
   value: unknown,
-  job: StoredJob,
+  job: StoredJob
 ): RequestEvidence => {
   if (!value || typeof value !== "object" || Array.isArray(value))
     fail("CORRUPT_STATE", "Accepted request evidence is invalid");
@@ -168,7 +127,10 @@ export const assertRequestEvidence = (
     hash(JSON.stringify(request)) !== job.hashes.inputHash ||
     hash(request.code) !== job.hashes.sourceHash
   )
-    fail("CORRUPT_STATE", "Accepted request evidence does not match its snapshot");
+    fail(
+      "CORRUPT_STATE",
+      "Accepted request evidence does not match its snapshot"
+    );
   return { ...evidence, request };
 };
 
@@ -240,7 +202,7 @@ export const outcomeResponse = (
   job: StoredJob,
   attempt: number,
   attemptId: string | null,
-  outcome: unknown,
+  outcome: unknown
 ): ResponseEvidence => {
   return {
     version: 1,
@@ -257,7 +219,7 @@ export const validateResponseEvidence = (
   value: unknown,
   job: StoredJob,
   sequence: number,
-  attemptId: string | null,
+  attemptId: string | null
 ): ResponseEvidence => {
   if (!value || typeof value !== "object" || Array.isArray(value))
     fail("RECEIPT_MISMATCH", "Execution response evidence is invalid");
@@ -280,12 +242,14 @@ export const validateResponseEvidence = (
     (!legacyInitialResponse &&
       (evidence.attempt !== sequence || evidence.attemptId !== attemptId)) ||
     (sequence > 0 &&
-      (legacyInitialResponse ||
-        (attemptId === null && !preDispatchOutcome))) ||
+      (legacyInitialResponse || (attemptId === null && !preDispatchOutcome))) ||
     !evidence.outcome ||
     typeof evidence.outcome !== "object"
   )
-    fail("RECEIPT_MISMATCH", "Execution response does not match its request attempt");
+    fail(
+      "RECEIPT_MISMATCH",
+      "Execution response does not match its request attempt"
+    );
   return {
     version: 1,
     jobId: job.id,
@@ -314,7 +278,10 @@ export const validateTurn = (value: unknown): PhysicalTurn => {
         reason: "The physical-turn state could not be verified.",
       };
     default:
-      return fail("INVALID_EXECUTOR_RESULT", "Executor returned an invalid turn state");
+      return fail(
+        "INVALID_EXECUTOR_RESULT",
+        "Executor returned an invalid turn state"
+      );
   }
 };
 
@@ -334,10 +301,13 @@ export const validateTerminal = (value: unknown): TerminalExecution => {
         /^[A-Z][A-Z0-9_]{0,63}$/.test(outcome.error?.code ?? "")
           ? outcome.error.code
           : "EXECUTION_FAILED",
-        "The executor reported that the operation failed.",
+        "The executor reported that the operation failed."
       ),
     };
-  return fail("INVALID_EXECUTOR_RESULT", "Executor returned an invalid outcome");
+  return fail(
+    "INVALID_EXECUTOR_RESULT",
+    "Executor returned an invalid outcome"
+  );
 };
 
 export const validateOutcome = (value: unknown): ExecutionOutcome => {
@@ -348,7 +318,8 @@ export const validateOutcome = (value: unknown): ExecutionOutcome => {
     const turn = validateTurn(outcome.turn);
     return {
       kind: "unknown",
-      reason: "The execution outcome is unknown; explicit reconciliation is required.",
+      reason:
+        "The execution outcome is unknown; explicit reconciliation is required.",
       turn,
     };
   }
@@ -356,17 +327,20 @@ export const validateOutcome = (value: unknown): ExecutionOutcome => {
   if (outcome.turn?.kind !== "released")
     fail(
       "INVALID_EXECUTOR_RESULT",
-      "A terminal result requires a confirmed physical-turn release",
+      "A terminal result requires a confirmed physical-turn release"
     );
   return { ...terminal, turn: { kind: "released" } };
 };
 
 export const validateReconciliation = (
   value: unknown,
-  job: StoredJob,
+  job: StoredJob
 ): Reconciliation => {
   if (!value || typeof value !== "object")
-    fail("INVALID_EXECUTOR_RESULT", "Executor returned invalid reconciliation evidence");
+    fail(
+      "INVALID_EXECUTOR_RESULT",
+      "Executor returned invalid reconciliation evidence"
+    );
   const result = value as Reconciliation;
   if (
     result.jobId !== job.id ||
@@ -377,11 +351,17 @@ export const validateReconciliation = (
     !isDeepStrictEqual(result.document, job.document) ||
     !isDeepStrictEqual(result.hashes, job.hashes)
   )
-    fail("RECEIPT_MISMATCH", "Reconciliation evidence does not match the admitted request");
+    fail(
+      "RECEIPT_MISMATCH",
+      "Reconciliation evidence does not match the admitted request"
+    );
   if (result.kind === "unresolved")
     return { ...result, turn: validateTurn(result.turn) };
   if (result.turn.kind !== "released")
-    fail("RECEIPT_MISMATCH", "Reconciliation evidence does not match the admitted request");
+    fail(
+      "RECEIPT_MISMATCH",
+      "Reconciliation evidence does not match the admitted request"
+    );
   if (result.kind === "verified-settled")
     return {
       ...result,
@@ -390,7 +370,10 @@ export const validateReconciliation = (
     };
   if (result.kind === "verified-not-dispatched")
     return { ...result, turn: { kind: "released" } };
-  return fail("INVALID_EXECUTOR_RESULT", "Executor returned invalid reconciliation evidence");
+  return fail(
+    "INVALID_EXECUTOR_RESULT",
+    "Executor returned invalid reconciliation evidence"
+  );
 };
 
 export const freezeView = (job: StoredJob): JobView => {
@@ -406,7 +389,7 @@ export const freezeView = (job: StoredJob): JobView => {
 };
 
 export const recoverPhysicalTurn = async (
-  executor: ExecutorPort,
+  executor: ExecutorPort
 ): Promise<PhysicalTurn> => {
   try {
     return validateTurn(await executor.recover());

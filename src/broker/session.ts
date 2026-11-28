@@ -61,8 +61,8 @@ export const createBrokerSession = <Context extends JobContext>() => {
   };
 
   return Object.freeze({
-    snapshot() {
-      return Object.freeze({
+    snapshot: () =>
+      Object.freeze({
         active:
           active &&
           Object.freeze({
@@ -77,10 +77,9 @@ export const createBrokerSession = <Context extends JobContext>() => {
             generation: held.generation,
           }),
         generation,
-      });
-    },
+      }),
 
-    acquire(context: Context, turn: TurnIdentity, scope?: Hold): Grant {
+    acquire: (context: Context, turn: TurnIdentity, scope?: Hold): Grant => {
       assertNotPublishing();
       if (active || (scope ?? null) !== held)
         deny("BROKER_SESSION_BUSY", "The physical slot is already owned");
@@ -88,7 +87,7 @@ export const createBrokerSession = <Context extends JobContext>() => {
       if (jobId !== context.job.id || admitted.has(turn))
         deny(
           "PREPARED_RPC_UNAVAILABLE",
-          "Invalid or already admitted logical turn",
+          "Invalid or already admitted logical turn"
         );
       admitted.add(turn);
       active = Object.freeze({
@@ -102,16 +101,16 @@ export const createBrokerSession = <Context extends JobContext>() => {
 
     assertCurrentGrant,
 
-    hold(
+    hold: (
       owner: Grant | Hold | null,
       reason: string,
-      commit?: Publish,
-    ): Hold {
+      commit?: Publish
+    ): Hold => {
       assertNotPublishing();
       if (owner !== (active ?? held))
         deny(
           "RECONCILIATION_REQUIRED",
-          "Physical slot owner changed before hold",
+          "Physical slot owner changed before hold"
         );
       const previous = active ?? held;
       active = null;
@@ -125,12 +124,12 @@ export const createBrokerSession = <Context extends JobContext>() => {
       return held;
     },
 
-    settle(owner: Grant | Hold, commit: Publish): void {
+    settle: (owner: Grant | Hold, commit: Publish): void => {
       assertNotPublishing();
       if (active ? owner !== active : !held || owner !== held)
         deny(
           "RECONCILIATION_REQUIRED",
-          "Physical slot owner changed before settlement",
+          "Physical slot owner changed before settlement"
         );
       if (active) assertCurrentGrant(owner);
       publish(commit);
