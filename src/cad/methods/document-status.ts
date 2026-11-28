@@ -57,7 +57,24 @@ export const cadMethod: CadMethodModule = {
     },
   ],
   typingSources: [
-    ...cadDocumentTypingSources,
+    ...cadDocumentTypingSources
+      .filter(
+        ({ id, symbol }) =>
+          id !== "shared.document.type.design" && symbol !== "_CadProducts"
+      )
+      .map((source) =>
+        source.symbol === "_CadDocument"
+          ? {
+              ...source,
+              members: [
+                "name",
+                "creationId",
+                "dataFile",
+                "allDocumentReferences",
+              ],
+            }
+          : source
+      ),
     {
       id: "document.status.adsk-core",
       filename: "src/cad/methods/document-status.py",

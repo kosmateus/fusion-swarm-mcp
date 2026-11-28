@@ -59,6 +59,8 @@ test("public CAD compilation reads only the exactly pinned document", () => {
   assert.match(source, /def _document_snapshot\(/);
   assert.match(source, /def _document_status\(/);
   assert.doesNotMatch(source, /_cad_document_design|DesignProductType/);
+  assert.doesNotMatch(source, /import adsk\.fusion|_CadProducts|\bproducts\b/);
+  assert.match(source, /if document\.creationId != creation_id:/);
   assert.doesNotMatch(source, /\.activate\(|\.save\(/);
 
   const harness = String.raw`
