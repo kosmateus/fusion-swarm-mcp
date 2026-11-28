@@ -1,8 +1,10 @@
 import type { JsonValue } from "../../contracts";
 import type { CadMethodBuildInput, CadMethodModule } from "../types";
 import {
-  cadDocumentDefinitions,
-  cadDocumentSources,
+  cadDocumentPinDefinitions,
+  cadDocumentPinPlan,
+  cadDocumentPinSources,
+  cadDocumentPinTypingSources,
   cadDocumentTypingSources,
 } from "./shared/document";
 
@@ -51,8 +53,9 @@ const readInput = (data: JsonValue): AppearanceListInput => {
   };
 };
 
-const roots = (input: CadMethodBuildInput): readonly string[] => {
-  const options = readInput(input.data);
+const roots = ({ data, document }: CadMethodBuildInput): readonly string[] => {
+  const options = readInput(data);
+  const documentPlan = cadDocumentPinPlan(document);
   return [
     "_appearance_list_result",
     "_appearance_value",
@@ -61,7 +64,7 @@ const roots = (input: CadMethodBuildInput): readonly string[] => {
       ? "_appearance_list_search_items"
       : "_appearance_list_items",
     ...(options.hasLibrary ? ["_appearance_library_source"] : []),
-    "_cad_document_target",
+    ...documentPlan.roots,
     "_cad_document_design",
   ];
 };
@@ -70,6 +73,7 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
   const options = readInput(data);
   const pin = JSON.stringify(document);
   if (!pin) throw new Error("appearance.list requires an exact document pin");
+  const documentPlan = cadDocumentPinPlan(document);
 
   const collection = options.hasLibrary
     ? `_appearance_library_source(app, ${JSON.stringify(options.library)}).appearances`
@@ -83,9 +87,11 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
     "from typing import cast",
     "import adsk.core",
     "import json",
-    `pin = cast("dict[str, object]", json.loads(${JSON.stringify(pin)}))`,
     "app = adsk.core.Application.get()",
-    'doc = _cad_document_target(cast("_CadApplication", app), pin)',
+    `pin = cast("dict[str, object]", json.loads(${JSON.stringify(pin)}))`,
+    ...documentPlan.selectionLines({
+      app: 'cast("_CadPinApplication[_CadPinDocument]", app)',
+    }),
     "design = _cad_document_design(doc)",
     `collection = ${collection}`,
     `print(json.dumps(_appearance_list_result(${items}, ${library}, _appearance_loaded_libraries(app)), allow_nan=False))`,
@@ -96,9 +102,9 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
 export const cadMethod: CadMethodModule = {
   operation: "appearance.list",
   roots,
-  conditions: {},
+  conditions: (input) => cadDocumentPinPlan(input.document).conditions,
   definitions: [
-    ...cadDocumentDefinitions,
+    ...cadDocumentPinDefinitions,
     {
       symbol: "_appearance_value",
       sourceId: "appearance.list.value",
@@ -131,7 +137,7 @@ export const cadMethod: CadMethodModule = {
     },
   ],
   sources: [
-    ...cadDocumentSources,
+    ...cadDocumentPinSources,
     {
       id: "appearance.list.value",
       filename,
@@ -164,7 +170,13 @@ export const cadMethod: CadMethodModule = {
     },
   ],
   typingSources: [
-    ...cadDocumentTypingSources,
+    ...cadDocumentPinTypingSources,
+    ...cadDocumentTypingSources.filter(
+      ({ symbol }) =>
+        symbol === "_CAD_FUSION" ||
+        symbol === "Callable" ||
+        symbol === "_CadProducts"
+    ),
     {
       id: "appearance.list.type.protocol",
       filename,

@@ -12,8 +12,6 @@ const sourceRoot = path.resolve(__dirname, "../..");
 const document: DocumentPin = {
   name: "Appearance fixture",
   creationId: "appearance-owned",
-  fileId: "appearance-file",
-  version: 7,
 };
 const runtime = createCadRuntime({ sourceRoot, methods: [cadMethod] });
 
@@ -142,9 +140,22 @@ test("appearance.list compiles only the requested listing variant", () => {
     assert.equal(code.includes("def _appearance_list_items("), !search);
     assert.equal(code.includes("def _appearance_library_source("), usesLibrary);
     assert.equal(code.includes("design.appearances"), !usesLibrary);
+    assert.match(
+      code,
+      /cad_document_pin, cad_document_name, cad_document_creation_id = _cad_document_pin_identity\(pin\)/
+    );
+    assert.match(
+      code,
+      /doc = _cad_document_target_identity\(cast\("_CadPinApplication\[_CadPinDocument\]", app\), cad_document_name, cad_document_creation_id\)/
+    );
+    assert.equal(
+      [...code.matchAll(/\.allDocumentReferences\.count/g)].length,
+      1
+    );
+    assert.equal([...code.matchAll(/doc-id mismatch/g)].length, 1);
     assert.doesNotMatch(
       code,
-      /class CadContext|_cad_entity_context|_cad_entity_query|_cad_owner|AppearanceSourceTypes|adsk\.core\.Material\b|def _io_style/
+      /class CadContext|_cad_entity_context|_cad_entity_query|_cad_owner|AppearanceSourceTypes|adsk\.core\.Material\b|def _io_style|_cad_document_target\(|fileId|version|dataFile|doc-file-id|_CadDataFile|_CadPinFile|_CadPinVersion/
     );
     assert.doesNotMatch(
       code,
