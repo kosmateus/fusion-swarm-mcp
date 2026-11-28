@@ -1,15 +1,12 @@
 """Read parameter values and metadata from the explicitly pinned document."""
 
-CadContext = object
-
-
 def _param_inspect_model_names(
-    design: "adsk.fusion.Design", names: "list[str]"
+    design: "_EntityFusionTypes.Design", names: "list[str]"
 ) -> "JsonRecord":
-    collection: "adsk.fusion.ParameterList" = design.allParameters
-    parameters: "list[adsk.fusion.Parameter]" = []
+    collection: "_EntityFusionTypes.ParameterList" = design.allParameters
+    parameters: "list[_EntityFusionTypes.Parameter]" = []
     for name in names:
-        matches: "list[adsk.fusion.Parameter]" = []
+        matches: "list[_EntityFusionTypes.Parameter]" = []
         for index in range(collection.count):
             parameter = collection.item(index)
             if parameter.name == name:
@@ -17,12 +14,14 @@ def _param_inspect_model_names(
         parameters.append(_cad_unique(matches, "Parameter " + name))
     return {
         "parameters": [
-            _cad_parameter_info(None, parameter) for parameter in parameters
+            _cad_parameter_snapshot(parameter) for parameter in parameters
         ]
     }
 
 
-def _param_inspect(design: "adsk.fusion.Design", data: "JsonObject") -> "JsonRecord":
+def _param_inspect(
+    design: "_EntityFusionTypes.Design", data: "JsonObject"
+) -> "JsonRecord":
     unknown = data.keys() - {"names", "includeModel"}
     if unknown:
         raise ValueError(
@@ -50,4 +49,8 @@ def _param_inspect(design: "adsk.fusion.Design", data: "JsonObject") -> "JsonRec
             )
             for name in names
         ]
-    return {"parameters": [_cad_parameter_info(None, parameter) for parameter in parameters]}
+    return {
+        "parameters": [
+            _cad_parameter_snapshot(parameter) for parameter in parameters
+        ]
+    }

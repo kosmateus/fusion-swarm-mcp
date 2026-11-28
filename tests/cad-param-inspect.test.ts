@@ -6,7 +6,7 @@ import test from "node:test";
 import { createCadRuntime } from "../src/cad";
 import { cadMethod } from "../src/cad/methods/param-inspect";
 import { createPythonAdmission } from "../src/python";
-import type { JsonValue } from "../src/contracts";
+import type { DocumentPin, JsonValue } from "../src/contracts";
 
 const sourceRoot = resolve(__dirname, "../..");
 const runtime = createCadRuntime({ sourceRoot, methods: [cadMethod] });
@@ -125,11 +125,11 @@ except Exception as error:
     print(json.dumps({"error": type(error).__name__ + ": " + str(error)}))
 `;
 
-const prepare = (data: JsonValue) =>
+const prepare = (data: JsonValue, pin: DocumentPin = document) =>
   runtime.prepare({
     operation: "param.inspect",
     data,
-    document,
+    document: pin,
     requestId: "param-inspect-offline",
   });
 
@@ -153,21 +153,39 @@ const run = (data: JsonValue, mode = "normal") => {
   };
 };
 
-test("param.inspect uses only its basic context and shared parameter-info closure", async () => {
+const assertNameCreationPin = (source: string) => {
+  assert.match(
+    source,
+    /cad_document_pin, cad_document_name, cad_document_creation_id = _cad_document_pin_identity\(request\["document"\]\)/
+  );
+  assert.match(
+    source,
+    /doc = _cad_document_target_identity\(_cad_cast\("_CadPinApplication\[_CadPinDocument\]", app\), cad_document_name, cad_document_creation_id\)/
+  );
+  assert.match(source, /\.allDocumentReferences\.count/);
+  assert.match(source, /doc-id mismatch for document/);
+  assert.doesNotMatch(
+    source,
+    /_cad_document_target\(|fileId|version|dataFile|doc-file-id|_CadPinFileDataFile|_CadPinVersionDataFile|_CadPinFileIdDocument|_CadPinVersionDocument|_CadDataFile/
+  );
+};
+
+test("param.inspect uses only its basic context and canonical snapshot closure", async () => {
   const prepared = prepare({});
   const source = prepared.request.code;
 
   assert.deepEqual(prepared.request.document, document);
+  assertNameCreationPin(source);
   assert.equal(
     prepared.sourceHash,
     createHash("sha256").update(source).digest("hex")
   );
   for (const required of [
     "def _param_inspect(",
-    "def _cad_parameter_info(",
+    "def _cad_parameter_snapshot(",
     "def _cad_unique(",
-    "def _cad_document_target(",
-    "CadContext = object",
+    "def _cad_document_pin_identity(",
+    "def _cad_document_target_identity(",
     "_ENTITY_PARAMETER_GROUP",
   ]) {
     assert.ok(source.includes(required), required);
@@ -183,6 +201,18 @@ test("param.inspect uses only its basic context and shared parameter-info closur
     "def _entity_query(",
     "def _entity_geometry(",
     "def _entity_resolve_reference(",
+    "def _cad_document_target(",
+    "fileId",
+    "version",
+    "dataFile",
+    "doc-file-id",
+    "_CadPinFileDataFile",
+    "_CadPinVersionDataFile",
+    "_CadPinFileIdDocument",
+    "_CadPinVersionDocument",
+    "_CadDataFile",
+    "_cad_parameter_info",
+    "CadContext",
   ]) {
     assert.equal(source.includes(excluded), false, excluded);
   }
@@ -194,7 +224,8 @@ test("param.inspect uses only its basic context and shared parameter-info closur
 });
 
 test("param.inspect preserves default order, caller name order, and metadata", () => {
-  const { result: defaults } = run({});
+  const { prepared: defaultPrepared, result: defaults } = run({});
+  assertNameCreationPin(defaultPrepared.request.code);
   assert.deepEqual(Object.keys(defaults), ["parameters"]);
   assert.deepEqual(
     (defaults["parameters"] as Record<string, unknown>[]).map(
@@ -203,7 +234,10 @@ test("param.inspect preserves default order, caller name order, and metadata", (
     ["primary", "secondary", "label"]
   );
 
-  const { result } = run({ names: ["secondary", "primary", "secondary"] });
+  const { prepared: namesPrepared, result } = run({
+    names: ["secondary", "primary", "secondary"],
+  });
+  assertNameCreationPin(namesPrepared.request.code);
   assert.deepEqual(
     (result["parameters"] as Record<string, unknown>[]).map(
       (item) => item["name"]
@@ -251,6 +285,7 @@ test("param.inspect compiles only the named model-parameter path", async () => {
   });
   const source = prepared.request.code;
   const parameters = result["parameters"] as Record<string, unknown>[];
+  assertNameCreationPin(source);
 
   assert.deepEqual(
     parameters.map((item) => item["name"]),
@@ -270,6 +305,7 @@ test("param.inspect compiles only the named model-parameter path", async () => {
   assert.ok(source.includes("design.allParameters"));
   for (const excluded of [
     "def _param_inspect(",
+    "def _cad_parameter_info(",
     "design.userParameters",
     "parameters = [collection.item(index) for index in range(collection.count)]",
     "parameter for parameter in parameters if parameter.name == name",
@@ -283,23 +319,55 @@ test("param.inspect compiles only the named model-parameter path", async () => {
   await admission.check(admission.prepare(source));
 });
 
-test("param.inspect emits no parameter code for an empty named model selection", () => {
+test("param.inspect emits no parameter code for an empty named model selection", async () => {
   const { prepared, result } = run({ includeModel: true, names: [] });
 
   assert.deepEqual(result["parameters"], []);
+  assertNameCreationPin(prepared.request.code);
   for (const excluded of [
     "def _param_inspect(",
     "def _param_inspect_model_names(",
+    "def _cad_parameter_snapshot(",
     "def _cad_parameter_info(",
     "design.allParameters",
     "design.userParameters",
   ]) {
     assert.equal(prepared.request.code.includes(excluded), false, excluded);
   }
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(prepared.request.code));
 });
 
-test("param.inspect includes model parameters only when requested and reads text values", () => {
-  const { result } = run({ includeModel: true });
+test("param.inspect selects optional pin guards only for pinned file identity", async () => {
+  const filePin = prepare({}, { ...document, fileId: "parameter-file" });
+  assert.match(filePin.request.code, /doc-file-id mismatch/);
+  assert.match(filePin.request.code, /_cad_document_pin_verify_file_id/);
+  assert.doesNotMatch(
+    filePin.request.code,
+    /versionNumber|_CadPinVersionDataFile/
+  );
+
+  const versionPin = prepare(
+    {},
+    { ...document, fileId: "parameter-file", version: 3 }
+  );
+  assert.match(versionPin.request.code, /doc-file-id mismatch/);
+  assert.match(versionPin.request.code, /document\.version mismatch/);
+  assert.match(versionPin.request.code, /versionNumber/);
+  assert.match(versionPin.request.code, /_cad_document_pin_verify_version/);
+
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(filePin.request.code));
+  await admission.check(admission.prepare(versionPin.request.code));
+});
+
+test("param.inspect includes model parameters only when requested and reads text values", async () => {
+  const { prepared, result } = run({ includeModel: true });
+  assertNameCreationPin(prepared.request.code);
   const parameters = result["parameters"] as Record<string, unknown>[];
   assert.deepEqual(
     parameters.map((item) => item["name"]),
@@ -325,6 +393,10 @@ test("param.inspect includes model parameters only when requested and reads text
     comment: "text comment",
     metadata: { source: "fixture-text" },
   });
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(prepared.request.code));
 });
 
 test("param.inspect fails closed for malformed, missing, or ambiguous names", () => {
