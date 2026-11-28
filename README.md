@@ -10,7 +10,8 @@ Run the same checks as CI:
 
 ```sh
 npm ci
-npm test
+npm run bootstrap:python
+npm run quality
 ```
 
 ## CLI and MCP
