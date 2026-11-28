@@ -1,8 +1,5 @@
 export { createMcpDispatcher } from "./dispatcher";
-export {
-  parseJsonRpcRequest,
-  validJsonRpcId,
-} from "./jsonrpc";
+export { parseJsonRpcRequest, validJsonRpcId } from "./jsonrpc";
 export {
   MCP_MAX_INPUT_FRAME_BYTES,
   MCP_MAX_PENDING_REQUESTS,

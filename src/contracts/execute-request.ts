@@ -2,7 +2,7 @@ import type { ExecuteRequest } from "./types";
 
 const record = (
   value: unknown,
-  keys: readonly string[],
+  keys: readonly string[]
 ): Record<string, unknown> => {
   if (
     value === null ||
@@ -17,7 +17,7 @@ const record = (
 const text = (value: unknown, name: string, max: number): string => {
   if (typeof value !== "string" || !value.trim() || value.length > max)
     throw new TypeError(
-      `${name} must be a nonempty string of at most ${max} characters`,
+      `${name} must be a nonempty string of at most ${max} characters`
     );
   return value;
 };
@@ -41,14 +41,22 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
     throw new TypeError("document.creationId must be an exact identity");
   if (fileId !== undefined) {
     text(fileId, "document.fileId", 1024);
-    if (typeof fileId !== "string" || /\s/.test(fileId) || fileId.startsWith("-"))
+    if (
+      typeof fileId !== "string" ||
+      /\s/.test(fileId) ||
+      fileId.startsWith("-")
+    )
       throw new TypeError("document.fileId must be an exact identity");
   }
   if (
     version !== undefined &&
-    (fileId === undefined || !Number.isSafeInteger(version) || Number(version) < 1)
+    (fileId === undefined ||
+      !Number.isSafeInteger(version) ||
+      Number(version) < 1)
   )
-    throw new TypeError("document.version requires a file pin and a positive integer");
+    throw new TypeError(
+      "document.version requires a file pin and a positive integer"
+    );
   if (
     timeoutMs !== undefined &&
     (!Number.isSafeInteger(timeoutMs) ||

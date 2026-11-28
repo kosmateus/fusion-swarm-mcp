@@ -55,5 +55,8 @@ export interface BrokerPort {
   get(clientId: string, requestId: string): Promise<JobView>;
   cancel(clientId: string, requestId: string): Promise<JobView>;
   status(): Promise<BrokerSnapshot>;
-  control(action: "pause" | "resume", requestId: string): Promise<BrokerSnapshot>;
+  control(
+    action: "pause" | "resume",
+    requestId: string
+  ): Promise<BrokerSnapshot>;
 }

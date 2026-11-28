@@ -10,7 +10,9 @@ const responseRows = (output: string): Record<string, unknown>[] => {
     .filter(Boolean)
     .map((line) => {
       const value: unknown = JSON.parse(line);
-      assert(value !== null && typeof value === "object" && !Array.isArray(value));
+      assert(
+        value !== null && typeof value === "object" && !Array.isArray(value)
+      );
       return value as Record<string, unknown>;
     });
 };
@@ -19,7 +21,7 @@ test("a separate stdio process uses one broker-assigned owner and keeps stdout p
   const child = spawn(
     process.execPath,
     [path.join(process.cwd(), ".test-build/tests/mcp-fixtures/stdio-child.js")],
-    { stdio: ["pipe", "pipe", "pipe"] },
+    { stdio: ["pipe", "pipe", "pipe"] }
   );
   let stdout = "";
   let stderr = "";
@@ -69,7 +71,7 @@ test("a separate stdio process uses one broker-assigned owner and keeps stdout p
       },
     ]
       .map((request) => JSON.stringify(request))
-      .join("\n") + "\n",
+      .join("\n") + "\n"
   );
 
   const exitCode = await new Promise<number | null>((resolve, reject) => {
@@ -82,19 +84,25 @@ test("a separate stdio process uses one broker-assigned owner and keeps stdout p
   assert.equal(replies.length, 3);
   assert.equal(
     (replies[0]?.["result"] as Record<string, unknown>)["structuredContent"] &&
-      ((replies[0]?.["result"] as Record<string, unknown>)["structuredContent"] as Record<
-        string,
-        unknown
-      >)["requestId"],
-    "process-request",
+      (
+        (replies[0]?.["result"] as Record<string, unknown>)[
+          "structuredContent"
+        ] as Record<string, unknown>
+      )["requestId"],
+    "process-request"
   );
-  assert.equal((replies[2]?.["error"] as Record<string, unknown>)["code"], -32602);
+  assert.equal(
+    (replies[2]?.["error"] as Record<string, unknown>)["code"],
+    -32602
+  );
 
   const ownerLine = stderr
     .split("\n")
     .find((line) => line.startsWith("fake-broker-client-ids:"));
   assert.ok(ownerLine);
-  const owners: unknown = JSON.parse(ownerLine.slice("fake-broker-client-ids:".length));
+  const owners: unknown = JSON.parse(
+    ownerLine.slice("fake-broker-client-ids:".length)
+  );
   assert(Array.isArray(owners));
   assert.equal(owners.length, 2);
   assert.equal(owners[1], owners[0]);

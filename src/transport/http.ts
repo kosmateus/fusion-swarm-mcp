@@ -14,13 +14,13 @@ export { requestSettings } from "./settings.js";
 export const postHttp = async (
   server: Server,
   payload: ObjectValue,
-  options: RequestOptions,
+  options: RequestOptions
 ): Promise<Response> => {
   const body = Buffer.from(JSON.stringify(payload));
   const { headers, timeoutMs, maxBuffer } = requestSettings(
     server,
     options,
-    body,
+    body
   );
   const url = new URL(server.url);
   if (
@@ -31,7 +31,7 @@ export const postHttp = async (
     throw new Error("Transport requires an HTTP(S) URL without userinfo");
   if (options.signal?.aborted)
     return Promise.reject(
-      unknownOutcome("Observation aborted before submission", "ABORT_ERR"),
+      unknownOutcome("Observation aborted before submission", "ABORT_ERR")
     );
 
   return new Promise((resolve, reject) => {
@@ -59,7 +59,8 @@ export const postHttp = async (
         let bytes = 0;
         res.on("data", (chunk: Buffer) => {
           bytes += chunk.length;
-          if (bytes > maxBuffer) fail("Backend response exceeds byte limit", "ENOBUFS");
+          if (bytes > maxBuffer)
+            fail("Backend response exceeds byte limit", "ENOBUFS");
           else chunks.push(chunk);
         });
         res.on("error", () => fail("Backend response failed", "ECONNRESET"));
@@ -96,15 +97,15 @@ export const postHttp = async (
             raw: Buffer.concat(chunks).toString("utf8"),
           });
         });
-      },
+      }
     );
     const abort = () => fail("Backend observation aborted", "ABORT_ERR");
     const timer = setTimeout(
       () => fail(`Backend timeout after ${timeoutMs} ms`, "ETIMEDOUT"),
-      timeoutMs,
+      timeoutMs
     );
     options.signal?.addEventListener("abort", abort, { once: true });
     req.on("error", () => fail("Backend request failed", "ECONNRESET"));
     req.end(body);
   });
-}
+};

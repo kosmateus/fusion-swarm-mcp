@@ -18,36 +18,32 @@ const job = (requestId: string): JobView => {
 };
 
 const broker: BrokerPort = {
-  async submit(clientId: string, request: ExecuteRequest) {
+  submit: async (clientId: string, request: ExecuteRequest) => {
     clientIds.push(clientId);
     return job(request.requestId);
   },
-  async get(clientId: string, requestId: string) {
+  get: async (clientId: string, requestId: string) => {
     clientIds.push(clientId);
     return job(requestId);
   },
-  async cancel(clientId: string, requestId: string) {
+  cancel: async (clientId: string, requestId: string) => {
     clientIds.push(clientId);
     return { ...job(requestId), state: "cancelled" };
   },
-  async status(): Promise<BrokerSnapshot> {
-    return {
+  status: async (): Promise<BrokerSnapshot> => ({
       instanceId: "child-broker",
       generation: 1,
       paused: false,
       active: null,
       unresolved: 0,
-    };
-  },
-  async control(): Promise<BrokerSnapshot> {
-    return {
+    }),
+  control: async (): Promise<BrokerSnapshot> => ({
       instanceId: "child-broker",
       generation: 1,
       paused: false,
       active: null,
       unresolved: 0,
-    };
-  },
+    }),
 };
 
 void serveStdio(broker).closed.then(() => {

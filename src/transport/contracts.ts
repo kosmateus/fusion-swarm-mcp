@@ -29,7 +29,7 @@ export type Spawn = (
     shell: false;
     windowsHide: true;
     stdio: ["pipe", "pipe", "pipe"];
-  },
+  }
 ) => ChildProcessWithoutNullStreams;
 
 export { parse, unknownOutcome } from "./response.js";
