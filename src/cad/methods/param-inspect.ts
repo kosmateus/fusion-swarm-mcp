@@ -1,4 +1,5 @@
-import type { CadMethodModule } from "../types";
+import type { CadMethodBuildInput, CadMethodModule } from "../types";
+import type { JsonValue } from "../../contracts";
 import {
   cadDocumentDefinitions,
   cadDocumentSources,
@@ -15,10 +16,36 @@ import {
 } from "./shared/entity-query";
 
 const filename = "src/cad/methods/param-inspect.py";
+const documentRoots = ["_cad_document_target", "_cad_document_design"];
+const wrapperRoots = ["_cad_cast", "json"];
+const isJsonObject = (
+  value: JsonValue
+): value is { readonly [key: string]: JsonValue } =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+const isString = (value: JsonValue): value is string =>
+  typeof value === "string";
+
+const modelParameterNames = (
+  input: CadMethodBuildInput
+): readonly string[] | undefined => {
+  const { data } = input;
+  if (!isJsonObject(data)) return undefined;
+  if (data["includeModel"] !== true) return undefined;
+  if (Object.keys(data).some((key) => !["names", "includeModel"].includes(key)))
+    return undefined;
+  const names = data["names"];
+  if (!Array.isArray(names) || !names.every(isString)) return undefined;
+  return names;
+};
 
 export const cadMethod: CadMethodModule = {
   operation: "param.inspect",
-  roots: ["_param_inspect", "_cad_document_target", "_cad_document_design"],
+  roots: (input) => {
+    const names = modelParameterNames(input);
+    if (names === undefined) return ["_param_inspect", ...documentRoots];
+    if (names.length === 0) return [...wrapperRoots, ...documentRoots];
+    return ["_param_inspect_model_names", ...documentRoots];
+  },
   conditions: {},
   definitions: [
     ...cadDocumentDefinitions,
@@ -28,6 +55,14 @@ export const cadMethod: CadMethodModule = {
     ...cadEntityQueryDefinitions.filter(({ symbol }) =>
       ["_cad_parameter_info", "_ENTITY_PARAMETER_GROUP"].includes(symbol)
     ),
+    {
+      symbol: "_param_inspect_model_names",
+      sourceId: "param.inspect.model-names",
+      dependencies: [
+        { symbol: "_cad_parameter_info" },
+        { symbol: "_cad_unique" },
+      ],
+    },
     {
       symbol: "_param_inspect",
       sourceId: "param.inspect.handler",
@@ -40,6 +75,11 @@ export const cadMethod: CadMethodModule = {
   ],
   sources: [
     ...cadDocumentSources,
+    {
+      id: "param.inspect.model-names",
+      filename,
+      symbol: "_param_inspect_model_names",
+    },
     {
       id: "param.inspect.handler",
       filename,
@@ -74,19 +114,36 @@ export const cadMethod: CadMethodModule = {
       typeOnly: true,
     },
   ],
-  buildWrapper: ({ data, document }) => {
+  buildWrapper: (input) => {
+    const { data, document } = input;
     if (data === null || typeof data !== "object" || Array.isArray(data))
       throw new Error("param.inspect data must be an object");
 
-    const input = JSON.stringify({ data, document });
+    const names = modelParameterNames(input);
+    const request = JSON.stringify(
+      names === undefined ? { data, document } : { document }
+    );
+    const operation =
+      names === undefined
+        ? [
+            'data = _cad_cast("JsonObject", request["data"])',
+            "result = _param_inspect(design, data)",
+          ]
+        : names.length === 0
+          ? ['result = {"parameters": []}']
+          : [
+              `result = _param_inspect_model_names(design, _cad_cast("list[str]", json.loads(${JSON.stringify(
+                JSON.stringify(names)
+              )})))`,
+            ];
     return [
       "import adsk.core",
-      `request = _cad_cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
+      `request = _cad_cast("dict[str, object]", json.loads(${JSON.stringify(request)}))`,
       "app = adsk.core.Application.get()",
       'doc = _cad_document_target(_cad_cast("_CadApplication", app), request["document"])',
       "design = _cad_document_design(doc)",
-      'data = _cad_cast("JsonObject", request["data"])',
-      "print(json.dumps(_param_inspect(design, data), allow_nan=False))",
+      ...operation,
+      "print(json.dumps(result, allow_nan=False))",
       "",
     ].join("\n");
   },

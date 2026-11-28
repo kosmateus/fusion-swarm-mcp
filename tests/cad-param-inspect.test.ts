@@ -244,6 +244,60 @@ test("param.inspect preserves default order, caller name order, and metadata", (
   ]);
 });
 
+test("param.inspect compiles only the named model-parameter path", async () => {
+  const { prepared, result } = run({
+    includeModel: true,
+    names: ["model-dimension", "primary", "model-dimension"],
+  });
+  const source = prepared.request.code;
+  const parameters = result["parameters"] as Record<string, unknown>[];
+
+  assert.deepEqual(
+    parameters.map((item) => item["name"]),
+    ["model-dimension", "primary", "model-dimension"]
+  );
+  assert.deepEqual(parameters[0], {
+    name: "model-dimension",
+    expression: "25 mm",
+    unit: "mm",
+    value: 2.5,
+    valueType: "numeric",
+    valueUnits: "Fusion internal units (cm, rad, kg, s)",
+    comment: "model comment",
+    metadata: { source: "fixture-model" },
+  });
+  assert.ok(source.includes("def _param_inspect_model_names("));
+  assert.ok(source.includes("design.allParameters"));
+  for (const excluded of [
+    "def _param_inspect(",
+    "design.userParameters",
+    "parameters = [collection.item(index) for index in range(collection.count)]",
+    "parameter for parameter in parameters if parameter.name == name",
+  ]) {
+    assert.equal(source.includes(excluded), false, excluded);
+  }
+
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(source));
+});
+
+test("param.inspect emits no parameter code for an empty named model selection", () => {
+  const { prepared, result } = run({ includeModel: true, names: [] });
+
+  assert.deepEqual(result["parameters"], []);
+  for (const excluded of [
+    "def _param_inspect(",
+    "def _param_inspect_model_names(",
+    "def _cad_parameter_info(",
+    "design.allParameters",
+    "design.userParameters",
+  ]) {
+    assert.equal(prepared.request.code.includes(excluded), false, excluded);
+  }
+});
+
 test("param.inspect includes model parameters only when requested and reads text values", () => {
   const { result } = run({ includeModel: true });
   const parameters = result["parameters"] as Record<string, unknown>[];

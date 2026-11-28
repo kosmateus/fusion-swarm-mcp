@@ -3,6 +3,25 @@
 CadContext = object
 
 
+def _param_inspect_model_names(
+    design: "adsk.fusion.Design", names: "list[str]"
+) -> "JsonRecord":
+    collection: "adsk.fusion.ParameterList" = design.allParameters
+    parameters: "list[adsk.fusion.Parameter]" = []
+    for name in names:
+        matches: "list[adsk.fusion.Parameter]" = []
+        for index in range(collection.count):
+            parameter = collection.item(index)
+            if parameter.name == name:
+                matches.append(parameter)
+        parameters.append(_cad_unique(matches, "Parameter " + name))
+    return {
+        "parameters": [
+            _cad_parameter_info(None, parameter) for parameter in parameters
+        ]
+    }
+
+
 def _param_inspect(design: "adsk.fusion.Design", data: "JsonObject") -> "JsonRecord":
     unknown = data.keys() - {"names", "includeModel"}
     if unknown:
