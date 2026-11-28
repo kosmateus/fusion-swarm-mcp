@@ -135,6 +135,34 @@ const runPython = (code: string, documents: readonly object[]) =>
     input: JSON.stringify({ code, documents }),
   });
 
+const inspectCadDocumentPinBindings = (code: string) => {
+  const result = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      [
+        "import ast, json, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        "names = [",
+        "    node for node in ast.walk(tree)",
+        '    if isinstance(node, ast.Name) and node.id == "cad_document_pin"',
+        "]",
+        "print(json.dumps({",
+        '    "stores": sum(isinstance(node.ctx, ast.Store) for node in names),',
+        '    "loads": sum(isinstance(node.ctx, ast.Load) for node in names),',
+        "}))",
+        "",
+      ].join("\n"),
+    ],
+    { encoding: "utf8", input: code }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+};
+
 const admission = createPythonAdmission({
   typingRoot: path.resolve("runtime/python/typing"),
 });
@@ -143,11 +171,31 @@ test("a name and creationId pin omits file and version selection support", async
   const pin = { name: "Target", creationId: "creation" };
   const code = prepare(pin);
 
-  assert.match(code, /document\.name must be explicit/);
-  assert.match(code, /document\.creationId must be an exact identity/);
+  assert.match(
+    code,
+    /cad_document_name, cad_document_creation_id = _cad_document_pin_names\(pin\)/
+  );
   assert.doesNotMatch(
     code,
-    /fileId|version|dataFile|doc-file-id|_CadDataFile|_CadProducts|_CadPinProducts|_CadPinFile|_CadPinVersion|_CadPinDataFileT|adsk\.fusion/
+    /cad_document_pin,\s*cad_document_name,\s*cad_document_creation_id/
+  );
+  assert.deepEqual(inspectCadDocumentPinBindings(code), {
+    stores: 0,
+    loads: 0,
+  });
+  assert.deepEqual(cadDocumentPinPlan(pin).roots, [
+    "_cad_document_pin_names",
+    "_cad_document_target_identity",
+  ]);
+  assert.match(code, /document\.name must be explicit/);
+  assert.match(code, /document\.creationId must be an exact identity/);
+  assert.match(
+    code,
+    /_cad_document_target_identity\(\[app\.documents\.item\(index\) for index in range\(app\.documents\.count\)\]/
+  );
+  assert.doesNotMatch(
+    code,
+    /fileId|version|dataFile|doc-file-id|_CadDataFile|_CadProducts|_CadPinProducts|_CadPinFile|_CadPinVersion|_CadPinDataFileT|adsk\.fusion|isinstance\(collection, \(list, tuple\)\)|\|\s*list\[_CadPinApplicationT\]|\|\s*tuple\[_CadPinApplicationT/
   );
   assert.equal([...code.matchAll(/\.allDocumentReferences\.count/g)].length, 1);
   assert.equal([...code.matchAll(/doc-id mismatch/g)].length, 1);
@@ -168,6 +216,18 @@ test("a name and creationId pin omits file and version selection support", async
     dataFileReads: 0,
     activationCalls: 0,
   });
+
+  for (const [selectorPin, expectedError] of [
+    [{ name: "", creationId: "creation" }, "document.name must be explicit"],
+    [
+      { name: "Target", creationId: "bad identity" },
+      "document.creationId must be an exact identity",
+    ],
+  ] as const) {
+    const invalid = runPython(prepare(pin, selectorPin), []);
+    assert.equal(invalid.status, 0, invalid.stderr);
+    assert.equal(JSON.parse(invalid.stdout).error, expectedError);
+  }
 });
 
 test("a fileId pin emits only fileId guards and fails closed for local files", async () => {
@@ -177,6 +237,18 @@ test("a fileId pin emits only fileId guards and fails closed for local files", a
     fileId: "file",
   });
 
+  assert.deepEqual(inspectCadDocumentPinBindings(code), {
+    stores: 1,
+    loads: 2,
+  });
+  const selection = cadDocumentPinPlan({
+    name: "Target",
+    creationId: "creation",
+    fileId: "file",
+  })
+    .selectionLines({ pin: "make_pin()" })
+    .join("\n");
+  assert.equal(selection.split("make_pin()").length - 1, 1);
   assert.match(code, /document\.fileId must be an exact identity/);
   assert.match(code, /doc-file-id mismatch/);
   assert.match(code, /dataFile\(self\) -> _CadPinFileDataFile \| None/);
@@ -258,6 +330,10 @@ test("a version pin emits fileId and version guards and verifies both identities
     version: 4,
   });
 
+  assert.deepEqual(inspectCadDocumentPinBindings(code), {
+    stores: 1,
+    loads: 2,
+  });
   assert.match(
     code,
     /document\.version requires a file pin and positive integer/
