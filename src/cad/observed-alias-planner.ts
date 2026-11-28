@@ -14,6 +14,8 @@ export interface CadObservedAliasPreparation {
   currentBuildId(): string;
   /** Method-owned extraction; arbitrary metadata is not a reference root. */
   reference(root: CadObservedRoot): JsonValue;
+  /** Resolver kind imposed by the method, not necessarily present in the input. */
+  expectedKind?(root: CadObservedRoot): string | undefined;
   /** Must guard every previous raw value before collecting the missing names. */
   observation(
     root: CadObservedRoot,
@@ -37,9 +39,14 @@ export const createCadObservedAliasPlanner = (
   currentBuildId: () => preparation.currentBuildId(),
   next: (root, observations) => {
     const reference = preparation.reference(root);
+    const expectedKind = preparation.expectedKind?.(root);
     let snapshot: CadAliasSnapshot = Object.freeze({});
     for (const observation of observations) {
-      const required = discoverCadReferenceObservations(reference, snapshot);
+      const required = discoverCadReferenceObservations(
+        reference,
+        snapshot,
+        expectedKind
+      );
       if (required.missing.length === 0)
         throw new Error("Unexpected additional alias observation.");
       snapshot = Object.freeze({
@@ -51,7 +58,11 @@ export const createCadObservedAliasPlanner = (
         ),
       });
     }
-    const discovered = discoverCadReferenceObservations(reference, snapshot);
+    const discovered = discoverCadReferenceObservations(
+      reference,
+      snapshot,
+      expectedKind
+    );
     return discovered.missing.length > 0
       ? {
           kind: "observe",

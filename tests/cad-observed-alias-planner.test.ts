@@ -104,3 +104,47 @@ test("absence suppresses hidden queries but unexpected observations never author
   );
   assert.equal(final, 1);
 });
+
+test("method-required profile kind retains sketch aliases even without an explicit kind field", () => {
+  const collected: unknown[] = [];
+  const planner = createCadObservedAliasPlanner({
+    expectedKind: () => "profile",
+    currentBuildId: () => root.buildId,
+    reference: () => ({ sketch: "profile-sketch", index: 0 }),
+    observation: (_bound, names, previous, index) => {
+      collected.push({ names, previous });
+      return {
+        request: {
+          requestId: cadObservedChildRequestId(root, index),
+          document: root.input.document,
+          code: "# observe required profile sketch",
+        },
+        sourceHash: "hash",
+      };
+    },
+    execution: (_bound, snapshot, queries, index) => {
+      assert.deepEqual(snapshot, {
+        "profile-sketch": '{"query":{"kind":"sketch","name":"OwnedSketch"}}',
+      });
+      assert.deepEqual(queries, [{ kind: "sketch", name: "OwnedSketch" }]);
+      return {
+        request: {
+          requestId: cadObservedChildRequestId(root, index),
+          document: root.input.document,
+          code: "# method-owned final profile resolver and raw guards",
+        },
+        sourceHash: "hash",
+      };
+    },
+  });
+  assert.equal(planner.next(root, []).kind, "observe");
+  assert.deepEqual(collected, [{ names: ["profile-sketch"], previous: {} }]);
+  assert.equal(
+    planner.next(root, [
+      observation({
+        "profile-sketch": '{"query":{"kind":"sketch","name":"OwnedSketch"}}',
+      }),
+    ]).kind,
+    "execute"
+  );
+});
