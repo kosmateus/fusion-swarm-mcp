@@ -1,0 +1,858 @@
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import {
+  decodeExecuteRequest,
+  type BrokerPort,
+  type BrokerSnapshot,
+  type DocumentPin,
+  type ExecuteRequest,
+  type JobView,
+  type JsonValue,
+} from "../contracts";
+import {
+  createBrokerSession,
+  createTurnIdentity,
+  type BrokerGrant,
+  type BrokerHold,
+} from "./session";
+import { createBrokerExecution } from "./execution";
+import { createBrokerScheduler } from "./scheduler";
+import { matchAdmittedRequest } from "./request-identity";
+import type {
+  BrokerHashes,
+  ExecutionOutcome,
+  ExecutorPort,
+  Reconciliation,
+  RecoveryRequest,
+} from "./executor";
+import {
+  assertRequestEvidence,
+  fail,
+  freezeView,
+  hash,
+  outcomeResponse,
+  recoverPhysicalTurn,
+  safeError,
+  sameTarget,
+  type BrokerState,
+  type JobContext,
+  type PreparedJob,
+  type ReconciliationEvidence,
+  type RequestEvidence,
+  type ResponseEvidence,
+  type StoredJob,
+  validSnapshot,
+  validateReconciliation,
+  validateResponseEvidence,
+  validateTerminal,
+} from "./state";
+import type { BrokerEvidenceStore, SnapshotStorePort } from "./persistence";
+
+type Grant = BrokerGrant<JobContext>;
+type Hold = BrokerHold<JobContext>;
+
+export interface BrokerInternalPort {
+  /** Reconciliation is host-only; the executor supplies the evidence. */
+  reconcile(jobId: string): Promise<JobView>;
+  /** Re-checks the host's real runtime evidence before releasing a hold. */
+  refreshPhysicalTurn(): Promise<BrokerSnapshot>;
+  /** Closes admission and the queue pump, then waits for started callbacks. */
+  shutdown(): Promise<void>;
+}
+
+export interface BrokerEngine extends BrokerPort {
+  readonly internal: BrokerInternalPort;
+}
+
+export interface BrokerOptions {
+  readonly snapshotStore: SnapshotStorePort;
+  readonly evidenceStore: BrokerEvidenceStore;
+  readonly executor: ExecutorPort;
+  readonly prepareConcurrency?: number;
+}
+
+/** One durable queue and one physical execution slot; preparation is parallel. */
+export const createBroker = async (
+  options: BrokerOptions,
+): Promise<BrokerEngine> => {
+  const prepareConcurrency = options.prepareConcurrency ?? 10;
+  if (!Number.isSafeInteger(prepareConcurrency) || prepareConcurrency < 1)
+    fail("INVALID_CONFIGURATION", "prepareConcurrency must be a positive integer");
+  const snapshots = options.snapshotStore;
+  const evidence = options.evidenceStore;
+  const initial: BrokerState = {
+    version: 1,
+    instanceId: randomUUID(),
+    generation: 0,
+    nextQueueOrder: 0,
+    paused: false,
+    controls: {},
+    jobs: {},
+  };
+  const restored = snapshots.restore();
+  let state = restored === null ? initial : validSnapshot(JSON.parse(restored) as unknown);
+  if (restored !== null)
+    state = {
+      ...state,
+      instanceId: randomUUID(),
+      generation: state.generation + 1,
+    };
+  const requests = new Map<string, ExecuteRequest>();
+  const prepared = new Map<string, PreparedJob>();
+  const quarantined: DocumentPin[] = [];
+  let fatalStorage = false;
+  let reconciling = false;
+  let pendingHold: Hold | null = null;
+  let shuttingDown = false;
+  let shutdownPromise: Promise<void> | null = null;
+  const inFlight = new Set<Promise<unknown>>();
+
+  const assertOpen = (): void => {
+    if (shuttingDown)
+      fail("BROKER_SHUTTING_DOWN", "The broker is shutting down");
+  };
+
+  const trackOperation = <T>(start: () => Promise<T>): Promise<T> => {
+    let resolveOperation!: (value: T | PromiseLike<T>) => void;
+    let rejectOperation!: (reason?: unknown) => void;
+    const operation = new Promise<T>((resolve, reject) => {
+      resolveOperation = resolve;
+      rejectOperation = reject;
+    });
+    const tracked = operation.finally(() => inFlight.delete(tracked));
+    inFlight.add(tracked);
+    try {
+      Promise.resolve(start()).then(resolveOperation, rejectOperation);
+    } catch (error) {
+      rejectOperation(error);
+    }
+    return tracked;
+  };
+
+  const shutdown = (): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise;
+    shuttingDown = true;
+    shutdownPromise = (async () => {
+      while (inFlight.size > 0)
+        await Promise.allSettled([...inFlight]);
+    })();
+    return shutdownPromise;
+  };
+
+  const commit = (next: BrokerState): void => {
+    if (fatalStorage)
+      fail("STORAGE_UNAVAILABLE", "Broker storage is unavailable");
+    try {
+      snapshots.commit(JSON.stringify(next));
+      state = next;
+    } catch (error) {
+      fatalStorage = true;
+      throw error;
+    }
+  };
+
+  const updateJob = (id: string, change: Partial<StoredJob>): BrokerState => {
+    const job = state.jobs[id];
+    if (!job) return fail("CORRUPT_STATE", "Broker job is missing");
+    return {
+      ...state,
+      generation: state.generation + 1,
+      jobs: { ...state.jobs, [id]: { ...job, ...change } },
+    };
+  };
+
+  const getJob = (id: string): StoredJob => {
+    const job = state.jobs[id];
+    if (!job) return fail("JOB_NOT_FOUND", "Job was not found");
+    return job;
+  };
+
+  const view = (job: StoredJob): JobView => {
+    return freezeView(job);
+  };
+
+  const makeSnapshot = (): BrokerSnapshot => {
+    const sessionView = session.snapshot();
+    const snapshot: BrokerSnapshot = {
+      instanceId: state.instanceId,
+      generation: state.generation,
+      paused: state.paused,
+      active: sessionView.active?.jobId ?? null,
+      unresolved: Object.values(state.jobs).filter(
+        (job) => job.state === "needs_reconciliation",
+      ).length,
+    };
+    return Object.freeze(snapshot);
+  };
+
+  const session = createBrokerSession<JobContext>();
+
+  const quarantine = (job: StoredJob): void => {
+    if (!isQuarantined(job.document)) quarantined.push(job.document);
+  };
+
+  const isQuarantined = (document: DocumentPin): boolean => {
+    return quarantined.some((entry) => sameTarget(entry, document));
+  };
+
+  const clearQuarantine = (document: DocumentPin): void => {
+    for (let index = quarantined.length - 1; index >= 0; index--) {
+      if (sameTarget(quarantined[index]!, document))
+        quarantined.splice(index, 1);
+    }
+  };
+
+  const persistResponse = (
+    job: StoredJob,
+    sequence: number,
+    attemptId: string | null,
+    outcome: ResponseEvidence["outcome"],
+  ): void => {
+    evidence.createResponse(
+      job.id,
+      sequence,
+      outcomeResponse(job, sequence, attemptId, outcome),
+    );
+  };
+
+  const recordNotStarted = (
+    job: StoredJob,
+    outcome: JsonValue,
+  ): Partial<StoredJob> => {
+    const sequence =
+      job.attempt === 0 && job.reconciliationSequence === 0
+        ? 0
+        : job.attempt + 1;
+    if (sequence > 0 && evidence.hasDispatch(job.id, sequence))
+      fail(
+        "RECEIPT_MISMATCH",
+        "A not-started outcome conflicts with durable dispatch evidence",
+      );
+    persistResponse(job, sequence, null, outcome);
+    return {};
+  };
+
+  const denyQuarantined = (job: StoredJob): BrokerState => {
+    const error = safeError(
+      "DOCUMENT_REQUIRES_UNLOCK",
+      "The target document has unresolved execution evidence; unlock or reconcile it before retrying.",
+    );
+    const evidenceChange = recordNotStarted(job, {
+      kind: "not-started",
+      error,
+    });
+    return updateJob(job.id, {
+      state: "failed",
+      error,
+      ...evidenceChange,
+    });
+  };
+
+  const holdPhysical = (
+    owner: Grant | Hold | null,
+    reason: string,
+    commitState?: BrokerState,
+  ): Hold => {
+    const nextHold = session.hold(owner, reason, () => {
+      if (commitState) commit(commitState);
+    });
+    pendingHold = nextHold;
+    return nextHold;
+  };
+
+  const releasePhysical = (
+    owner: Grant | Hold,
+    commitState: BrokerState,
+  ): void => {
+    session.settle(owner, () => commit(commitState));
+    if (owner === pendingHold) pendingHold = null;
+  };
+
+  let wakeScheduler = () => {};
+  const execution = createBrokerExecution(
+    {
+      executor: options.executor,
+      requests,
+      prepared,
+      getJob,
+      updateJob,
+      commit,
+      acquireTurn: (jobId) =>
+        session.acquire({ job: { id: jobId } }, createTurnIdentity(jobId)),
+      isActiveTurn: (jobId) => session.snapshot().active?.jobId === jobId,
+      holdPhysical,
+      releasePhysical,
+      isQuarantined,
+      denyQuarantined,
+      recordNotStarted,
+      persistResponse,
+      createDispatch: (jobId, sequence, value) =>
+        evidence.createDispatch(jobId, sequence, value),
+      quarantine,
+      isHeld: () => session.snapshot().held !== null,
+      wakeScheduler: () => wakeScheduler(),
+    },
+    prepareConcurrency,
+  );
+
+  const createAdmittedJob = (
+    clientId: string,
+    request: ExecuteRequest,
+  ): StoredJob => {
+    const id = randomUUID();
+    const hashes: BrokerHashes = Object.freeze({
+      inputHash: hash(JSON.stringify(request)),
+      sourceHash: hash(request.code),
+    });
+    const job: StoredJob = Object.freeze({
+      id,
+      clientId,
+      requestId: request.requestId,
+      document: request.document,
+      hashes,
+      state: "preparing",
+      acceptedAt: Date.now(),
+      queueOrder: state.nextQueueOrder,
+      attempt: 0,
+      attemptId: null,
+      reconciliationSequence: 0,
+    });
+    evidence.createRequest(id, {
+      version: 1,
+      request,
+      clientId,
+      requestId: request.requestId,
+      hashes,
+    } satisfies RequestEvidence);
+    requests.set(id, request);
+    const next: BrokerState = {
+      ...state,
+      generation: state.generation + 1,
+      nextQueueOrder: state.nextQueueOrder + 1,
+      jobs: { ...state.jobs, [id]: job },
+    };
+    commit(next);
+    return job;
+  };
+
+  const applyReconciliation = (
+    job: StoredJob,
+    result: Reconciliation,
+    sequence: number,
+  ): StoredJob => {
+    if (result.kind === "verified-settled") {
+      const terminal = validateTerminal(result.outcome);
+      return {
+        ...job,
+        state: terminal.kind === "completed" ? "succeeded" : "failed",
+        ...(terminal.kind === "completed" && terminal.result !== undefined
+          ? { result: terminal.result }
+          : {}),
+        ...(terminal.kind === "failed" ? { error: terminal.error } : {}),
+        ...(terminal.kind === "completed" ? { error: undefined } : {}),
+        reconciliationSequence: sequence,
+      };
+    }
+    if (result.kind === "verified-not-dispatched")
+      return {
+        ...job,
+        state: "preparing",
+        attemptId: null,
+        error: undefined,
+        reconciliationSequence: sequence,
+      };
+    return { ...job, reconciliationSequence: sequence };
+  };
+
+  const restoreReconciliationEvidence = (job: StoredJob): StoredJob => {
+    const records = evidence.listReconciliations(job.id);
+    if (records.length < job.reconciliationSequence)
+      fail("CORRUPT_STATE", "Snapshot refers to missing reconciliation evidence");
+    let restoredJob = job;
+    for (let index = 0; index < records.length; index++) {
+      const record = records[index]!;
+      const expectedSequence = index + 1;
+      if (record.sequence !== expectedSequence)
+        fail("CORRUPT_STATE", "Reconciliation evidence sequence has a gap");
+      if (!record.value || typeof record.value !== "object")
+        fail("CORRUPT_STATE", "Reconciliation evidence is invalid");
+      const saved = record.value as Partial<ReconciliationEvidence>;
+      const result = saved.result as Reconciliation | undefined;
+      if (!result)
+        return fail("CORRUPT_STATE", "Reconciliation evidence has no result");
+      if (
+        saved.version !== 1 ||
+        (saved.jobId !== undefined && saved.jobId !== job.id) ||
+        (saved.sequence !== undefined &&
+          saved.sequence !== record.sequence) ||
+        saved.requestId !== job.requestId ||
+        !isDeepStrictEqual(saved.hashes, job.hashes) ||
+        result.jobId !== job.id ||
+        result.requestId !== job.requestId ||
+        !isDeepStrictEqual(result.hashes, job.hashes)
+      )
+        fail("RECEIPT_MISMATCH", "Reconciliation evidence does not match its request");
+      if (record.sequence <= job.reconciliationSequence) continue;
+      if (restoredJob.state !== "needs_reconciliation")
+        fail(
+          "RECEIPT_MISMATCH",
+          "A reconciliation checkpoint follows already-resolved evidence",
+        );
+      if (
+        saved.jobId !== job.id ||
+        saved.sequence !== record.sequence ||
+        saved.attempt !== result.attempt ||
+        saved.attemptId !== result.attemptId
+      )
+        fail(
+          "RECEIPT_MISMATCH",
+          "Uncommitted reconciliation evidence lacks attempt-bound identity",
+        );
+      const validated = validateReconciliation(result, restoredJob);
+      restoredJob = applyReconciliation(
+        restoredJob,
+        validated,
+        record.sequence,
+      );
+      if (
+        validated.kind === "verified-settled" ||
+        validated.kind === "verified-not-dispatched"
+      )
+        clearQuarantine(job.document);
+    }
+    return restoredJob;
+  };
+
+  const errorFromResponse = (value: JsonValue): {
+    readonly code: string;
+    readonly message: string;
+  } => {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      fail("RECEIPT_MISMATCH", "Not-started response has no error evidence");
+    const error = (value as { error?: unknown }).error;
+    if (
+      !error ||
+      typeof error !== "object" ||
+      typeof (error as { code?: unknown }).code !== "string" ||
+      !/^[A-Z][A-Z0-9_]{0,63}$/.test(
+        (error as { code: string }).code,
+      ) ||
+      typeof (error as { message?: unknown }).message !== "string"
+    )
+      fail("RECEIPT_MISMATCH", "Not-started response error is invalid");
+    return safeError(
+      (error as { code: string }).code,
+      (error as { message: string }).message,
+    );
+  };
+
+  const verifyLoadedJobs = (): void => {
+    const jobs = { ...state.jobs };
+    let changed = restored !== null;
+    for (const original of Object.values(state.jobs)) {
+      const request = assertRequestEvidence(
+        evidence.readRequest<unknown>(original.id),
+        original,
+      ).request;
+      requests.set(original.id, request);
+      let job = restoreReconciliationEvidence(original);
+      if (job !== original) changed = true;
+
+      if (job.state === "running" || job.state === "sending") {
+        const stored = evidence.readResponse<unknown>(job.id, job.attempt);
+        const response =
+          stored === null || job.attemptId === null
+            ? null
+            : validateResponseEvidence(
+                stored,
+                job,
+                job.attempt,
+                job.attemptId,
+              );
+        if (response) {
+          const result = response.outcome as ExecutionOutcome;
+          if (result.kind === "completed" || result.kind === "failed") {
+            if (result.turn?.kind !== "released")
+              fail(
+                "RECEIPT_MISMATCH",
+                "Terminal response evidence lacks a confirmed turn release",
+              );
+            const terminal = validateTerminal(result);
+            job = {
+              ...job,
+              state: terminal.kind === "completed" ? "succeeded" : "failed",
+              ...(terminal.kind === "completed" && terminal.result !== undefined
+                ? { result: terminal.result }
+                : {}),
+              ...(terminal.kind === "failed" ? { error: terminal.error } : {}),
+            };
+          } else if (result.kind === "unknown") {
+            job = {
+              ...job,
+              state: "needs_reconciliation",
+              error: safeError(
+                "RECONCILIATION_REQUIRED",
+                "Execution outcome is unknown; the broker will not replay it.",
+              ),
+            };
+          } else {
+            fail("RECEIPT_MISMATCH", "Execution response outcome is invalid");
+          }
+        } else {
+          job = {
+            ...job,
+            state: "needs_reconciliation",
+            error: safeError(
+              "RECONCILIATION_REQUIRED",
+              "The process stopped during execution; no automatic replay is allowed.",
+            ),
+          };
+        }
+        changed = true;
+      } else if (job.state === "preparing" || job.state === "queued") {
+        const initialResponse =
+          job.attempt === 0
+            ? evidence.readResponse<unknown>(job.id, 0)
+            : null;
+        const nextAttempt = job.attempt + 1;
+        const nextResponse = evidence.readResponse<unknown>(job.id, nextAttempt);
+        if (initialResponse !== null && nextResponse !== null)
+          fail("RECEIPT_MISMATCH", "Queued job has conflicting response evidence");
+        const stored = initialResponse ?? nextResponse;
+        if (
+          initialResponse !== null &&
+          evidence.hasDispatch(job.id, nextAttempt)
+        )
+          fail(
+            "RECEIPT_MISMATCH",
+            "Initial response conflicts with durable dispatch evidence",
+          );
+        if (stored !== null) {
+          const sequence = initialResponse === null ? nextAttempt : 0;
+          const response = validateResponseEvidence(stored, job, sequence, null);
+          const outcome = response.outcome as {
+            readonly kind?: unknown;
+          };
+          if (sequence > 0 && evidence.hasDispatch(job.id, sequence))
+            fail(
+              "RECEIPT_MISMATCH",
+              "Pre-dispatch response conflicts with durable dispatch evidence",
+            );
+          if (outcome.kind === "unknown") {
+            job = {
+              ...job,
+              state: "needs_reconciliation",
+              error: safeError(
+                "RECONCILIATION_REQUIRED",
+                "Execution outcome is unknown; the broker will not replay it.",
+              ),
+            };
+          } else if (outcome.kind === "cancelled" || outcome.kind === "not-started") {
+            const error = errorFromResponse(response.outcome);
+            job = {
+              ...job,
+              state: outcome.kind === "cancelled" ? "cancelled" : "failed",
+              error,
+            };
+          } else {
+            fail("RECEIPT_MISMATCH", "Initial response evidence is invalid");
+          }
+        } else if (job.attemptId !== null) {
+          job = {
+            ...job,
+            state: "needs_reconciliation",
+            error: safeError(
+              "RECONCILIATION_REQUIRED",
+              "A persisted dispatch attempt must be reconciled before retry.",
+            ),
+          };
+        } else {
+          if (evidence.hasDispatch(job.id, nextAttempt))
+            fail(
+              "RECEIPT_MISMATCH",
+              "Queued snapshot is missing its dispatch-attempt state",
+            );
+          job = { ...job, state: "preparing" };
+        }
+        changed = true;
+      } else if (job.state === "needs_reconciliation" && job.attemptId !== null) {
+        const stored = evidence.readResponse<unknown>(job.id, job.attempt);
+        if (stored !== null) {
+          const response = validateResponseEvidence(
+            stored,
+            job,
+            job.attempt,
+            job.attemptId,
+          );
+          if (
+            (response.outcome as { readonly kind?: unknown }).kind !== "unknown"
+          )
+            fail("RECEIPT_MISMATCH", "Unresolved job has terminal response evidence");
+        }
+      }
+      if (job.state === "needs_reconciliation") quarantine(job);
+      jobs[job.id] = job;
+    }
+    if (changed)
+      commit({ ...state, generation: state.generation + 1, jobs });
+  };
+
+  verifyLoadedJobs();
+  const startupTurn = await trackOperation(() =>
+    recoverPhysicalTurn(options.executor),
+  );
+  if (startupTurn.kind !== "released")
+    holdPhysical(null, startupTurn.reason ?? "Startup runtime state is unknown");
+
+  const maintain = (): void => {
+    if (fatalStorage || shuttingDown) return;
+    for (const job of Object.values(state.jobs)) {
+      if (job.state === "queued" && isQuarantined(job.document)) {
+        commit(denyQuarantined(job));
+      }
+    }
+  };
+
+  const scheduler = createBrokerScheduler<StoredJob>({
+    maintain,
+    canSelect: () =>
+      !fatalStorage &&
+      !shuttingDown &&
+      !state.paused &&
+      !reconciling &&
+      session.snapshot().active === null &&
+      session.snapshot().held === null,
+    select: () =>
+      Object.values(state.jobs)
+        .filter((job) => job.state === "queued")
+        .sort((left, right) => left.queueOrder - right.queueOrder)[0] ?? null,
+    start: (job) => trackOperation(() => execution.execute(job.id)),
+    defer: (wake) => {
+      setImmediate(wake);
+    },
+    onFailure: () => {
+      fatalStorage = true;
+    },
+  });
+  wakeScheduler = () => scheduler.wakeup();
+
+  for (const job of Object.values(state.jobs)) {
+    if (job.state === "preparing")
+      void trackOperation(() => execution.prepareJob(job)).catch(() => {});
+  }
+
+  const findOwned = (clientId: string, requestId: string): StoredJob => {
+    const job = Object.values(state.jobs).find(
+      (candidate) =>
+        candidate.requestId === requestId && candidate.clientId === clientId,
+    );
+    if (!job) return fail("JOB_NOT_FOUND", "Job was not found");
+    return job;
+  };
+
+  const reconcile = async (jobId: string): Promise<JobView> => {
+    if (session.snapshot().active) fail("BROKER_SESSION_BUSY", "A physical turn is active");
+    if (reconciling) fail("BROKER_SESSION_BUSY", "Reconciliation is already active");
+    const job = getJob(jobId);
+    if (job.state !== "needs_reconciliation")
+      fail("INVALID_STATE", "Only unresolved jobs can be reconciled");
+    const request = requests.get(jobId);
+    if (!request) fail("CORRUPT_STATE", "Accepted request is missing");
+    if (job.attemptId === null)
+      return fail(
+        "ATTEMPT_ID_UNAVAILABLE",
+        "This unresolved job has no trustworthy dispatch-attempt identity",
+      );
+    const recoveryRequest: RecoveryRequest = {
+      jobId,
+      requestId: job.requestId,
+      attempt: job.attempt,
+      attemptId: job.attemptId,
+      document: job.document,
+      hashes: job.hashes,
+    };
+    reconciling = true;
+    let durableTurnRelease = false;
+    try {
+      const evidenceResult = validateReconciliation(
+        await options.executor.reconcile(recoveryRequest),
+        job,
+      );
+      const sequence = job.reconciliationSequence + 1;
+      const reconciliationEvidence: ReconciliationEvidence = {
+        version: 1,
+        jobId,
+        requestId: job.requestId,
+        attempt: job.attempt,
+        attemptId: job.attemptId,
+        sequence,
+        hashes: job.hashes,
+        result: evidenceResult,
+      };
+      evidence.createReconciliation(jobId, sequence, reconciliationEvidence);
+      durableTurnRelease = evidenceResult.turn.kind === "released";
+      const next = updateJob(
+        jobId,
+        applyReconciliation(job, evidenceResult, sequence),
+      );
+      if (
+        evidenceResult.kind === "verified-settled" ||
+        evidenceResult.kind === "verified-not-dispatched"
+      )
+        clearQuarantine(job.document);
+
+      const turn = evidenceResult.turn;
+      if (
+        pendingHold &&
+        pendingHold.jobId === job.id &&
+        turn.kind === "released"
+      ) {
+        releasePhysical(pendingHold, next);
+      } else if (
+        pendingHold === null &&
+        turn.kind !== "released" &&
+        session.snapshot().active === null
+      ) {
+        holdPhysical(
+          null,
+          turn.reason ?? "Reconciliation did not prove physical-turn release",
+          next,
+        );
+      } else {
+        commit(next);
+      }
+
+      if (evidenceResult.kind === "verified-not-dispatched") {
+        await execution.prepareJob(getJob(jobId));
+      } else {
+        scheduler.wakeup();
+      }
+      return view(getJob(jobId));
+    } catch (error) {
+      if (!durableTurnRelease && pendingHold === null && !fatalStorage)
+        holdPhysical(
+          null,
+          "Reconciliation did not confirm physical-turn release.",
+          { ...state, generation: state.generation + 1 },
+        );
+      throw error;
+    } finally {
+      reconciling = false;
+      scheduler.wakeup();
+    }
+  };
+
+  const refreshPhysicalTurn = async (): Promise<BrokerSnapshot> => {
+    if (session.snapshot().active)
+      fail("BROKER_SESSION_BUSY", "A physical turn is active");
+    if (reconciling)
+      fail("BROKER_SESSION_BUSY", "Runtime recovery is already active");
+    reconciling = true;
+    try {
+      const turn = await recoverPhysicalTurn(options.executor);
+      if (turn.kind === "released" && pendingHold) {
+        const hold = pendingHold;
+        const next = { ...state, generation: state.generation + 1 };
+        releasePhysical(hold, next);
+      } else if (turn.kind !== "released" && pendingHold === null) {
+        holdPhysical(null, turn.reason ?? "Executor runtime state is unresolved");
+      }
+      return makeSnapshot();
+    } finally {
+      reconciling = false;
+      scheduler.wakeup();
+    }
+  };
+
+  const internal: BrokerInternalPort = Object.freeze({
+    reconcile: async (jobId: string) => {
+      assertOpen();
+      return await trackOperation(() => reconcile(jobId));
+    },
+    refreshPhysicalTurn: async () => {
+      assertOpen();
+      return await trackOperation(() => refreshPhysicalTurn());
+    },
+    shutdown,
+  });
+
+  return Object.freeze({
+    async submit(clientId: string, input: ExecuteRequest): Promise<JobView> {
+      assertOpen();
+      if (fatalStorage) fail("STORAGE_UNAVAILABLE", "Broker storage is unavailable");
+      if (typeof clientId !== "string" || !clientId.trim() || clientId.length > 256)
+        fail("INVALID_CLIENT", "Client identity must be a bounded nonempty string");
+      const request = decodeExecuteRequest(input);
+      const sameOwnerJobs = Object.values(state.jobs).map((job) => ({
+        id: job.id,
+        requestId: job.requestId,
+        clientId: job.clientId,
+        request: requests.get(job.id) as unknown as Record<string, unknown>,
+      }));
+      const matched = matchAdmittedRequest(
+        sameOwnerJobs,
+        clientId,
+        request.requestId,
+        request as unknown as Record<string, unknown>,
+      );
+      if (matched) return view(getJob(matched));
+      const job = createAdmittedJob(clientId, request);
+      if (isQuarantined(job.document)) {
+        commit(denyQuarantined(job));
+        return view(getJob(job.id));
+      }
+      await trackOperation(() => execution.prepareJob(job));
+      scheduler.wakeup();
+      return view(getJob(job.id));
+    },
+    async get(clientId: string, requestId: string): Promise<JobView> {
+      const job = findOwned(clientId, requestId);
+      return view(job);
+    },
+    async cancel(clientId: string, requestId: string): Promise<JobView> {
+      assertOpen();
+      const job = findOwned(clientId, requestId);
+      if (job.state !== "preparing" && job.state !== "queued") return view(job);
+      const error = safeError("CANCELLED", "The queued request was cancelled before dispatch.");
+      const evidenceChange = recordNotStarted(job, {
+        kind: "cancelled",
+        error,
+      });
+      prepared.delete(job.id);
+      commit(updateJob(job.id, {
+        state: "cancelled",
+        error,
+        ...evidenceChange,
+      }));
+      return view(getJob(job.id));
+    },
+    async status(): Promise<BrokerSnapshot> {
+      return makeSnapshot();
+    },
+    async control(
+      action: "pause" | "resume",
+      requestId: string,
+    ): Promise<BrokerSnapshot> {
+      assertOpen();
+      if (!requestId.trim() || requestId.length > 256)
+        fail("INVALID_REQUEST", "Control request ID must be bounded and nonempty");
+      const previous = state.controls[requestId];
+      if (previous && previous !== action)
+        fail("REQUEST_CONFLICT", "Control request ID was already used");
+      if (previous === action) return makeSnapshot();
+      const controls = previous
+        ? state.controls
+        : { ...state.controls, [requestId]: action };
+      const next: BrokerState = {
+        ...state,
+        generation: state.generation + 1,
+        paused: action === "pause",
+        controls,
+      };
+      commit(next);
+      scheduler.wakeup();
+      return makeSnapshot();
+    },
+    internal,
+  });
+};

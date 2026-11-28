@@ -1,0 +1,59 @@
+export type JsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly JsonValue[]
+  | { readonly [key: string]: JsonValue };
+
+/** A target pin, not permission to select another document after admission. */
+export interface DocumentPin {
+  readonly name: string;
+  readonly creationId: string;
+  readonly fileId?: string;
+  readonly version?: number;
+}
+
+export interface ExecuteRequest {
+  readonly requestId: string;
+  readonly code: string;
+  readonly document: DocumentPin;
+  readonly timeoutMs?: number;
+}
+
+export type JobState =
+  | "preparing"
+  | "queued"
+  | "running"
+  | "sending"
+  | "needs_reconciliation"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "expired";
+
+export interface JobView {
+  readonly id: string;
+  readonly requestId: string;
+  readonly state: JobState;
+  readonly sourceHash: string;
+  readonly result?: JsonValue;
+  readonly error?: { readonly code: string; readonly message: string };
+}
+
+export interface BrokerSnapshot {
+  readonly instanceId: string;
+  readonly generation: number;
+  readonly paused: boolean;
+  readonly active: string | null;
+  readonly unresolved: number;
+}
+
+/** Client identity belongs to the host transport, never the execution payload. */
+export interface BrokerPort {
+  submit(clientId: string, request: ExecuteRequest): Promise<JobView>;
+  get(clientId: string, requestId: string): Promise<JobView>;
+  cancel(clientId: string, requestId: string): Promise<JobView>;
+  status(): Promise<BrokerSnapshot>;
+  control(action: "pause" | "resume", requestId: string): Promise<BrokerSnapshot>;
+}

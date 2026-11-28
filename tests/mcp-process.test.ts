@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 
-function responseRows(output: string): Record<string, unknown>[] {
+const responseRows = (output: string): Record<string, unknown>[] => {
   return output
     .trim()
     .split("\n")
@@ -13,7 +13,7 @@ function responseRows(output: string): Record<string, unknown>[] {
       assert(value !== null && typeof value === "object" && !Array.isArray(value));
       return value as Record<string, unknown>;
     });
-}
+};
 
 test("a separate stdio process uses one broker-assigned owner and keeps stdout protocol-only", async () => {
   const child = spawn(
