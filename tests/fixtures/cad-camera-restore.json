@@ -1,0 +1,13 @@
+{
+  "document": {
+    "creationId": "camera-restore-creation",
+    "name": "Camera restore fixture",
+    "dataFileId": null
+  },
+  "eye": [8, 6, 5],
+  "target": [1, 0.6, 0.5],
+  "up": [0, 0, 1],
+  "cameraType": "OrthographicCameraType",
+  "units": "cm",
+  "extents": [30, 12]
+}
