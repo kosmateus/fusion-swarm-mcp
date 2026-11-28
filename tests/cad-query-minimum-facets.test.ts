@@ -118,6 +118,48 @@ test("one metric aggregates known and missing values without geometry or query c
   assert.match(result.stdout, /METRIC_STATS_PASS/);
 });
 
+test("name matching without rejection diagnostics emits only its canonical predicate", async () => {
+  const runtime = createCadRuntime({
+    sourceRoot: process.cwd(),
+    methods: [
+      {
+        operation: "fixture.query-name-match",
+        roots: ["_entity_name_matches"],
+        conditions: {},
+        definitions: cadEntityQueryFacetDefinitions,
+        sources: cadEntityQueryFacetSources,
+        buildWrapper: () =>
+          [
+            'assert _entity_name_matches("OwnedBody", "OwnedBody") is True',
+            'assert _entity_name_matches("OtherBody", "OwnedBody") is False',
+            'print("NAME_MATCH_PASS")',
+            "",
+          ].join("\n"),
+      },
+    ],
+  });
+  const prepared = runtime.prepare({
+    operation: "fixture.query-name-match",
+    data: { filters: { name: "OwnedBody" } },
+    document: { name: "Owned", creationId: "offline-owned-query" },
+  });
+  assert.doesNotMatch(
+    prepared.request.code,
+    /_entity_name_reasons|_entity_name_filter|CadContext|adsk|typing|Sequence|Mapping|return \[\]/
+  );
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(prepared.request.code));
+  const result = spawnSync(
+    "python3",
+    ["-I", "-S", "-B", "-c", prepared.request.code],
+    { encoding: "utf8" }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /NAME_MATCH_PASS/);
+});
+
 test("count intervals preserve exact integer validation without unit evaluation or context", async () => {
   const runtime = createCadRuntime({
     sourceRoot: process.cwd(),

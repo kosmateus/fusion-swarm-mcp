@@ -67,18 +67,14 @@ def _cad_direction(value: object) -> list[float]:
     return [item / norm for item in values]
 
 
-def _cad_parameter_snapshot(parameter: 'adsk.fusion.Parameter') -> 'JsonRecord':
-    attribute = _cad_cast('_EntityCoreTypes.Attribute | None', parameter.attributes.itemByName(_ENTITY_PARAMETER_GROUP, 'metadata'))
+def _cad_parameter_info(ctx: 'CadContext', parameter: 'adsk.fusion.Parameter') -> 'JsonRecord':
+    attribute = _cad_cast('adsk.core.Attribute | None', parameter.attributes.itemByName(_ENTITY_PARAMETER_GROUP, 'metadata'))
     is_text = parameter.unit.lower() == 'text'
     return {'name': parameter.name, 'expression': parameter.expression, 'unit': parameter.unit,
             'value': parameter.textValue if is_text else parameter.value,
             'valueType': 'text' if is_text else 'numeric',
             'valueUnits': None if is_text else 'Fusion internal units (cm, rad, kg, s)',
             'comment': parameter.comment, 'metadata': _cad_cast('JsonValue', json.loads(attribute.value)) if attribute else {}}
-
-
-def _cad_parameter_info(ctx: 'CadContext', parameter: 'adsk.fusion.Parameter') -> 'JsonRecord':
-    return _cad_parameter_snapshot(parameter)
 
 
 _ENTITY_FRAME_GROUP = 'fmcad.frames'
@@ -158,7 +154,6 @@ def _cad_context_entities(ctx: "CadContext", kind: "str | None",
 
 
 if _CAD_TYPE_CHECKING:
-    import adsk.core as _EntityCoreTypes
     from typing import Iterable, Literal, NotRequired as _EntityNotRequired, Protocol as _EntityProtocol, TypedDict as _EntityTypedDict
 
     class _EntityEnumValue(_EntityProtocol):
@@ -562,8 +557,12 @@ def _entity_name_filter(value: object) -> str:
     return value
 
 
+def _entity_name_matches(name: object, expected: str) -> bool:
+    return name == expected
+
+
 def _entity_name_reasons(name: object, expected: str) -> list[str]:
-    return ['name'] if name != expected else []
+    return [] if _entity_name_matches(name, expected) else ['name']
 
 
 def _entity_geometry_filter(value: object, supported: "Sequence[str]") -> str:

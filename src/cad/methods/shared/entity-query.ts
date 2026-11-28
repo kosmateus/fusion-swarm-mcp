@@ -78,9 +78,14 @@ export const cadEntityQueryFacetDefinitions: readonly CadSourceDefinition[] = [
     dependencies: [],
   },
   {
+    symbol: "_entity_name_matches",
+    sourceId: "shared.entity-query.name-matches",
+    dependencies: [],
+  },
+  {
     symbol: "_entity_name_reasons",
     sourceId: "shared.entity-query.name-reasons",
-    dependencies: [],
+    dependencies: [{ symbol: "_entity_name_matches" }],
   },
   {
     symbol: "_entity_geometry_filter",
@@ -152,11 +157,6 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_cad_parameter_info",
     sourceId: "shared.entity-query.cad-parameter-info",
-    dependencies: [{ symbol: "_cad_parameter_snapshot" }],
-  },
-  {
-    symbol: "_cad_parameter_snapshot",
-    sourceId: "shared.entity-query.cad-parameter-snapshot",
     dependencies: [
       { symbol: "_ENTITY_PARAMETER_GROUP" },
       { symbol: "_cad_cast" },
@@ -514,11 +514,6 @@ export const cadEntityQuerySources: readonly CadSourceReference[] = [
     symbol: "_entity_group_rows",
   },
   {
-    id: "shared.entity-query.cad-parameter-snapshot",
-    filename,
-    symbol: "_cad_parameter_snapshot",
-  },
-  {
     id: "shared.entity-query.enum",
     filename,
     symbol: "enum",
@@ -741,19 +736,7 @@ export const cadEntityQuerySources: readonly CadSourceReference[] = [
   },
 ] as const;
 
-export const cadEntityParameterSnapshotTypingSources: readonly CadSourceReference[] =
-  [
-    {
-      id: "shared.entity-query.type.parameter-core",
-      filename,
-      symbol: "_EntityCoreTypes",
-      importName: "adsk.core",
-      guard: "_CAD_TYPE_CHECKING",
-    },
-  ];
-
 export const cadEntityQueryTypingSources: readonly CadSourceReference[] = [
-  ...cadEntityParameterSnapshotTypingSources,
   {
     id: "shared.entity-query.type.Iterable",
     filename,
