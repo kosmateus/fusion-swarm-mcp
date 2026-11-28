@@ -102,6 +102,13 @@ export const cadEntityBodyValidityPlan = {
   ],
 } as const;
 
+const cadEntityBodySnapshotMappingTypingSource: CadSourceReference = {
+  id: `${sourceId("body-snapshot-typing")}.Mapping`,
+  filename,
+  symbol: "Mapping",
+  importName: "collections.abc.Mapping",
+};
+
 export const cadEntityBodySnapshotPlan = {
   roots: ["_cad_entity_native_body_snapshot"],
   definitions: [
@@ -136,10 +143,7 @@ export const cadEntityBodySnapshotPlan = {
       importName: "adsk.fusion",
     },
     {
-      id: `${sourceId("body-snapshot-typing")}.Mapping`,
-      filename,
-      symbol: "Mapping",
-      importName: "collections.abc.Mapping",
+      ...cadEntityBodySnapshotMappingTypingSource,
     },
   ],
 } as const;
@@ -293,4 +297,26 @@ export const cadEntityRootBodyContextPlan = {
   definitions: cadEntityRootBodyContextDefinitions,
   sources: cadEntityRootBodyContextSources,
   typingSources: cadEntityRootBodyContextTypingSources,
+} as const;
+
+export const cadEntityRootBodySnapshotPlan = {
+  roots: [
+    ...cadEntityRootBodyContextPlan.roots,
+    ...cadEntityBodyCandidatesPlan.roots,
+    ...cadEntityBodySnapshotPlan.roots,
+  ],
+  definitions: [
+    ...cadEntityRootBodyContextPlan.definitions,
+    ...cadEntityBodyCandidatesPlan.definitions,
+    ...cadEntityBodySnapshotPlan.definitions,
+  ],
+  sources: [
+    ...cadEntityRootBodyContextPlan.sources,
+    ...cadEntityBodyCandidatesPlan.sources,
+    ...cadEntityBodySnapshotPlan.sources,
+  ],
+  typingSources: [
+    ...cadEntityRootBodyContextTypingSources,
+    cadEntityBodySnapshotMappingTypingSource,
+  ],
 } as const;

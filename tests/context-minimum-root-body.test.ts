@@ -8,6 +8,7 @@ import {
   cadEntityBodySnapshotPlan,
   cadEntityBodyValidityPlan,
   cadEntityRootBodyContextPlan,
+  cadEntityRootBodySnapshotPlan,
 } from "../src/cad/methods/shared/entity-context";
 import { createPythonAdmission } from "../src/python";
 import type { CadSourceDefinition, CadSourceReference } from "../src/cad/types";
@@ -58,6 +59,9 @@ const checkStrict = async (code: string) => {
   await admission.check(admission.prepare(code));
 };
 
+const fusionTypingImportCount = (code: string) =>
+  (code.match(/^[ \t]{4}import adsk\.fusion$/gm) ?? []).length;
+
 test("root/body context emits pinned identity and body-only ref members", async () => {
   const code = preparePlan(
     "fixture.entity-context.root-body",
@@ -71,6 +75,7 @@ test("root/body context emits pinned identity and body-only ref members", async 
       ].join("\n")
   );
 
+  assert.equal(fusionTypingImportCount(code), 1);
   for (const required of [
     "class _CadRootBodyContext",
     "def assert_identity(",
@@ -136,6 +141,7 @@ test("body-candidate facet emits only native body enumeration", async () => {
       ].join("\n")
   );
 
+  assert.equal(fusionTypingImportCount(code), 1);
   assert.match(code, /def _cad_entity_candidate_bodies\(/);
   assert.match(code, /component\.bRepBodies/);
   assert.match(
@@ -187,6 +193,7 @@ test("body-validity facet emits only the shared topology guard", async () => {
       ].join("\n")
   );
 
+  assert.equal(fusionTypingImportCount(code), 1);
   assert.match(code, /def _cad_entity_assert_body_valid\(/);
   assert.match(
     code,
@@ -231,6 +238,7 @@ test("body snapshot facet emits only the validated native body projection", asyn
       ].join("\n")
   );
 
+  assert.equal(fusionTypingImportCount(code), 1);
   for (const required of [
     "def _cad_entity_assert_body_valid(",
     "def _cad_entity_native_body_snapshot(",
@@ -282,6 +290,75 @@ test("body snapshot facet emits only the validated native body projection", asyn
       "try: _cad_entity_native_body_snapshot(body, reference)",
       "except ValueError as error: assert 'Invalid entity' in str(error)",
       "else: raise AssertionError('invalid body was accepted')",
+    ].join("\n")
+  );
+});
+
+test("combined root/body snapshot plan emits SDK Fusion typing once", async () => {
+  const code = preparePlan(
+    "fixture.entity-context.root-body-snapshot",
+    cadEntityRootBodySnapshotPlan,
+    () =>
+      [
+        "def inspect_root_bodies(doc: 'adsk.core.Document', design: 'adsk.fusion.Design') -> 'list[dict[str, object]]':",
+        "    ctx = _cad_entity_root_body_context(doc, design)",
+        "    return [_cad_entity_native_body_snapshot(body, ctx.ref(body)) for body in _cad_entity_candidate_bodies(ctx.root)]",
+        "",
+      ].join("\n")
+  );
+
+  assert.equal(fusionTypingImportCount(code), 1);
+  assert.equal((code.match(/^[ \t]{4}import adsk\.core$/gm) ?? []).length, 1);
+  assert.match(code, /from collections\.abc import Mapping/);
+  for (const required of [
+    "class _CadRootBodyContext",
+    "def _cad_entity_candidate_bodies(",
+    "def _cad_entity_assert_body_valid(",
+    "def _cad_entity_native_body_snapshot(",
+    "_cad_entity_assert_body_valid(body)",
+  ]) {
+    assert.ok(code.includes(required), required);
+  }
+  for (const excluded of [
+    "class CadContext",
+    "class _CadQueryContext",
+    "_cad_geometry",
+    "_cad_entity_query_context",
+    "FeatureHealthStates",
+    "Callable",
+    "Sequence",
+    "import json",
+    "import math",
+    "import re",
+  ]) {
+    assert.equal(code.includes(excluded), false, excluded);
+  }
+  await checkStrict(code);
+  runPython(
+    code,
+    [
+      "class Collection:",
+      "    def __init__(self, values): self.values = values",
+      "    @property",
+      "    def count(self): return len(self.values)",
+      "    def item(self, index): return self.values[index]",
+      "class Fixture: pass",
+      "class Point:",
+      "    def __init__(self, x, y, z): self.x, self.y, self.z = x, y, z",
+      "doc = Fixture(); doc.creationId = 'pinned'; doc.isValid = True",
+      "design = Fixture(); design.parentDocument = doc",
+      "root = Fixture(); design.rootComponent = root",
+      "body = Fixture(); body.entityToken = 'body-token'; body.name = 'OwnedBody'",
+      "body.objectType = 'adsk::fusion::BRepBody'; body.isValid = True",
+      "body.isVisible = True; body.isSolid = True",
+      "body.boundingBox = Fixture(); body.boundingBox.minPoint = Point(0, 0, 0); body.boundingBox.maxPoint = Point(1, 2, 3)",
+      "body.area = 22; body.volume = 6",
+      "root.bRepBodies = Collection([body])",
+      "ctx = _cad_entity_root_body_context(doc, design)",
+      "snapshots = [_cad_entity_native_body_snapshot(item, ctx.ref(item)) for item in _cad_entity_candidate_bodies(ctx.root)]",
+      "assert len(snapshots) == 1 and snapshots[0]['token'] == 'body-token'",
+      "assert snapshots[0]['area'] == {'value': 22.0, 'units': 'cm^2'}",
+      "assert snapshots[0]['volume'] == {'value': 6.0, 'units': 'cm^3'}",
     ].join("\n")
   );
 });
