@@ -18,7 +18,10 @@ type Handler = (
   body: Buffer,
 ) => void;
 
-async function localServer(t: TestContext, handler: Handler): Promise<string> {
+const localServer = async (
+  t: TestContext,
+  handler: Handler,
+): Promise<string> => {
   const server = http.createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -38,20 +41,20 @@ async function localServer(t: TestContext, handler: Handler): Promise<string> {
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   return `http://127.0.0.1:${address.port}`;
-}
+};
 
-function streamUntilClosed(response: http.ServerResponse): void {
+const streamUntilClosed = (response: http.ServerResponse): void => {
   response.writeHead(200);
   const timer = setInterval(() => response.write("."), 10);
   response.on("close", () => clearInterval(timer));
-}
+};
 
-function unknownOutcome(error: unknown, code: string): boolean {
+const unknownOutcome = (error: unknown, code: string): boolean => {
   assert.ok(error instanceof Error);
   assert.equal((error as NodeJS.ErrnoException).code, code);
   assert.match(error.message, /outcome unknown; inspect before retry/);
   return true;
-}
+};
 
 test("HTTP POST preserves JSON bytes, scoped MCP headers, and raw response", async (t) => {
   let received: { body: Buffer; headers: http.IncomingHttpHeaders } | undefined;

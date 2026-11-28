@@ -2,6 +2,8 @@ import type { Writable } from "node:stream";
 import { MCP_MAX_STDOUT_FRAME_BYTES } from "./constants";
 import type { JsonRpcResponse } from "./types";
 
+const STDOUT_WRITE_TIMEOUT_MS = 30_000;
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -35,6 +37,11 @@ export class McpFrameWriter {
   readonly #onClosed: (error?: Error) => void;
   #tail = Promise.resolve();
   #closed = false;
+  #closeRequested = false;
+  #streamClosed = false;
+  #awaitingErrorEvent = false;
+  #awaitingCloseAfterError = false;
+  #inFlight = 0;
 
   constructor(output: Writable, onClosed: (error?: Error) => void) {
     this.#output = output;
@@ -50,19 +57,28 @@ export class McpFrameWriter {
   }
 
   close(): void {
-    if (this.#closed) return;
     this.#closed = true;
-    this.#removeListeners();
+    this.#closeRequested = true;
+    this.#removeListenersIfReady();
   }
 
   readonly #onError = (error: Error): void => {
+    const notify = !this.#closed;
     this.#closed = true;
-    this.#onClosed(error);
+    this.#awaitingErrorEvent = false;
+    this.#awaitingCloseAfterError = true;
+    if (notify) this.#onClosed(error);
+    this.#removeListenersIfReady();
   };
 
   readonly #onClose = (): void => {
+    const notify = !this.#closed;
     this.#closed = true;
-    this.#onClosed();
+    this.#streamClosed = true;
+    this.#awaitingErrorEvent = false;
+    this.#awaitingCloseAfterError = false;
+    if (notify) this.#onClosed();
+    this.#removeListenersIfReady();
   };
 
   async #write(response: JsonRpcResponse): Promise<void> {
@@ -74,36 +90,98 @@ export class McpFrameWriter {
     if (frame.length >= MCP_MAX_STDOUT_FRAME_BYTES)
       throw new Error("Bounded MCP error response exceeds the stdout limit");
 
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const cleanup = () => {
-        this.#output.removeListener("drain", onDrain);
-        this.#output.removeListener("error", onError);
-        this.#output.removeListener("close", onClose);
-      };
-      const finish = (error?: Error) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        if (error && (error as NodeJS.ErrnoException).code !== "EPIPE")
-          reject(error);
-        else resolve();
-      };
-      const onDrain = () => finish();
-      const onError = (error: Error) => finish(error);
-      const onClose = () => finish();
-      this.#output.once("drain", onDrain);
-      this.#output.once("error", onError);
-      this.#output.once("close", onClose);
-      try {
-        if (this.#output.write(frame)) finish();
-      } catch (error) {
-        finish(error as Error);
-      }
-    });
+    this.#inFlight++;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        let writeReturned = false;
+        let callbackComplete = false;
+        let needsDrain = false;
+        let drainComplete = false;
+        let timer: NodeJS.Timeout;
+        const cleanup = () => {
+          clearTimeout(timer);
+          this.#output.removeListener("drain", onDrain);
+          this.#output.removeListener("error", onError);
+          this.#output.removeListener("close", onClose);
+        };
+        const finish = (error?: Error | null) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (error && (error as NodeJS.ErrnoException).code !== "EPIPE")
+            reject(error);
+          else resolve();
+        };
+        const maybeFinish = () => {
+          if (
+            writeReturned &&
+            callbackComplete &&
+            (!needsDrain || drainComplete)
+          )
+            finish();
+        };
+        const onDrain = () => {
+          drainComplete = true;
+          maybeFinish();
+        };
+        const onError = (error: Error) => finish(error);
+        const onClose = () =>
+          finish(
+            Object.assign(new Error("MCP stdout closed during write"), {
+              code: "EPIPE",
+            }),
+          );
+        const onWrite = (error?: Error | null) => {
+          if (error) {
+            this.#awaitingErrorEvent = true;
+            this.#awaitingCloseAfterError = true;
+            finish(error);
+            return;
+          }
+          callbackComplete = true;
+          maybeFinish();
+        };
+        timer = setTimeout(() => {
+          const error = Object.assign(
+            new Error("MCP stdout write timed out"),
+            { code: "ETIMEDOUT" },
+          );
+          this.#closed = true;
+          this.#awaitingErrorEvent = true;
+          this.#awaitingCloseAfterError = true;
+          this.#onClosed(error);
+          this.#output.destroy(error);
+          finish(error);
+        }, STDOUT_WRITE_TIMEOUT_MS);
+        this.#output.on("drain", onDrain);
+        this.#output.on("error", onError);
+        this.#output.on("close", onClose);
+        try {
+          const accepted = this.#output.write(frame, onWrite);
+          needsDrain = !accepted;
+          drainComplete = accepted;
+          writeReturned = true;
+          maybeFinish();
+        } catch (error) {
+          finish(error as Error);
+        }
+      });
+    } finally {
+      this.#inFlight--;
+      this.#removeListenersIfReady();
+    }
   }
 
-  #removeListeners(): void {
+  #removeListenersIfReady(): void {
+    if (
+      !this.#streamClosed &&
+      (!this.#closeRequested ||
+        this.#inFlight > 0 ||
+        this.#awaitingErrorEvent ||
+        this.#awaitingCloseAfterError)
+    )
+      return;
     this.#output.removeListener("error", this.#onError);
     this.#output.removeListener("close", this.#onClose);
   }

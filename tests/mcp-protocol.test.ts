@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import test from "node:test";
 import type {
   BrokerPort,
@@ -427,6 +427,137 @@ test("stdio bounds broker work while backpressure drains admitted requests", asy
   await transport.session.closed;
   assert.equal(submitted, requests.length);
   assert.equal(messages(transport.frames).length, requests.length);
+});
+
+test("stdio waits for a write callback and handles its late stream error after EOF", async () => {
+  let completeWrite!: (error?: Error | null) => void;
+  let signalWriteStarted!: () => void;
+  const writeStarted = new Promise<void>((resolve) => {
+    signalWriteStarted = resolve;
+  });
+  const output = new Writable({
+    write(_chunk, _encoding, callback) {
+      completeWrite = callback;
+      signalWriteStarted();
+    },
+  });
+  const lateError = new Error("controlled late output failure");
+  const outputErrors: Error[] = [];
+  let listenerCountAtError = 0;
+  let signalOutputError!: (error: Error) => void;
+  const outputError = new Promise<Error>((resolve) => {
+    signalOutputError = resolve;
+  });
+  const outputClosed = new Promise<void>((resolve) => {
+    output.once("close", resolve);
+  });
+  output.on("error", (error: Error) => {
+    outputErrors.push(error);
+    listenerCountAtError = output.listenerCount("error");
+    signalOutputError(error);
+  });
+
+  const input = new PassThrough();
+  const stderr = new PassThrough();
+  const session = serveStdio(new FakeBroker(), { input, output, stderr });
+  input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" })}\n`);
+  await writeStarted;
+  assert.equal(output.writableNeedDrain, false);
+  assert.ok(output.writableLength > 0);
+
+  let closedBeforeCallback = false;
+  void session.closed.then(() => {
+    closedBeforeCallback = true;
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const closedBeforeAck = closedBeforeCallback;
+
+  completeWrite(lateError);
+  await Promise.all([session.closed, outputError, outputClosed]);
+
+  assert.equal(closedBeforeAck, false);
+  assert.deepEqual(outputErrors, [lateError]);
+  assert.ok(listenerCountAtError > 1);
+  assert.equal(output.listenerCount("error"), 1);
+});
+
+test("stdio waits for the callback and drain when stdout is backpressured", async () => {
+  let completeWrite!: (error?: Error | null) => void;
+  let signalWriteStarted!: () => void;
+  const writeStarted = new Promise<void>((resolve) => {
+    signalWriteStarted = resolve;
+  });
+  const chunks: Buffer[] = [];
+  const output = new Writable({
+    highWaterMark: 1,
+    write(chunk, _encoding, callback) {
+      chunks.push(Buffer.from(chunk));
+      completeWrite = callback;
+      signalWriteStarted();
+    },
+  });
+  const input = new PassThrough();
+  const session = serveStdio(new FakeBroker(), {
+    input,
+    output,
+    stderr: new PassThrough(),
+  });
+  input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" })}\n`);
+  await writeStarted;
+  assert.equal(output.writableNeedDrain, true);
+
+  let closedBeforeCallback = false;
+  void session.closed.then(() => {
+    closedBeforeCallback = true;
+  });
+  output.emit("drain");
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const closedBeforeAck = closedBeforeCallback;
+
+  completeWrite();
+  await session.closed;
+
+  assert.equal(closedBeforeAck, false);
+  assert.equal(output.writableNeedDrain, false);
+  assert.equal(output.listenerCount("drain"), 0);
+  assert.equal(output.listenerCount("error"), 0);
+  assert.deepEqual(messages(chunks), [
+    { jsonrpc: "2.0", id: 2, result: {} },
+  ]);
+});
+
+test("stdio bounds a stalled stdout write and cleans up after timeout", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let signalWriteStarted!: () => void;
+  const writeStarted = new Promise<void>((resolve) => {
+    signalWriteStarted = resolve;
+  });
+  const output = new Writable({
+    write() {
+      signalWriteStarted();
+    },
+  });
+  const outputErrors: Error[] = [];
+  output.on("error", (error: Error) => outputErrors.push(error));
+  const outputClosed = new Promise<void>((resolve) => {
+    output.once("close", resolve);
+  });
+  const input = new PassThrough();
+  const session = serveStdio(new FakeBroker(), {
+    input,
+    output,
+    stderr: new PassThrough(),
+  });
+  input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "ping" })}\n`);
+  await writeStarted;
+
+  t.mock.timers.runAll();
+  await Promise.all([session.closed, outputClosed]);
+
+  assert.equal(output.destroyed, true);
+  assert.equal(outputErrors.length, 1);
+  assert.equal(output.listenerCount("error"), 1);
+  assert.equal(output.listenerCount("drain"), 0);
 });
 
 test("framing recovers after malformed JSON, invalid UTF-8, and an oversized frame", async () => {
