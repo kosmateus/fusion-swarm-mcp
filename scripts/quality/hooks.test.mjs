@@ -27,6 +27,14 @@ const failWhenPresent = (filename) =>
 
 const lintTask = `${logTask("lint")} && node -e "if (!require('node:fs').readFileSync('src/answer.ts', 'utf8').includes('=>')) process.exit(1)"`;
 
+const isolatedGitEnv = () => {
+  const env = { ...process.env, HUSKY: "1" };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("GIT_")) delete env[key];
+  }
+  return env;
+};
+
 test("Husky commit and push hooks gate tools in an isolated repository", (context) => {
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), "fmcad-quality-hooks-"));
   context.after(() => rmSync(tempRoot, { recursive: true, force: true }));
@@ -39,7 +47,7 @@ test("Husky commit and push hooks gate tools in an isolated repository", (contex
     execFileSync("git", args, {
       cwd: repository,
       encoding: "utf8",
-      env: { ...process.env, HUSKY: "1" },
+      env: isolatedGitEnv(),
       stdio: "pipe",
     });
   const projectHooksPath = (() => {
@@ -47,7 +55,7 @@ test("Husky commit and push hooks gate tools in an isolated repository", (contex
       return execFileSync(
         "git",
         ["config", "--show-origin", "--get", "core.hooksPath"],
-        { cwd: projectRoot, encoding: "utf8" }
+        { cwd: projectRoot, encoding: "utf8", env: isolatedGitEnv() }
       );
     } catch {
       return null;
@@ -124,7 +132,7 @@ test("Husky commit and push hooks gate tools in an isolated repository", (contex
 
   execFileSync(path.join(projectRoot, "node_modules/.bin/husky"), [], {
     cwd: repository,
-    env: { ...process.env, HUSKY: "1" },
+    env: isolatedGitEnv(),
     stdio: "pipe",
   });
 
@@ -178,6 +186,7 @@ test("Husky commit and push hooks gate tools in an isolated repository", (contex
   assert.doesNotMatch(formattedSource, /function answer/);
 
   execFileSync("git", ["init", "--bare", remote], {
+    env: isolatedGitEnv(),
     encoding: "utf8",
     stdio: "pipe",
   });
@@ -189,6 +198,7 @@ test("Husky commit and push hooks gate tools in an isolated repository", (contex
       "git",
       ["--git-dir", remote, "show-ref", "--verify", "refs/heads/main"],
       {
+        env: isolatedGitEnv(),
         stdio: "pipe",
       }
     )
@@ -229,7 +239,7 @@ test("Husky commit and push hooks gate tools in an isolated repository", (contex
         return execFileSync(
           "git",
           ["config", "--show-origin", "--get", "core.hooksPath"],
-          { cwd: projectRoot, encoding: "utf8" }
+          { cwd: projectRoot, encoding: "utf8", env: isolatedGitEnv() }
         );
       } catch {
         return null;
