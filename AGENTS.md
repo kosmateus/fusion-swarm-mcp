@@ -12,6 +12,15 @@ Put actionable review feedback directly on the GitHub PR, inline near the releva
 
 The author replies in English and addresses each comment with a follow-up commit and verification; the reviewer checks that response. Record the outcome and PR review link in Beads, which is not the only home for review comments.
 
+Use two independent reviewers in sequence for each PR, including preparatory PRs:
+
+The implementer verifies operation behavior through the required tests, live Fusion execution, exact-target independent readback and CI, and supplies the actual payload/hash evidence.
+
+1. Reviewer 1 inspects code for absolute per-input payload minimum and code defects, including safety bugs. This is code review, not a second execution/testing stage: do not routinely repeat the implementer's tests, SDK calls or suite.
+2. Only after reviewer 1 reports PASS, start independent reviewer 2. This reviewer checks hexagonal architecture, dependency directions, ports and adapter boundaries only, not payload minimum or a repeat of reviewer 1.
+
+Merge requires both PASS results for the applicable final changes. Revisit changed review scope when a subsequent fix affects it; do not repeat unaffected reviews.
+
 ## Absolute minimum CAD payload
 
 For every concrete input, emit the absolute minimum Python needed to execute that input correctly, including its required identity, ownership, source and queue guards. This applies inside functions and classes, and to imports, type declarations and the final Native/RPC payload. A reachable dependency graph or a smaller payload alone does not establish minimum.
