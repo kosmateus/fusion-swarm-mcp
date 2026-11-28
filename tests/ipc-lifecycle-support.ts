@@ -3,14 +3,14 @@ import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { BrokerLifetimeStore } from "../src/lifecycle/broker-lifetime";
 
-function syncDirectory(directory: string): void {
+const syncDirectory = (directory: string): void => {
   const fd = fs.openSync(directory, "r");
   try {
     fs.fsyncSync(fd);
   } finally {
     fs.closeSync(fd);
   }
-}
+};
 
 /** Test adapter matching the shared atomic-store contract used by lifecycle. */
 export const lifecycleStore: BrokerLifetimeStore = Object.freeze({

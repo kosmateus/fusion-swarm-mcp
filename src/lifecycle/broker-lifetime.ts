@@ -32,11 +32,10 @@ type CodedError = Error & { code?: string };
 type FileIdentity = Pick<fs.Stats, "dev" | "ino">;
 const MAX_OWNER_BYTES = 4_096;
 
-function failure(code: string, message: string): CodedError {
-  return Object.assign(new Error(message), { code });
-}
+const failure = (code: string, message: string): CodedError =>
+  Object.assign(new Error(message), { code });
 
-function sameFile(file: string, identity: FileIdentity): boolean {
+const sameFile = (file: string, identity: FileIdentity): boolean => {
   try {
     const current = fs.lstatSync(file);
     return (
@@ -49,16 +48,16 @@ function sameFile(file: string, identity: FileIdentity): boolean {
     if ((cause as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw cause;
   }
-}
+};
 
-function identityOf(file: string): fs.Stats {
+const identityOf = (file: string): fs.Stats => {
   const stat = fs.lstatSync(file);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_OWNER_BYTES)
     throw failure("INVALID_LOCK", "Broker owner marker has an invalid file type or size");
   return stat;
-}
+};
 
-function validOwner(value: unknown): value is BrokerOwner {
+const validOwner = (value: unknown): value is BrokerOwner => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const owner = value as Record<string, unknown>;
   return (
@@ -72,13 +71,13 @@ function validOwner(value: unknown): value is BrokerOwner {
     /^[a-f0-9-]{36}$/i.test(owner["nonce"]) &&
     owner["protocol"] === 2
   );
-}
+};
 
-function readFencedOwner(
+const readFencedOwner = (
   file: string,
   store: BrokerLifetimeStore,
   expected?: FileIdentity,
-): { readonly owner: BrokerOwner; readonly identity: fs.Stats } {
+): { readonly owner: BrokerOwner; readonly identity: fs.Stats } => {
   const before = identityOf(file);
   if (
     expected &&
@@ -92,9 +91,9 @@ function readFencedOwner(
   if (!validOwner(value))
     throw failure("INVALID_LOCK", "Broker owner marker is invalid");
   return { owner: Object.freeze({ ...value }), identity: after };
-}
+};
 
-function ensurePrivateDirectory(directory: string): string {
+const ensurePrivateDirectory = (directory: string): string => {
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const absolute = path.resolve(directory);
   const stat = fs.lstatSync(absolute);
@@ -106,9 +105,9 @@ function ensurePrivateDirectory(directory: string): string {
   )
     throw failure("UNSAFE_DIRECTORY", "Broker runtime directory is not private and owned");
   return fs.realpathSync(absolute);
-}
+};
 
-function exactDead(owner: BrokerOwner): boolean {
+const exactDead = (owner: BrokerOwner): boolean => {
   const alive = isProcessAlive(owner.pid, owner.birth);
   if (alive === null)
     throw failure(
@@ -116,16 +115,16 @@ function exactDead(owner: BrokerOwner): boolean {
       "Cannot prove whether the previous broker process is alive",
     );
   return !alive;
-}
+};
 
 /**
  * Claims a private local-process lock. It does not infer remote SDK settlement,
  * perform recovery, or authorize replay of work from a previous owner.
  */
-export function claimBrokerLifetime(options: {
+export const claimBrokerLifetime = (options: {
   readonly dir: string;
   readonly store: BrokerLifetimeStore;
-}): BrokerLifetime {
+}): BrokerLifetime => {
   const directory = ensurePrivateDirectory(options.dir);
   const lock = path.join(directory, "broker.lock");
   const recoveryLock = path.join(directory, "broker-recovery.lock");
@@ -136,10 +135,10 @@ export function claimBrokerLifetime(options: {
     protocol: 2,
   });
 
-  function createOwnerLock(): fs.Stats {
+  const createOwnerLock = (): fs.Stats => {
     options.store.durable(lock, owner, true);
     return identityOf(lock);
-  }
+  };
 
   let lockIdentity: fs.Stats;
   try {
@@ -157,24 +156,10 @@ export function claimBrokerLifetime(options: {
     try {
       options.store.durable(recoveryLock, recoveryOwner, true);
     } catch (recoveryCause) {
-      if ((recoveryCause as NodeJS.ErrnoException).code !== "EEXIST")
-        throw recoveryCause;
-      const previousRecovery = readFencedOwner(recoveryLock, options.store);
-      if (!exactDead(previousRecovery.owner))
+      // No check-then-unlink of an existing marker: exclusive creation elects its releaser.
+      if ((recoveryCause as NodeJS.ErrnoException).code === "EEXIST")
         throw failure("BROKER_RECOVERY_IN_PROGRESS", "Another broker is reclaiming its lock");
-      const currentRecovery = readFencedOwner(
-        recoveryLock,
-        options.store,
-        previousRecovery.identity,
-      );
-      if (
-        !sameFile(recoveryLock, previousRecovery.identity) ||
-        !isDeepStrictEqual(currentRecovery.owner, previousRecovery.owner)
-      )
-        throw failure("LOCK_CHANGED", "Broker recovery marker changed");
-      fs.unlinkSync(recoveryLock);
-      options.store.syncDirectory(directory);
-      options.store.durable(recoveryLock, recoveryOwner, true);
+      throw recoveryCause;
     }
 
     const recoveryIdentity = identityOf(recoveryLock);
@@ -233,4 +218,4 @@ export function claimBrokerLifetime(options: {
       released = true;
     },
   });
-}
+};

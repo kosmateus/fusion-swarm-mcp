@@ -1,9 +1,12 @@
+import { decodeExecuteRequest } from "../contracts";
+import type { ExecuteRequest } from "../contracts";
+
 export type BrokerIpcRequest =
   | {
       readonly version: 1;
       readonly method: "submit";
       readonly clientId: string;
-      readonly input: unknown;
+      readonly input: ExecuteRequest;
     }
   | {
       readonly version: 1;
@@ -21,16 +24,16 @@ export type BrokerIpcRequest =
       };
     };
 
-function fail(): never {
+const fail = (): never => {
   throw Object.assign(new TypeError("Invalid typed broker IPC request"), {
     code: "INVALID_REQUEST",
   });
-}
+};
 
-function record(
+const record = (
   value: unknown,
   keys: readonly string[],
-): Record<string, unknown> {
+): Record<string, unknown> => {
   if (
     value === null ||
     typeof value !== "object" ||
@@ -39,31 +42,36 @@ function record(
   )
     return fail();
   return value as Record<string, unknown>;
-}
+};
 
-function text(value: unknown): value is string {
-  return typeof value === "string" && !!value.trim() && value.length <= 256;
-}
+const text = (value: unknown): value is string =>
+  typeof value === "string" && !!value.trim() && value.length <= 256;
 
-function requestId(input: unknown): { readonly requestId: string } {
+const requestId = (
+  input: unknown,
+): { readonly requestId: string } => {
   const value = record(input, ["requestId"]);
   if (!text(value["requestId"])) return fail();
   return Object.freeze({ requestId: value["requestId"] });
-}
+};
 
 /** Restricts public frames to BrokerPort methods; composition validates DTOs. */
-export function decodeBrokerIpcRequest(input: unknown): BrokerIpcRequest {
+export const decodeBrokerIpcRequest = (input: unknown): BrokerIpcRequest => {
   const value = record(input, ["version", "method", "clientId", "input"]);
   if (value["version"] !== 1) return fail();
   switch (value["method"]) {
     case "submit":
       if (!text(value["clientId"]) || !("input" in value)) return fail();
-      return Object.freeze({
-        version: 1,
-        method: "submit",
-        clientId: value["clientId"],
-        input: value["input"],
-      });
+      try {
+        return Object.freeze({
+          version: 1,
+          method: "submit",
+          clientId: value["clientId"],
+          input: decodeExecuteRequest(value["input"]),
+        });
+      } catch {
+        return fail();
+      }
     case "get":
     case "cancel":
       if (!text(value["clientId"]) || !("input" in value)) return fail();
@@ -96,4 +104,4 @@ export function decodeBrokerIpcRequest(input: unknown): BrokerIpcRequest {
     default:
       return fail();
   }
-}
+};
