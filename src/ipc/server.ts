@@ -135,9 +135,6 @@ const ensurePrivateSocketDirectory = (directory: string): void => {
 
 const closeServer = async (
   server: net.Server,
-  endpoint: string,
-  endpointIdentity: fs.Stats | undefined,
-  socketPath: string,
   assertOwner: () => void,
 ): Promise<void> => {
   let ownerError: unknown;
@@ -156,10 +153,6 @@ const closeServer = async (
   if (closeError) throw closeError;
   if (ownerError !== undefined) throw ownerError;
   assertOwner();
-  if (!endpointIdentity) return;
-  if (!sameEndpointLink(endpoint, endpointIdentity, socketPath))
-    throw error("IPC_ENDPOINT_CHANGED", "Broker endpoint changed during shutdown");
-  fs.unlinkSync(endpoint);
 };
 
 /** Reclaim a stale private socket only after a refused probe and inode recheck. */
@@ -227,28 +220,50 @@ const installEndpointLink = async (
   assertOwner: () => void,
 ): Promise<fs.Stats> => {
   assertOwner();
+  let current: fs.Stats | undefined;
+  let previousPath: string | undefined;
   try {
-    const current = fs.lstatSync(endpoint);
-    if (current.isSymbolicLink()) {
-      const previousPath = fs.readlinkSync(endpoint);
-      if (!isBackingSocketPath(endpoint, previousPath))
-        throw error("IPC_ENDPOINT_CHANGED", "Broker endpoint link is not recognized");
-      await removeStaleSocket(previousPath, assertOwner, true);
-      assertOwner();
-      if (!sameEndpointLink(endpoint, current, previousPath))
-        throw error("IPC_ENDPOINT_CHANGED", "Broker endpoint changed during startup");
-      fs.unlinkSync(endpoint);
-    } else if (current.isSocket()) {
-      await removeStaleSocket(endpoint, assertOwner);
-    } else {
-      throw error("IPC_ENDPOINT_CHANGED", "Broker endpoint is not a Unix socket link");
-    }
+    current = fs.lstatSync(endpoint);
   } catch (cause) {
     if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
   }
 
+  if (current?.isSymbolicLink()) {
+    previousPath = fs.readlinkSync(endpoint);
+    if (!isBackingSocketPath(endpoint, previousPath))
+      throw error("IPC_ENDPOINT_CHANGED", "Broker endpoint link is not recognized");
+    await removeStaleSocket(previousPath, assertOwner, true);
+    assertOwner();
+    if (!sameEndpointLink(endpoint, current, previousPath))
+      throw error("IPC_ENDPOINT_CHANGED", "Broker endpoint changed during startup");
+
+    const temporaryLink = path.join(
+      path.dirname(endpoint),
+      `.${path.basename(endpoint)}-${randomUUID()}`,
+    );
+    fs.symlinkSync(socketPath, temporaryLink);
+    const temporaryIdentity = fs.lstatSync(temporaryLink);
+    try {
+      assertOwner();
+      if (!sameEndpointLink(endpoint, current, previousPath))
+        throw error("IPC_ENDPOINT_CHANGED", "Broker endpoint changed during startup");
+      fs.renameSync(temporaryLink, endpoint);
+    } finally {
+      if (sameEndpointLink(temporaryLink, temporaryIdentity, socketPath)) {
+        fs.unlinkSync(temporaryLink);
+      }
+    }
+  } else if (current?.isSocket()) {
+    await removeStaleSocket(endpoint, assertOwner);
+    assertOwner();
+    fs.symlinkSync(socketPath, endpoint);
+  } else {
+    if (current)
+      throw error("IPC_ENDPOINT_CHANGED", "Broker endpoint is not a Unix socket link");
+    fs.symlinkSync(socketPath, endpoint);
+  }
+
   assertOwner();
-  fs.symlinkSync(socketPath, endpoint);
   let identity: fs.Stats;
   try {
     identity = fs.lstatSync(endpoint);
@@ -454,9 +469,6 @@ export const listenBrokerIpc = async (
     try {
       await closeServer(
         server,
-        endpointPath,
-        endpointIdentity,
-        socketPath,
         options.assertOwner,
       );
     } catch {
@@ -476,9 +488,6 @@ export const listenBrokerIpc = async (
           if (!pendingReplies.has(socket)) socket.destroySoon();
         void closeServer(
           server,
-          endpointPath,
-          endpointIdentity,
-          socketPath,
           options.assertOwner,
         ).then(resolve, reject);
       });

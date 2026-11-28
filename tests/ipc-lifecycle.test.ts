@@ -190,9 +190,13 @@ test(
       );
     });
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-    await assert.rejects(ipc.close(), { code: "IPC_ENDPOINT_CHANGED" });
+    const foreignIdentity = fs.lstatSync(endpoint);
+    await ipc.close();
     endpointClosed = true;
-    assert.ok(fs.lstatSync(endpoint).isSocket());
+    const afterClose = fs.lstatSync(endpoint);
+    assert.ok(afterClose.isSocket());
+    assert.equal(afterClose.dev, foreignIdentity.dev);
+    assert.equal(afterClose.ino, foreignIdentity.ino);
     await new Promise<void>((resolve, reject) =>
       foreign.close((cause) => (cause ? reject(cause) : resolve())),
     );
@@ -201,7 +205,7 @@ test(
 );
 
 test(
-  "long public endpoints use a bounded private backing-socket path",
+  "long endpoint restart atomically replaces a dangling public link",
   { skip: process.platform === "win32", timeout: 10_000 },
   async (t) => {
     const dir = directory(t);
@@ -221,10 +225,18 @@ test(
     const ipc = await listenBrokerIpc(endpoint, async () => expected, {
       assertOwner: lifetime.assertOwned,
     });
+    let nextLifetime: ReturnType<typeof claimBrokerLifetime> | undefined;
+    let nextIpc: Awaited<ReturnType<typeof listenBrokerIpc>> | undefined;
     t.after(async () => {
       await ipc.close().catch(() => {});
+      await nextIpc?.close().catch(() => {});
       try {
         lifetime.release();
+      } catch {
+        // Preserve any replacement owner marker.
+      }
+      try {
+        nextLifetime?.release();
       } catch {
         // Preserve any replacement owner marker.
       }
@@ -239,8 +251,29 @@ test(
       expected,
     );
     await ipc.close();
+    assert.ok(fs.lstatSync(endpoint).isSymbolicLink());
+    assert.equal(fs.existsSync(backing), false);
     lifetime.release();
-    assert.equal(fs.existsSync(endpoint), false);
+    await assert.rejects(
+      createBrokerIpcClient(endpoint, { rpcTimeoutMs: 1_000 }).status(),
+      { code: "IPC_UNAVAILABLE" },
+    );
+
+    nextLifetime = claimBrokerLifetime({ dir, store: lifecycleStore });
+    const nextSnapshot = { ...expected, instanceId: "restarted", generation: 2 };
+    nextIpc = await listenBrokerIpc(endpoint, async () => nextSnapshot, {
+      assertOwner: nextLifetime.assertOwned,
+    });
+    const nextBacking = fs.readlinkSync(endpoint);
+    assert.notEqual(nextBacking, backing);
+    assert.deepEqual(
+      await createBrokerIpcClient(endpoint, { rpcTimeoutMs: 1_000 }).status(),
+      nextSnapshot,
+    );
+    await nextIpc.close();
+    nextLifetime.release();
+    assert.ok(fs.lstatSync(endpoint).isSymbolicLink());
+    assert.equal(fs.existsSync(nextBacking), false);
   },
 );
 
@@ -287,6 +320,7 @@ test(
     fs.unlinkSync(endpoint);
     const replacement = net.createServer((socket) => socket.end("replacement"));
     await new Promise<void>((resolve) => replacement.listen(endpoint, resolve));
+    const replacementIdentity = fs.lstatSync(endpoint);
     t.after(async () => {
       if (replacement.listening)
         await new Promise<void>((resolve) => replacement.close(() => resolve()));
@@ -309,11 +343,15 @@ test(
     );
     await once(replacementSocket, "connect");
     assert.equal(await replacementReply, "replacement");
+    assert.ok(replacementIdentity.isSocket());
     assert.equal(closeFinished, false, "the old accepted request is still draining");
     finish();
     assert.deepEqual(await pending, snapshot);
-    assert.equal(await closing, "IPC_ENDPOINT_CHANGED");
-    assert.ok(fs.lstatSync(endpoint).isSocket());
+    assert.equal(await closing, undefined);
+    const afterClose = fs.lstatSync(endpoint);
+    assert.ok(afterClose.isSocket());
+    assert.equal(afterClose.dev, replacementIdentity.dev);
+    assert.equal(afterClose.ino, replacementIdentity.ino);
 
     replacementSocket.destroy();
     await new Promise<void>((resolve, reject) =>
@@ -382,6 +420,10 @@ test(
     const newBackingIdentity = fs.lstatSync(newBacking);
     assert.ok(newBackingIdentity.isSocket());
     assert.notEqual(newBacking, oldBacking);
+    assert.deepEqual(
+      await createBrokerIpcClient(endpoint, { rpcTimeoutMs: 1_000 }).status(),
+      newSnapshot,
+    );
 
     await assert.rejects(oldServer.close(), { code: "LOCK_RELEASED" });
     const afterOldClose = fs.lstatSync(newBacking);
@@ -394,7 +436,8 @@ test(
 
     await newServer.close();
     newLifetime.release();
-    assert.equal(fs.existsSync(endpoint), false);
+    assert.ok(fs.lstatSync(endpoint).isSymbolicLink());
+    assert.equal(fs.existsSync(newBacking), false);
   },
 );
 
