@@ -10,10 +10,16 @@ def _cad_helper(data: _FixtureNeeded) -> str:
     return data["value"]
 
 
-def _cad_recursive_helper(node: "_FixtureNode | None", depth: int) -> int:
+def _cad_recursive_even(node: "_FixtureNode | None", depth: int) -> bool:
     if depth <= 0:
-        return 0
-    return 1 + _cad_recursive_helper(node, depth - 1)
+        return True
+    return _cad_recursive_odd(node, depth - 1)
+
+
+def _cad_recursive_odd(node: "_FixtureNode | None", depth: int) -> bool:
+    if depth <= 0:
+        return False
+    return _cad_recursive_even(node, depth - 1)
 
 
 class _FixtureContext:
@@ -36,4 +42,7 @@ if TYPE_CHECKING:
         value: int
 
     class _FixtureNode:
-        child: _FixtureNode | None
+        child: "_FixtureEdge | None"
+
+    class _FixtureEdge:
+        node: "_FixtureNode | None"

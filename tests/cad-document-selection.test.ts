@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import {
   cadDocumentDefinitions,
@@ -188,4 +196,63 @@ test("shared document helper receives only its exact transitive type closure", (
     { encoding: "utf8" }
   );
   assert.equal(result.status, 0, result.stderr);
+});
+
+test("guarded protocol type projection accepts CRLF source files", () => {
+  const temporaryRoot = mkdtempSync(join(tmpdir(), "cad-source-crlf-"));
+  try {
+    const relativeSource = "src/cad/methods/shared/document.py";
+    const sourcePath = join(temporaryRoot, relativeSource);
+    mkdirSync(dirname(sourcePath), { recursive: true });
+    const originalSource = readFileSync(
+      join(sourceRoot, relativeSource),
+      "utf8"
+    );
+    writeFileSync(sourcePath, originalSource.replace(/\r?\n/g, "\r\n"));
+    writeFileSync(
+      join(temporaryRoot, "src/cad/payload_definitions.py"),
+      readFileSync(join(sourceRoot, "src/cad/payload_definitions.py"))
+    );
+
+    const runtime = createCadRuntime({
+      sourceRoot: temporaryRoot,
+      methods: [
+        {
+          operation: "shared.document.crlf",
+          roots: ["_cad_document_target", "_cad_document_design"],
+          conditions: {},
+          definitions: cadDocumentDefinitions,
+          sources: cadDocumentSources,
+          typingSources: cadDocumentTypingSources,
+          buildWrapper: () => "pass\n",
+        },
+      ],
+    });
+    const script = runtime.prepare({
+      operation: "shared.document.crlf",
+      data: {},
+      document: { name: "Target", creationId: "creation" },
+      requestId: "shared-document-crlf",
+    }).request.code;
+    const result = spawnSync(
+      "python3",
+      [
+        "-I",
+        "-S",
+        "-B",
+        "-c",
+        `import ast; ast.parse(${JSON.stringify(script)})`,
+      ],
+      { encoding: "utf8" }
+    );
+
+    assert.match(script, /class _CadDataFile/);
+    assert.doesNotMatch(
+      script.slice(0, script.indexOf("def _cad_document_target")),
+      /\r/
+    );
+    assert.equal(result.status, 0, result.stderr);
+  } finally {
+    rmSync(temporaryRoot, { recursive: true, force: true });
+  }
 });
