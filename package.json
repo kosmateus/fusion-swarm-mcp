@@ -5,6 +5,9 @@
   "description": "A shared Autodesk Fusion broker and MCP server.",
   "license": "MIT",
   "type": "commonjs",
+  "bin": {
+    "fs-cli": "dist/cli/index.js"
+  },
   "engines": {
     "node": ">=24.15.0"
   },
@@ -23,7 +26,8 @@
     "prepare": "husky && npm --prefix scripts/quality/dependency-graph ci"
   },
   "dependencies": {
-    "basedpyright": "1.40.2"
+    "basedpyright": "1.40.2",
+    "undici": "6.29.1"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

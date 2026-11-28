@@ -16,14 +16,14 @@ import { lifecycleStore } from "./ipc-lifecycle-support";
 
 const childFixture = path.join(__dirname, "ipc-lifecycle-child.js");
 
-const directory = (t: TestContext): string => {
+const directory: (t: TestContext) => string = () => {
   return fs.mkdtempSync(path.join(os.tmpdir(), "fusion-swarm-ipc-"));
 };
 
 const startChild = (
   t: TestContext,
   mode: string,
-  target: string,
+  target: string
 ): { readonly child: ChildProcess; readonly exited: Promise<unknown[]> } => {
   const child = fork(childFixture, [mode, target], {
     stdio: ["ignore", "ignore", "pipe", "ipc"],
@@ -56,7 +56,7 @@ const sendFrame = (endpoint: string, frame: Buffer): Promise<Buffer> => {
 
 const receiveCommand = (
   child: ChildProcess,
-  command: string,
+  command: string
 ): Promise<Record<string, unknown>> => {
   const result = nextMessage(child).then((message) => {
     assert.ok(message && typeof message === "object");
@@ -78,10 +78,9 @@ test(
     assert.equal(ready["event"], "ready");
     const original = fs.readFileSync(lock, "utf8");
 
-    assert.throws(
-      () => claimBrokerLifetime({ dir, store: lifecycleStore }),
-      { code: "BROKER_ALREADY_RUNNING" },
-    );
+    assert.throws(() => claimBrokerLifetime({ dir, store: lifecycleStore }), {
+      code: "BROKER_ALREADY_RUNNING",
+    });
     assert.equal(fs.readFileSync(lock, "utf8"), original);
     assert.deepEqual(await receiveCommand(holder, "assert"), {
       command: "assert",
@@ -95,7 +94,9 @@ test(
       protocol: 2,
     };
     const replacementPath = `${lock}.replacement`;
-    fs.writeFileSync(replacementPath, JSON.stringify(replacement), { mode: 0o600 });
+    fs.writeFileSync(replacementPath, JSON.stringify(replacement), {
+      mode: 0o600,
+    });
     fs.renameSync(replacementPath, lock);
     assert.deepEqual(await receiveCommand(holder, "assert"), {
       command: "assert",
@@ -118,7 +119,10 @@ test(
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     assert.deepEqual(await abandoned.exited, [0, null]);
     const reclaimed = claimBrokerLifetime({ dir, store: lifecycleStore });
-    assert.deepEqual(JSON.parse(fs.readFileSync(lock, "utf8")), reclaimed.owner);
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(lock, "utf8")),
+      reclaimed.owner
+    );
     reclaimed.assertOwned();
     reclaimed.release();
     assert.equal(fs.existsSync(lock), false);
@@ -126,16 +130,20 @@ test(
     const currentBirth = processBirth();
     const [bootId, ticks] = currentBirth.split(":");
     assert.ok(bootId && ticks);
-    lifecycleStore.durable(lock, {
-      pid: process.pid,
-      birth: `${bootId}:${BigInt(ticks) + 1n}`,
-      nonce: randomUUID(),
-      protocol: 2,
-    }, true);
+    lifecycleStore.durable(
+      lock,
+      {
+        pid: process.pid,
+        birth: `${bootId}:${BigInt(ticks) + 1n}`,
+        nonce: randomUUID(),
+        protocol: 2,
+      },
+      true
+    );
     const reusedPid = claimBrokerLifetime({ dir, store: lifecycleStore });
     reusedPid.assertOwned();
     reusedPid.release();
-  },
+  }
 );
 
 test(
@@ -146,7 +154,10 @@ test(
     const endpoint = path.join(dir, "broker.sock");
     const staleProcess = startChild(t, "stale-socket", dir);
     const stale = staleProcess.child;
-    assert.equal((await nextMessage(stale) as Record<string, unknown>)["event"], "ready");
+    assert.equal(
+      ((await nextMessage(stale)) as Record<string, unknown>)["event"],
+      "ready"
+    );
     stale.kill("SIGKILL");
     await staleProcess.exited;
     assert.ok(fs.lstatSync(endpoint).isSymbolicLink());
@@ -154,11 +165,11 @@ test(
     const staleIdentity = fs.lstatSync(endpoint);
     await assert.rejects(
       listenBrokerIpc(endpoint, async () => undefined, {
-        assertOwner() {
+        assertOwner: () => {
           throw Object.assign(new Error("not owner"), { code: "LOCK_CHANGED" });
         },
       }),
-      { code: "LOCK_CHANGED" },
+      { code: "LOCK_CHANGED" }
     );
     const untouched = fs.lstatSync(endpoint);
     assert.equal(untouched.dev, staleIdentity.dev);
@@ -185,9 +196,7 @@ test(
     await new Promise<void>((resolve) => foreign.listen(endpoint, resolve));
     t.after(async () => {
       if (!foreign.listening) return;
-      await new Promise<void>((resolve) =>
-        foreign.close(() => resolve()),
-      );
+      await new Promise<void>((resolve) => foreign.close(() => resolve()));
     });
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const foreignIdentity = fs.lstatSync(endpoint);
@@ -198,10 +207,10 @@ test(
     assert.equal(afterClose.dev, foreignIdentity.dev);
     assert.equal(afterClose.ino, foreignIdentity.ino);
     await new Promise<void>((resolve, reject) =>
-      foreign.close((cause) => (cause ? reject(cause) : resolve())),
+      foreign.close((cause) => (cause ? reject(cause) : resolve()))
     );
     lifetime.release();
-  },
+  }
 );
 
 test(
@@ -225,18 +234,20 @@ test(
     const ipc = await listenBrokerIpc(endpoint, async () => expected, {
       assertOwner: lifetime.assertOwned,
     });
-    let nextLifetime: ReturnType<typeof claimBrokerLifetime> | undefined;
-    let nextIpc: Awaited<ReturnType<typeof listenBrokerIpc>> | undefined;
+    const cleanup: {
+      lifetime?: ReturnType<typeof claimBrokerLifetime>;
+      ipc?: Awaited<ReturnType<typeof listenBrokerIpc>>;
+    } = {};
     t.after(async () => {
       await ipc.close().catch(() => {});
-      await nextIpc?.close().catch(() => {});
+      await cleanup.ipc?.close().catch(() => {});
       try {
         lifetime.release();
       } catch {
         // Preserve any replacement owner marker.
       }
       try {
-        nextLifetime?.release();
+        cleanup.lifetime?.release();
       } catch {
         // Preserve any replacement owner marker.
       }
@@ -248,7 +259,7 @@ test(
     assert.notEqual(path.dirname(backing), socketDirectory);
     assert.deepEqual(
       await createBrokerIpcClient(endpoint, { rpcTimeoutMs: 1_000 }).status(),
-      expected,
+      expected
     );
     await ipc.close();
     assert.ok(fs.lstatSync(endpoint).isSymbolicLink());
@@ -256,25 +267,36 @@ test(
     lifetime.release();
     await assert.rejects(
       createBrokerIpcClient(endpoint, { rpcTimeoutMs: 1_000 }).status(),
-      { code: "IPC_UNAVAILABLE" },
+      { code: "IPC_UNAVAILABLE" }
     );
 
-    nextLifetime = claimBrokerLifetime({ dir, store: lifecycleStore });
-    const nextSnapshot = { ...expected, instanceId: "restarted", generation: 2 };
-    nextIpc = await listenBrokerIpc(endpoint, async () => nextSnapshot, {
-      assertOwner: nextLifetime.assertOwned,
-    });
+    const nextLifetime = (cleanup.lifetime = claimBrokerLifetime({
+      dir,
+      store: lifecycleStore,
+    }));
+    const nextSnapshot = {
+      ...expected,
+      instanceId: "restarted",
+      generation: 2,
+    };
+    const nextIpc = (cleanup.ipc = await listenBrokerIpc(
+      endpoint,
+      async () => nextSnapshot,
+      {
+        assertOwner: nextLifetime.assertOwned,
+      }
+    ));
     const nextBacking = fs.readlinkSync(endpoint);
     assert.notEqual(nextBacking, backing);
     assert.deepEqual(
       await createBrokerIpcClient(endpoint, { rpcTimeoutMs: 1_000 }).status(),
-      nextSnapshot,
+      nextSnapshot
     );
     await nextIpc.close();
     nextLifetime.release();
     assert.ok(fs.lstatSync(endpoint).isSymbolicLink());
     assert.equal(fs.existsSync(nextBacking), false);
-  },
+  }
 );
 
 test(
@@ -302,7 +324,7 @@ test(
         await released;
         return snapshot;
       },
-      { assertOwner: lifetime.assertOwned },
+      { assertOwner: lifetime.assertOwned }
     );
     t.after(async () => {
       finish();
@@ -315,7 +337,9 @@ test(
     });
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-    const pending = createBrokerIpcClient(endpoint, { rpcTimeoutMs: 2_000 }).status();
+    const pending = createBrokerIpcClient(endpoint, {
+      rpcTimeoutMs: 2_000,
+    }).status();
     await entered;
     fs.unlinkSync(endpoint);
     const replacement = net.createServer((socket) => socket.end("replacement"));
@@ -323,7 +347,9 @@ test(
     const replacementIdentity = fs.lstatSync(endpoint);
     t.after(async () => {
       if (replacement.listening)
-        await new Promise<void>((resolve) => replacement.close(() => resolve()));
+        await new Promise<void>((resolve) =>
+          replacement.close(() => resolve())
+        );
     });
 
     let closeFinished = false;
@@ -335,16 +361,20 @@ test(
       (cause: NodeJS.ErrnoException) => {
         closeFinished = true;
         return cause.code;
-      },
+      }
     );
     const replacementSocket = net.createConnection(endpoint);
-    const replacementReply = once(replacementSocket, "data").then(
-      ([data]) => (data as Buffer).toString("utf8"),
+    const replacementReply = once(replacementSocket, "data").then(([data]) =>
+      (data as Buffer).toString("utf8")
     );
     await once(replacementSocket, "connect");
     assert.equal(await replacementReply, "replacement");
     assert.ok(replacementIdentity.isSocket());
-    assert.equal(closeFinished, false, "the old accepted request is still draining");
+    assert.equal(
+      closeFinished,
+      false,
+      "the old accepted request is still draining"
+    );
     finish();
     assert.deepEqual(await pending, snapshot);
     assert.equal(await closing, undefined);
@@ -355,10 +385,10 @@ test(
 
     replacementSocket.destroy();
     await new Promise<void>((resolve, reject) =>
-      replacement.close((cause) => (cause ? reject(cause) : resolve())),
+      replacement.close((cause) => (cause ? reject(cause) : resolve()))
     );
     lifetime.release();
-  },
+  }
 );
 
 test(
@@ -375,23 +405,23 @@ test(
       active: null,
       unresolved: 0,
     };
-    const oldServer = await listenBrokerIpc(
-      endpoint,
-      async () => oldSnapshot,
-      { assertOwner: oldLifetime.assertOwned },
-    );
-    let newLifetime: ReturnType<typeof claimBrokerLifetime> | undefined;
-    let newServer: Awaited<ReturnType<typeof listenBrokerIpc>> | undefined;
+    const oldServer = await listenBrokerIpc(endpoint, async () => oldSnapshot, {
+      assertOwner: oldLifetime.assertOwned,
+    });
+    const cleanup: {
+      lifetime?: ReturnType<typeof claimBrokerLifetime>;
+      ipc?: Awaited<ReturnType<typeof listenBrokerIpc>>;
+    } = {};
     t.after(async () => {
       await oldServer.close().catch(() => {});
-      await newServer?.close().catch(() => {});
+      await cleanup.ipc?.close().catch(() => {});
       try {
         oldLifetime.release();
       } catch {
         // Preserve any replacement owner marker.
       }
       try {
-        newLifetime?.release();
+        cleanup.lifetime?.release();
       } catch {
         // Preserve any replacement owner marker.
       }
@@ -403,7 +433,10 @@ test(
     oldLifetime.release();
     fs.renameSync(oldBacking, `${oldBacking}.moved`);
 
-    newLifetime = claimBrokerLifetime({ dir, store: lifecycleStore });
+    const newLifetime = (cleanup.lifetime = claimBrokerLifetime({
+      dir,
+      store: lifecycleStore,
+    }));
     const newSnapshot = {
       instanceId: "new-listener",
       generation: 2,
@@ -411,18 +444,20 @@ test(
       active: null,
       unresolved: 0,
     };
-    newServer = await listenBrokerIpc(
+    const newServer = (cleanup.ipc = await listenBrokerIpc(
       endpoint,
       async () => newSnapshot,
-      { assertOwner: newLifetime.assertOwned },
-    );
+      {
+        assertOwner: newLifetime.assertOwned,
+      }
+    ));
     const newBacking = path.resolve(dir, fs.readlinkSync(endpoint));
     const newBackingIdentity = fs.lstatSync(newBacking);
     assert.ok(newBackingIdentity.isSocket());
     assert.notEqual(newBacking, oldBacking);
     assert.deepEqual(
       await createBrokerIpcClient(endpoint, { rpcTimeoutMs: 1_000 }).status(),
-      newSnapshot,
+      newSnapshot
     );
 
     await assert.rejects(oldServer.close(), { code: "LOCK_RELEASED" });
@@ -431,14 +466,14 @@ test(
     assert.equal(afterOldClose.ino, newBackingIdentity.ino);
     assert.deepEqual(
       await createBrokerIpcClient(endpoint, { rpcTimeoutMs: 1_000 }).status(),
-      newSnapshot,
+      newSnapshot
     );
 
     await newServer.close();
     newLifetime.release();
     assert.ok(fs.lstatSync(endpoint).isSymbolicLink());
     assert.equal(fs.existsSync(newBacking), false);
-  },
+  }
 );
 
 test(
@@ -457,25 +492,41 @@ test(
         nonce: randomUUID(),
         protocol: 2,
       },
-      true,
+      true
     );
 
     const first = startChild(t, "claim-wait", dir);
     const second = startChild(t, "claim-wait", dir);
-    assert.equal((await nextMessage(first.child) as Record<string, unknown>)["event"], "ready");
-    assert.equal((await nextMessage(second.child) as Record<string, unknown>)["event"], "ready");
+    assert.equal(
+      ((await nextMessage(first.child)) as Record<string, unknown>)["event"],
+      "ready"
+    );
+    assert.equal(
+      ((await nextMessage(second.child)) as Record<string, unknown>)["event"],
+      "ready"
+    );
     const outcomes = await Promise.all([
       receiveCommand(first.child, "claim"),
       receiveCommand(second.child, "claim"),
     ]);
     const winnerIndex = outcomes.findIndex((outcome) => outcome["ok"] === true);
-    assert.notEqual(winnerIndex, -1, "one process must reclaim the exact dead owner");
-    assert.equal(outcomes.filter((outcome) => outcome["ok"] === true).length, 1);
+    assert.notEqual(
+      winnerIndex,
+      -1,
+      "one process must reclaim the exact dead owner"
+    );
+    assert.equal(
+      outcomes.filter((outcome) => outcome["ok"] === true).length,
+      1
+    );
     const winner = winnerIndex === 0 ? first : second;
     const loser = winnerIndex === 0 ? second : first;
     const winningOutcome = outcomes[winnerIndex];
     assert.ok(winningOutcome);
-    assert.deepEqual(JSON.parse(fs.readFileSync(lock, "utf8")), winningOutcome["owner"]);
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(lock, "utf8")),
+      winningOutcome["owner"]
+    );
     assert.deepEqual(await receiveCommand(winner.child, "assert"), {
       command: "assert",
       ok: true,
@@ -489,7 +540,7 @@ test(
     await Promise.all([winner.exited, loser.exited]);
     assert.equal(fs.existsSync(lock), false);
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  },
+  }
 );
 
 test(
@@ -513,7 +564,7 @@ test(
     };
     const recoveryLock = path.join(
       dir,
-      `broker-recovery-${abandonedOwner.nonce}.lock`,
+      `broker-recovery-${abandonedOwner.nonce}.lock`
     );
     lifecycleStore.durable(lock, abandonedOwner, true);
     lifecycleStore.durable(recoveryLock, abandonedRecovery, true);
@@ -521,27 +572,43 @@ test(
 
     const first = startChild(t, "claim-wait", dir);
     const second = startChild(t, "claim-wait", dir);
-    assert.equal((await nextMessage(first.child) as Record<string, unknown>)["event"], "ready");
-    assert.equal((await nextMessage(second.child) as Record<string, unknown>)["event"], "ready");
+    assert.equal(
+      ((await nextMessage(first.child)) as Record<string, unknown>)["event"],
+      "ready"
+    );
+    assert.equal(
+      ((await nextMessage(second.child)) as Record<string, unknown>)["event"],
+      "ready"
+    );
     const outcomes = await Promise.all([
       receiveCommand(first.child, "claim"),
       receiveCommand(second.child, "claim"),
     ]);
     const winnerIndex = outcomes.findIndex((outcome) => outcome["ok"] === true);
-    assert.notEqual(winnerIndex, -1, "one process must supersede the dead recovery owner");
-    assert.equal(outcomes.filter((outcome) => outcome["ok"] === true).length, 1);
+    assert.notEqual(
+      winnerIndex,
+      -1,
+      "one process must supersede the dead recovery owner"
+    );
+    assert.equal(
+      outcomes.filter((outcome) => outcome["ok"] === true).length,
+      1
+    );
     const winner = winnerIndex === 0 ? first : second;
     const loser = winnerIndex === 0 ? second : first;
     const winningOutcome = outcomes[winnerIndex];
     assert.ok(winningOutcome);
-    assert.deepEqual(JSON.parse(fs.readFileSync(lock, "utf8")), winningOutcome["owner"]);
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(lock, "utf8")),
+      winningOutcome["owner"]
+    );
     assert.deepEqual(fs.readFileSync(recoveryLock), recoveryBytes);
     assert.equal(
       fs.existsSync(
-        path.join(dir, `broker-recovery-${abandonedRecovery.nonce}.lock`),
+        path.join(dir, `broker-recovery-${abandonedRecovery.nonce}.lock`)
       ),
       false,
-      "the live winner removes only its own recovery marker after claiming",
+      "the live winner removes only its own recovery marker after claiming"
     );
 
     assert.deepEqual(await receiveCommand(winner.child, "assert"), {
@@ -557,7 +624,7 @@ test(
     await Promise.all([winner.exited, loser.exited]);
     assert.equal(fs.existsSync(lock), false);
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  },
+  }
 );
 
 test(
@@ -577,7 +644,7 @@ test(
     lifecycleStore.durable(lock, abandonedOwner, true);
     const recoveryLock = path.join(
       dir,
-      `broker-recovery-${abandonedOwner.nonce}.lock`,
+      `broker-recovery-${abandonedOwner.nonce}.lock`
     );
 
     const crashed = startChild(t, "claim-crash-recovery", dir);
@@ -585,13 +652,16 @@ test(
     const abandonedRecoveryBytes = fs.readFileSync(recoveryLock);
 
     const successor = claimBrokerLifetime({ dir, store: lifecycleStore });
-    assert.deepEqual(JSON.parse(fs.readFileSync(lock, "utf8")), successor.owner);
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(lock, "utf8")),
+      successor.owner
+    );
     assert.deepEqual(fs.readFileSync(recoveryLock), abandonedRecoveryBytes);
     successor.assertOwned();
     successor.release();
     assert.equal(fs.existsSync(lock), false);
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  },
+  }
 );
 
 test(
@@ -615,7 +685,7 @@ test(
           await released;
           return { done: true };
         },
-        { assertOwner: lifetime.assertOwned },
+        { assertOwner: lifetime.assertOwned }
       );
       return ipc;
     })();
@@ -635,7 +705,7 @@ test(
     await entered;
     const result = await call.then(
       () => assert.fail("timed out request unexpectedly received a reply"),
-      (cause: NodeJS.ErrnoException) => cause,
+      (cause: NodeJS.ErrnoException) => cause
     );
     assert.equal(result.code, "IPC_OUTCOME_UNKNOWN");
     finish();
@@ -643,7 +713,7 @@ test(
     assert.equal(count, 1);
     await ipc.close();
     lifetime.release();
-  },
+  }
 );
 
 test(
@@ -668,7 +738,7 @@ test(
         await delay(40);
         return expected;
       },
-      { assertOwner: lifetime.assertOwned },
+      { assertOwner: lifetime.assertOwned }
     );
     t.after(async () => {
       await ipc.close();
@@ -678,10 +748,10 @@ test(
 
     assert.deepEqual(
       await createBrokerIpcClient(endpoint, { rpcTimeoutMs: 500 }).status(),
-      expected,
+      expected
     );
     assert.equal(handled, 1);
-  },
+  }
 );
 
 test(
@@ -706,7 +776,7 @@ test(
         received.push(message);
         return response;
       },
-      { assertOwner: lifetime.assertOwned },
+      { assertOwner: lifetime.assertOwned }
     );
     t.after(async () => {
       await ipc.close();
@@ -731,26 +801,31 @@ test(
       },
     ]);
     response = { ...validJob, requestId: "other-request" };
-    await assert.rejects(
-      client.get("trusted-host-client", "request-1"),
-      { code: "IPC_OUTCOME_UNKNOWN" },
-    );
+    await assert.rejects(client.get("trusted-host-client", "request-1"), {
+      code: "IPC_OUTCOME_UNKNOWN",
+    });
     response = { id: "job-1", requestId: "request-1", state: "succeeded" };
-    await assert.rejects(
-      client.get("trusted-host-client", "request-1"),
-      { code: "IPC_OUTCOME_UNKNOWN" },
-    );
+    await assert.rejects(client.get("trusted-host-client", "request-1"), {
+      code: "IPC_OUTCOME_UNKNOWN",
+    });
     assert.equal(received.length, 3);
 
     const twoCalls = await sendFrame(
       endpoint,
       Buffer.from(
-        '{"version":1,"method":"status"}\n{"version":1,"method":"status"}\n',
-      ),
+        '{"version":1,"method":"status"}\n{"version":1,"method":"status"}\n'
+      )
     );
-    assert.equal(twoCalls.toString("utf8").split("\n").filter(Boolean).length, 1);
-    assert.equal(received.length, 4, "the second frame on one socket is never dispatched");
-  },
+    assert.equal(
+      twoCalls.toString("utf8").split("\n").filter(Boolean).length,
+      1
+    );
+    assert.equal(
+      received.length,
+      4,
+      "the second frame on one socket is never dispatched"
+    );
+  }
 );
 
 test(
@@ -767,7 +842,7 @@ test(
         handled++;
         return "x".repeat(MAX_BROKER_IPC_BYTES + 1);
       },
-      { assertOwner: lifetime.assertOwned, socketTimeoutMs: 100 },
+      { assertOwner: lifetime.assertOwned, socketTimeoutMs: 100 }
     );
     t.after(async () => {
       await ipc.close();
@@ -775,16 +850,18 @@ test(
     });
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-    const oversizedReply = await createBrokerIpcClient(endpoint).status().then(
-      () => assert.fail("oversized response unexpectedly passed"),
-      (cause: NodeJS.ErrnoException) => cause,
-    );
+    const oversizedReply = await createBrokerIpcClient(endpoint)
+      .status()
+      .then(
+        () => assert.fail("oversized response unexpectedly passed"),
+        (cause: NodeJS.ErrnoException) => cause
+      );
     assert.equal(oversizedReply.code, "RESPONSE_TOO_LARGE");
     assert.equal(handled, 1);
 
     const oversizedInput = await sendFrame(
       endpoint,
-      Buffer.alloc(MAX_BROKER_IPC_BYTES + 1, 0x78),
+      Buffer.alloc(MAX_BROKER_IPC_BYTES + 1, 0x78)
     );
     const inputReply = JSON.parse(oversizedInput.toString("utf8")) as {
       ok: boolean;
@@ -796,7 +873,7 @@ test(
 
     const invalidMethod = await sendFrame(
       endpoint,
-      Buffer.from('{"version":1,"method":"shell","input":"/tmp"}\n'),
+      Buffer.from('{"version":1,"method":"shell","input":"/tmp"}\n')
     );
     const methodReply = JSON.parse(invalidMethod.toString("utf8")) as {
       ok: boolean;
@@ -809,8 +886,8 @@ test(
     const invalidSubmit = await sendFrame(
       endpoint,
       Buffer.from(
-        '{"version":1,"method":"submit","clientId":"client-1","input":{}}\n',
-      ),
+        '{"version":1,"method":"submit","clientId":"client-1","input":{}}\n'
+      )
     );
     const submitReply = JSON.parse(invalidSubmit.toString("utf8")) as {
       ok: boolean;
@@ -825,5 +902,5 @@ test(
     await once(incomplete, "connect");
     await once(incomplete, "close");
     assert.equal(handled, 1);
-  },
+  }
 );
