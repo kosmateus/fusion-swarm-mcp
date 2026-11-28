@@ -1,0 +1,410 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import test from "node:test";
+import { createCadRuntime } from "../src/cad";
+import type { DocumentPin } from "../src/contracts";
+import {
+  cadDocumentPinDefinitions,
+  cadDocumentPinPlan,
+  cadDocumentPinSources,
+  cadDocumentPinTypingSources,
+} from "../src/cad/methods/shared/document";
+import { createPythonAdmission } from "../src/python";
+
+const runtime = createCadRuntime({
+  sourceRoot: process.cwd(),
+  methods: [
+    {
+      operation: "document.pin.minimum",
+      roots: (input) => cadDocumentPinPlan(input.document).roots,
+      conditions: (input) => cadDocumentPinPlan(input.document).conditions,
+      definitions: cadDocumentPinDefinitions,
+      sources: cadDocumentPinSources,
+      typingSources: cadDocumentPinTypingSources,
+      buildWrapper: ({ data, document }) => {
+        const selectorPin =
+          data !== null &&
+          typeof data === "object" &&
+          !Array.isArray(data) &&
+          "selectorPin" in data &&
+          typeof data["selectorPin"] === "string"
+            ? JSON.parse(data["selectorPin"])
+            : document;
+        const encodedPin = JSON.stringify(JSON.stringify(selectorPin));
+        return [
+          "import adsk.core",
+          "import json",
+          "from typing import cast",
+          "app = cast('_CadPinApplication', adsk.core.Application.get())",
+          `pin = cast("dict[str, object]", json.loads(${encodedPin}))`,
+          ...cadDocumentPinPlan(document).selectionLines(),
+          "",
+        ].join("\n");
+      },
+    },
+  ],
+});
+
+const prepare = (document: DocumentPin, selectorPin: DocumentPin = document) =>
+  runtime.prepare({
+    operation: "document.pin.minimum",
+    data: { selectorPin: JSON.stringify(selectorPin) },
+    document,
+    requestId: "document-pin-minimum-offline",
+  }).request.code;
+
+const fixture = `
+import json, sys, types
+payload = json.load(sys.stdin)
+
+class Items:
+    def __init__(self, items):
+        self.items = list(items)
+    @property
+    def count(self):
+        return len(self.items)
+    def item(self, index):
+        return self.items[index]
+
+class Document:
+    def __init__(self, data):
+        self.name = data["name"]
+        self.creationId = data["creationId"]
+        self.referencesError = data.get("referencesError")
+        self.fileData = data.get("fileData")
+        self.dataFileError = data.get("dataFileError")
+        self.dataFileReads = 0
+        self.activationCalls = 0
+    @property
+    def allDocumentReferences(self):
+        if self.referencesError == "attribute":
+            raise AttributeError("references unavailable")
+        if self.referencesError == "non-top-level":
+            raise RuntimeError("non-top-level document")
+        if self.referencesError == "temporary":
+            raise RuntimeError("Failed to get temporary file")
+        if self.referencesError == "other":
+            raise RuntimeError("unrelated SDK failure")
+        return types.SimpleNamespace(count=0)
+    @property
+    def dataFile(self):
+        self.dataFileReads += 1
+        if self.dataFileError:
+            raise RuntimeError(self.dataFileError)
+        if self.fileData is None:
+            return None
+        return types.SimpleNamespace(**self.fileData)
+    def activate(self):
+        self.activationCalls += 1
+        raise AssertionError("document selection must not activate")
+
+documents = [Document(data) for data in payload["documents"]]
+app = types.SimpleNamespace(documents=Items(documents))
+adsk = types.ModuleType("adsk")
+adsk.__path__ = []
+adsk.core = types.ModuleType("adsk.core")
+adsk.core.Application = types.SimpleNamespace(get=lambda: app)
+sys.modules.update({"adsk": adsk, "adsk.core": adsk.core})
+
+try:
+    namespace = {}
+    exec(compile(payload["code"], "<document-pin-minimum>", "exec"), namespace)
+except Exception as error:
+    result = {"errorType": type(error).__name__, "error": str(error)}
+else:
+    selected = namespace["doc"]
+    result = {
+        "name": selected.name,
+        "creationId": selected.creationId,
+        "dataFileReads": selected.dataFileReads,
+        "activationCalls": selected.activationCalls,
+    }
+print(json.dumps(result))
+`;
+
+const runPython = (code: string, documents: readonly object[]) =>
+  spawnSync("python3", ["-I", "-S", "-B", "-c", fixture], {
+    encoding: "utf8",
+    input: JSON.stringify({ code, documents }),
+  });
+
+const admission = createPythonAdmission({
+  typingRoot: path.resolve("runtime/python/typing"),
+});
+
+test("a name and creationId pin omits file and version selection support", async () => {
+  const pin = { name: "Target", creationId: "creation" };
+  const code = prepare(pin);
+
+  assert.match(code, /document\.name must be explicit/);
+  assert.match(code, /document\.creationId must be an exact identity/);
+  assert.doesNotMatch(
+    code,
+    /fileId|version|dataFile|doc-file-id|_CadDataFile|_CadProducts|_CadPinProducts|adsk\.fusion/
+  );
+  await admission.check(admission.prepare(code));
+
+  const execution = runPython(code, [
+    {
+      name: "Target",
+      creationId: "creation",
+      fileData: { id: "unused", versionNumber: 4 },
+    },
+  ]);
+  assert.equal(execution.status, 0, execution.stderr);
+  assert.deepEqual(JSON.parse(execution.stdout), {
+    name: "Target",
+    creationId: "creation",
+    dataFileReads: 0,
+    activationCalls: 0,
+  });
+});
+
+test("a fileId pin emits only fileId guards and fails closed for local files", async () => {
+  const code = prepare({
+    name: "Target",
+    creationId: "creation",
+    fileId: "file",
+  });
+
+  assert.match(code, /document\.fileId must be an exact identity/);
+  assert.match(code, /doc-file-id mismatch/);
+  assert.doesNotMatch(code, /document\.version|versionNumber|_CadDataFile/);
+  await admission.check(admission.prepare(code));
+
+  const matching = runPython(code, [
+    {
+      name: "Target",
+      creationId: "creation",
+      fileData: { id: "file", versionNumber: 4 },
+    },
+  ]);
+  assert.equal(matching.status, 0, matching.stderr);
+  assert.deepEqual(JSON.parse(matching.stdout), {
+    name: "Target",
+    creationId: "creation",
+    dataFileReads: 1,
+    activationCalls: 0,
+  });
+
+  const wrongFileId = runPython(code, [
+    {
+      name: "Target",
+      creationId: "creation",
+      fileData: { id: "other", versionNumber: 4 },
+    },
+  ]);
+  assert.equal(wrongFileId.status, 0, wrongFileId.stderr);
+  assert.equal(
+    JSON.parse(wrongFileId.stdout).error,
+    "doc-file-id mismatch for document Target: expected file, got other"
+  );
+
+  const local = runPython(code, [
+    { name: "Target", creationId: "creation", fileData: null },
+  ]);
+  assert.equal(local.status, 0, local.stderr);
+  assert.equal(
+    JSON.parse(local.stdout).error,
+    "doc-file-id cannot be verified for document Target"
+  );
+
+  const unrelatedDataFileError = runPython(code, [
+    {
+      name: "Target",
+      creationId: "creation",
+      dataFileError: "unrelated SDK failure",
+    },
+  ]);
+  assert.equal(unrelatedDataFileError.status, 0, unrelatedDataFileError.stderr);
+  assert.equal(
+    JSON.parse(unrelatedDataFileError.stdout).error,
+    "unrelated SDK failure"
+  );
+
+  const temporaryLocal = runPython(code, [
+    {
+      name: "Target",
+      creationId: "creation",
+      dataFileError: "Failed to get temporary file",
+    },
+  ]);
+  assert.equal(temporaryLocal.status, 0, temporaryLocal.stderr);
+  assert.equal(
+    JSON.parse(temporaryLocal.stdout).error,
+    "doc-file-id cannot be verified for document Target"
+  );
+});
+
+test("a version pin emits fileId and version guards and verifies both identities", async () => {
+  const code = prepare({
+    name: "Target",
+    creationId: "creation",
+    fileId: "file",
+    version: 4,
+  });
+
+  assert.match(
+    code,
+    /document\.version requires a file pin and positive integer/
+  );
+  assert.match(code, /doc-file-id mismatch/);
+  assert.match(code, /document\.version mismatch/);
+  assert.match(code, /versionNumber/);
+  await admission.check(admission.prepare(code));
+
+  const matching = runPython(code, [
+    {
+      name: "Target",
+      creationId: "creation",
+      fileData: { id: "file", versionNumber: 4 },
+    },
+  ]);
+  assert.equal(matching.status, 0, matching.stderr);
+  assert.equal(JSON.parse(matching.stdout).dataFileReads, 1);
+
+  const wrongVersion = runPython(code, [
+    {
+      name: "Target",
+      creationId: "creation",
+      fileData: { id: "file", versionNumber: 5 },
+    },
+  ]);
+  assert.equal(wrongVersion.status, 0, wrongVersion.stderr);
+  assert.equal(
+    JSON.parse(wrongVersion.stdout).error,
+    "document.version mismatch for document Target: expected 4, got 5"
+  );
+
+  const versionWithoutFile = prepare(
+    { name: "Target", creationId: "creation", fileId: "file", version: 4 },
+    { name: "Target", creationId: "creation", version: 4 }
+  );
+  const missingFileExecution = runPython(versionWithoutFile, []);
+  assert.equal(missingFileExecution.status, 0, missingFileExecution.stderr);
+  assert.equal(
+    JSON.parse(missingFileExecution.stdout).error,
+    "document.version requires a file pin and positive integer"
+  );
+});
+
+test("required identity validation precedes optional pin validation and lookup", () => {
+  const filePin = { name: "Target", creationId: "creation", fileId: "file" };
+  const invalidFileId = runPython(
+    prepare(filePin, {
+      name: "Target",
+      creationId: "creation",
+      fileId: "bad file",
+    }),
+    []
+  );
+  assert.equal(invalidFileId.status, 0, invalidFileId.stderr);
+  assert.equal(
+    JSON.parse(invalidFileId.stdout).error,
+    "document.fileId must be an exact identity"
+  );
+
+  const versionPin = {
+    name: "Target",
+    creationId: "creation",
+    fileId: "file",
+    version: 4,
+  };
+  const invalidVersion = runPython(
+    prepare(versionPin, { ...versionPin, version: 0 }),
+    []
+  );
+  assert.equal(invalidVersion.status, 0, invalidVersion.stderr);
+  assert.equal(
+    JSON.parse(invalidVersion.stdout).error,
+    "document.version requires a file pin and positive integer"
+  );
+
+  const invalidIdentity = runPython(
+    prepare(filePin, {
+      name: "",
+      creationId: "creation",
+      fileId: "bad file",
+    }),
+    []
+  );
+  assert.equal(invalidIdentity.status, 0, invalidIdentity.stderr);
+  assert.equal(
+    JSON.parse(invalidIdentity.stdout).error,
+    "document.name must be explicit"
+  );
+});
+
+test("identity selection preserves ambiguity, substitution, and local-file behavior", async () => {
+  const code = prepare({ name: "Target", creationId: "creation" });
+  const ambiguous = runPython(code, [
+    { name: "Target", creationId: "creation", fileData: null },
+    { name: "Target", creationId: "other", fileData: null },
+  ]);
+  assert.equal(ambiguous.status, 0, ambiguous.stderr);
+  assert.equal(
+    JSON.parse(ambiguous.stdout).error,
+    "Document Target: expected one match, found 2"
+  );
+
+  const substituted = runPython(code, [
+    { name: "Target", creationId: "other", fileData: null },
+  ]);
+  assert.equal(substituted.status, 0, substituted.stderr);
+  assert.match(JSON.parse(substituted.stdout).error, /doc-id mismatch/);
+
+  const local = runPython(code, [
+    { name: "Target", creationId: "creation", fileData: null },
+  ]);
+  assert.equal(local.status, 0, local.stderr);
+  assert.deepEqual(JSON.parse(local.stdout), {
+    name: "Target",
+    creationId: "creation",
+    dataFileReads: 0,
+    activationCalls: 0,
+  });
+
+  const temporaryLocal = runPython(code, [
+    {
+      name: "Target",
+      creationId: "creation",
+      referencesError: "temporary",
+      fileData: null,
+    },
+  ]);
+  assert.equal(temporaryLocal.status, 0, temporaryLocal.stderr);
+  assert.equal(JSON.parse(temporaryLocal.stdout).creationId, "creation");
+
+  const excluded = runPython(code, [
+    {
+      name: "Target",
+      creationId: "creation",
+      referencesError: "non-top-level",
+      fileData: null,
+    },
+  ]);
+  assert.equal(excluded.status, 0, excluded.stderr);
+  assert.equal(
+    JSON.parse(excluded.stdout).error,
+    "Document Target: expected one match, found 0"
+  );
+
+  const unrelatedReferenceError = runPython(code, [
+    {
+      name: "Target",
+      creationId: "creation",
+      referencesError: "other",
+      fileData: null,
+    },
+  ]);
+  assert.equal(
+    unrelatedReferenceError.status,
+    0,
+    unrelatedReferenceError.stderr
+  );
+  assert.equal(
+    JSON.parse(unrelatedReferenceError.stdout).error,
+    "unrelated SDK failure"
+  );
+});
