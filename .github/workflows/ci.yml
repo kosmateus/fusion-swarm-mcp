@@ -1,0 +1,22 @@
+name: CI gate
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+jobs:
+  bootstrap:
+    name: CI gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Validate bootstrap
+        run: |
+          node --version
+          test -s README.md
+          test -s .gitignore
+          test -s .github/workflows/ci.yml
