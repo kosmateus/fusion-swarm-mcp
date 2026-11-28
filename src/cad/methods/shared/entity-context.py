@@ -47,6 +47,13 @@ def _cad_items(collection: '_CadItemCollection[_CadItem] | list[_CadItem] | tupl
     return [collection.item(i) for i in range(collection.count)]
 
 
+def _cad_entity_candidate_bodies(
+        component: 'adsk.fusion.Component'
+        ) -> 'list[adsk.fusion.BRepBody]':
+    bodies = component.bRepBodies
+    return [bodies.item(index) for index in range(bodies.count)]
+
+
 def _cad_type(entity: 'adsk.core.Base') -> str:
     return entity.objectType.split('::')[-1]
 
@@ -158,7 +165,9 @@ class CadContext:
             return _cad_cast('list[adsk.core.Base]', _cad_items(self.root.allOccurrences))
         if kind == 'parameter':
             return _cad_cast('list[adsk.core.Base]', _cad_items(self.design.allParameters))
-        for k, prop in (('body', 'bRepBodies'), ('sketch', 'sketches'), ('feature', 'features'),
+        if kind is None or kind == 'body':
+            entities.extend(_cad_entity_candidate_bodies(component))
+        for k, prop in (('sketch', 'sketches'), ('feature', 'features'),
                         ('plane', 'constructionPlanes'), ('axis', 'constructionAxes'),
                         ('point', 'constructionPoints')):
             if kind is None or kind == k:
@@ -328,6 +337,11 @@ class _CadQueryContext(CadContext):
 
     def describe(self, entity: 'adsk.core.Base') -> 'JsonRecord':
         result = self.ref(entity)
+        if _cad_kind(entity) == 'body':
+            return _cad_cast(
+                'JsonRecord',
+                _cad_entity_native_body_snapshot(
+                    _cad_cast('adsk.fusion.BRepBody', entity), result))
         result['objectType'] = entity.objectType
         for key in ('isValid', 'isVisible', 'isSolid', 'isSuppressed', 'errorOrWarningMessage'):
             if hasattr(entity, key):
@@ -402,6 +416,68 @@ class _CadQueryContext(CadContext):
             raise ValueError('Point requires three length expressions')
         point = adsk.core.Point3D.create(*(self.length(v) for v in values))
         return _cad_cast('adsk.core.Point3D', point)
+
+
+def _cad_entity_assert_body_valid(body: 'adsk.fusion.BRepBody') -> None:
+    if not body.isValid:
+        raise ValueError('Invalid entity; re-query current topology')
+
+
+def _cad_entity_native_body_snapshot(
+        body: 'adsk.fusion.BRepBody', reference: 'Mapping[str, object]'
+        ) -> 'dict[str, object]':
+    _cad_entity_assert_body_valid(body)
+    result = dict(reference)
+    result['objectType'] = body.objectType
+    result['isValid'] = body.isValid
+    result['isVisible'] = body.isVisible
+    result['isSolid'] = body.isSolid
+    box = body.boundingBox
+    low, high = box.minPoint, box.maxPoint
+    result['boundingBox'] = {
+        'min': [float(low.x), float(low.y), float(low.z)],
+        'max': [float(high.x), float(high.y), float(high.z)],
+        'units': 'cm',
+    }
+    result['area'] = {'value': float(body.area), 'units': 'cm^2'}
+    result['volume'] = {'value': float(body.volume), 'units': 'cm^3'}
+    return result
+
+
+class _CadDocumentContext:
+    """Pinned document identity and root-component resolution only."""
+
+    def __init__(self, doc: 'adsk.core.Document', design: 'adsk.fusion.Design') -> None:
+        self.doc = doc
+        self.design = design
+        self.root = design.rootComponent
+        self._document_creation_id = doc.creationId
+
+    def assert_identity(self) -> None:
+        if not self.doc.isValid or self.doc.creationId != self._document_creation_id:
+            raise RuntimeError('Pinned document identity changed during entity reference resolution')
+        if self.design.parentDocument != self.doc:
+            raise RuntimeError('Design no longer belongs to the pinned document')
+
+
+class _CadRootBodyContext(_CadDocumentContext):
+    """Minimal identity/reference facade for a root-scoped body query."""
+
+    def ref(self, entity: 'adsk.fusion.BRepBody') -> 'dict[str, object]':
+        return {
+            'token': entity.entityToken,
+            'kind': 'body',
+            'name': entity.name,
+            'component': {'kind': 'component', 'name': 'root'},
+        }
+
+
+def _cad_entity_root_body_context(
+        doc: 'adsk.core.Document', design: 'adsk.fusion.Design'
+        ) -> '_CadRootBodyContext':
+    context = _CadRootBodyContext(doc, design)
+    context.assert_identity()
+    return context
 
 
 def _cad_entity_context(
