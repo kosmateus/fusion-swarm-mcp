@@ -456,3 +456,92 @@ test("semicolon-separated unregistered statements are excluded from extracted sy
     rmSync(isolatedRoot, { recursive: true, force: true });
   }
 });
+
+test("guarded decorated types preserve indentation and exclude semicolon siblings", () => {
+  const isolatedRoot = createIsolatedSourceRoot({
+    "tests/fixtures/guarded-semicolon.py":
+      "if TYPE_CHECKING:\n" +
+      "    @_cad_decorator\n" +
+      "    class _CadRuntimeType:\n" +
+      "        value: int\n" +
+      "    @_cad_decorator\n" +
+      "    class _CadTypingType:\n" +
+      "        value: int\n" +
+      "VALUE = 3; raise RuntimeError('unregistered side effect')\n",
+  });
+  try {
+    const method: CadMethodModule = {
+      operation: "fixture.guarded-decorator-semicolon",
+      roots: ["VALUE", "_CadRuntimeType"],
+      conditions: {},
+      definitions: [
+        {
+          symbol: "VALUE",
+          sourceId: "fixture.guarded.value",
+          dependencies: [],
+        },
+        {
+          symbol: "_CadRuntimeType",
+          sourceId: "fixture.guarded.runtime-type",
+          dependencies: [],
+        },
+      ],
+      sources: [
+        {
+          id: "fixture.guarded.value",
+          filename: "tests/fixtures/guarded-semicolon.py",
+          symbol: "VALUE",
+        },
+        {
+          id: "fixture.guarded.runtime-type",
+          filename: "tests/fixtures/guarded-semicolon.py",
+          symbol: "_CadRuntimeType",
+          guard: "TYPE_CHECKING",
+        },
+      ],
+      typingSources: [
+        {
+          id: "fixture.guarded.typing-type",
+          filename: "tests/fixtures/guarded-semicolon.py",
+          symbol: "_CadTypingType",
+          guard: "TYPE_CHECKING",
+          typeOnly: true,
+        },
+      ],
+      buildWrapper: () =>
+        "def _cad_type(value: '_CadTypingType'):\n" +
+        "    return value\n" +
+        "print(VALUE)\n",
+    };
+    const isolatedRuntime = createCadRuntime({
+      sourceRoot: isolatedRoot,
+      methods: [method],
+    });
+    const prepared = isolatedRuntime.prepare({
+      ...input,
+      operation: "fixture.guarded-decorator-semicolon",
+    });
+    const execution = spawnSync(
+      "python3",
+      ["-I", "-S", "-B", "-c", prepared.request.code],
+      { encoding: "utf8" }
+    );
+
+    assert.match(
+      prepared.request.code,
+      /if TYPE_CHECKING:\n {4}@_cad_decorator\n {4}class _CadRuntimeType:\n {8}value: int/
+    );
+    assert.match(
+      prepared.request.code,
+      /if TYPE_CHECKING:\n {4}@_cad_decorator\n {4}class _CadTypingType:\n {8}value: int/
+    );
+    assert.doesNotMatch(
+      prepared.request.code,
+      /raise RuntimeError\('unregistered side effect'\)/
+    );
+    assert.equal(execution.status, 0, execution.stderr);
+    assert.equal(execution.stdout.trim(), "3");
+  } finally {
+    rmSync(isolatedRoot, { recursive: true, force: true });
+  }
+});

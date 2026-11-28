@@ -169,19 +169,30 @@ def extract_definition(source, symbol, import_name=None, guard=None, members=Non
                          if isinstance(statement, ast.ImportFrom) and statement.level == 0
                          and statement.module == 'typing' for alias in statement.names if alias.name == 'overload'}
             return project_class(node, members, bindings_plan or {}, overloads, typing_members)
-        decorators = getattr(node, 'decorator_list', [])
-        first = min([node.lineno] + [item.lineno for item in decorators])
         lines = source.splitlines(keepends=True)
-        first_line = lines[first - 1].encode('utf-8')
+        decorators = getattr(node, 'decorator_list', [])
+        if decorators:
+            first = decorators[0].lineno
+            first_line = lines[first - 1].encode('utf-8')
+            start_col = first_line.rfind(b'@', 0, decorators[0].col_offset)
+            if start_col < 0:
+                raise ValueError('Could not locate canonical decorator')
+        else:
+            first = node.lineno
+            start_col = node.col_offset
+            first_line = lines[first - 1].encode('utf-8')
+        indentation = b''
+        if guard is not None:
+            indentation = first_line[:len(first_line) - len(first_line.lstrip(b' \t'))]
         end_line = lines[node.end_lineno - 1].encode('utf-8')
         if first == node.end_lineno:
-            selected = first_line[node.col_offset:node.end_col_offset].decode('utf-8') + '\n'
+            selected = (indentation + first_line[start_col:node.end_col_offset]).decode('utf-8') + '\n'
         else:
-            selected = first_line[node.col_offset:].decode('utf-8')
+            selected = (indentation + first_line[start_col:]).decode('utf-8')
             selected += ''.join(lines[first:node.end_lineno - 1])
             selected += end_line[:node.end_col_offset].decode('utf-8') + '\n'
     if guard is not None and not type_only:
-        return 'if ' + guard + ':\n' + ''.join('    ' + line for line in selected.splitlines(keepends=True))
+        return 'if ' + guard + ':\n' + selected
     if type_only:
         return textwrap.dedent(selected.replace('\r\n', '\n'))
     return selected
