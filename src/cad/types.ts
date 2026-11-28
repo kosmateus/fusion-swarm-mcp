@@ -1,0 +1,81 @@
+import type {
+  BrokerPort,
+  DocumentPin,
+  ExecuteRequest,
+  JobView,
+  JsonValue,
+} from "../contracts";
+import type { PreparedPythonArtifact } from "../python/types";
+
+export interface CadSourceDependency {
+  readonly symbol: string;
+  readonly when?: string;
+}
+
+export interface CadSourceDefinition {
+  readonly symbol: string;
+  readonly sourceId: string;
+  readonly dependencies: readonly CadSourceDependency[];
+}
+
+export interface CadSourceReference {
+  readonly id: string;
+  readonly filename: string;
+  readonly symbol: string;
+  readonly importName?: string;
+  readonly guard?: string;
+  readonly typeOnly?: boolean;
+  readonly nullArguments?: readonly string[];
+  readonly members?: readonly string[];
+  readonly typingMembers?: readonly string[];
+  readonly bindings?: Readonly<Record<string, Readonly<Record<string, null>>>>;
+}
+
+export interface CadMethodBuildInput {
+  readonly data: JsonValue;
+  readonly document: DocumentPin;
+}
+
+/** One independently-owned CAD operation module and its exact Python source plan. */
+export interface CadMethodModule {
+  readonly operation: string;
+  readonly roots: readonly string[];
+  readonly conditions: Readonly<Record<string, boolean>>;
+  readonly definitions: readonly CadSourceDefinition[];
+  readonly sources: readonly CadSourceReference[];
+  readonly typingSources?: readonly CadSourceReference[];
+  readonly buildWrapper: (input: CadMethodBuildInput) => string;
+}
+
+export interface CadOperationInput {
+  readonly operation: string;
+  readonly data: JsonValue;
+  readonly document: DocumentPin;
+  readonly requestId?: string;
+  readonly timeoutMs?: number;
+}
+
+export interface PreparedCadOperation {
+  readonly operation: string;
+  readonly request: ExecuteRequest;
+  readonly artifact: PreparedPythonArtifact;
+  readonly sourceHash: string;
+}
+
+export interface CadExecution extends PreparedCadOperation {
+  readonly job: JobView;
+}
+
+export interface CadRuntime {
+  prepare(input: CadOperationInput): PreparedCadOperation;
+  execute(
+    broker: BrokerPort,
+    clientId: string,
+    input: CadOperationInput
+  ): Promise<CadExecution>;
+}
+
+export interface CadRuntimeOptions {
+  readonly sourceRoot: string;
+  readonly methods: readonly CadMethodModule[];
+}
