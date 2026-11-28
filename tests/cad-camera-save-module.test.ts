@@ -161,8 +161,12 @@ document = types.SimpleNamespace(
     save=lambda: save_calls.append(True),
 )
 viewport = types.SimpleNamespace(parentDocument=document, camera=camera)
+documents = [document]
 app = types.SimpleNamespace(
-    documents=[document],
+    documents=types.SimpleNamespace(
+        count=len(documents),
+        item=lambda index: documents[index],
+    ),
     activeDocument=document,
     activeViewport=viewport,
 )
@@ -193,13 +197,14 @@ test("camera.save compiles a minimal name and creationId pin", async () => {
     "def camera_save(",
     "def _camera_active_viewport(",
     "def _camera_snapshot(",
-    "def _cad_document_pin_identity(",
+    "def _cad_document_pin_names(",
     "def _cad_document_target_identity(",
     "def _cad_document_design(",
     'itemByProductType("DesignProductType")',
     '"units": "cm"',
     "_CadPinApplication[_CadPinDocument]",
-    "doc = _cad_document_target_identity(app, cad_document_name, cad_document_creation_id)",
+    "cad_document_name, cad_document_creation_id = _cad_document_pin_names(pin)",
+    "doc = _cad_document_target_identity([app.documents.item(index) for index in range(app.documents.count)], cad_document_name, cad_document_creation_id)",
   ])
     assert.ok(code.includes(source), source);
   for (const unrelated of [
@@ -208,6 +213,8 @@ test("camera.save compiles a minimal name and creationId pin", async () => {
     "_camera_apply",
     "DataFileFolderProject",
     "_cad_document_target(",
+    "_cad_document_pin_identity(",
+    "cad_document_pin, cad_document_name, cad_document_creation_id",
     "_CadApplication",
     "_CadPinFileIdDocument",
     "_CadPinVersionDocument",
