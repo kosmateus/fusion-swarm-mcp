@@ -14,10 +14,43 @@ import test, { after } from "node:test";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import type { DocumentPin } from "../src/contracts";
 
-const methods = loadCadMethodModules(
-  resolve(__dirname, "../src/cad/methods")
-).filter((method) => method.operation === "camera.save");
-assert.equal(methods.length, 1);
+const methods = loadCadMethodModules(resolve(__dirname, "../src/cad/methods"));
+assert.equal(
+  methods.filter((method) => method.operation === "camera.save").length,
+  1
+);
+
+test("camera.save discovery allows another registered method", () => {
+  const moduleRoot = mkdtempSync(join(tmpdir(), "cad-method-discovery-"));
+  try {
+    for (const operation of ["camera.save", "document.status"]) {
+      const filename = operation.replaceAll(".", "-");
+      writeFileSync(
+        join(moduleRoot, `${filename}.js`),
+        `module.exports = { cadMethod: { operation: ${JSON.stringify(operation)}, roots: [], conditions: {}, definitions: [], sources: [], buildWrapper: () => "pass" } };\n`
+      );
+    }
+    const multipleMethods = loadCadMethodModules(moduleRoot);
+    assert.equal(multipleMethods.length, 2);
+    assert.equal(
+      multipleMethods.filter((method) => method.operation === "camera.save")
+        .length,
+      1
+    );
+    assert.ok(
+      multipleMethods.some((method) => method.operation === "document.status")
+    );
+    assert.ok(
+      createCadRuntime({
+        sourceRoot: resolve(__dirname, "../.."),
+        methods: multipleMethods,
+      })
+    );
+  } finally {
+    rmSync(moduleRoot, { recursive: true, force: true });
+  }
+});
+
 const sourceRoot = mkdtempSync(join(tmpdir(), "camera-save-source-"));
 for (const filename of [
   "src/cad/payload_definitions.py",
