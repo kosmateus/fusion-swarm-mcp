@@ -63,6 +63,63 @@ test("native adapters may depend on the shared transport adapter", () => {
   );
 });
 
+test("CAD payload compilation belongs to the Python adapter boundary", () => {
+  assert.deepEqual(
+    findBoundaryViolations({
+      "cad/index.ts": ["cad/compiler.ts"],
+      "cad/compiler.ts": ["python/artifact.ts", "contracts/index.ts"],
+      "python/artifact.ts": ["python/types.ts"],
+      "python/types.ts": [],
+      "contracts/index.ts": [],
+    }),
+    []
+  );
+});
+
+test("CAD compilation does not open cross-adapter or core boundaries", () => {
+  for (const source of [
+    "broker/engine.ts",
+    "contracts/ports.ts",
+    "shared/barrel.ts",
+    "mcp/dispatcher.ts",
+    "native/client.ts",
+  ]) {
+    const violations = findBoundaryViolations({
+      [source]: ["cad/index.ts"],
+      "cad/index.ts": ["python/artifact.ts"],
+      "python/artifact.ts": [],
+    });
+    assert.ok(
+      violations.some(
+        (item) => item.source === source && item.target === "cad/index.ts"
+      ),
+      `${source} must not reach CAD`
+    );
+    assert.ok(
+      violations.some(
+        (item) => item.source === source && item.target === "python/artifact.ts"
+      ),
+      `${source} must not reach Python through a CAD barrel`
+    );
+  }
+  for (const target of [
+    "broker/engine.ts",
+    "native/client.ts",
+    "transport/http.ts",
+    "ipc/client.ts",
+    "runtime/broker.ts",
+  ]) {
+    assert.equal(
+      findBoundaryViolations({
+        "cad/compiler.ts": [target],
+        [target]: [],
+      }).length,
+      1,
+      `CAD must not reach ${target}`
+    );
+  }
+});
+
 test("CLI composition may wire core, adapters, and runtime", () => {
   assert.deepEqual(
     findBoundaryViolations({
