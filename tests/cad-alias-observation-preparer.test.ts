@@ -108,6 +108,8 @@ class Attributes:
     def itemByName(self, group, name):
         assert group == "fmcad.aliases"
         reads.append(name)
+        if name == "next" and payload.get("invalidate"):
+            doc.isValid = False
         value = payload["values"].get(name)
         return None if value is None else types.SimpleNamespace(value=value)
 doc = types.SimpleNamespace(name="Owned", creationId="owned-id", isValid=True,
@@ -137,14 +139,15 @@ except Exception as failure:
     error = str(failure)
 print(json.dumps({"reads": reads, "error": error, "stdout": output.getvalue()}))
 `;
-  for (const [values, expectedReads, succeeds] of [
+  for (const [values, expectedReads, succeeds, invalidate] of [
     [{ empty: "", next: '"target"' }, ["absent", "empty", "next"], true],
     [{ absent: "", empty: "" }, ["absent"], false],
     [{ empty: "changed" }, ["absent", "empty"], false],
     [{}, ["absent", "empty"], false],
+    [{ empty: "", next: '"target"' }, ["absent", "empty", "next"], false, true],
   ] as const) {
     const run = spawnSync("python3", ["-c", fixture], {
-      input: JSON.stringify({ code, values }),
+      input: JSON.stringify({ code, values, invalidate }),
       encoding: "utf8",
       timeout: 5000,
     });
@@ -155,7 +158,7 @@ print(json.dumps({"reads": reads, "error": error, "stdout": output.getvalue()}))
       assert.equal(result.error, null);
       assert.deepEqual(JSON.parse(result.stdout).aliases, { next: '"target"' });
     } else {
-      assert.match(result.error, /alias/i);
+      assert.match(result.error, invalidate ? /identity changed/i : /alias/i);
       assert.equal(result.stdout, "");
     }
   }
