@@ -25,6 +25,7 @@ export const createNativeMcpClient = (options: {
     timeoutMs: number,
     request: RequestOptions,
     fence?: () => void,
+    markSubmitted?: () => void,
   ): Promise<Response> => {
     options.assertOwner();
     const server: Server = {
@@ -36,6 +37,7 @@ export const createNativeMcpClient = (options: {
     };
     fence?.();
     options.assertOwner();
+    markSubmitted?.();
     return post(server, payload, request);
   };
 
@@ -57,6 +59,8 @@ export const createNativeMcpClient = (options: {
       timeoutMs: number,
       fence: () => void,
     ): Promise<Record<string, unknown>> => {
+      let submitted = false;
+      try {
       if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)
         throw new Error("Native request requires a positive bounded timeout");
       const deadline = performance.now() + timeoutMs;
@@ -86,7 +90,7 @@ export const createNativeMcpClient = (options: {
       const response = await send({
         jsonrpc: "2.0", id: requestId, method: "tools/call",
         params: { name: "execute_python", arguments: { code, persistent: false } },
-      }, remaining(), headers, fence);
+      }, remaining(), headers, fence, () => { submitted = true; });
       const result = rpc(response, requestId);
       if (!Array.isArray(result["content"]) ||
         result["content"].some((item: unknown) => !object(item) ||
@@ -94,6 +98,11 @@ export const createNativeMcpClient = (options: {
         (Object.hasOwn(result, "isError") && typeof result["isError"] !== "boolean"))
         throw new Error("Native execute_python returned an invalid result");
       return result;
+      } catch (error) {
+        throw Object.assign(error instanceof Error ? error : new Error("Native MCP request failed"), {
+          notStarted: !submitted,
+        });
+      }
     },
   });
 };
