@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import test from "node:test";
 import type {
   BrokerPort,
@@ -8,6 +8,7 @@ import type {
   JobView,
 } from "../src/contracts";
 import {
+  MCP_MAX_PENDING_REQUESTS,
   MCP_MAX_STDOUT_FRAME_BYTES,
   MCP_PROTOCOL_VERSIONS,
   serveStdio,
@@ -18,7 +19,10 @@ type BrokerCall =
   | { method: "get" | "cancel"; clientId: string; requestId: string }
   | { method: "control"; action: "pause" | "resume"; requestId: string };
 
-function job(requestId: string, state: JobView["state"] = "queued"): JobView {
+const job = (
+  requestId: string,
+  state: JobView["state"] = "queued",
+): JobView => {
   return {
     id: `job-${requestId}`,
     requestId,
@@ -27,7 +31,7 @@ function job(requestId: string, state: JobView["state"] = "queued"): JobView {
   };
 }
 
-function snapshot(paused = false): BrokerSnapshot {
+const snapshot = (paused = false): BrokerSnapshot => {
   return {
     instanceId: "broker",
     generation: 1,
@@ -68,16 +72,16 @@ class FakeBroker implements BrokerPort {
   }
 }
 
-function object(value: unknown): Record<string, unknown> {
+const object = (value: unknown): Record<string, unknown> => {
   assert(value !== null && typeof value === "object" && !Array.isArray(value));
   return value as Record<string, unknown>;
 }
 
-function field(value: unknown, ...keys: string[]): unknown {
+const field = (value: unknown, ...keys: string[]): unknown => {
   return keys.reduce((current, key) => object(current)[key], value);
 }
 
-function start(broker: BrokerPort) {
+const start = (broker: BrokerPort) => {
   const input = new PassThrough();
   const output = new PassThrough();
   const stderr = new PassThrough();
@@ -89,7 +93,7 @@ function start(broker: BrokerPort) {
   return { input, output, frames, diagnostics, session };
 }
 
-function messages(frames: Buffer[]): Record<string, unknown>[] {
+const messages = (frames: Buffer[]): Record<string, unknown>[] => {
   return Buffer.concat(frames)
     .toString("utf8")
     .trim()
@@ -374,6 +378,233 @@ test("oversized broker results return a bounded no-retry response with the reque
   });
 });
 
+test("stdio bounds broker work while backpressure drains admitted requests", async () => {
+  const broker = new FakeBroker();
+  let submitted = 0;
+  let releaseAdmitted!: () => void;
+  let signalCapacity!: () => void;
+  const admitted = new Promise<void>((resolve) => {
+    releaseAdmitted = resolve;
+  });
+  const capacityReached = new Promise<void>((resolve) => {
+    signalCapacity = resolve;
+  });
+  broker.submit = async (clientId, request) => {
+    broker.calls.push({ method: "submit", clientId, request });
+    submitted++;
+    if (submitted === MCP_MAX_PENDING_REQUESTS) signalCapacity();
+    await admitted;
+    return job(request.requestId);
+  };
+
+  const transport = start(broker);
+  const requestLine = (id: number) =>
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: {
+        name: "execute_python",
+        arguments: {
+          requestId: `bounded-${id}`,
+          code: "print('bounded')",
+          document: { name: "Target", creationId: "creation-1" },
+        },
+      },
+    });
+  const requests = Array.from(
+    { length: MCP_MAX_PENDING_REQUESTS + 2 },
+    (_, index) => requestLine(index + 1),
+  );
+  transport.input.write(`${requests.slice(0, MCP_MAX_PENDING_REQUESTS + 1).join("\n")}\n`);
+
+  await capacityReached;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(submitted, MCP_MAX_PENDING_REQUESTS);
+
+  releaseAdmitted();
+  transport.input.end(`${requests.slice(MCP_MAX_PENDING_REQUESTS + 1).join("\n")}\n`);
+  await transport.session.closed;
+  assert.equal(submitted, requests.length);
+  assert.equal(messages(transport.frames).length, requests.length);
+});
+
+test("stdio waits for a write callback and handles its late stream error after EOF", async () => {
+  let completeWrite!: (error?: Error | null) => void;
+  let signalWriteStarted!: () => void;
+  const writeStarted = new Promise<void>((resolve) => {
+    signalWriteStarted = resolve;
+  });
+  const output = new Writable({
+    write(_chunk, _encoding, callback) {
+      completeWrite = callback;
+      signalWriteStarted();
+    },
+  });
+  const lateError = new Error("controlled late output failure");
+  const outputErrors: Error[] = [];
+  let listenerCountAtError = 0;
+  let signalOutputError!: (error: Error) => void;
+  const outputError = new Promise<Error>((resolve) => {
+    signalOutputError = resolve;
+  });
+  const outputClosed = new Promise<void>((resolve) => {
+    output.once("close", resolve);
+  });
+  output.on("error", (error: Error) => {
+    outputErrors.push(error);
+    listenerCountAtError = output.listenerCount("error");
+    signalOutputError(error);
+  });
+
+  const input = new PassThrough();
+  const stderr = new PassThrough();
+  const session = serveStdio(new FakeBroker(), { input, output, stderr });
+  input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" })}\n`);
+  await writeStarted;
+  assert.equal(output.writableNeedDrain, false);
+  assert.ok(output.writableLength > 0);
+
+  let closedBeforeCallback = false;
+  void session.closed.then(() => {
+    closedBeforeCallback = true;
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const closedBeforeAck = closedBeforeCallback;
+
+  completeWrite(lateError);
+  await Promise.all([session.closed, outputError, outputClosed]);
+
+  assert.equal(closedBeforeAck, false);
+  assert.deepEqual(outputErrors, [lateError]);
+  assert.ok(listenerCountAtError > 1);
+  assert.equal(output.listenerCount("error"), 1);
+});
+
+test("stdio removes writer listeners after an error when stdout disables close events", async () => {
+  let completeWrite!: (error?: Error | null) => void;
+  let signalWriteStarted!: () => void;
+  const writeStarted = new Promise<void>((resolve) => {
+    signalWriteStarted = resolve;
+  });
+  const output = new Writable({
+    emitClose: false,
+    write(_chunk, _encoding, callback) {
+      completeWrite = callback;
+      signalWriteStarted();
+    },
+  });
+  let signalOutputError!: (error: Error) => void;
+  const outputError = new Promise<Error>((resolve) => {
+    signalOutputError = resolve;
+  });
+  output.on("error", signalOutputError);
+  const initialErrorListeners = output.listenerCount("error");
+  let closeEvents = 0;
+  output.on("close", () => {
+    closeEvents++;
+  });
+  const initialCloseListeners = output.listenerCount("close");
+
+  const input = new PassThrough();
+  const session = serveStdio(new FakeBroker(), {
+    input,
+    output,
+    stderr: new PassThrough(),
+  });
+  input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 4, method: "ping" })}\n`);
+  await writeStarted;
+
+  const failure = new Error("controlled output failure without close");
+  completeWrite(failure);
+  const observedError = await outputError;
+  await session.closed;
+
+  assert.equal(observedError, failure);
+  assert.equal(output.listenerCount("error"), initialErrorListeners);
+  assert.equal(output.listenerCount("close"), initialCloseListeners);
+  assert.equal(closeEvents, 0);
+});
+
+test("stdio waits for the callback and drain when stdout is backpressured", async () => {
+  let completeWrite!: (error?: Error | null) => void;
+  let signalWriteStarted!: () => void;
+  const writeStarted = new Promise<void>((resolve) => {
+    signalWriteStarted = resolve;
+  });
+  const chunks: Buffer[] = [];
+  const output = new Writable({
+    highWaterMark: 1,
+    write(chunk, _encoding, callback) {
+      chunks.push(Buffer.from(chunk));
+      completeWrite = callback;
+      signalWriteStarted();
+    },
+  });
+  const input = new PassThrough();
+  const session = serveStdio(new FakeBroker(), {
+    input,
+    output,
+    stderr: new PassThrough(),
+  });
+  input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" })}\n`);
+  await writeStarted;
+  assert.equal(output.writableNeedDrain, true);
+
+  let closedBeforeCallback = false;
+  void session.closed.then(() => {
+    closedBeforeCallback = true;
+  });
+  output.emit("drain");
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const closedBeforeAck = closedBeforeCallback;
+
+  completeWrite();
+  await session.closed;
+
+  assert.equal(closedBeforeAck, false);
+  assert.equal(output.writableNeedDrain, false);
+  assert.equal(output.listenerCount("drain"), 0);
+  assert.equal(output.listenerCount("error"), 0);
+  assert.deepEqual(messages(chunks), [
+    { jsonrpc: "2.0", id: 2, result: {} },
+  ]);
+});
+
+test("stdio bounds a stalled stdout write and cleans up after timeout", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let signalWriteStarted!: () => void;
+  const writeStarted = new Promise<void>((resolve) => {
+    signalWriteStarted = resolve;
+  });
+  const output = new Writable({
+    write() {
+      signalWriteStarted();
+    },
+  });
+  const outputErrors: Error[] = [];
+  output.on("error", (error: Error) => outputErrors.push(error));
+  const outputClosed = new Promise<void>((resolve) => {
+    output.once("close", resolve);
+  });
+  const input = new PassThrough();
+  const session = serveStdio(new FakeBroker(), {
+    input,
+    output,
+    stderr: new PassThrough(),
+  });
+  input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "ping" })}\n`);
+  await writeStarted;
+
+  t.mock.timers.runAll();
+  await Promise.all([session.closed, outputClosed]);
+
+  assert.equal(output.destroyed, true);
+  assert.equal(outputErrors.length, 1);
+  assert.equal(output.listenerCount("error"), 1);
+  assert.equal(output.listenerCount("drain"), 0);
+});
+
 test("framing recovers after malformed JSON, invalid UTF-8, and an oversized frame", async () => {
   const transport = start(new FakeBroker());
   const oversized = Buffer.concat([
@@ -473,6 +704,7 @@ test("EOF waits for a submitted broker operation and does not cancel it", async 
 
   resolveSubmit(job("accepted-before-eof"));
   await transport.session.closed;
+  assert.equal(broker.calls.some((call) => call.method === "cancel"), false);
   assert.equal(messages(transport.frames).length, 1);
 });
 
