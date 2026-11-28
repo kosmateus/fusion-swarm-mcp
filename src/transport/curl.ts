@@ -6,8 +6,11 @@ import type {
   Server,
   Spawn,
 } from "./contracts.js";
-import { unknownOutcome } from "./contracts.js";
-import { requestSettings } from "./http.js";
+import { unknownOutcome } from "./response.js";
+import { requestSettings } from "./settings.js";
+import { parseCurlBytes, responseFromCurl } from "./curl-response.js";
+
+export { parseCurlBytes } from "./curl-response.js";
 
 const quote = (value: string) =>
   '"' + value.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
@@ -41,7 +44,7 @@ const CAUSE_CODES = new Set([
   "ESRCH",
 ]);
 
-function safeCauseCode(cause: unknown): string | undefined {
+const safeCauseCode = (cause: unknown): string | undefined => {
   if (cause === null || typeof cause !== "object") return undefined;
   try {
     const descriptor = Object.getOwnPropertyDescriptor(cause, "code");
@@ -55,79 +58,12 @@ function safeCauseCode(cause: unknown): string | undefined {
   }
 }
 
-export function parseCurlBytes(output: Buffer | string): {
-  status: number;
-  headers: Readonly<Record<string, string>>;
-  body: Buffer;
-} {
-  const buffer = Buffer.isBuffer(output) ? output : Buffer.from(output);
-  let offset = 0;
-  while (offset < buffer.length) {
-    let end = buffer.indexOf("\r\n\r\n", offset);
-    let separator = 4;
-    const lfEnd = buffer.indexOf("\n\n", offset);
-    if (lfEnd !== -1 && (end === -1 || lfEnd < end)) {
-      end = lfEnd;
-      separator = 2;
-    }
-    if (end === -1) break;
-    const lines = buffer
-      .subarray(offset, end)
-      .toString("latin1")
-      .split(/\r?\n/);
-    const match = /^HTTP\/\d+(?:\.\d+)?\s+(\d{3})(?:\s|$)/.exec(
-      lines.shift() ?? "",
-    );
-    if (!match) break;
-    const status = Number(match[1]);
-    const headers: Record<string, string> = {};
-    for (const line of lines) {
-      const colon = line.indexOf(":");
-      if (colon <= 0) throw new Error("Invalid curl response header");
-      const key = line.slice(0, colon).toLowerCase();
-      if (Object.hasOwn(headers, key))
-        throw new Error("Duplicate curl response header");
-      headers[key] = line.slice(colon + 1).trim();
-    }
-    offset = end + separator;
-    if (status >= 100 && status < 200 && status !== 101) continue;
-    if (status < 200 || status > 599) break;
-    const body = buffer.subarray(offset);
-    const length = headers["content-length"];
-    if (
-      length !== undefined &&
-      !headers["transfer-encoding"] &&
-      (!/^\d+$/.test(length) || Number(length) !== body.length)
-    )
-      throw new Error("curl response Content-Length mismatch");
-    return { status, headers, body };
-  }
-  throw new Error("Missing or invalid final curl HTTP response");
-}
-
-function responseFromCurl(
-  response: ReturnType<typeof parseCurlBytes>,
-  options: RequestOptions,
-): Response {
-  if (
-    options.protocolVersion &&
-    response.headers["mcp-protocol-version"] &&
-    response.headers["mcp-protocol-version"] !== options.protocolVersion
-  )
-    throw new Error("curl response protocol mismatch");
-  return {
-    status: response.status,
-    sessionId: response.headers["mcp-session-id"],
-    raw: response.body.toString("utf8"),
-  };
-}
-
-export async function postCurl(
+export const postCurl = async (
   server: Server,
   payload: ObjectValue,
   options: RequestOptions,
   spawnImpl: Spawn = spawn,
-): Promise<Response> {
+): Promise<Response> => {
   const body = Buffer.from(JSON.stringify(payload));
   const settings = requestSettings(server, options, body);
   const response = await requestCurlBytes(
@@ -166,7 +102,7 @@ export async function postCurl(
   }
 }
 
-export function requestCurlBytes(
+export const requestCurlBytes = (
   request: {
     url: string;
     curlPath?: string | undefined;
@@ -178,7 +114,7 @@ export function requestCurlBytes(
     signal?: AbortSignal | undefined;
   },
   spawnImpl: Spawn = spawn,
-): Promise<ReturnType<typeof parseCurlBytes>> {
+): Promise<ReturnType<typeof parseCurlBytes>> => {
   if (
     request.method === "GET" &&
     (request.url !== "http://127.0.0.1:8765/health" ||

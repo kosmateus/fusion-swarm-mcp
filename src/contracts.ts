@@ -58,7 +58,10 @@ export interface BrokerPort {
   control(action: "pause" | "resume", requestId: string): Promise<BrokerSnapshot>;
 }
 
-function record(value: unknown, keys: readonly string[]): Record<string, unknown> {
+const record = (
+  value: unknown,
+  keys: readonly string[],
+): Record<string, unknown> => {
   if (
     value === null ||
     typeof value !== "object" ||
@@ -69,13 +72,13 @@ function record(value: unknown, keys: readonly string[]): Record<string, unknown
   return value as Record<string, unknown>;
 }
 
-function text(value: unknown, name: string, max: number): string {
+const text = (value: unknown, name: string, max: number): string => {
   if (typeof value !== "string" || !value.trim() || value.length > max)
     throw new TypeError(`${name} must be a nonempty string of at most ${max} characters`);
   return value;
 }
 
-export function decodeExecuteRequest(input: unknown): ExecuteRequest {
+export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
   const value = record(input, ["requestId", "code", "document", "timeoutMs"]);
   const document = record(value["document"], ["name", "creationId", "fileId", "version"]);
   const requestId = text(value["requestId"], "requestId", 256);

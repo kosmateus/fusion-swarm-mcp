@@ -8,6 +8,7 @@ import type {
   JobView,
 } from "../src/contracts";
 import {
+  MCP_MAX_PENDING_REQUESTS,
   MCP_MAX_STDOUT_FRAME_BYTES,
   MCP_PROTOCOL_VERSIONS,
   serveStdio,
@@ -18,7 +19,10 @@ type BrokerCall =
   | { method: "get" | "cancel"; clientId: string; requestId: string }
   | { method: "control"; action: "pause" | "resume"; requestId: string };
 
-function job(requestId: string, state: JobView["state"] = "queued"): JobView {
+const job = (
+  requestId: string,
+  state: JobView["state"] = "queued",
+): JobView => {
   return {
     id: `job-${requestId}`,
     requestId,
@@ -27,7 +31,7 @@ function job(requestId: string, state: JobView["state"] = "queued"): JobView {
   };
 }
 
-function snapshot(paused = false): BrokerSnapshot {
+const snapshot = (paused = false): BrokerSnapshot => {
   return {
     instanceId: "broker",
     generation: 1,
@@ -68,16 +72,16 @@ class FakeBroker implements BrokerPort {
   }
 }
 
-function object(value: unknown): Record<string, unknown> {
+const object = (value: unknown): Record<string, unknown> => {
   assert(value !== null && typeof value === "object" && !Array.isArray(value));
   return value as Record<string, unknown>;
 }
 
-function field(value: unknown, ...keys: string[]): unknown {
+const field = (value: unknown, ...keys: string[]): unknown => {
   return keys.reduce((current, key) => object(current)[key], value);
 }
 
-function start(broker: BrokerPort) {
+const start = (broker: BrokerPort) => {
   const input = new PassThrough();
   const output = new PassThrough();
   const stderr = new PassThrough();
@@ -89,7 +93,7 @@ function start(broker: BrokerPort) {
   return { input, output, frames, diagnostics, session };
 }
 
-function messages(frames: Buffer[]): Record<string, unknown>[] {
+const messages = (frames: Buffer[]): Record<string, unknown>[] => {
   return Buffer.concat(frames)
     .toString("utf8")
     .trim()
@@ -374,6 +378,57 @@ test("oversized broker results return a bounded no-retry response with the reque
   });
 });
 
+test("stdio bounds broker work while backpressure drains admitted requests", async () => {
+  const broker = new FakeBroker();
+  let submitted = 0;
+  let releaseAdmitted!: () => void;
+  let signalCapacity!: () => void;
+  const admitted = new Promise<void>((resolve) => {
+    releaseAdmitted = resolve;
+  });
+  const capacityReached = new Promise<void>((resolve) => {
+    signalCapacity = resolve;
+  });
+  broker.submit = async (clientId, request) => {
+    broker.calls.push({ method: "submit", clientId, request });
+    submitted++;
+    if (submitted === MCP_MAX_PENDING_REQUESTS) signalCapacity();
+    await admitted;
+    return job(request.requestId);
+  };
+
+  const transport = start(broker);
+  const requestLine = (id: number) =>
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: {
+        name: "execute_python",
+        arguments: {
+          requestId: `bounded-${id}`,
+          code: "print('bounded')",
+          document: { name: "Target", creationId: "creation-1" },
+        },
+      },
+    });
+  const requests = Array.from(
+    { length: MCP_MAX_PENDING_REQUESTS + 2 },
+    (_, index) => requestLine(index + 1),
+  );
+  transport.input.write(`${requests.slice(0, MCP_MAX_PENDING_REQUESTS + 1).join("\n")}\n`);
+
+  await capacityReached;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(submitted, MCP_MAX_PENDING_REQUESTS);
+
+  releaseAdmitted();
+  transport.input.end(`${requests.slice(MCP_MAX_PENDING_REQUESTS + 1).join("\n")}\n`);
+  await transport.session.closed;
+  assert.equal(submitted, requests.length);
+  assert.equal(messages(transport.frames).length, requests.length);
+});
+
 test("framing recovers after malformed JSON, invalid UTF-8, and an oversized frame", async () => {
   const transport = start(new FakeBroker());
   const oversized = Buffer.concat([
@@ -473,6 +528,7 @@ test("EOF waits for a submitted broker operation and does not cancel it", async 
 
   resolveSubmit(job("accepted-before-eof"));
   await transport.session.closed;
+  assert.equal(broker.calls.some((call) => call.method === "cancel"), false);
   assert.equal(messages(transport.frames).length, 1);
 });
 
