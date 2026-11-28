@@ -9,6 +9,7 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
     "_cad_cast",
     "_cad_kind",
     "_cad_items",
+    "_cad_entity_candidate_bodies",
     "_cad_owner",
     "_cad_unique",
     "_cad_require_result",
@@ -18,6 +19,9 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
     "json",
   ],
   _cad_items: [],
+  _cad_entity_candidate_bodies: [],
+  _cad_entity_assert_body_valid: [],
+  _cad_entity_native_body_snapshot: ["_cad_entity_assert_body_valid"],
   _cad_type: [],
   _cad_kind: ["_cad_type", "_CAD_KINDS"],
   _cad_owner: ["_cad_cast", "_cad_kind"],
@@ -46,6 +50,104 @@ export const cadEntityContextSources: readonly CadSourceReference[] =
     ...(symbol === "json" ? { importName: "json" } : {}),
   }));
 
+export const cadEntityBodyCandidatesPlan = {
+  roots: ["_cad_entity_candidate_bodies"],
+  definitions: [
+    {
+      symbol: "_cad_entity_candidate_bodies",
+      sourceId: sourceId("_cad_entity_candidate_bodies"),
+      dependencies: [],
+    },
+  ],
+  sources: [
+    {
+      id: sourceId("_cad_entity_candidate_bodies"),
+      filename,
+      symbol: "_cad_entity_candidate_bodies",
+    },
+  ],
+  typingSources: [
+    {
+      id: `${sourceId("body-candidates-typing")}.adsk.fusion`,
+      filename,
+      symbol: "adsk",
+      importName: "adsk.fusion",
+    },
+  ],
+} as const;
+
+export const cadEntityBodyValidityPlan = {
+  roots: ["_cad_entity_assert_body_valid"],
+  definitions: [
+    {
+      symbol: "_cad_entity_assert_body_valid",
+      sourceId: sourceId("_cad_entity_assert_body_valid"),
+      dependencies: [],
+    },
+  ],
+  sources: [
+    {
+      id: sourceId("_cad_entity_assert_body_valid"),
+      filename,
+      symbol: "_cad_entity_assert_body_valid",
+    },
+  ],
+  typingSources: [
+    {
+      id: `${sourceId("body-validity-typing")}.adsk.fusion`,
+      filename,
+      symbol: "adsk",
+      importName: "adsk.fusion",
+    },
+  ],
+} as const;
+
+const cadEntityBodySnapshotMappingTypingSource: CadSourceReference = {
+  id: `${sourceId("body-snapshot-typing")}.Mapping`,
+  filename,
+  symbol: "Mapping",
+  importName: "collections.abc.Mapping",
+};
+
+export const cadEntityBodySnapshotPlan = {
+  roots: ["_cad_entity_native_body_snapshot"],
+  definitions: [
+    {
+      symbol: "_cad_entity_assert_body_valid",
+      sourceId: sourceId("_cad_entity_assert_body_valid"),
+      dependencies: [],
+    },
+    {
+      symbol: "_cad_entity_native_body_snapshot",
+      sourceId: sourceId("_cad_entity_native_body_snapshot"),
+      dependencies: [{ symbol: "_cad_entity_assert_body_valid" }],
+    },
+  ],
+  sources: [
+    {
+      id: sourceId("_cad_entity_assert_body_valid"),
+      filename,
+      symbol: "_cad_entity_assert_body_valid",
+    },
+    {
+      id: sourceId("_cad_entity_native_body_snapshot"),
+      filename,
+      symbol: "_cad_entity_native_body_snapshot",
+    },
+  ],
+  typingSources: [
+    {
+      id: `${sourceId("body-snapshot-typing")}.adsk.fusion`,
+      filename,
+      symbol: "adsk",
+      importName: "adsk.fusion",
+    },
+    {
+      ...cadEntityBodySnapshotMappingTypingSource,
+    },
+  ],
+} as const;
+
 export const cadEntityQueryContextDefinitions: readonly CadSourceDefinition[] =
   [
     {
@@ -58,6 +160,7 @@ export const cadEntityQueryContextDefinitions: readonly CadSourceDefinition[] =
       sourceId: sourceId("_CadQueryContext"),
       dependencies: [
         "CadContext",
+        "_cad_entity_native_body_snapshot",
         "_cad_json",
         "_cad_geometry",
         "_cad_xyz",
@@ -129,3 +232,91 @@ export const cadEntityContextTypingSources: readonly CadSourceReference[] = [
     symbol,
   })),
 ];
+
+const cadDocumentContextDefinition: CadSourceDefinition = {
+  symbol: "_CadDocumentContext",
+  sourceId: sourceId("_CadDocumentContext"),
+  dependencies: [],
+};
+
+const cadDocumentContextSource: CadSourceReference = {
+  id: sourceId("_CadDocumentContext"),
+  filename,
+  symbol: "_CadDocumentContext",
+  members: ["__init__", "assert_identity"],
+};
+
+export const cadEntityRootBodyContextDefinitions: readonly CadSourceDefinition[] =
+  [
+    {
+      symbol: "_cad_entity_root_body_context",
+      sourceId: sourceId("_cad_entity_root_body_context"),
+      dependencies: [{ symbol: "_CadRootBodyContext" }],
+    },
+    {
+      symbol: "_CadRootBodyContext",
+      sourceId: sourceId("_CadRootBodyContext"),
+      dependencies: [{ symbol: "_CadDocumentContext" }],
+    },
+    cadDocumentContextDefinition,
+  ];
+
+export const cadEntityRootBodyContextSources: readonly CadSourceReference[] = [
+  {
+    id: sourceId("_cad_entity_root_body_context"),
+    filename,
+    symbol: "_cad_entity_root_body_context",
+  },
+  {
+    id: sourceId("_CadRootBodyContext"),
+    filename,
+    symbol: "_CadRootBodyContext",
+    members: ["ref"],
+  },
+  cadDocumentContextSource,
+];
+
+export const cadEntityRootBodyContextTypingSources: readonly CadSourceReference[] =
+  [
+    {
+      id: `${sourceId("root-body-typing")}.adsk.core`,
+      filename,
+      symbol: "adsk",
+      importName: "adsk.core",
+    },
+    {
+      id: `${sourceId("root-body-typing")}.adsk.fusion`,
+      filename,
+      symbol: "adsk",
+      importName: "adsk.fusion",
+    },
+  ];
+
+export const cadEntityRootBodyContextPlan = {
+  roots: ["_cad_entity_root_body_context"],
+  definitions: cadEntityRootBodyContextDefinitions,
+  sources: cadEntityRootBodyContextSources,
+  typingSources: cadEntityRootBodyContextTypingSources,
+} as const;
+
+export const cadEntityRootBodySnapshotPlan = {
+  roots: [
+    ...cadEntityRootBodyContextPlan.roots,
+    ...cadEntityBodyCandidatesPlan.roots,
+    ...cadEntityBodySnapshotPlan.roots,
+  ],
+  definitions: [
+    ...cadEntityRootBodyContextPlan.definitions,
+    ...cadEntityBodyCandidatesPlan.definitions,
+    ...cadEntityBodySnapshotPlan.definitions,
+  ],
+  sources: [
+    ...cadEntityRootBodyContextPlan.sources,
+    ...cadEntityBodyCandidatesPlan.sources,
+    ...cadEntityBodySnapshotPlan.sources,
+  ],
+  typingSources: [
+    ...cadEntityRootBodyContextTypingSources,
+    cadEntityBodySnapshotMappingTypingSource,
+  ],
+} as const;
