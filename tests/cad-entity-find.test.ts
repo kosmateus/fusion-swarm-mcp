@@ -13,7 +13,7 @@ test("entity.find retains historical legacy and unique result shapes", () => {
     { encoding: "utf8" }
   );
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  assert.match(result.stderr, /Ran 6 tests/);
+  assert.match(result.stderr, /Ran 9 tests/);
 });
 
 test("entity.find uses the shared query closure and passes strict SDK admission", async () => {
