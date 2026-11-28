@@ -4,6 +4,8 @@ import path from "node:path";
 import test from "node:test";
 import { createCadRuntime } from "../src/cad";
 import {
+  cadEntityBodyCandidatesPlan,
+  cadEntityBodySnapshotPlan,
   cadEntityContextDefinitions,
   cadEntityContextSources,
 } from "../src/cad/methods/shared/entity-context";
@@ -186,18 +188,9 @@ test("native body enumeration does not emit other entity collections or filters"
     methods: [
       {
         operation: "fixture.query-body-candidates",
-        roots: ["_entity_candidate_bodies"],
+        ...cadEntityBodyCandidatesPlan,
         conditions: {},
-        definitions: cadEntityQueryFacetDefinitions,
-        sources: cadEntityQueryFacetSources,
-        buildWrapper: () =>
-          [
-            "from typing import TYPE_CHECKING",
-            "if TYPE_CHECKING:",
-            "    import adsk.fusion",
-            'print("BODY_CANDIDATES_COMPILED")',
-            "",
-          ].join("\n"),
+        buildWrapper: () => 'print("BODY_CANDIDATES_COMPILED")\n',
       },
     ],
   });
@@ -234,18 +227,9 @@ test("body snapshot keeps historical output without general geometry and context
     methods: [
       {
         operation: "fixture.query-body-snapshot",
-        roots: ["_entity_native_body_snapshot"],
+        ...cadEntityBodySnapshotPlan,
         conditions: {},
-        definitions: cadEntityQueryFacetDefinitions,
-        sources: cadEntityQueryFacetSources,
-        typingSources: cadEntityQueryFacetTypingSources,
-        buildWrapper: () =>
-          [
-            "if TYPE_CHECKING:",
-            "    import adsk.fusion",
-            'print("BODY_SNAPSHOT_COMPILED")',
-            "",
-          ].join("\n"),
+        buildWrapper: () => 'print("BODY_SNAPSHOT_COMPILED")\n',
       },
     ],
   });

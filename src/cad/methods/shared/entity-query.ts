@@ -92,16 +92,6 @@ export const cadEntityQueryFacetDefinitions: readonly CadSourceDefinition[] = [
     sourceId: "shared.entity-query.geometry-type-reasons",
     dependencies: [],
   },
-  {
-    symbol: "_entity_candidate_bodies",
-    sourceId: "shared.entity-query.candidate-bodies",
-    dependencies: [],
-  },
-  {
-    symbol: "_entity_native_body_snapshot",
-    sourceId: "shared.entity-query.native-body-snapshot",
-    dependencies: [],
-  },
 ];
 
 export const cadEntityQueryFacetSources: readonly CadSourceReference[] =

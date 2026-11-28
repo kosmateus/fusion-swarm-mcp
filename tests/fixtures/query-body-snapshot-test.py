@@ -3,15 +3,15 @@ import ast
 from pathlib import Path
 from types import SimpleNamespace
 
-source = Path(__file__).resolve().parents[2] / "src/cad/methods/shared/entity-query.py"
+source = Path(__file__).resolve().parents[2] / "src/cad/methods/shared/entity-context.py"
 tree = ast.parse(source.read_text())
 function = next(
     node for node in tree.body
-    if isinstance(node, ast.FunctionDef) and node.name == "_entity_native_body_snapshot"
+    if isinstance(node, ast.FunctionDef) and node.name == "_cad_entity_native_body_snapshot"
 )
 namespace = {}
 exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), "exec"), namespace)
-describe = namespace["_entity_native_body_snapshot"]
+describe = namespace["_cad_entity_native_body_snapshot"]
 
 reference = {
     "token": "opaque-body-token",

@@ -576,33 +576,6 @@ def _entity_geometry_type_reasons(actual: object, allowed: "Sequence[str]") -> l
     return [] if actual in allowed else ['geometry']
 
 
-def _entity_candidate_bodies(component: "adsk.fusion.Component") -> list["adsk.fusion.BRepBody"]:
-    bodies = component.bRepBodies
-    return [bodies.item(index) for index in range(bodies.count)]
-
-
-def _entity_native_body_snapshot(
-    body: "adsk.fusion.BRepBody", reference: "Mapping[str, object]"
-) -> dict[str, object]:
-    if not body.isValid:
-        raise ValueError('Invalid entity; re-query current topology')
-    result = dict(reference)
-    result['objectType'] = body.objectType
-    result['isValid'] = body.isValid
-    result['isVisible'] = body.isVisible
-    result['isSolid'] = body.isSolid
-    box = body.boundingBox
-    low, high = box.minPoint, box.maxPoint
-    result['boundingBox'] = {
-        'min': [float(low.x), float(low.y), float(low.z)],
-        'max': [float(high.x), float(high.y), float(high.z)],
-        'units': 'cm',
-    }
-    result['area'] = {'value': float(body.area), 'units': 'cm^2'}
-    result['volume'] = {'value': float(body.volume), 'units': 'cm^3'}
-    return result
-
-
 def _entity_filters(ctx: "CadContext", filters: "JsonValue", adjacency: bool = True) -> "_EntityNormalizedFilters":
     filters = _entity_json_object(filters, 'filters')
     allowed = ('name', 'geometry', 'radius', 'length', 'axis', 'position',
