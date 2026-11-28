@@ -127,6 +127,7 @@ def extract_definition(source, symbol, import_name=None, guard=None, members=Non
                       for child in statement.body]
     if import_name is not None:
         matches = []
+        matched_statements = []
         for statement in statements:
             if isinstance(statement, (ast.Import, ast.ImportFrom)):
                 for alias in statement.names:
@@ -137,12 +138,18 @@ def extract_definition(source, symbol, import_name=None, guard=None, members=Non
                     if path == import_name and bound == symbol:
                         if isinstance(statement, ast.Import):
                             matches.append(ast.Import(names=[alias]))
+                            matched_statements.append(statement)
                         elif statement.level == 0:
                             matches.append(ast.ImportFrom(module=statement.module,
                                                           names=[alias], level=0))
+                            matched_statements.append(statement)
         if len(matches) != 1:
             raise ValueError('Expected one exact canonical import: ' + import_name)
         selected = ast.unparse(matches[0]) + '\n'
+        if guard is not None and not type_only:
+            line = source.splitlines(keepends=True)[matched_statements[0].lineno - 1].encode('utf-8')
+            indentation = line[:len(line) - len(line.lstrip(b' \t'))].decode('utf-8')
+            selected = indentation + selected
     else:
         matches = [node for node in statements if symbol in bindings(node)]
         if len(matches) != 1 or bindings(matches[0]) != [symbol]:
