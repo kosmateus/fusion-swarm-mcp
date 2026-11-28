@@ -459,8 +459,50 @@ def _entity_count(value: object, label: str) -> int:
     return value
 
 
-def _entity_count_interval(value: object, label: str) -> tuple[int | float | None, int | float | None]:
-    return _entity_interval_limits(value, label, lambda item: _entity_count(item, label))
+def _entity_count_interval_exact(value: object, label: str) -> tuple[int, int]:
+    number = _entity_count(value, label)
+    return number, number
+
+
+def _entity_count_interval_entries(value: object, label: str,
+                                   keys: tuple[str, ...]) -> dict[str, object]:
+    entries = _entity_object(value, label + ' interval')
+    _entity_input_keys(entries, required=keys)
+    return entries
+
+
+def _entity_count_interval_min(value: object, label: str) -> tuple[int, None]:
+    entries = _entity_count_interval_entries(value, label, ('min',))
+    return _entity_count(entries['min'], label), None
+
+
+def _entity_count_interval_max(value: object, label: str) -> tuple[None, int]:
+    entries = _entity_count_interval_entries(value, label, ('max',))
+    return None, _entity_count(entries['max'], label)
+
+
+def _entity_count_interval_bounds(value: object, label: str) -> tuple[int, int]:
+    entries = _entity_count_interval_entries(value, label, ('min', 'max'))
+    low = _entity_count(entries['min'], label)
+    high = _entity_count(entries['max'], label)
+    if low > high:
+        raise ValueError(label + ' interval min exceeds max')
+    return low, high
+
+
+def _entity_count_interval(value: object, label: str) -> tuple[int | None, int | None]:
+    if not isinstance(value, dict):
+        return _entity_count_interval_exact(value, label)
+    mapping = _cad_cast("dict[object, object]", value)
+    if 'min' in mapping:
+        if 'max' in mapping:
+            return _entity_count_interval_bounds(mapping, label)
+        return _entity_count_interval_min(mapping, label)
+    if 'max' in mapping:
+        return _entity_count_interval_max(mapping, label)
+    entries = _entity_object(mapping, label + ' interval')
+    _entity_input_keys(entries, optional=('min', 'max'))
+    raise ValueError(label + ' interval cannot be empty')
 
 
 def _entity_interval(ctx: "CadContext", value: "JsonValue", label: str,
