@@ -6,7 +6,7 @@ Keep the broker core independent of Fusion, SDK, filesystem, transport and concr
 
 ## Pull request scope
 
-One method PR delivers exactly one fully ready, minimal public CAD method, not a partial implementation or an offline-only stub. Before merge, its implementer must finish the implementation, historical/offline tests, strict Python admission, real live Fusion execution through the new fusion-swarm-mcp broker's normal public path, exact-target independent readback, actual caller/Native/RPC payload and hash evidence, required quality gates and CI; both sequential code reviews must report PASS. Count the method as delivered only after actual integration and required owned-fixture cleanup.
+One method PR delivers exactly one fully ready, minimal public CAD method, not a partial implementation or an offline-only stub. Before merge, its implementer must finish the implementation, historical/offline tests, strict Python admission, real live Fusion execution through the new fusion-swarm-mcp broker's normal public path, exact-target independent readback, actual caller/Native/RPC payload and hash evidence, required quality gates and CI; both sequential code reviews must report PASS. Count the method as delivered only after its PR is actually merged into the project's target branch (`master` in this repository), the integrated result is verified and required owned-fixture cleanup is complete. A local commit, feature-branch merge, push or green CI alone is not delivery.
 
 If a method first needs shared-code extraction or preparation of the minimum-payload mechanism, deliver that in a separate preparatory PR before the method PR. Preparatory PRs do not count as migrated methods; do not mix additional methods or unrelated shared refactoring into a method PR.
 
