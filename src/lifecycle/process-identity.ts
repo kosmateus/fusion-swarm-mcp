@@ -2,12 +2,11 @@ import * as fs from "node:fs";
 
 type CodedError = Error & { code?: string };
 
-function failure(code: string, message: string): CodedError {
-  return Object.assign(new Error(message), { code });
-}
+const failure = (code: string, message: string): CodedError =>
+  Object.assign(new Error(message), { code });
 
 /** Linux boot ID plus /proc start ticks distinguish a reused PID from its owner. */
-export function processBirth(pid = process.pid): string {
+export const processBirth = (pid = process.pid): string => {
   if (process.platform !== "linux")
     throw failure(
       "UNSUPPORTED_HOST",
@@ -30,10 +29,10 @@ export function processBirth(pid = process.pid): string {
   if (!/^[a-f0-9-]{36}$/i.test(bootId))
     throw failure("INVALID_PROCESS_IDENTITY", "Kernel boot identity is unavailable");
   return `${bootId}:${startTicks}`;
-}
+};
 
 /** null means process state could not be proven; never infer death from PID alone. */
-export function isProcessAlive(pid: number, birth: string): boolean | null {
+export const isProcessAlive = (pid: number, birth: string): boolean | null => {
   try {
     return processBirth(pid) === birth;
   } catch (cause) {
@@ -41,4 +40,4 @@ export function isProcessAlive(pid: number, birth: string): boolean | null {
     if (code === "ENOENT" || code === "ESRCH") return false;
     return null;
   }
-}
+};

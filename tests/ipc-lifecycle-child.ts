@@ -1,4 +1,5 @@
-import * as net from "node:net";
+import * as path from "node:path";
+import { listenBrokerIpc } from "../src/ipc/server";
 import { claimBrokerLifetime } from "../src/lifecycle/broker-lifetime";
 import { lifecycleStore } from "./ipc-lifecycle-support";
 
@@ -28,9 +29,63 @@ if (mode === "claim" || mode === "claim-exit") {
       process.exit(0);
     }
   });
+} else if (mode === "claim-wait") {
+  process.send?.({ event: "ready" });
+  process.on("message", (message: unknown) => {
+    if (!message || typeof message !== "object") return;
+    const command = (message as { command?: unknown }).command;
+    if (command === "claim") {
+      try {
+        const lifetime = claimBrokerLifetime({
+          dir: directory,
+          store: lifecycleStore,
+        });
+        process.send?.({ command, ok: true, owner: lifetime.owner });
+        process.on("message", (next: unknown) => {
+          if (!next || typeof next !== "object") return;
+          if ((next as { command?: unknown }).command === "assert") {
+            try {
+              lifetime.assertOwned();
+              process.send?.({ command: "assert", ok: true });
+            } catch (cause) {
+              process.send?.({
+                command: "assert",
+                ok: false,
+                code: (cause as NodeJS.ErrnoException).code ?? "ERROR",
+              });
+            }
+          } else if ((next as { command?: unknown }).command === "release") {
+            try {
+              lifetime.release();
+              process.send?.({ command: "release", ok: true });
+            } catch (cause) {
+              process.send?.({
+                command: "release",
+                ok: false,
+                code: (cause as NodeJS.ErrnoException).code ?? "ERROR",
+              });
+            }
+          } else if ((next as { command?: unknown }).command === "exit") {
+            process.exit(0);
+          }
+        });
+      } catch (cause) {
+        process.send?.({
+          command,
+          ok: false,
+          code: (cause as NodeJS.ErrnoException).code ?? "ERROR",
+        });
+      }
+    } else if (command === "exit") {
+      process.exit(0);
+    }
+  });
 } else if (mode === "stale-socket") {
-  const server = net.createServer();
-  server.listen(directory, () => {
+  const lifetime = claimBrokerLifetime({ dir: directory, store: lifecycleStore });
+  const endpoint = path.join(directory, "broker.sock");
+  void listenBrokerIpc(endpoint, async () => undefined, {
+    assertOwner: lifetime.assertOwned,
+  }).then(() => {
     process.send?.({ event: "ready" });
     process.on("message", () => process.exit(0));
   });
