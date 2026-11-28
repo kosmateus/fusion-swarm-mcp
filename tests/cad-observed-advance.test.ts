@@ -8,10 +8,10 @@ import { spawnSync } from "node:child_process";
 import type { BrokerPort, JobView } from "../src/contracts";
 import {
   advanceObservedCad,
-  cadObservedChildRequestId,
   type CadObservedPlanner,
   type CadObservedRoot,
-} from "../src/cad/observed-advance";
+} from "../src/cad";
+import { cadObservedChildRequestId } from "../src/cad/observed-advance";
 import { createCadObservationJournal } from "../src/cad/observed-journal";
 
 const root: CadObservedRoot = {

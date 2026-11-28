@@ -5,7 +5,7 @@ import {
   cadObservedChildRequestId,
   type CadObservedRoot,
 } from "../src/cad/observed-advance";
-import { createCadObservedAliasPlanner } from "../src/cad/observed-alias-planner";
+import { createCadObservedAliasPlanner } from "../src/cad";
 
 const root: CadObservedRoot = {
   clientId: "host",
