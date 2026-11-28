@@ -27,10 +27,7 @@ export const startBrokerRuntime = async (options: {
   let createdBroker: Awaited<ReturnType<typeof createBroker>> | undefined;
   const drain = async () => {
     if (!createdBroker) return;
-    const shutdown: unknown = Reflect.get(createdBroker.internal, "shutdown");
-    if (typeof shutdown !== "function")
-      throw new Error("Broker core does not implement its required shutdown port");
-    await shutdown();
+    await createdBroker.internal.shutdown();
   };
   try {
     // Claim first: concurrent clients must not refresh shared resources under a
@@ -62,6 +59,7 @@ export const startBrokerRuntime = async (options: {
       },
       createEvent: (...args) => { assertOwner(); evidence.createEvent(...args); },
       createReconciliation: (...args) => { assertOwner(); evidence.createReconciliation(...args); },
+      listReconciliations: (...args) => { assertOwner(); return evidence.listReconciliations(...args); },
     };
     const broker = await createBroker({
       snapshotStore: {
