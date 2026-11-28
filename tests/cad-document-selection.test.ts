@@ -21,16 +21,20 @@ import type { DocumentPin } from "../src/contracts";
 
 const sourceRoot = resolve(__dirname, "../..");
 const source = loadCadSourceDefinitions(sourceRoot, [
-  {
-    id: "shared.document.target",
-    filename: "src/cad/methods/shared/document.py",
-    symbol: "_cad_document_target",
-  },
-  {
-    id: "shared.document.design",
-    filename: "src/cad/methods/shared/document.py",
-    symbol: "_cad_document_design",
-  },
+  ...cadDocumentSources.filter(({ symbol }) =>
+    [
+      "_cad_document_target",
+      "_cad_document_pin_identity",
+      "_cad_document_target_identity",
+      "_cad_document_pin_validate_file_id",
+      "_cad_document_pin_validate_version",
+      "_cad_document_pin_file_id_data_file",
+      "_cad_document_pin_version_data_file",
+      "_cad_document_pin_verify_file_id",
+      "_cad_document_pin_verify_version",
+      "_cad_document_design",
+    ].includes(symbol)
+  ),
 ])
   .map((unit) => unit.source)
   .join("\n\n");
@@ -52,7 +56,12 @@ const harness = `
 import ast, sys, types
 tree = ast.parse(source)
 assert {node.name for node in tree.body if isinstance(node, ast.FunctionDef)} == {
-    "_cad_document_target", "_cad_document_design"
+    "_cad_document_target", "_cad_document_pin_identity",
+    "_cad_document_target_identity", "_cad_document_pin_validate_file_id",
+    "_cad_document_pin_validate_version", "_cad_document_pin_file_id_data_file",
+    "_cad_document_pin_version_data_file",
+    "_cad_document_pin_verify_file_id", "_cad_document_pin_verify_version",
+    "_cad_document_design"
 }
 assert not any(isinstance(node, (ast.ClassDef, ast.Assign)) for node in tree.body)
 namespace = {}
@@ -248,7 +257,7 @@ test("guarded protocol type projection accepts CRLF source files", () => {
 
     assert.match(script, /class _CadDataFile/);
     assert.doesNotMatch(
-      script.slice(0, script.indexOf("def _cad_document_target")),
+      script.slice(0, script.indexOf("def _cad_document_pin_identity")),
       /\r/
     );
     assert.equal(result.status, 0, result.stderr);
