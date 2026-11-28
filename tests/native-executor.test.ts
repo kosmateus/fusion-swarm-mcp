@@ -248,15 +248,7 @@ test("real checker → private journal → Native protocol → Python → bound 
   assert.equal(calls, 2);
   const restarted = createNativeExecutor({
     directory,
-    runtime: {
-      ...runtime,
-      physical: {
-        ...runtime.physical,
-        physicalTurnQuiescence: async () => {
-          assert.fail("A verified durable release must survive grant rotation");
-        },
-      },
-    },
+    runtime,
     admission,
     client,
     assertOwner: () => {},
@@ -279,40 +271,4 @@ test("real checker → private journal → Native protocol → Python → bound 
     2,
     "Neither restart nor reconciliation retransmits UNKNOWN"
   );
-  const active = JSON.parse(
-    fs.readFileSync(
-      path.join(directory, "native-execution/active.json"),
-      "utf8"
-    )
-  ) as { jobId: string };
-  const activeRecord = path.join(
-    directory,
-    "native-execution",
-    createHash("sha256").update(active.jobId).digest("hex") + ".json"
-  );
-  const record = JSON.parse(fs.readFileSync(activeRecord, "utf8"));
-  delete record.released; // Legacy evidence has no durable release assertion.
-  fs.writeFileSync(activeRecord, JSON.stringify(record));
-  const withoutProof = createNativeExecutor({
-    directory,
-    runtime: {
-      ...runtime,
-      physical: {
-        ...runtime.physical,
-        physicalTurnQuiescence: async (binding) => ({
-          state: "unknown",
-          binding,
-        }),
-      },
-    },
-    admission,
-    client,
-    assertOwner: () => {},
-  });
-  assert.equal(
-    (await withoutProof.recover()).kind,
-    "unknown",
-    "A stored terminal result alone is not proof of Native SDK release"
-  );
-  assert.equal(calls, 2);
 });

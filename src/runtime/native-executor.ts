@@ -34,8 +34,6 @@ interface ExecutionRecord {
   wireHash: string;
   outcome?: TerminalExecution;
   notDispatched?: true;
-  /** Persisted only after the Native port verified this exact turn's release. */
-  released?: true;
 }
 
 const hash = (value: string | Uint8Array) =>
@@ -163,15 +161,8 @@ export const createNativeExecutor = (options: {
         kind: "unknown",
         reason: "Native execution evidence is unavailable",
       };
-    if (record.notDispatched || record.released) {
-      pendingPhysicalTurn = false;
-      return { kind: "released" };
-    }
+    if (record.notDispatched) return { kind: "released" };
     const turn = await turnFor(record.binding);
-    if (turn.kind === "released") {
-      options.assertOwner();
-      durable(recordFile(record.jobId), { ...record, released: true });
-    }
     pendingPhysicalTurn = turn.kind !== "released";
     return turn;
   };
@@ -306,15 +297,6 @@ export const createNativeExecutor = (options: {
           ? { kind: "released" }
           : await turnFor(binding);
         pendingPhysicalTurn = turn.kind !== "released";
-        if (intentWritten && turn.kind === "released") {
-          options.assertOwner();
-          durable(recordFile(input.jobId), {
-            ...record,
-            ...(outcome ? { outcome } : {}),
-            ...(notDispatched ? { notDispatched: true } : {}),
-            released: true,
-          });
-        }
         if (outcome && turn.kind === "released") return { ...outcome, turn };
         return {
           kind: "unknown",
@@ -331,12 +313,11 @@ export const createNativeExecutor = (options: {
       options.assertOwner();
       const attempt = attemptIdentity(input);
       const record = readRecord(input.jobId);
-      const turn =
-        record?.notDispatched || record?.released
-          ? { kind: "released" as const }
-          : record
-            ? await turnFor(record.binding)
-            : await recover();
+      const turn = record?.notDispatched
+        ? { kind: "released" as const }
+        : record
+          ? await turnFor(record.binding)
+          : await recover();
       if (
         !record ||
         record.requestId !== input.requestId ||
