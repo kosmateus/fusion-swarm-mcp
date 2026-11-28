@@ -8,14 +8,14 @@ import { serveStdio } from "../../src/mcp";
 
 const clientIds: string[] = [];
 
-function job(requestId: string): JobView {
+const job = (requestId: string): JobView => {
   return {
     id: `job-${requestId}`,
     requestId,
     state: "queued",
     sourceHash: "b".repeat(64),
   };
-}
+};
 
 const broker: BrokerPort = {
   async submit(clientId: string, request: ExecuteRequest) {

@@ -1,0 +1,87 @@
+export const tools = [
+  {
+    name: "execute_python",
+    description:
+      "Submit Python code for an exact Fusion document through the shared broker.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["code", "document"],
+      properties: {
+        requestId: { type: "string", minLength: 1, maxLength: 256 },
+        code: { type: "string", minLength: 1, maxLength: 1_048_576 },
+        document: {
+          type: "object",
+          additionalProperties: false,
+          required: ["name", "creationId"],
+          properties: {
+            name: { type: "string", minLength: 1, maxLength: 1024 },
+            creationId: { type: "string", minLength: 1, maxLength: 256 },
+            fileId: { type: "string", minLength: 1, maxLength: 1024 },
+            version: { type: "integer", minimum: 1 },
+          },
+        },
+        timeoutMs: {
+          type: "integer",
+          minimum: 1,
+          maximum: 2_147_483_647,
+        },
+      },
+    },
+  },
+  {
+    name: "get_request",
+    description: "Read a request owned by this MCP transport session.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["requestId"],
+      properties: {
+        requestId: { type: "string", minLength: 1, maxLength: 256 },
+      },
+    },
+  },
+  {
+    name: "cancel_request",
+    description: "Ask the broker to cancel a request; this does not abort its transport.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["requestId"],
+      properties: {
+        requestId: { type: "string", minLength: 1, maxLength: 256 },
+      },
+    },
+  },
+  {
+    name: "queue_status",
+    description: "Read the shared broker queue status.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {},
+    },
+  },
+  {
+    name: "pause_queue",
+    description: "Pause broker admission.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        requestId: { type: "string", minLength: 1, maxLength: 256 },
+      },
+    },
+  },
+  {
+    name: "resume_queue",
+    description: "Resume broker admission.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        requestId: { type: "string", minLength: 1, maxLength: 256 },
+      },
+    },
+  },
+] as const;
