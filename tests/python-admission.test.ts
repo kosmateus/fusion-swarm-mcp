@@ -27,6 +27,7 @@ const nativeSourceEnvelope = (
     [
       "-I",
       "-S",
+      "-B",
       "-c",
       script,
       typingRoot,
