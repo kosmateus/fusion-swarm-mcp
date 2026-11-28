@@ -4,6 +4,7 @@ import test from "node:test";
 import { preparePinnedPython } from "../src/runtime/python";
 
 const sdk = `
+from __future__ import annotations
 import sys, types
 class Document:
     def __init__(self, name, creationId):
@@ -44,6 +45,16 @@ test("wrong document identity refuses caller before any side effect", () => {
   assert.notEqual(run.status, 0);
   assert.doesNotMatch(run.stdout, /MUST_NOT_RUN/);
   assert.match(run.stderr, /DOCUMENT_IDENTITY_MISMATCH/);
+});
+
+test("file pin refuses an unsaved target before caller execution", () => {
+  const prepared = preparePinnedPython('print("MUST_NOT_RUN")', {
+    name: "target", creationId: "target", fileId: "required-file", version: 7,
+  });
+  const run = spawnSync("python3", ["-I", "-c", sdk + prepared.code], { encoding: "utf8" });
+  assert.notEqual(run.status, 0);
+  assert.doesNotMatch(run.stdout, /MUST_NOT_RUN/);
+  assert.match(run.stderr, /DOCUMENT_FILE_MISMATCH/);
 });
 
 test("peer focus changes are not identity failures but target substitution is", () => {
