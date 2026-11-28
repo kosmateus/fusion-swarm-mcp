@@ -268,20 +268,14 @@ const buildCameraSetWrapper = (
 ): string => {
   const input = JSON.stringify({ data, document });
   const pinPlan = cadDocumentPinPlan(document);
-  const pinDocumentType =
-    document.version !== undefined && document.version !== null
-      ? "_CadPinVersionDocument"
-      : document.fileId !== undefined && document.fileId !== null
-        ? "_CadPinFileIdDocument"
-        : "_CadPinDocument";
   const lines = [
     "import json",
     `request = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
     "app = adsk.core.Application.get()",
-    `pin_app = cast("_CadPinApplication[${pinDocumentType}]", app)`,
-    'pin = cast("dict[str, object]", request["document"])',
-    ...pinPlan.selectionLines({ app: "pin_app", pin: "pin" }),
-    'doc = cast("adsk.core.Document", doc)',
+    ...pinPlan.selectionLines({
+      app: "app",
+      pin: 'request["document"]',
+    }),
     "viewport = _restore_camera_viewport(app, doc)",
     "before = _restore_camera_state(doc, viewport.camera)",
     'data = cast("dict[str, object]", request["data"])',

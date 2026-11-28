@@ -290,15 +290,28 @@ test("camera.set specializes its source closure to the concrete request", () => 
   );
   assert.ok(code.includes("def _camera_set_apply_perspective("));
   assert.ok(code.includes("def _camera_set_point("));
-  assert.ok(code.includes("def _cad_document_pin_identity("));
+  assert.ok(code.includes("def _cad_document_pin_names("));
   assert.ok(code.includes("def _cad_document_target_identity("));
+  assert.ok(
+    code.includes(
+      'cad_document_name, cad_document_creation_id = _cad_document_pin_names(request["document"])'
+    )
+  );
+  assert.ok(
+    code.includes(
+      "app.documents.item(index) for index in range(app.documents.count)"
+    )
+  );
   assert.ok(!code.includes("def _camera_set_apply_orthographic("));
   for (const unused of [
     "def _cad_document_target(",
+    "def _cad_document_pin_identity(",
     "_cad_document_pin_validate_file_id",
     "_cad_document_pin_validate_version",
     "_cad_document_pin_verify_file_id",
     "_cad_document_pin_verify_version",
+    "cad_document_pin,",
+    'pin = cast("dict[str, object]", request["document"])',
     "_CadApplication",
     "_CadDataFile",
     "_CadPinFile",
