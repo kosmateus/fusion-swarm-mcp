@@ -39,6 +39,7 @@ test("each alias round carries previous raw guards before a query-specific final
     sourceHash: "hash",
   });
   const planner = createCadObservedAliasPlanner({
+    currentBuildId: () => root.buildId,
     reference: () => "first",
     observation: (_bound, names, previous, index) => {
       calls.push({ names, previous, index });
@@ -72,6 +73,7 @@ test("each alias round carries previous raw guards before a query-specific final
 test("absence suppresses hidden queries but unexpected observations never authorize execution", () => {
   let final = 0;
   const planner = createCadObservedAliasPlanner({
+    currentBuildId: () => root.buildId,
     reference: () => "first",
     observation: () => {
       throw new Error("Unexpected collector");

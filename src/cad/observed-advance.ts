@@ -27,6 +27,8 @@ export type CadObservedAdvance =
   | { readonly state: "needs_reconciliation"; readonly requestId: string };
 
 export interface CadObservedPlanner {
+  /** Host-owned compiler/catalog identity, never a client-supplied assertion. */
+  currentBuildId(): string;
   /** Must be deterministic for a bound build, input and accepted observations. */
   next(
     root: CadObservedRoot,
@@ -117,6 +119,13 @@ export const advanceObservedCad = async (
     conflict(
       "Observed execution requires host client, root and build identity."
     );
+  const assertBuild = (): void => {
+    if (planner.currentBuildId() !== root.buildId)
+      conflict(
+        "Observed execution differs from the current host compiler build."
+      );
+  };
+  assertBuild();
   const prefix = canonical([root.clientId, root.requestId]);
   const rootKey = `${prefix}/root`;
   const previous = await journal.read(rootKey);
@@ -131,6 +140,7 @@ export const advanceObservedCad = async (
 
   const observations: JsonValue[] = [];
   for (let index = 0; ; index += 1) {
+    assertBuild();
     const planned = planner.next(root, Object.freeze([...observations]));
     // The planner cannot change a request while durable intent I/O is pending.
     const step = freeze(
@@ -171,6 +181,7 @@ export const advanceObservedCad = async (
       (await journal.create(`${key}/intent`, intent))
     ) {
       let job: JobView;
+      assertBuild();
       try {
         job = await broker.submit(root.clientId, prepared.request);
       } catch {

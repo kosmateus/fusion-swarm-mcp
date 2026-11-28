@@ -26,6 +26,7 @@ const root: CadObservedRoot = {
 };
 
 const planner: CadObservedPlanner = {
+  currentBuildId: () => root.buildId,
   next: (bound, observations) => {
     const code = observations.length ? "print('final')" : "print('observe')";
     return {
@@ -155,7 +156,7 @@ test("bound input changes and get failures cannot admit new work", async () => {
     ])
       await assert.rejects(
         advanceObservedCad(f.journal(), f.broker, planner, changed),
-        /another binding/
+        /another binding|current host compiler build/
       );
     f.jobs.clear();
     await assert.rejects(
@@ -235,6 +236,7 @@ test("accepted observations and deterministic child sources cannot change", asyn
     );
     f.jobs.set(job.requestId, job);
     const changed: CadObservedPlanner = {
+      currentBuildId: planner.currentBuildId,
       next: (bound, observations) => {
         const step = planner.next(bound, observations);
         return {
@@ -257,6 +259,7 @@ test("a mismatched prepared hash is refused before any SDK child submission", as
   const f = fixture();
   try {
     const changed: CadObservedPlanner = {
+      currentBuildId: planner.currentBuildId,
       next: (bound, observations) => {
         const step = planner.next(bound, observations);
         return {
@@ -305,6 +308,44 @@ test("bounded child identities preserve maximum-length roots and client isolatio
   }
 });
 
+test("a changed host build during intent persistence cannot dispatch or replay", async () => {
+  const f = fixture();
+  try {
+    let currentBuild = root.buildId;
+    const boundPlanner: CadObservedPlanner = {
+      ...planner,
+      currentBuildId: () => currentBuild,
+    };
+    const journal = f.journal();
+    await assert.rejects(
+      advanceObservedCad(
+        {
+          read: journal.read,
+          create: async (key, value) => {
+            const created = await journal.create(key, value);
+            if (key.endsWith("/intent")) currentBuild = "changed-build";
+            return created;
+          },
+        },
+        f.broker,
+        boundPlanner,
+        root
+      ),
+      /current host compiler build/
+    );
+    assert.equal(f.submits(), 0);
+    currentBuild = root.buildId;
+    assert.equal(
+      (await advanceObservedCad(f.journal(), f.broker, boundPlanner, root))
+        .state,
+      "needs_reconciliation"
+    );
+    assert.equal(f.submits(), 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("planner-held request mutation during journal I/O cannot change admitted bytes", async () => {
   const f = fixture();
   try {
@@ -344,6 +385,7 @@ test("planner-held request mutation during journal I/O cannot change admitted by
       mutatingJournal,
       guardedBroker,
       {
+        currentBuildId: planner.currentBuildId,
         next: (bound, observations) => {
           assert.ok(Object.isFrozen(bound.input.document));
           assert.ok(Object.isFrozen(observations));
@@ -387,6 +429,7 @@ const { createCadObservationJournal } = require('./.test-build/src/cad/observed-
 const { createHash } = require('node:crypto');
 const root = JSON.parse(process.argv[2]);
 const planner = {
+  currentBuildId: () => root.buildId,
   next: (bound) => ({
     kind: 'observe',
     prepared: {
