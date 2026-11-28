@@ -5,12 +5,13 @@ from types import SimpleNamespace
 
 source = Path(__file__).resolve().parents[2] / "src/cad/methods/shared/entity-context.py"
 tree = ast.parse(source.read_text())
-function = next(
+functions = [
     node for node in tree.body
-    if isinstance(node, ast.FunctionDef) and node.name == "_cad_entity_native_body_snapshot"
-)
+    if isinstance(node, ast.FunctionDef) and node.name in {
+        "_cad_entity_assert_body_valid", "_cad_entity_native_body_snapshot"}
+]
 namespace = {}
-exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), "exec"), namespace)
+exec(compile(ast.Module(body=functions, type_ignores=[]), str(source), "exec"), namespace)
 describe = namespace["_cad_entity_native_body_snapshot"]
 
 reference = {

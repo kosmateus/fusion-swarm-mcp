@@ -224,6 +224,56 @@ test("count intervals preserve exact integer validation without unit evaluation 
   assert.match(result.stdout, /COUNT_INTERVAL_PASS/);
 });
 
+test("wrapper casts use the selected typing closure without duplicate manual imports", async () => {
+  const runtime = createCadRuntime({
+    sourceRoot: process.cwd(),
+    methods: [
+      {
+        operation: "fixture.query-wrapper-typing",
+        roots: ["_entity_name_matches"],
+        conditions: {},
+        definitions: cadEntityQueryFacetDefinitions,
+        sources: cadEntityQueryFacetSources,
+        typingSources: cadEntityQueryFacetTypingSources,
+        buildWrapper: () =>
+          [
+            "from typing import cast",
+            "def _fixture_echo(value: str) -> str:",
+            "    return value",
+            'predicate_input = cast("Callable[[str], str]", _fixture_echo)("OwnedBody")',
+            'assert _entity_name_matches(predicate_input, "OwnedBody")',
+            'print("WRAPPER_TYPING_PASS")',
+            "",
+          ].join("\n"),
+      },
+    ],
+  });
+  const prepared = runtime.prepare({
+    operation: "fixture.query-wrapper-typing",
+    data: {},
+    document: { name: "Owned", creationId: "offline-owned-query" },
+  });
+  assert.equal(
+    [
+      ...prepared.request.code.matchAll(
+        /from collections\.abc import Callable/g
+      ),
+    ].length,
+    1
+  );
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(prepared.request.code));
+  const result = spawnSync(
+    "python3",
+    ["-I", "-S", "-B", "-c", prepared.request.code],
+    { encoding: "utf8" }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /WRAPPER_TYPING_PASS/);
+});
+
 test("native body enumeration does not emit other entity collections or filters", async () => {
   const runtime = createCadRuntime({
     sourceRoot: process.cwd(),
