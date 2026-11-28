@@ -21,16 +21,14 @@ export const planPayloadDependencies = (
       );
     registry.set(definition.symbol, definition);
   }
-  const completed = new Set<string>();
-  const active = new Set<string>();
+  const visited = new Set<string>();
   const symbols: string[] = [];
   const visit = (symbol: string): void => {
-    if (completed.has(symbol)) return;
-    if (active.has(symbol))
-      throw new Error(`Cyclic payload dependency: ${symbol}`);
+    if (visited.has(symbol)) return;
     const definition = registry.get(symbol);
     if (!definition) throw new Error(`Missing payload definition: ${symbol}`);
-    active.add(symbol);
+    // Recursive source references are valid; emit every registered symbol once.
+    visited.add(symbol);
     for (const dependency of definition.dependencies) {
       if (dependency.when !== undefined) {
         if (!Object.hasOwn(conditions, dependency.when))
@@ -39,8 +37,6 @@ export const planPayloadDependencies = (
       }
       visit(dependency.symbol);
     }
-    active.delete(symbol);
-    completed.add(symbol);
     symbols.push(symbol);
   };
   roots.forEach(visit);

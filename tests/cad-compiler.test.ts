@@ -161,7 +161,7 @@ test("unknown methods and unresolved dependency graphs fail before broker submis
   assert.equal(submissions, 0);
 });
 
-test("ambiguous dependencies and cycles are rejected", () => {
+test("ambiguous definitions and unresolved conditions are rejected", () => {
   const base = loadCadMethodModules(
     resolve(__dirname, "fixtures/cad-methods")
   )[0]!;
@@ -185,32 +185,6 @@ test("ambiguous dependencies and cycles are rejected", () => {
         ],
       }).prepare({ ...input, operation: "fixture.duplicate" }),
     /Duplicate or empty payload symbol/
-  );
-  assert.throws(
-    () =>
-      createCadRuntime({
-        sourceRoot,
-        methods: [
-          {
-            ...base,
-            operation: "fixture.cycle",
-            roots: ["_cycle_a"],
-            definitions: [
-              {
-                symbol: "_cycle_a",
-                sourceId: "fixture.root",
-                dependencies: [{ symbol: "_cycle_b" }],
-              },
-              {
-                symbol: "_cycle_b",
-                sourceId: "fixture.helper",
-                dependencies: [{ symbol: "_cycle_a" }],
-              },
-            ],
-          },
-        ],
-      }).prepare({ ...input, operation: "fixture.cycle" }),
-    /Cyclic payload dependency/
   );
   assert.throws(
     () =>
@@ -246,35 +220,52 @@ test("ambiguous dependencies and cycles are rejected", () => {
   );
 });
 
-test("recursive Python helpers and recursive type references remain valid", () => {
+test("mutually recursive helpers and type references compile once and execute", () => {
   const method: CadMethodModule = {
-    operation: "fixture.recursive",
-    roots: ["_cad_recursive_helper"],
+    operation: "fixture.mutual-recursion",
+    roots: ["_cad_recursive_even"],
     conditions: {},
     definitions: [
       {
-        symbol: "_cad_recursive_helper",
-        sourceId: "fixture.recursive",
-        dependencies: [],
+        symbol: "_cad_recursive_even",
+        sourceId: "fixture.recursive.even",
+        dependencies: [{ symbol: "_cad_recursive_odd" }],
+      },
+      {
+        symbol: "_cad_recursive_odd",
+        sourceId: "fixture.recursive.odd",
+        dependencies: [{ symbol: "_cad_recursive_even" }],
       },
     ],
     sources: [
       {
-        id: "fixture.recursive",
+        id: "fixture.recursive.even",
         filename: "tests/fixtures/cad-source.py",
-        symbol: "_cad_recursive_helper",
+        symbol: "_cad_recursive_even",
+      },
+      {
+        id: "fixture.recursive.odd",
+        filename: "tests/fixtures/cad-source.py",
+        symbol: "_cad_recursive_odd",
       },
     ],
     typingSources: [
       {
-        id: "fixture.type.recursive",
+        id: "fixture.type.node",
         filename: "tests/fixtures/cad-source.py",
         symbol: "_FixtureNode",
         guard: "TYPE_CHECKING",
         typeOnly: true,
       },
+      {
+        id: "fixture.type.edge",
+        filename: "tests/fixtures/cad-source.py",
+        symbol: "_FixtureEdge",
+        guard: "TYPE_CHECKING",
+        typeOnly: true,
+      },
     ],
-    buildWrapper: () => "print(_cad_recursive_helper(None, 3))\n",
+    buildWrapper: () => "print(_cad_recursive_even(None, 6))\n",
   };
   const recursiveRuntime = createCadRuntime({
     sourceRoot,
@@ -282,7 +273,7 @@ test("recursive Python helpers and recursive type references remain valid", () =
   });
   const prepared = recursiveRuntime.prepare({
     ...input,
-    operation: "fixture.recursive",
+    operation: "fixture.mutual-recursion",
   });
   const execution = spawnSync(
     "python3",
@@ -290,11 +281,18 @@ test("recursive Python helpers and recursive type references remain valid", () =
     { encoding: "utf8" }
   );
 
-  assert.match(prepared.request.code, /class _FixtureNode/);
-  assert.match(
-    prepared.request.code,
-    /_cad_recursive_helper\(node, depth - 1\)/
+  assert.equal(
+    (prepared.request.code.match(/def _cad_recursive_even\(/g) ?? []).length,
+    1
   );
+  assert.equal(
+    (prepared.request.code.match(/def _cad_recursive_odd\(/g) ?? []).length,
+    1
+  );
+  assert.match(prepared.request.code, /class _FixtureNode/);
+  assert.match(prepared.request.code, /class _FixtureEdge/);
+  assert.match(prepared.request.code, /_cad_recursive_odd\(node, depth - 1\)/);
+  assert.match(prepared.request.code, /_cad_recursive_even\(node, depth - 1\)/);
   assert.equal(execution.status, 0, execution.stderr);
-  assert.equal(execution.stdout.trim(), "3");
+  assert.equal(execution.stdout.trim(), "True");
 });
