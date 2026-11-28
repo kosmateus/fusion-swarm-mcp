@@ -290,7 +290,23 @@ test("camera.set specializes its source closure to the concrete request", () => 
   );
   assert.ok(code.includes("def _camera_set_apply_perspective("));
   assert.ok(code.includes("def _camera_set_point("));
+  assert.ok(code.includes("def _cad_document_pin_identity("));
+  assert.ok(code.includes("def _cad_document_target_identity("));
   assert.ok(!code.includes("def _camera_set_apply_orthographic("));
+  for (const unused of [
+    "def _cad_document_target(",
+    "_cad_document_pin_validate_file_id",
+    "_cad_document_pin_validate_version",
+    "_cad_document_pin_verify_file_id",
+    "_cad_document_pin_verify_version",
+    "_CadApplication",
+    "_CadDataFile",
+    "_CadPinFile",
+    "_CadPinVersion",
+    "versionNumber",
+  ])
+    assert.ok(!code.includes(unused), unused);
+  assert.ok(code.includes("dataFileId"));
   assert.ok(!code.includes("def _camera_set_finish_orientation("));
   assert.ok(code.includes("prepared = _restore_camera_validate(doc, state)"));
   assert.ok(!code.includes("def _camera_set_prepare_pose("));

@@ -1,8 +1,31 @@
 import type { JsonValue } from "../../contracts";
 import type { CadMethodBuildInput, CadMethodModule } from "../types";
 import { cadMethod as cameraRestoreMethod } from "./camera-restore";
+import {
+  cadDocumentPinDefinitions,
+  cadDocumentPinPlan,
+  cadDocumentPinSources,
+  cadDocumentPinTypingSources,
+} from "./shared/document";
 
 const cameraSetSource = "src/cad/methods/camera-set.py";
+const cameraSetDesignTypingSymbols = new Set([
+  "Callable",
+  "_CAD_FUSION",
+  "_CadProducts",
+]);
+const cameraSetRestoreDefinitions = cameraRestoreMethod.definitions.filter(
+  ({ symbol }) => !symbol.startsWith("_cad_document_")
+);
+const cameraSetRestoreSources = cameraRestoreMethod.sources.filter(
+  ({ symbol }) => !symbol.startsWith("_cad_document_")
+);
+const cameraSetTypingSources = [
+  ...cadDocumentPinTypingSources,
+  ...(cameraRestoreMethod.typingSources ?? []).filter(({ symbol }) =>
+    cameraSetDesignTypingSymbols.has(symbol)
+  ),
+];
 const allowedFields = [
   "orientation",
   "eye",
@@ -244,18 +267,27 @@ const buildCameraSetWrapper = (
   plan: ReturnType<typeof dataPlan>
 ): string => {
   const input = JSON.stringify({ data, document });
+  const pinPlan = cadDocumentPinPlan(document);
+  const pinDocumentType =
+    document.version !== undefined && document.version !== null
+      ? "_CadPinVersionDocument"
+      : document.fileId !== undefined && document.fileId !== null
+        ? "_CadPinFileIdDocument"
+        : "_CadPinDocument";
   const lines = [
     "import json",
     `request = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
     "app = adsk.core.Application.get()",
-    'doc = cast("adsk.core.Document", _cad_document_target(cast("_CadApplication", app), request["document"]))',
+    `pin_app = cast("_CadPinApplication[${pinDocumentType}]", app)`,
+    'pin = cast("dict[str, object]", request["document"])',
+    ...pinPlan.selectionLines({ app: "pin_app", pin: "pin" }),
+    'doc = cast("adsk.core.Document", doc)',
     "viewport = _restore_camera_viewport(app, doc)",
     "before = _restore_camera_state(doc, viewport.camera)",
     'data = cast("dict[str, object]", request["data"])',
     "state = dict(before)",
   ];
-  if (plan.usesUnits)
-    lines.push('design = _cad_document_design(cast("_CadDocument", doc))');
+  if (plan.usesUnits) lines.push("design = _cad_document_design(doc)");
   if (plan.usesPoint) {
     if (plan.has("eye"))
       lines.push('state["eye"] = _camera_set_point(design, data["eye"])');
@@ -361,10 +393,15 @@ const buildCameraSetWrapper = (
 
 export const cadMethod: CadMethodModule = {
   operation: "camera.set",
-  roots: ["_camera_set_commit", "_cad_document_target"],
-  conditions: ({ data }) => {
+  roots: ({ document }) => [
+    "_camera_set_commit",
+    ...cadDocumentPinPlan(document).roots,
+  ],
+  conditions: ({ data, document }) => {
+    const pinPlan = cadDocumentPinPlan(document);
     const plan = dataPlan(data);
     return {
+      ...pinPlan.conditions,
       cameraSetCanApply: plan.canApply,
       cameraSetOrthographic:
         plan.canApply && !plan.dynamicProjection && plan.orthographic,
@@ -379,9 +416,17 @@ export const cadMethod: CadMethodModule = {
       cameraSetUsesAngle: plan.usesAngle,
     };
   },
-  definitions: [...cameraRestoreMethod.definitions, ...cameraSetDefinitions],
-  sources: [...cameraRestoreMethod.sources, ...cameraSetSources],
-  typingSources: cameraRestoreMethod.typingSources ?? [],
+  definitions: [
+    ...cameraSetRestoreDefinitions,
+    ...cameraSetDefinitions,
+    ...cadDocumentPinDefinitions,
+  ],
+  sources: [
+    ...cameraSetRestoreSources,
+    ...cameraSetSources,
+    ...cadDocumentPinSources,
+  ],
+  typingSources: cameraSetTypingSources,
   buildWrapper: ({ data, document }) => {
     const plan = dataPlan(data);
     if (plan.data === null)

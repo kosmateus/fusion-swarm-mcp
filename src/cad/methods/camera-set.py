@@ -5,7 +5,7 @@ import re as _camera_set_re
 
 
 def _camera_set_expression(
-    design: "adsk.fusion.Design", expression: "object", units: "str"
+    design: "_CAD_FUSION.Design", expression: "object", units: "str"
 ) -> "float":
     if not isinstance(expression, str) or not expression.strip():
         raise ValueError(
@@ -61,19 +61,19 @@ def _camera_set_expression(
 
 
 def _camera_set_length(
-    design: "adsk.fusion.Design", expression: "object"
+    design: "_CAD_FUSION.Design", expression: "object"
 ) -> "float":
     return _camera_set_expression(design, expression, "cm")
 
 
 def _camera_set_angle(
-    design: "adsk.fusion.Design", expression: "object"
+    design: "_CAD_FUSION.Design", expression: "object"
 ) -> "float":
     return _camera_set_expression(design, expression, "rad")
 
 
 def _camera_set_point(
-    design: "adsk.fusion.Design", coordinates: "object"
+    design: "_CAD_FUSION.Design", coordinates: "object"
 ) -> "list[float]":
     if not isinstance(coordinates, (list, tuple)):
         raise ValueError("Point requires three length expressions")
