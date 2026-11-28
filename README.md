@@ -42,5 +42,6 @@ Execution uses the supported Autodesk Fusion ADDIN runtime on port 8765; no CAD
 library is loaded by the broker. After a timeout or uncertain result, inspect the
 original request with `get` rather than submitting the operation again.
 
-The repository contains broker/MCP infrastructure only. CAD operation catalogs,
-client-side modeling helpers and the old control panel are outside its scope.
+The broker accepts ready-to-run Python. All 320 CAD operations and their required
+registry, helpers and tests will move into a separate module in this repository.
+The old control panel and inactive code are not part of that migration.
