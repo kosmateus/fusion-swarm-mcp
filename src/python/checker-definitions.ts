@@ -8,28 +8,28 @@ export const sdkDefinitionsSnapshot =
 export const checkerHash = (value: string | Uint8Array): string =>
   createHash("sha256").update(value).digest("hex");
 
-export function checkerObject(value: unknown): Record<string, unknown> {
+export const checkerObject = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Expected checker JSON object");
   return value as Record<string, unknown>;
-}
+};
 
-async function regular(file: string): Promise<Buffer> {
+const regular = async (file: string): Promise<Buffer> => {
   const info = await lstat(file);
   if (!info.isFile() || info.isSymbolicLink() || info.size > 8 * 1024 * 1024)
     throw new Error("Invalid typing resource: " + file);
   return readFile(file);
-}
+};
 
 /** Consume the immutable build producer's contract; never refresh or import it. */
-export async function stageCheckerDefinitions(
+export const stageCheckerDefinitions = async (
   root: string,
-  target: string,
-): Promise<string> {
+  target: string
+): Promise<string> => {
   const pointer = checkerObject(
     JSON.parse(
-      (await regular(join(root, "current.json"))).toString(),
-    ) as unknown,
+      (await regular(join(root, "current.json"))).toString()
+    ) as unknown
   );
   const snapshot = pointer["snapshot"];
   if (snapshot !== sdkDefinitionsSnapshot)
@@ -79,4 +79,4 @@ export async function stageCheckerDefinitions(
     if (name.startsWith("adsk/")) await writeFile(join(target, name), data);
   }
   return snapshot;
-}
+};

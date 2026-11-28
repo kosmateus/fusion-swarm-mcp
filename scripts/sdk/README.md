@@ -4,19 +4,23 @@ The cache contains official Autodesk editor definitions for static typing only.
 It is not a Fusion runtime library and is never imported or executed by the
 broker.
 
-Create or refresh the content-addressed cache with Node 24:
+Install the pinned checker and create or refresh the content-addressed cache
+with Node 24:
 
 ```sh
-node --experimental-strip-types scripts/sdk/cli.mjs \
-  --pinned scripts/sdk/api-lock.json runtime/python/typing
+npm ci
+npm run bootstrap:python
+npm test
 ```
 
-The command fetches only the locked upstream commit, verifies the allowlisted
-Git blobs, source license and manifest hash, then atomically updates
-`runtime/python/typing/current.json`. Generated SDK files are intentionally not
-checked in. The checker verifies the cache on each admission and denies if it
-is missing, altered or incomplete. `--verify <cache-directory>` checks a
-previously generated cache without network access.
+`npm ci` installs `basedpyright@1.40.2`. The public bootstrap command verifies
+that version, fetches only the locked upstream commit, checks the allowlisted
+Git blobs, source license and manifest hash, atomically updates
+`runtime/python/typing/current.json`, then verifies the finished cache.
+Generated SDK files are intentionally not checked in. Admission tests require
+the checker and cache; absence or download failure is a test/job failure, never
+a skip. `node --experimental-strip-types scripts/sdk/cli.mjs --verify
+<cache-directory>` checks a previously generated cache without network access.
 
 The pinned Autodesk repository includes upstream licensing terms whose
 redistribution rights are unresolved. Retain the generated `LICENSE.upstream`,

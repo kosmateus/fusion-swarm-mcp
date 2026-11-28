@@ -4,10 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { createPythonChecker } from "./checker.js";
 import { verifyPythonArtifact } from "./artifact.js";
 import { prepareWireArtifact } from "./source-units.js";
-import type {
-  PreparedPythonArtifact,
-  PythonCheckReport,
-} from "./types.js";
+import type { PreparedPythonArtifact, PythonCheckReport } from "./types.js";
 
 const maximumSourceBytes = 8 * 1024 * 1024;
 
@@ -39,15 +36,15 @@ export interface PythonAdmissionCertificate {
   fence(finalSource: string): void;
 }
 
-function hash(value: string | Uint8Array): string {
+const hash = (value: string | Uint8Array): string => {
   return createHash("sha256").update(value).digest("hex");
-}
+};
 
-function reject(
+const reject = (
   code: string,
   message: string,
-  pythonCheck?: PythonCheckReport,
-): never {
+  pythonCheck?: PythonCheckReport
+): never => {
   throw Object.assign(new Error(message), {
     code,
     notStarted: true,
@@ -56,13 +53,14 @@ function reject(
     mayHaveMutated: false,
     ...(pythonCheck ? { pythonCheck } : {}),
   });
-}
+};
 
-function fingerprint(roots: readonly string[]): string {
+const fingerprint = (roots: readonly string[]): string => {
   const digest = createHash("sha256");
   const visit = (file: string): void => {
     const stat = lstatSync(file);
-    if (stat.isSymbolicLink()) throw new Error("Admission resources must not be symlinks");
+    if (stat.isSymbolicLink())
+      throw new Error("Admission resources must not be symlinks");
     digest.update(JSON.stringify([file, stat.isDirectory(), stat.size]));
     if (stat.isDirectory()) {
       for (const name of readdirSync(file).sort()) visit(join(file, name));
@@ -74,24 +72,28 @@ function fingerprint(roots: readonly string[]): string {
   };
   for (const root of roots) visit(root);
   return digest.digest("hex");
-}
+};
 
-function freeze<T>(value: T): T {
+const freeze = <T>(value: T): T => {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) freeze(child);
     Object.freeze(value);
   }
   return value;
-}
+};
 
-function toolErrorReport(
+const toolErrorReport = (
   artifact: PreparedPythonArtifact,
-  error: unknown,
-): PythonCheckReport {
+  error: unknown
+): PythonCheckReport => {
   return {
     status: "tool_error",
     diagnostics: [],
-    reasons: [error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error)],
+    reasons: [
+      error instanceof Error
+        ? `${error.message}\n${error.stack ?? ""}`
+        : String(error),
+    ],
     provenance: {
       artifactHash: artifact.artifactHash,
       wireHash: artifact.sha256,
@@ -108,18 +110,20 @@ function toolErrorReport(
       cache: "disabled",
     },
   };
-}
+};
 
-function requireAdmission(
+const requireAdmission = (
   artifact: PreparedPythonArtifact,
-  report: PythonCheckReport,
-): void {
+  report: PythonCheckReport
+): void => {
   const provenance = report.provenance;
   if (report.status === "tool_error")
     reject("PYTHON_CHECK_TOOL_ERROR", "Python checker failed closed", report);
   if (
     report.status !== "passed" ||
-    report.diagnostics.some((diagnostic) => diagnostic.severity !== "information") ||
+    report.diagnostics.some(
+      (diagnostic) => diagnostic.severity !== "information"
+    ) ||
     report.reasons.length > 0 ||
     provenance.artifactHash !== artifact.artifactHash ||
     provenance.wireHash !== artifact.sha256 ||
@@ -134,12 +138,18 @@ function requireAdmission(
     !provenance.analysisHash ||
     provenance.cache !== "disabled"
   )
-    reject("PYTHON_CHECK_REJECTED", `Python admission rejected: ${report.status}`, report);
-}
+    reject(
+      "PYTHON_CHECK_REJECTED",
+      `Python admission rejected: ${report.status}`,
+      report
+    );
+};
 
-export function createPythonAdmission(options: PythonAdmissionOptions) {
+export const createPythonAdmission = (options: PythonAdmissionOptions) => {
   const typingRoot = resolve(options.typingRoot);
-  const definitionsRoot = resolve(options.definitionsRoot ?? options.typingRoot);
+  const definitionsRoot = resolve(
+    options.definitionsRoot ?? options.typingRoot
+  );
   const checkerPackageRoot = options.checkerPackageRoot
     ? resolve(options.checkerPackageRoot)
     : undefined;
@@ -147,31 +157,40 @@ export function createPythonAdmission(options: PythonAdmissionOptions) {
     const packageRoot =
       checkerPackageRoot ??
       resolve(dirname(require.resolve("basedpyright/package.json")));
-    return fingerprint([...new Set([typingRoot, definitionsRoot, packageRoot])]);
+    return fingerprint([
+      ...new Set([typingRoot, definitionsRoot, packageRoot]),
+    ]);
   };
   const checker = createPythonChecker({
     typingRoot,
     definitionsRoot,
     ...(checkerPackageRoot ? { checkerPackageRoot } : {}),
-    ...(options.pythonExecutable ? { pythonExecutable: options.pythonExecutable } : {}),
+    ...(options.pythonExecutable
+      ? { pythonExecutable: options.pythonExecutable }
+      : {}),
     ...(options.pythonVersion ? { pythonVersion: options.pythonVersion } : {}),
-    ...(options.pythonPlatform ? { pythonPlatform: options.pythonPlatform } : {}),
+    ...(options.pythonPlatform
+      ? { pythonPlatform: options.pythonPlatform }
+      : {}),
     checkerResources: resources,
   });
   const owned = new WeakSet<object>();
 
   return {
-    prepare(source: string): PreparedPythonSource {
+    prepare: (source: string): PreparedPythonSource => {
       if (typeof source !== "string" || !source.trim())
         reject("INVALID_PYTHON_ARTIFACT", "Python source must be nonempty");
       const sourceBytes = Buffer.from(source, "utf8");
       if (sourceBytes.length > maximumSourceBytes)
-        reject("INVALID_PYTHON_ARTIFACT", "Python source exceeds the 8 MiB admission limit");
+        reject(
+          "INVALID_PYTHON_ARTIFACT",
+          "Python source exceeds the 8 MiB admission limit"
+        );
       try {
         const artifact = prepareWireArtifact(
           dirname(typingRoot),
           source,
-          options.pythonExecutable ?? "python3",
+          options.pythonExecutable ?? "python3"
         );
         verifyPythonArtifact(artifact);
         if (
@@ -179,7 +198,10 @@ export function createPythonAdmission(options: PythonAdmissionOptions) {
           !Buffer.from(artifact.bytes).equals(sourceBytes) ||
           artifact.sha256 !== hash(sourceBytes)
         )
-          reject("INVALID_PYTHON_ARTIFACT", "Python source preparation changed the final bytes");
+          reject(
+            "INVALID_PYTHON_ARTIFACT",
+            "Python source preparation changed the final bytes"
+          );
         const prepared = freeze({
           source,
           bytes: artifact.bytes,
@@ -191,19 +213,22 @@ export function createPythonAdmission(options: PythonAdmissionOptions) {
         return prepared;
       } catch (error) {
         if (error && typeof error === "object" && "code" in error) throw error;
-        reject(
+        return reject(
           "INVALID_PYTHON_ARTIFACT",
-          `Python source preparation failed: ${String(error)}`,
+          `Python source preparation failed: ${String(error)}`
         );
       }
     },
 
-    async check(
+    check: async (
       prepared: PreparedPythonSource,
-      checkOptions: { readonly signal?: AbortSignal } = {},
-    ): Promise<PythonAdmissionCertificate> {
+      checkOptions: { readonly signal?: AbortSignal } = {}
+    ): Promise<PythonAdmissionCertificate> => {
       if (!prepared || !owned.has(prepared))
-        reject("INVALID_PYTHON_ARTIFACT", "Python source was not prepared by this admission instance");
+        reject(
+          "INVALID_PYTHON_ARTIFACT",
+          "Python source was not prepared by this admission instance"
+        );
       try {
         verifyPythonArtifact(prepared.artifact);
         if (
@@ -211,12 +236,20 @@ export function createPythonAdmission(options: PythonAdmissionOptions) {
           prepared.sha256 !== hash(Buffer.from(prepared.source, "utf8")) ||
           prepared.sha256 !== prepared.artifact.sha256 ||
           prepared.artifactHash !== prepared.artifact.artifactHash ||
-          !Buffer.from(prepared.bytes).equals(Buffer.from(prepared.source, "utf8"))
+          !Buffer.from(prepared.bytes).equals(
+            Buffer.from(prepared.source, "utf8")
+          )
         )
-          reject("PYTHON_ADMISSION_CHANGED", "Prepared Python source changed before checking");
+          reject(
+            "PYTHON_ADMISSION_CHANGED",
+            "Prepared Python source changed before checking"
+          );
       } catch (error) {
         if (error && typeof error === "object" && "code" in error) throw error;
-        reject("PYTHON_ADMISSION_CHANGED", `Prepared Python source is invalid: ${String(error)}`);
+        reject(
+          "PYTHON_ADMISSION_CHANGED",
+          `Prepared Python source is invalid: ${String(error)}`
+        );
       }
 
       let resourceHash: string;
@@ -224,7 +257,11 @@ export function createPythonAdmission(options: PythonAdmissionOptions) {
         resourceHash = resources();
       } catch (error) {
         const report = toolErrorReport(prepared.artifact, error);
-        reject("PYTHON_CHECK_TOOL_ERROR", "Python checker resources are unavailable", report);
+        return reject(
+          "PYTHON_CHECK_TOOL_ERROR",
+          "Python checker resources are unavailable",
+          report
+        );
       }
 
       let report: PythonCheckReport;
@@ -233,27 +270,35 @@ export function createPythonAdmission(options: PythonAdmissionOptions) {
           structuredClone(
             await checker.check(
               { artifact: prepared.artifact, context: { kind: "raw" } },
-              checkOptions,
-            ),
-          ),
+              checkOptions
+            )
+          )
         );
       } catch (error) {
         const failed = toolErrorReport(prepared.artifact, error);
-        reject("PYTHON_CHECK_TOOL_ERROR", "Python checker failed closed", failed);
+        return reject(
+          "PYTHON_CHECK_TOOL_ERROR",
+          "Python checker failed closed",
+          failed
+        );
       }
 
       let currentResources: string;
       try {
         currentResources = resources();
       } catch (error) {
-        reject(
+        return reject(
           "PYTHON_ADMISSION_CHANGED",
           `Python checker resources became unavailable: ${String(error)}`,
-          report,
+          report
         );
       }
       if (currentResources !== resourceHash)
-        reject("PYTHON_ADMISSION_CHANGED", "Python checker resources changed during analysis", report);
+        reject(
+          "PYTHON_ADMISSION_CHANGED",
+          "Python checker resources changed during analysis",
+          report
+        );
 
       verifyPythonArtifact(prepared.artifact);
       requireAdmission(prepared.artifact, report);
@@ -262,27 +307,37 @@ export function createPythonAdmission(options: PythonAdmissionOptions) {
         artifact: prepared.artifact,
         report,
         sourceHash: prepared.sha256,
-        fence(finalSource: string) {
+        fence: (finalSource: string): void => {
           if (
             typeof finalSource !== "string" ||
-            !Buffer.from(finalSource, "utf8").equals(Buffer.from(prepared.bytes))
+            !Buffer.from(finalSource, "utf8").equals(
+              Buffer.from(prepared.bytes)
+            )
           )
-            reject("PYTHON_ADMISSION_CHANGED", "Final Python source differs from admitted bytes", report);
+            reject(
+              "PYTHON_ADMISSION_CHANGED",
+              "Final Python source differs from admitted bytes",
+              report
+            );
           verifyPythonArtifact(prepared.artifact);
           let finalResources: string;
           try {
             finalResources = resources();
           } catch (error) {
-            reject(
+            return reject(
               "PYTHON_ADMISSION_CHANGED",
               `Python checker resources are unavailable at dispatch: ${String(error)}`,
-              report,
+              report
             );
           }
           if (finalResources !== resourceHash)
-            reject("PYTHON_ADMISSION_CHANGED", "Python checker resources changed before dispatch", report);
+            reject(
+              "PYTHON_ADMISSION_CHANGED",
+              "Python checker resources changed before dispatch",
+              report
+            );
         },
       });
     },
   };
-}
+};

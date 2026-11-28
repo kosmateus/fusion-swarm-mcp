@@ -39,7 +39,7 @@ export interface ApiLock {
 const maxFile = 8 * 1024 * 1024;
 const maxTotal = 24 * 1024 * 1024;
 export const network: Source = {
-  async get(url, limit) {
+  get: async (url, limit) => {
     const token = process.env["GITHUB_TOKEN"];
     const authenticated =
       new URL(url).origin === "https://api.github.com" && Boolean(token);
@@ -81,31 +81,31 @@ interface Entry {
   sha: string;
   size?: number;
 }
-function object(value: unknown): Record<string, unknown> {
+const object = (value: unknown): Record<string, unknown> => {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new Error("Expected object");
   return value as Record<string, unknown>;
-}
-function json(bytes: Buffer): Record<string, unknown> {
+};
+const json = (bytes: Buffer): Record<string, unknown> => {
   return object(JSON.parse(bytes.toString("utf8")) as unknown);
-}
-function text(bytes: Buffer): string {
+};
+const text = (bytes: Buffer): string => {
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-}
-function gitHash(bytes: Buffer): string {
+};
+const gitHash = (bytes: Buffer): string => {
   return createHash("sha1")
     .update(`blob ${bytes.length}\0`)
     .update(bytes)
     .digest("hex");
-}
-function safePath(name: string): boolean {
+};
+const safePath = (name: string): boolean => {
   return (
     !name.includes("\\") &&
     !name.includes("\0") &&
     !path.posix.isAbsolute(name) &&
     name.split("/").every((p) => p !== ".." && p !== "." && p !== "")
   );
-}
+};
 export interface Manifest {
   schema: 1;
   repository: string;
@@ -120,7 +120,7 @@ export interface Manifest {
   files: Record<string, string>;
   limitations: string[];
 }
-function applyOverlay(source: string): string {
+const applyOverlay = (source: string): string => {
   const start = source.indexOf("class Point3D(Base):");
   const end = source.indexOf("\nclass ", start + 1);
   if (start < 0) throw new Error("Overlay conflict: missing Point3D");
@@ -130,7 +130,7 @@ function applyOverlay(source: string): string {
   if (
     section.split(signature).length !== 2 ||
     !section.includes(
-      "Returns the new Point3D object or null if the creation failed.",
+      "Returns the new Point3D object or null if the creation failed."
     )
   )
     throw new Error("Overlay conflict: review Point3D.create");
@@ -138,26 +138,26 @@ function applyOverlay(source: string): string {
     source.slice(0, start) +
     section.replace(
       signature,
-      signature.replace("-> Point3D:", "-> Point3D | None:"),
+      signature.replace("-> Point3D:", "-> Point3D | None:")
     ) +
     (end < 0 ? "" : source.slice(end))
   );
-}
-async function regular(file: string): Promise<Buffer> {
+};
+const regular = async (file: string): Promise<Buffer> => {
   const stat = await fs.lstat(file);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maxFile)
     throw new Error(`Invalid cache file: ${file}`);
   return fs.readFile(file);
-}
-async function directory(dir: string): Promise<void> {
+};
+const directory = async (dir: string): Promise<void> => {
   const stat = await fs.lstat(dir);
   if (!stat.isDirectory() || stat.isSymbolicLink())
     throw new Error(`Invalid resource directory: ${dir}`);
-}
-export async function verifyCache(
+};
+export const verifyCache = async (
   root: string,
-  expected: Policy = policy,
-): Promise<{ directory: string; manifest: Manifest }> {
+  expected: Policy = policy
+): Promise<{ directory: string; manifest: Manifest }> => {
   await directory(root);
   await directory(path.join(root, "snapshots"));
   const current = json(await regular(path.join(root, "current.json")));
@@ -205,7 +205,7 @@ export async function verifyCache(
           "README.upstream.md",
           "NOTICES.md",
           "manifest.json",
-        ].sort(),
+        ].sort()
       )
   )
     throw new Error("Unexpected cache files");
@@ -215,13 +215,13 @@ export async function verifyCache(
   if (files["LICENSE.upstream"] !== expected.licenseHash)
     throw new Error("Cached license does not match policy");
   return { directory: dir, manifest: value as unknown as Manifest };
-}
-export async function refresh(
+};
+export const refresh = async (
   root: string,
   lock: ApiLock,
   source: Source = network,
-  expected: Policy = policy,
-): Promise<Manifest> {
+  expected: Policy = policy
+): Promise<Manifest> => {
   const api = `https://api.github.com/repos/${repository}`;
   if (
     !/^[a-f0-9]{40}$/.test(lock.commit) ||
@@ -230,7 +230,7 @@ export async function refresh(
     throw new Error("Invalid pinned API lock");
   const head = lock.commit;
   const tree = json(
-    await source.get(`${api}/git/trees/${head}?recursive=1`, 16 * 1024 * 1024),
+    await source.get(`${api}/git/trees/${head}?recursive=1`, 16 * 1024 * 1024)
   );
   if (tree["truncated"] !== false || !Array.isArray(tree["tree"]))
     throw new Error("Incomplete tree");
@@ -282,7 +282,7 @@ export async function refresh(
     const e = entries.get(name)!;
     const bytes = await source.get(
       `https://raw.githubusercontent.com/${repository}/${head}/${name}`,
-      maxFile,
+      maxFile
     );
     if (bytes.length !== e.size || gitHash(bytes) !== e.sha)
       throw new Error(`Blob integrity mismatch: ${name}`);
@@ -309,7 +309,7 @@ export async function refresh(
     terms !== expected.licenseSection
   )
     throw new Error(
-      "Upstream license changed: explicit user review required (not legal clearance)",
+      "Upstream license changed: explicit user review required (not legal clearance)"
     );
   const release = /Updated as of (Fusion [^*\r\n]+ Release)/.exec(readme)?.[1];
   if (!release) throw new Error("Missing API release label");
@@ -322,7 +322,7 @@ export async function refresh(
   outputs["LICENSE.upstream"] = get("LICENSE");
   outputs["README.upstream.md"] = get("README.md");
   outputs["NOTICES.md"] = Buffer.from(
-    `# Autodesk Fusion API definitions\n\nSource: https://github.com/${repository}/tree/${head}\nAPI label: ${release} (not installed-version compatibility).\n\nOfficial Autodesk-origin annotated editor definitions; not SDK implementations.\nRetained upstream LICENSE and README govern third-party material; fmcad's MIT license does not relicense it. Observed terms include CC BY-NC-SA 3.0 and appended Patrick Rainsberry MIT text of unresolved scope.\n\nDistribution decision: ${authorization}.\nNo Autodesk grant or legal clearance is asserted.\n\nModification: Point3D.create return annotated nullable per its upstream documentation; no other API invented. sim.py has no API declarations and is not complete simulation coverage. Never import these files for SDK execution.\n`,
+    `# Autodesk Fusion API definitions\n\nSource: https://github.com/${repository}/tree/${head}\nAPI label: ${release} (not installed-version compatibility).\n\nOfficial Autodesk-origin annotated editor definitions; not SDK implementations.\nRetained upstream LICENSE and README govern third-party material; fmcad's MIT license does not relicense it. Observed terms include CC BY-NC-SA 3.0 and appended Patrick Rainsberry MIT text of unresolved scope.\n\nDistribution decision: ${authorization}.\nNo Autodesk grant or legal clearance is asserted.\n\nModification: Point3D.create return annotated nullable per its upstream documentation; no other API invented. sim.py has no API declarations and is not complete simulation coverage. Never import these files for SDK execution.\n`
   );
   const manifest: Manifest = {
     schema: 1,
@@ -338,7 +338,7 @@ export async function refresh(
     files: Object.fromEntries(
       Object.entries(outputs)
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([n, b]) => [n, sha256(b)]),
+        .map(([n, b]) => [n, sha256(b)])
     ),
     limitations: [
       "sim.py contains no declarations",
@@ -349,7 +349,7 @@ export async function refresh(
   const id = sha256(serialized);
   if (id !== lock.snapshot)
     throw new Error(
-      "Pinned API snapshot differs; existing cache was not replaced",
+      "Pinned API snapshot differs; existing cache was not replaced"
     );
   await fs.mkdir(root, { recursive: true });
   await directory(root);
@@ -385,12 +385,12 @@ export async function refresh(
     await fs.rm(pointer, { force: true });
   }
   return manifest;
-}
-async function verifySnapshot(
+};
+const verifySnapshot = async (
   dir: string,
   manifest: Buffer,
-  outputs: Record<string, Buffer>,
-): Promise<void> {
+  outputs: Record<string, Buffer>
+): Promise<void> => {
   await directory(dir);
   await directory(path.join(dir, "adsk"));
   if (
@@ -404,7 +404,7 @@ async function verifySnapshot(
           "README.upstream.md",
           "NOTICES.md",
           "manifest.json",
-        ].sort(),
+        ].sort()
       )
   )
     throw new Error("Unexpected existing snapshot files");
@@ -414,4 +414,4 @@ async function verifySnapshot(
   }))
     if (!(await regular(path.join(dir, name))).equals(bytes))
       throw new Error("Existing snapshot corrupt");
-}
+};
