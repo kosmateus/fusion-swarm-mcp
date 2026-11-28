@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import test, { type TestContext } from "node:test";
 import type {
@@ -21,7 +22,7 @@ import {
 import type { ExecuteRequest, JobView, JsonValue } from "../src/contracts";
 
 function directory(t: TestContext): string {
-  const value = fs.mkdtempSync("/tmp/opencode/broker-core-");
+  const value = fs.mkdtempSync(path.join(os.tmpdir(), "broker-core-"));
   t.after(() => fs.rmSync(value, { recursive: true, force: true }));
   return value;
 }
