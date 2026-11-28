@@ -172,8 +172,14 @@ def extract_definition(source, symbol, import_name=None, guard=None, members=Non
         decorators = getattr(node, 'decorator_list', [])
         first = min([node.lineno] + [item.lineno for item in decorators])
         lines = source.splitlines(keepends=True)
-        selected = ''.join(lines[first - 1:node.end_lineno - 1])
-        selected += lines[node.end_lineno - 1].encode('utf-8')[:node.end_col_offset].decode('utf-8') + '\n'
+        first_line = lines[first - 1].encode('utf-8')
+        end_line = lines[node.end_lineno - 1].encode('utf-8')
+        if first == node.end_lineno:
+            selected = first_line[node.col_offset:node.end_col_offset].decode('utf-8') + '\n'
+        else:
+            selected = first_line[node.col_offset:].decode('utf-8')
+            selected += ''.join(lines[first:node.end_lineno - 1])
+            selected += end_line[:node.end_col_offset].decode('utf-8') + '\n'
     if guard is not None and not type_only:
         return 'if ' + guard + ':\n' + ''.join('    ' + line for line in selected.splitlines(keepends=True))
     if type_only:

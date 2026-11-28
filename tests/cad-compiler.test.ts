@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import {
   createCadRuntime,
@@ -11,6 +20,21 @@ import {
 import type { BrokerPort, DocumentPin, ExecuteRequest } from "../src/contracts";
 
 const sourceRoot = resolve(__dirname, "../..");
+
+const createIsolatedSourceRoot = (
+  sources: Readonly<Record<string, string>> = {}
+): string => {
+  const root = mkdtempSync(join(tmpdir(), "cad-compiler-source-"));
+  const extractor = join(root, "src/cad/payload_definitions.py");
+  mkdirSync(dirname(extractor), { recursive: true });
+  copyFileSync(join(sourceRoot, "src/cad/payload_definitions.py"), extractor);
+  for (const [filename, source] of Object.entries(sources)) {
+    const target = join(root, filename);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, source);
+  }
+  return root;
+};
 
 const runtime = createCadRuntime({
   sourceRoot,
@@ -158,6 +182,42 @@ test("unknown methods and unresolved dependency graphs fail before broker submis
     }),
     /Missing canonical source reference/
   );
+
+  const duplicateSourceIdMethod: CadMethodModule = {
+    ...loadCadMethodModules(resolve(__dirname, "fixtures/cad-methods"))[0]!,
+    operation: "fixture.duplicate-source-id",
+    roots: ["_cad_root"],
+    definitions: [
+      {
+        symbol: "_cad_root",
+        sourceId: "fixture.shared",
+        dependencies: [{ symbol: "_cad_helper" }],
+      },
+      {
+        symbol: "_cad_helper",
+        sourceId: "fixture.shared",
+        dependencies: [],
+      },
+    ],
+    sources: [
+      {
+        id: "fixture.shared",
+        filename: "tests/fixtures/cad-source.py",
+        symbol: "_cad_helper",
+      },
+    ],
+  };
+  const duplicateSourceIdRuntime = createCadRuntime({
+    sourceRoot,
+    methods: [duplicateSourceIdMethod],
+  });
+  await assert.rejects(
+    duplicateSourceIdRuntime.execute(broker, "fixture-client", {
+      ...input,
+      operation: "fixture.duplicate-source-id",
+    }),
+    /Mismatched canonical source symbol/
+  );
   assert.equal(submissions, 0);
 });
 
@@ -295,4 +355,104 @@ test("mutually recursive helpers and type references compile once and execute", 
   assert.match(prepared.request.code, /_cad_recursive_even\(node, depth - 1\)/);
   assert.equal(execution.status, 0, execution.stderr);
   assert.equal(execution.stdout.trim(), "True");
+});
+
+test("source files reached through symlinks cannot escape the source root", () => {
+  const isolatedRoot = createIsolatedSourceRoot();
+  const outsideRoot = mkdtempSync(join(tmpdir(), "cad-outside-source-"));
+  try {
+    writeFileSync(
+      join(outsideRoot, "source.py"),
+      "def _cad_outside():\n    return 'outside'\n"
+    );
+    symlinkSync(outsideRoot, join(isolatedRoot, "external"), "junction");
+    const method: CadMethodModule = {
+      operation: "fixture.symlink-escape",
+      roots: ["_cad_outside"],
+      conditions: {},
+      definitions: [
+        {
+          symbol: "_cad_outside",
+          sourceId: "fixture.outside",
+          dependencies: [],
+        },
+      ],
+      sources: [
+        {
+          id: "fixture.outside",
+          filename: "external/source.py",
+          symbol: "_cad_outside",
+        },
+      ],
+      buildWrapper: () => "pass\n",
+    };
+    const isolatedRuntime = createCadRuntime({
+      sourceRoot: isolatedRoot,
+      methods: [method],
+    });
+
+    assert.throws(
+      () =>
+        isolatedRuntime.prepare({
+          ...input,
+          operation: "fixture.symlink-escape",
+        }),
+      /CAD source filename escapes the repository/
+    );
+  } finally {
+    rmSync(isolatedRoot, { recursive: true, force: true });
+    rmSync(outsideRoot, { recursive: true, force: true });
+  }
+});
+
+test("semicolon-separated unregistered statements are excluded from extracted symbols", () => {
+  const isolatedRoot = createIsolatedSourceRoot({
+    "tests/fixtures/semicolon.py":
+      "raise RuntimeError('unregistered side effect'); VALUE = 3\n",
+  });
+  try {
+    const method: CadMethodModule = {
+      operation: "fixture.semicolon",
+      roots: ["VALUE"],
+      conditions: {},
+      definitions: [
+        {
+          symbol: "VALUE",
+          sourceId: "fixture.value",
+          dependencies: [],
+        },
+      ],
+      sources: [
+        {
+          id: "fixture.value",
+          filename: "tests/fixtures/semicolon.py",
+          symbol: "VALUE",
+        },
+      ],
+      buildWrapper: () => "print(VALUE)\n",
+    };
+    const isolatedRuntime = createCadRuntime({
+      sourceRoot: isolatedRoot,
+      methods: [method],
+    });
+    const prepared = isolatedRuntime.prepare({
+      ...input,
+      operation: "fixture.semicolon",
+    });
+    const execution = spawnSync(
+      "python3",
+      ["-I", "-S", "-B", "-c", prepared.request.code],
+      { encoding: "utf8" }
+    );
+
+    assert.doesNotMatch(
+      prepared.request.code,
+      /raise RuntimeError\('unregistered side effect'\)/
+    );
+    assert.match(prepared.request.code, /VALUE = 3/);
+    assert.equal(execution.status, 0, execution.stderr);
+    assert.equal(execution.stdout.trim(), "3");
+  } finally {
+    rmSync(isolatedRoot, { recursive: true, force: true });
+  }
 });
