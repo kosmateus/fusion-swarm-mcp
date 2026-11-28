@@ -511,6 +511,21 @@ def _entity_in(value: int | float | None, interval: tuple[int | float | None, in
     return value is not None and (interval[0] is None or value >= interval[0] - tolerance) and (interval[1] is None or value <= interval[1] + tolerance)
 
 
+def _entity_name_filter(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError('name filter must be text')
+    return value
+
+
+def _entity_name_reasons(name: object, expected: str) -> list[str]:
+    return ['name'] if name != expected else []
+
+
+def _entity_candidate_bodies(component: "adsk.fusion.Component") -> list["adsk.fusion.BRepBody"]:
+    bodies = component.bRepBodies
+    return [bodies.item(index) for index in range(bodies.count)]
+
+
 def _entity_filters(ctx: "CadContext", filters: "JsonValue", adjacency: bool = True) -> "_EntityNormalizedFilters":
     filters = _entity_json_object(filters, 'filters')
     allowed = ('name', 'geometry', 'radius', 'length', 'axis', 'position',
@@ -522,8 +537,8 @@ def _entity_filters(ctx: "CadContext", filters: "JsonValue", adjacency: bool = T
     out: dict[str, object] = _cad_cast("dict[str, object]", dict(filters))
     if 'attributes' in filters:
         out['attributes'] = _entity_attribute_filters(filters['attributes'])
-    if 'name' in out and not isinstance(out['name'], str):
-        raise ValueError('name filter must be text')
+    if 'name' in out:
+        out['name'] = _entity_name_filter(out['name'])
     if 'geometry' in out:
         geometry_type = out['geometry']
         if not isinstance(geometry_type, str) or geometry_type not in _ENTITY_TYPES:
@@ -845,8 +860,8 @@ def _entity_reasons(ctx: "CadContext", entity: "adsk.core.Base", row: "JsonRecor
     geometry = _entity_geometry(geometry_value)
     tolerance = filters['tolerance']
     reasons: list[str] = []
-    if 'name' in filters and row.get('name') != filters['name']:
-        reasons.append('name')
+    if 'name' in filters:
+        reasons.extend(_entity_name_reasons(row.get('name'), filters['name']))
     if 'attributes' in filters:
         reasons.extend(_entity_attribute_reasons(entity, filters['attributes']))
     if 'geometry' in filters and geometry.get('type') not in _ENTITY_TYPES[filters['geometry']]:

@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import test from "node:test";
+import { createCadRuntime } from "../src/cad";
+import {
+  cadEntityQueryFacetDefinitions,
+  cadEntityQueryFacetSources,
+} from "../src/cad/methods/shared/entity-query";
+import { createPythonAdmission } from "../src/python";
+
+test("name-filter preparation emits no unrelated query or context capabilities", async () => {
+  const runtime = createCadRuntime({
+    sourceRoot: process.cwd(),
+    methods: [
+      {
+        operation: "fixture.query-name-filter",
+        roots: ["_entity_name_filter", "_entity_name_reasons"],
+        conditions: {},
+        definitions: cadEntityQueryFacetDefinitions,
+        sources: cadEntityQueryFacetSources,
+        buildWrapper: () =>
+          [
+            'name = _entity_name_filter("OwnedBody")',
+            'assert _entity_name_reasons("OwnedBody", name) == []',
+            'assert _entity_name_reasons("DifferentBody", name) == ["name"]',
+            'print("NAME_FILTER_PASS")',
+            "",
+          ].join("\n"),
+      },
+    ],
+  });
+  const prepared = runtime.prepare({
+    operation: "fixture.query-name-filter",
+    data: { filters: { name: "OwnedBody" } },
+    document: { name: "Owned", creationId: "offline-owned-query" },
+  });
+  for (const unused of [
+    "CadContext",
+    "_entity_query(",
+    "_entity_candidate_bodies",
+    "_entity_neighbors",
+    "_entity_frame",
+    "radius",
+    "adjacency",
+    "groupBy",
+    "adsk",
+    "TYPE_CHECKING",
+  ]) {
+    assert.equal(prepared.request.code.includes(unused), false, unused);
+  }
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(prepared.request.code));
+  const result = spawnSync(
+    "python3",
+    ["-I", "-S", "-B", "-c", prepared.request.code],
+    {
+      encoding: "utf8",
+    }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /NAME_FILTER_PASS/);
+});
+
+test("native body enumeration does not emit other entity collections or filters", async () => {
+  const runtime = createCadRuntime({
+    sourceRoot: process.cwd(),
+    methods: [
+      {
+        operation: "fixture.query-body-candidates",
+        roots: ["_entity_candidate_bodies"],
+        conditions: {},
+        definitions: cadEntityQueryFacetDefinitions,
+        sources: cadEntityQueryFacetSources,
+        buildWrapper: () =>
+          [
+            "from typing import TYPE_CHECKING",
+            "if TYPE_CHECKING:",
+            "    import adsk.fusion",
+            'print("BODY_CANDIDATES_COMPILED")',
+            "",
+          ].join("\n"),
+      },
+    ],
+  });
+  const prepared = runtime.prepare({
+    operation: "fixture.query-body-candidates",
+    data: { kind: "body" },
+    document: { name: "Owned", creationId: "offline-owned-query" },
+  });
+  assert.match(prepared.request.code, /component.bRepBodies/);
+  for (const unused of [
+    "CadContext",
+    "allOccurrences",
+    "sketches",
+    "features",
+    "_entity_name_filter",
+    "_entity_filters",
+    "_entity_neighbors",
+    "_entity_frame",
+    "radius",
+    "adjacency",
+    "groupBy",
+  ]) {
+    assert.equal(prepared.request.code.includes(unused), false, unused);
+  }
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(prepared.request.code));
+});

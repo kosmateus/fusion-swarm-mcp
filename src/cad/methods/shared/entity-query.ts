@@ -2,7 +2,33 @@ import type { CadSourceDefinition, CadSourceReference } from "../../types";
 
 const filename = "src/cad/methods/shared/entity-query.py";
 
+export const cadEntityQueryFacetDefinitions: readonly CadSourceDefinition[] = [
+  {
+    symbol: "_entity_name_filter",
+    sourceId: "shared.entity-query.name-filter",
+    dependencies: [],
+  },
+  {
+    symbol: "_entity_name_reasons",
+    sourceId: "shared.entity-query.name-reasons",
+    dependencies: [],
+  },
+  {
+    symbol: "_entity_candidate_bodies",
+    sourceId: "shared.entity-query.candidate-bodies",
+    dependencies: [],
+  },
+];
+
+export const cadEntityQueryFacetSources: readonly CadSourceReference[] =
+  cadEntityQueryFacetDefinitions.map(({ symbol, sourceId }) => ({
+    id: sourceId,
+    filename,
+    symbol,
+  }));
+
 export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
+  ...cadEntityQueryFacetDefinitions,
   {
     symbol: "enum",
     sourceId: "shared.entity-query.enum",
@@ -260,6 +286,7 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
       { symbol: "_entity_fields" },
       { symbol: "_entity_interval" },
       { symbol: "_entity_json_object" },
+      { symbol: "_entity_name_filter" },
       { symbol: "math" },
     ],
   },
@@ -315,6 +342,7 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
     symbol: "_entity_reasons",
     sourceId: "shared.entity-query.entity-reasons",
     dependencies: [
+      { symbol: "_entity_name_reasons" },
       { symbol: "_ENTITY_TYPES" },
       { symbol: "_cad_cast" },
       { symbol: "_cad_context_proxy" },
@@ -378,6 +406,7 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
 ] as const;
 
 export const cadEntityQuerySources: readonly CadSourceReference[] = [
+  ...cadEntityQueryFacetSources,
   {
     id: "shared.entity-query.enum",
     filename,
