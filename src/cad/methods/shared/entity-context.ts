@@ -103,12 +103,18 @@ export const cadEntityContextTypingSources: readonly CadSourceReference[] = [
     symbol,
     importName: `collections.abc.${symbol}`,
   })),
-  ...["Protocol", "TypeAlias", "TypeVar"].map((symbol) => ({
+  ...["Literal", "Protocol", "TypeAlias", "TypeVar"].map((symbol) => ({
     id: `${sourceId("typing")}.${symbol}`,
     filename,
     symbol,
     importName: `typing.${symbol}`,
   })),
+  {
+    id: `${sourceId("typing")}.overload`,
+    filename,
+    symbol: "_cad_overload",
+    importName: "typing.overload",
+  },
   ...[
     "JsonValue",
     "JsonObject",

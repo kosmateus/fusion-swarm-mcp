@@ -6,7 +6,7 @@ import json
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
-from typing import TYPE_CHECKING, Protocol, TypeAlias, TypeVar, cast as _cad_cast
+from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, TypeVar, cast as _cad_cast, overload as _cad_overload
 
 import adsk.core
 import adsk.fusion
@@ -124,10 +124,10 @@ class CadContext:
         occurrence = self.occurrence
         component = self.component
         if data.get('component') is not None:
-            component = _cad_cast('adsk.fusion.Component', self.resolve(data['component'], 'component'))
+            component = self.resolve(data['component'], 'component')
             occurrence = None
         if data.get('occurrence') is not None:
-            occurrence = _cad_cast('adsk.fusion.Occurrence', self.resolve(data['occurrence'], 'occurrence'))
+            occurrence = self.resolve(data['occurrence'], 'occurrence')
             if data.get('component') is not None and occurrence.component != component:
                 raise ValueError('Component and occurrence contexts disagree')
             component = occurrence.component
@@ -173,6 +173,36 @@ class CadContext:
             for sketch in _cad_items(component.sketches):
                 entities.extend(_cad_items(sketch.sketchPoints))
         return [self._proxy(entity, occurrence) for entity in entities]
+
+    if TYPE_CHECKING:
+        @_cad_overload
+        def resolve(self, ref: object, kind: "Literal['component']") -> "adsk.fusion.Component": ...
+        @_cad_overload
+        def resolve(self, ref: object, kind: "Literal['occurrence']") -> "adsk.fusion.Occurrence": ...
+        @_cad_overload
+        def resolve(self, ref: object, kind: "Literal['body']") -> "adsk.fusion.BRepBody": ...
+        @_cad_overload
+        def resolve(self, ref: object, kind: "Literal['face']") -> "adsk.fusion.BRepFace": ...
+        @_cad_overload
+        def resolve(self, ref: object, kind: "Literal['edge']") -> "adsk.fusion.BRepEdge": ...
+        @_cad_overload
+        def resolve(self, ref: object, kind: "Literal['vertex']") -> "adsk.fusion.BRepVertex": ...
+        @_cad_overload
+        def resolve(self, ref: object, kind: "Literal['sketch']") -> "adsk.fusion.Sketch": ...
+        @_cad_overload
+        def resolve(self, ref: object, kind: "Literal['profile']") -> "adsk.fusion.Profile": ...
+        @_cad_overload
+        def resolve(self, ref: object, kind: "Literal['plane']") -> "adsk.fusion.ConstructionPlane": ...
+        @_cad_overload
+        def resolve(self, ref: object, kind: "Literal['axis']") -> "adsk.fusion.ConstructionAxis": ...
+        @_cad_overload
+        def resolve(self, ref: object, kind: "Literal['point']") -> "adsk.fusion.ConstructionPoint | adsk.fusion.SketchPoint": ...
+        @_cad_overload
+        def resolve(self, ref: object, kind: "Literal['parameter']") -> "adsk.fusion.Parameter": ...
+        @_cad_overload
+        def resolve(self, ref: object, kind: "Literal['feature']") -> "adsk.fusion.Feature": ...
+        @_cad_overload
+        def resolve(self, ref: object, kind: str | None = None) -> "CadEntity": ...
 
     def resolve(self, ref: object, kind: str | None = None) -> 'CadEntity':
         if not isinstance(ref, (str, dict)):

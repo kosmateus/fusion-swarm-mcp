@@ -20,7 +20,14 @@ test("basic reference source plan excludes geometric query code and passes Pytho
         definitions: cadEntityContextDefinitions,
         sources: cadEntityContextSources,
         typingSources: cadEntityContextTypingSources,
-        buildWrapper: () => 'import adsk.core\nprint("CONTEXT_COMPILED")\n',
+        buildWrapper: () =>
+          [
+            "import adsk.core",
+            'def typed_sketch_reference(context: "CadContext") -> "adsk.fusion.Sketch":',
+            '    return context.resolve("Section", "sketch")',
+            'print("CONTEXT_COMPILED")',
+            "",
+          ].join("\n"),
       },
     ],
   });
