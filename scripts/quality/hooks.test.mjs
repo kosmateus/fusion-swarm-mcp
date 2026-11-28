@@ -20,9 +20,14 @@ const projectRoot = path.resolve(
 );
 
 const logTask = (name) =>
-  `node -e "require('node:fs').appendFileSync('quality.log', '${name}\\\\n')"`;
+  `node -e "require('node:fs').appendFileSync('quality.log', '${name}' + String.fromCharCode(10))"`;
 
-test("Husky hooks run in an isolated repository without changing shared Git config", (context) => {
+const failWhenPresent = (filename) =>
+  `node -e "if (require('node:fs').existsSync('${filename}')) process.exit(1)"`;
+
+const lintTask = `${logTask("lint")} && node -e "if (!require('node:fs').readFileSync('src/answer.ts', 'utf8').includes('=>')) process.exit(1)"`;
+
+test("Husky commit and push hooks gate tools in an isolated repository", (context) => {
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), "fmcad-quality-hooks-"));
   context.after(() => rmSync(tempRoot, { recursive: true, force: true }));
 
@@ -53,32 +58,40 @@ test("Husky hooks run in an isolated repository without changing shared Git conf
   git(["config", "user.name", "Quality Hooks Test"]);
   git(["config", "user.email", "quality-hooks@example.invalid"]);
 
+  const projectPackage = JSON.parse(
+    readFileSync(path.join(projectRoot, "package.json"), "utf8")
+  );
   const tempPackage = {
     name: "quality-hooks-fixture",
     version: "0.1.0",
     private: true,
     devDependencies: {
-      "lint-staged": "17.6.3",
+      "lint-staged": projectPackage.devDependencies["lint-staged"],
     },
     scripts: {
+      ...projectPackage.scripts,
       "bootstrap:python": logTask("bootstrap:python"),
-      lint: logTask("lint"),
-      "format:check": logTask("format:check"),
+      lint: lintTask,
+      "format:check": `${logTask("format:check")} && ${failWhenPresent("fail-format")}`,
+      "check:cycles": `${logTask("check:cycles")} && node ${JSON.stringify(path.join(projectRoot, "scripts/quality/check-cycles.mjs"))} --src src`,
+      "check:boundaries": logTask("check:boundaries"),
       typecheck: logTask("typecheck"),
-      test: logTask("test"),
+      test: `${logTask("test")} && ${failWhenPresent("fail-test")}`,
       "test:quality": logTask("test:quality"),
-      "test:architecture": logTask("test:architecture"),
-      quality:
-        "npm run lint && npm run format:check && npm run typecheck && npm test && npm run test:quality && npm run test:architecture",
+      "test:architecture": `${logTask("test:architecture")} && npm run check:cycles && npm run check:boundaries`,
     },
   };
   writeFileSync(
     path.join(repository, "package.json"),
     `${JSON.stringify(tempPackage, null, 2)}\n`
   );
-  cpSync(
-    path.join(projectRoot, ".lintstagedrc.json"),
-    path.join(repository, ".lintstagedrc.json")
+  const lintStagedConfig = JSON.parse(
+    readFileSync(path.join(projectRoot, ".lintstagedrc.json"), "utf8")
+  );
+  lintStagedConfig["**/*.{js,cjs,mjs,ts,tsx}"].push(logTask("lint-staged"));
+  writeFileSync(
+    path.join(repository, ".lintstagedrc.json"),
+    `${JSON.stringify(lintStagedConfig, null, 2)}\n`
   );
   cpSync(
     path.join(projectRoot, ".prettierrc.json"),
@@ -99,6 +112,10 @@ test("Husky hooks run in an isolated repository without changing shared Git conf
     path.join(repository, "scripts/quality/rules"),
     { recursive: true }
   );
+  cpSync(
+    path.join(projectRoot, "tsconfig.json"),
+    path.join(repository, "tsconfig.json")
+  );
   symlinkSync(
     path.join(projectRoot, "node_modules"),
     path.join(repository, "node_modules"),
@@ -118,6 +135,39 @@ test("Husky hooks run in an isolated repository without changing shared Git conf
   );
   git(["add", "package.json", ".lintstagedrc.json", ".prettierrc.json"]);
   git(["add", "src/answer.ts"]);
+
+  writeFileSync(
+    path.join(repository, "src/a.ts"),
+    'import "./b";\nexport const a = 1;\n'
+  );
+  writeFileSync(
+    path.join(repository, "src/b.ts"),
+    'import "./a";\nexport const b = 2;\n'
+  );
+  git(["add", "src/a.ts", "src/b.ts"]);
+  let failedGraphCommit;
+  try {
+    git(["commit", "-m", "reject graph failure"]);
+  } catch (error) {
+    failedGraphCommit = error;
+  }
+  assert.ok(
+    failedGraphCommit,
+    "the pre-commit hook must reject the cyclic graph"
+  );
+  assert.match(
+    failedGraphCommit.stderr.toString(),
+    /Circular dependencies found/
+  );
+  assert.throws(() => git(["rev-parse", "--verify", "HEAD"]));
+  assert.equal(
+    readFileSync(path.join(repository, "quality.log"), "utf8"),
+    "lint-staged\nlint\nformat:check\ncheck:cycles\n"
+  );
+  rmSync(path.join(repository, "src/a.ts"));
+  rmSync(path.join(repository, "src/b.ts"));
+  git(["add", "-A"]);
+
   git(["commit", "-m", "verify pre-commit hook"]);
 
   const formattedSource = readFileSync(
@@ -132,11 +182,45 @@ test("Husky hooks run in an isolated repository without changing shared Git conf
     stdio: "pipe",
   });
   git(["remote", "add", "origin", remote]);
+  writeFileSync(path.join(repository, "fail-format"), "");
+  assert.throws(() => git(["push", "--set-upstream", "origin", "main"]));
+  assert.throws(() =>
+    execFileSync(
+      "git",
+      ["--git-dir", remote, "show-ref", "--verify", "refs/heads/main"],
+      {
+        stdio: "pipe",
+      }
+    )
+  );
+  rmSync(path.join(repository, "fail-format"));
   git(["push", "--set-upstream", "origin", "main"]);
 
   assert.equal(
     readFileSync(path.join(repository, "quality.log"), "utf8"),
-    "bootstrap:python\nlint\nformat:check\ntypecheck\ntest\ntest:quality\ntest:architecture\n"
+    [
+      "lint-staged",
+      "lint",
+      "format:check",
+      "check:cycles",
+      "lint-staged",
+      "lint",
+      "format:check",
+      "check:cycles",
+      "check:boundaries",
+      "bootstrap:python",
+      "lint",
+      "format:check",
+      "bootstrap:python",
+      "lint",
+      "format:check",
+      "typecheck",
+      "test",
+      "test:quality",
+      "test:architecture",
+      "check:cycles",
+      "check:boundaries",
+    ].join("\n") + "\n"
   );
   assert.equal(
     projectHooksPath,

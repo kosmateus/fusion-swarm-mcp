@@ -22,6 +22,7 @@
     "test:architecture": "node --test scripts/quality/architecture.test.mjs && npm run check:cycles && npm run check:boundaries",
     "check:cycles": "node scripts/quality/check-cycles.mjs",
     "check:boundaries": "node scripts/quality/check-boundaries.mjs",
+    "quality:commit": "npm run lint && npm run format:check && npm run check:cycles && npm run check:boundaries",
     "quality": "npm run lint && npm run format:check && npm run typecheck && npm test && npm run test:quality && npm run test:architecture",
     "prepare": "husky && npm --prefix scripts/quality/dependency-graph ci"
   },
