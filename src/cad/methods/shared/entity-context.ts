@@ -16,7 +16,6 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
     "_CAD_KINDS",
     "_CAD_ORIGINS",
     "json",
-    "_entity_resolve_reference",
   ],
   _cad_items: [],
   _cad_type: [],
@@ -46,6 +45,50 @@ export const cadEntityContextSources: readonly CadSourceReference[] =
     ...(symbol === "_cad_cast" ? { importName: "typing.cast" } : {}),
     ...(symbol === "json" ? { importName: "json" } : {}),
   }));
+
+export const cadEntityQueryContextDefinitions: readonly CadSourceDefinition[] =
+  [
+    {
+      symbol: "_cad_entity_query_context",
+      sourceId: sourceId("_cad_entity_query_context"),
+      dependencies: [{ symbol: "_CadQueryContext" }],
+    },
+    {
+      symbol: "_CadQueryContext",
+      sourceId: sourceId("_CadQueryContext"),
+      dependencies: [
+        "CadContext",
+        "_cad_json",
+        "_cad_geometry",
+        "_cad_xyz",
+        "_cad_parameter_info",
+        "_CAD_UNITLESS",
+        "math",
+        "re",
+        "adsk",
+      ].map((symbol) => ({ symbol })),
+    },
+    ...["_CAD_UNITLESS", "math", "re", "adsk"].map((symbol) => ({
+      symbol,
+      sourceId: sourceId(symbol),
+      dependencies: [],
+    })),
+  ];
+
+export const cadEntityQueryContextSources: readonly CadSourceReference[] = [
+  "_cad_entity_query_context",
+  "_CadQueryContext",
+  "_CAD_UNITLESS",
+  "math",
+  "re",
+  "adsk",
+].map((symbol) => ({
+  id: sourceId(symbol),
+  filename,
+  symbol,
+  ...(["math", "re"].includes(symbol) ? { importName: symbol } : {}),
+  ...(symbol === "adsk" ? { importName: "adsk.fusion" } : {}),
+}));
 
 export const cadEntityContextTypingSources: readonly CadSourceReference[] = [
   {

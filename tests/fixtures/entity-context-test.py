@@ -200,6 +200,38 @@ class ReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'requires a sketch'):
             self.ctx.resolve(ref)
 
+    def test_query_dimensions_keep_explicit_units_and_finite_signed_values(self):
+        values = {
+            ('2 mm', 'cm'): 0.2,
+            ('-1 cm', 'cm'): -1.0,
+            ('90 deg', 'rad'): 1.5707963267948966,
+            ('infinite cm', 'cm'): float('inf'),
+            ('unitlessRef', 'cm'): 3.0,
+            ('unitlessRef', 'cm/cm'): 3.0,
+        }
+        self.design.unitsManager = types.SimpleNamespace(
+            isValidExpression=lambda expression, units: (expression, units) in values,
+            evaluateExpression=lambda expression, units: values[(expression, units)])
+        self.ctx = namespace['_cad_entity_query_context'](
+            self.doc, self.design, lambda context, ref, kind: context.root)
+        self.assertEqual(self.ctx.length(' 2 mm '), 0.2)
+        self.assertEqual(self.ctx.length('-1 cm'), -1.0)
+        self.assertAlmostEqual(self.ctx.angle('90 deg'), 1.5707963267948966)
+        for expression in ('1e3', '2', 'pi', '1 + 2'):
+            with self.assertRaisesRegex(ValueError, 'Explicit units'):
+                self.ctx.length(expression)
+        with self.assertRaisesRegex(ValueError, 'non-finite'):
+            self.ctx.length('infinite cm')
+        with self.assertRaisesRegex(ValueError, 'Dimensionless'):
+            self.ctx.length('unitlessRef')
+        with self.assertRaisesRegex(ValueError, 'incompatible'):
+            self.ctx.length('unsupported furlong')
+        adsk.core.Point3D = types.SimpleNamespace(create=lambda *xyz: xyz)
+        self.assertEqual(self.ctx.point(['2 mm', '-1 cm', '2 mm']), (0.2, -1.0, 0.2))
+        for coordinates in (None, {}, [1, 2], [1, 2, 3, 4]):
+            with self.assertRaisesRegex(ValueError, 'three length expressions'):
+                self.ctx.point(coordinates)
+
 
 if __name__ == '__main__':
     unittest.main()

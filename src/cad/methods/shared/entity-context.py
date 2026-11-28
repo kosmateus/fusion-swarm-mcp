@@ -3,8 +3,10 @@
 No activation, mutation handlers, unit evaluator, or operation registry.
 """
 import json
+import math
+import re
 from collections.abc import Callable, Mapping, Sequence
-from typing import Protocol, TypeAlias, TypeVar, cast as _cad_cast
+from typing import TYPE_CHECKING, Protocol, TypeAlias, TypeVar, cast as _cad_cast
 
 import adsk.core
 import adsk.fusion
@@ -25,6 +27,7 @@ class _CadItemCollection(Protocol[_CadItemCo]):
 
 
 _CAD_ALIAS_GROUP = 'fmcad.aliases'
+_CAD_UNITLESS = 'cm/cm'
 _CAD_KINDS = {
     'Component': 'component', 'Occurrence': 'occurrence', 'BRepBody': 'body',
     'BRepFace': 'face', 'BRepEdge': 'edge', 'BRepVertex': 'vertex',
@@ -90,7 +93,18 @@ def _cad_require_result(result: '_CadItem | None', operation: str) -> '_CadItem'
 
 
 class CadContext:
-    def __init__(self, doc: 'adsk.core.Document', design: 'adsk.fusion.Design') -> None:
+    if TYPE_CHECKING:
+        # Query adapters receive the same context interface. Runtime query-only
+        # methods live in the subclass and are absent from basic-reference wire.
+        def describe(self, entity: 'adsk.core.Base') -> 'JsonRecord': ...
+        def length(self, expression: object) -> float: ...
+        def angle(self, expression: object) -> float: ...
+        def point(self, coordinates: object) -> 'adsk.core.Point3D': ...
+
+    def __init__(
+            self, doc: 'adsk.core.Document', design: 'adsk.fusion.Design',
+            resolve_query: 'Callable[[CadContext, JsonObject, str | None], CadEntity] | None' = None
+            ) -> None:
         self.doc = doc
         self.design = design
         self.root = design.rootComponent
@@ -98,6 +112,7 @@ class CadContext:
         self.occurrence: adsk.fusion.Occurrence | None = None
         self._profile_selections: list[tuple[adsk.fusion.Profile, int]] = []
         self._document_creation_id = doc.creationId
+        self._resolve_query = resolve_query
 
     def assert_identity(self) -> None:
         if not self.doc.isValid or self.doc.creationId != self._document_creation_id:
@@ -163,7 +178,9 @@ class CadContext:
         if not isinstance(ref, (str, dict)):
             raise TypeError('Entity reference must be a name or reference object')
         if isinstance(ref, dict) and 'query' in ref:
-            return _entity_resolve_reference(self, _cad_cast('JsonObject', ref), kind)
+            if self._resolve_query is None:
+                raise RuntimeError('Query reference adapter was not included in the source plan')
+            return self._resolve_query(self, _cad_cast('JsonObject', ref), kind)
         return self._cad_resolve_basic_reference(
             _cad_cast('str | JsonObject', ref), kind, self.resolve, self._scope)
 
@@ -276,7 +293,100 @@ class CadContext:
         return result
 
 
-def _cad_entity_context(doc: 'adsk.core.Document', design: 'adsk.fusion.Design') -> 'CadContext':
-    context = CadContext(doc, design)
+class _CadQueryContext(CadContext):
+    """Read-only geometric inspection required only by query references."""
+
+    def describe(self, entity: 'adsk.core.Base') -> 'JsonRecord':
+        result = self.ref(entity)
+        result['objectType'] = entity.objectType
+        for key in ('isValid', 'isVisible', 'isSolid', 'isSuppressed', 'errorOrWarningMessage'):
+            if hasattr(entity, key):
+                result[key] = _cad_json(_cad_cast(object, getattr(entity, key)))
+        if hasattr(entity, 'healthState'):
+            state = _cad_cast(int, getattr(entity, 'healthState'))
+            states = adsk.fusion.FeatureHealthStates
+            result['healthState'] = {'value': int(state), 'name': next((n for n in
+                ('HealthyFeatureHealthState', 'WarningFeatureHealthState', 'ErrorFeatureHealthState',
+                 'SuppressedFeatureHealthState') if hasattr(states, n) and _cad_cast(int, getattr(states, n)) == state), 'unknown')}
+        if hasattr(entity, 'boundingBox'):
+            bounding_box = _cad_cast('adsk.core.BoundingBox3D', getattr(entity, 'boundingBox'))
+            result['boundingBox'] = _cad_json(bounding_box)
+            if _cad_kind(entity) == 'profile':
+                _cad_cast('JsonRecord', result['boundingBox'])['space'] = 'sketch'
+        if hasattr(entity, 'geometry'):
+            geometry_value = _cad_cast(object, getattr(entity, 'worldGeometry') if hasattr(entity, 'worldGeometry') else getattr(entity, 'geometry'))
+            geometry = _cad_cast('adsk.core.Base | None', geometry_value)
+            result['geometry'] = _cad_geometry(geometry) if geometry is not None else None
+            if result['geometry'] is not None:
+                _cad_cast('JsonRecord', result['geometry'])['space'] = 'assembly' if _cad_cast('adsk.fusion.Occurrence | None', getattr(entity, 'assemblyContext', None)) else 'component local'
+        for prop, unit in (('area', 'cm^2'), ('volume', 'cm^3'), ('length', 'cm')):
+            if hasattr(entity, prop):
+                result[prop] = {'value': float(_cad_cast('int | float', getattr(entity, prop))), 'units': unit}
+        if _cad_kind(entity) == 'profile':
+            profile = _cad_cast('adsk.fusion.Profile', entity)
+            area = profile.areaProperties()
+            result['area'] = {'value': area.area, 'units': 'cm^2'}
+            _cad_cast('JsonRecord', result['area'])['accuracy'] = 'Fusion default low accuracy, approximately +/- 1%'
+            result['centroid'] = {'xyz': _cad_xyz(area.centroid), 'units': 'cm', 'space': 'sketch'}
+            result['loops'] = profile.profileLoops.count
+            result['indexStability'] = 'Profile indices are topology-dependent; re-inspect after sketch edits'
+        if _cad_kind(entity) == 'occurrence':
+            result['transform'] = _cad_json(_cad_cast('object', _cad_cast('adsk.fusion.Occurrence', entity).transform2))
+        if _cad_kind(entity) == 'parameter':
+            result.update(_cad_parameter_info(self, _cad_cast('adsk.fusion.Parameter', entity)))
+        return result
+
+    def _expression(self, expression: object, units: str | None = None, unitless: bool = False) -> tuple[str, float]:
+        if not isinstance(expression, str) or not expression.strip():
+            raise ValueError('Dimension expressions must be nonempty strings with units or parameter references')
+        expression = expression.strip()
+        words = _cad_cast('list[str]', re.findall(r'[A-Za-z_][A-Za-z_0-9]*', re.sub(
+            r'(?<![A-Za-z_0-9])(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?', '', expression)))
+        constants = {'pi', 'PI', 'e', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan',
+                     'atan2', 'sqrt', 'abs', 'min', 'max', 'floor', 'ceil', 'round', 'exp', 'log', 'ln'}
+        if not unitless and not any(w not in constants for w in words):
+            raise ValueError('Explicit units or a parameter reference are required: ' + expression)
+        manager = self.design.unitsManager
+        candidates = [units or _CAD_UNITLESS] if units is not None else ['cm', 'rad', _CAD_UNITLESS, 'cm^2', 'cm^3', 'kg', 's']
+        valid = next((u for u in candidates if manager.isValidExpression(expression, u)), None)
+        if valid is None:
+            raise ValueError('Invalid or incompatible expression %r for units %r' % (expression, units))
+        if units and manager.isValidExpression(expression, _CAD_UNITLESS):
+            raise ValueError('Dimensionless expression cannot implicitly acquire units: ' + expression)
+        value = manager.evaluateExpression(expression, valid)
+        if not math.isfinite(value):
+            raise ValueError('Expression evaluated to a non-finite value: ' + expression)
+        return expression, value
+
+    def length(self, expression: object) -> float:
+        return self._expression(expression, 'cm')[1]
+
+    def angle(self, expression: object) -> float:
+        return self._expression(expression, 'rad')[1]
+
+    def point(self, coordinates: object) -> 'adsk.core.Point3D':
+        if not isinstance(coordinates, (list, tuple)):
+            raise ValueError('Point requires three length expressions')
+        values = _cad_cast('list[object] | tuple[object, ...]', coordinates)
+        if len(values) != 3:
+            raise ValueError('Point requires three length expressions')
+        point = adsk.core.Point3D.create(*(self.length(v) for v in values))
+        return _cad_cast('adsk.core.Point3D', point)
+
+
+def _cad_entity_context(
+        doc: 'adsk.core.Document', design: 'adsk.fusion.Design',
+        resolve_query: 'Callable[[CadContext, JsonObject, str | None], CadEntity] | None' = None
+        ) -> 'CadContext':
+    context = CadContext(doc, design, resolve_query)
+    context.assert_identity()
+    return context
+
+
+def _cad_entity_query_context(
+        doc: 'adsk.core.Document', design: 'adsk.fusion.Design',
+        resolve_query: 'Callable[[CadContext, JsonObject, str | None], CadEntity]'
+        ) -> '_CadQueryContext':
+    context = _CadQueryContext(doc, design, resolve_query)
     context.assert_identity()
     return context
