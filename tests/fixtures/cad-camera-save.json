@@ -1,0 +1,27 @@
+{
+  "document": {
+    "creationId": "camera-document-id",
+    "name": "Camera Golden",
+    "dataFileId": "camera-data-file-id"
+  },
+  "eye": [8, 6, 5],
+  "target": [1, 0.6, 0.5],
+  "up": [0, 0, 1],
+  "projections": [
+    {
+      "value": 0,
+      "name": "OrthographicCameraType",
+      "extents": [30, 12]
+    },
+    {
+      "value": 1,
+      "name": "PerspectiveCameraType",
+      "perspectiveAngle": 0.7
+    },
+    {
+      "value": 2,
+      "name": "PerspectiveWithOrthoFacesCameraType",
+      "perspectiveAngle": 0.7
+    }
+  ]
+}
