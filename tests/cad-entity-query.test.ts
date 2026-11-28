@@ -93,6 +93,7 @@ test("full query source plan stays narrow and the resolver closure passes strict
     typingRoot: path.resolve("runtime/python/typing"),
   });
   await admission.check(admission.prepare(resolver.request.code));
+  await admission.check(admission.prepare(prepared.request.code));
 });
 
 test("historical query-reference edge cases pass offline", () => {

@@ -348,7 +348,7 @@ class _CadQueryContext(CadContext):
             geometry = _cad_cast('adsk.core.Base | None', geometry_value)
             result['geometry'] = _cad_geometry(geometry) if geometry is not None else None
             if result['geometry'] is not None:
-                _cad_cast('JsonRecord', result['geometry'])['space'] = 'assembly' if _cad_cast('adsk.fusion.Occurrence | None', getattr(entity, 'assemblyContext', None)) else 'component local'
+                result['geometry']['space'] = 'assembly' if _cad_cast('adsk.fusion.Occurrence | None', getattr(entity, 'assemblyContext', None)) else 'component local'
         for prop, unit in (('area', 'cm^2'), ('volume', 'cm^3'), ('length', 'cm')):
             if hasattr(entity, prop):
                 result[prop] = {'value': float(_cad_cast('int | float', getattr(entity, prop))), 'units': unit}
