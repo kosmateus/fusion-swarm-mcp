@@ -8,22 +8,22 @@ interface SchedulerPorts<Selection> {
 }
 
 /** Selects at most one physical turn while maintenance remains independent. */
-export function createBrokerScheduler<Selection>(
+export const createBrokerScheduler = <Selection>(
   ports: SchedulerPorts<Selection>,
-) {
+) => {
   let deferred = false;
   let selecting = false;
 
-  function wakeup() {
+  const wakeup = () => {
     if (deferred) return;
     deferred = true;
     ports.defer(() => {
       deferred = false;
       void tick();
     });
-  }
+  };
 
-  async function tick() {
+  const tick = async () => {
     if (selecting) return;
     let selection: Selection | null = null;
     let execution: Promise<void> | undefined;
@@ -47,7 +47,7 @@ export function createBrokerScheduler<Selection>(
     } finally {
       wakeup();
     }
-  }
+  };
 
   return Object.freeze({ tick, wakeup });
-}
+};

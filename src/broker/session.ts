@@ -2,9 +2,9 @@ type JobContext = { readonly job: { readonly id: string } };
 type TurnIdentity = Readonly<{ jobId: string }>;
 type Publish = () => void;
 
-export function createTurnIdentity(jobId: string): TurnIdentity {
+export const createTurnIdentity = (jobId: string): TurnIdentity => {
   return Object.freeze({ jobId });
-}
+};
 
 export type BrokerGrant<Context> = Readonly<{
   context: Context;
@@ -20,12 +20,12 @@ export type BrokerHold<Context> = Readonly<{
   generation: number;
 }>;
 
-function deny(code: string, message: string): never {
+const deny = (code: string, message: string): never => {
   throw Object.assign(new Error(message), { code });
-}
+};
 
 /** Owns one physical SDK turn. It does not decide whether evidence is trusted. */
-export function createBrokerSession<Context extends JobContext>() {
+export const createBrokerSession = <Context extends JobContext>() => {
   type Grant = BrokerGrant<Context>;
   type Hold = BrokerHold<Context>;
   let active: Grant | null = null;
@@ -34,21 +34,21 @@ export function createBrokerSession<Context extends JobContext>() {
   let publishing = false;
   const admitted = new WeakSet<TurnIdentity>();
 
-  function assertNotPublishing() {
+  const assertNotPublishing = () => {
     if (publishing)
       deny("BROKER_SESSION_BUSY", "A physical slot transition is publishing");
-  }
+  };
 
-  function publish(commit: Publish | undefined) {
+  const publish = (commit: Publish | undefined) => {
     publishing = true;
     try {
       commit?.();
     } finally {
       publishing = false;
     }
-  }
+  };
 
-  function assertCurrentGrant(grant: unknown): undefined {
+  const assertCurrentGrant = (grant: unknown): undefined => {
     assertNotPublishing();
     if (
       active === null ||
@@ -58,7 +58,7 @@ export function createBrokerSession<Context extends JobContext>() {
     )
       deny("RECONCILIATION_REQUIRED", "Original SDK ownership changed");
     return undefined;
-  }
+  };
 
   return Object.freeze({
     snapshot() {
@@ -139,4 +139,4 @@ export function createBrokerSession<Context extends JobContext>() {
       generation++;
     },
   });
-}
+};

@@ -18,6 +18,8 @@ export interface PrepareRequest {
 export interface DispatchRequest {
   readonly jobId: string;
   readonly requestId: string;
+  readonly attempt: number;
+  readonly attemptId: string;
   readonly document: DocumentPin;
   readonly sourceBytes: Uint8Array;
   readonly hashes: BrokerHashes;
@@ -47,6 +49,8 @@ export type ExecutionOutcome =
 export interface RecoveryRequest {
   readonly jobId: string;
   readonly requestId: string;
+  readonly attempt: number;
+  readonly attemptId: string;
   readonly document: DocumentPin;
   readonly hashes: BrokerHashes;
 }
@@ -56,6 +60,8 @@ export type Reconciliation =
       readonly kind: "verified-not-dispatched";
       readonly jobId: string;
       readonly requestId: string;
+      readonly attempt: number;
+      readonly attemptId: string;
       readonly document: DocumentPin;
       readonly hashes: BrokerHashes;
       readonly turn: { readonly kind: "released" };
@@ -64,6 +70,8 @@ export type Reconciliation =
       readonly kind: "verified-settled";
       readonly jobId: string;
       readonly requestId: string;
+      readonly attempt: number;
+      readonly attemptId: string;
       readonly document: DocumentPin;
       readonly hashes: BrokerHashes;
       readonly outcome: TerminalExecution;
@@ -73,6 +81,8 @@ export type Reconciliation =
       readonly kind: "unresolved";
       readonly jobId: string;
       readonly requestId: string;
+      readonly attempt: number;
+      readonly attemptId: string;
       readonly document: DocumentPin;
       readonly hashes: BrokerHashes;
       readonly turn: PhysicalTurn;

@@ -1,12 +1,22 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { durableBytes, failure, readBytes, syncDirectory } from "./records";
-import type { BrokerEvidenceStore, SnapshotStorePort } from "../persistence";
+import type {
+  BrokerEvidenceStore,
+  SnapshotStorePort,
+} from "../persistence";
+import type {
+  DispatchEvidence,
+  EventEvidence,
+  ReconciliationEvidence,
+  RequestEvidence,
+  ResponseEvidence,
+} from "../state";
 
 const MAX_SNAPSHOT_BYTES = 128 * 1024 * 1024;
 const MAX_RECORD_BYTES = 16 * 1024 * 1024;
 
-function mkdirOwned(directory: string): void {
+const mkdirOwned = (directory: string): void => {
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const stat = fs.lstatSync(directory);
   if (
@@ -16,9 +26,9 @@ function mkdirOwned(directory: string): void {
   )
     failure("UNSAFE_DIRECTORY", "Broker store requires owned directories");
   fs.chmodSync(directory, 0o700);
-}
+};
 
-export function createBrokerEvidenceStore(directory: string): BrokerEvidenceStore {
+export const createBrokerEvidenceStore = (directory: string): BrokerEvidenceStore => {
   const jobs = path.join(fs.realpathSync(directory), "jobs");
   mkdirOwned(jobs);
   const segment = (value: string) => {
@@ -40,6 +50,9 @@ export function createBrokerEvidenceStore(directory: string): BrokerEvidenceStor
   };
   const create = (file: string, value: object) =>
     durableBytes(file, JSON.stringify(value), true);
+  const validAttemptId = (value: unknown) =>
+    typeof value === "string" &&
+    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
   const optional = <T>(file: string): T | null => {
     try {
       return JSON.parse(
@@ -52,27 +65,55 @@ export function createBrokerEvidenceStore(directory: string): BrokerEvidenceStor
   };
 
   return Object.freeze({
-    createRequest(jobId: string, value: object) {
+    createRequest(jobId: string, value: RequestEvidence) {
       create(path.join(jobDir(jobId, true), "request.json"), value);
     },
     readRequest<T>(jobId: string): T {
       const value = optional<T>(path.join(jobDir(jobId), "request.json"));
-      if (value === null) failure("CORRUPT_STATE", "Accepted request evidence is missing");
+      if (value === null)
+        return failure("CORRUPT_STATE", "Accepted request evidence is missing");
       return value;
     },
-    createDispatch(jobId: string, sequence: number, value: object) {
+    createDispatch(jobId: string, sequence: number, value: DispatchEvidence) {
+      if (
+        !Number.isSafeInteger(sequence) ||
+        sequence < 1 ||
+        value.attempt !== sequence ||
+        !validAttemptId(value.attemptId)
+      )
+        failure("INVALID_ID", "Dispatch evidence has an invalid attempt identity");
       create(
         path.join(jobDir(jobId, true), `dispatch-${sequence}.json`),
         value,
       );
     },
     hasDispatch(jobId: string, sequence: number) {
-      return (
-        optional(path.join(jobDir(jobId), `dispatch-${sequence}.json`)) !== null
-      );
+      const file = path.join(jobDir(jobId), `dispatch-${sequence}.json`);
+      try {
+        fs.lstatSync(file);
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+        throw error;
+      }
     },
-    createResponse(jobId: string, sequence: number, value: object) {
-      if (!Number.isSafeInteger(sequence) || sequence < 0)
+    createResponse(jobId: string, sequence: number, value: ResponseEvidence) {
+      const outcomeKind =
+        value.outcome && typeof value.outcome === "object"
+          ? (value.outcome as { readonly kind?: unknown }).kind
+          : undefined;
+      const preDispatchOutcome =
+        outcomeKind === "cancelled" || outcomeKind === "not-started";
+      if (
+        !Number.isSafeInteger(sequence) ||
+        sequence < 0 ||
+        value.attempt !== sequence ||
+        (sequence === 0
+          ? value.attemptId !== null
+          : value.attemptId === null
+            ? !preDispatchOutcome
+            : !validAttemptId(value.attemptId))
+      )
         failure("INVALID_ID", "Invalid response evidence sequence");
       create(
         path.join(jobDir(jobId, true), `response-${sequence}.json`),
@@ -84,23 +125,64 @@ export function createBrokerEvidenceStore(directory: string): BrokerEvidenceStor
         path.join(jobDir(jobId), `response-${sequence}.json`),
       );
     },
-    createEvent(jobId: string, sequence: number, value: object) {
+    createEvent(jobId: string, sequence: number, value: EventEvidence) {
+      if (
+        !Number.isSafeInteger(sequence) ||
+        sequence < 1 ||
+        (value.attemptId !== null && !validAttemptId(value.attemptId))
+      )
+        failure("INVALID_ID", "Event evidence has an invalid attempt identity");
       create(
         path.join(jobDir(jobId, true), `event-${sequence}.json`),
         value,
       );
     },
-    createReconciliation(jobId: string, sequence: number, value: object) {
+    createReconciliation(
+      jobId: string,
+      sequence: number,
+      value: ReconciliationEvidence,
+    ) {
+      if (
+        !Number.isSafeInteger(sequence) ||
+        sequence < 1 ||
+        value.sequence !== sequence ||
+        value.attempt !== value.result.attempt ||
+        value.attemptId !== value.result.attemptId ||
+        !validAttemptId(value.attemptId)
+      )
+        failure("INVALID_ID", "Invalid reconciliation evidence sequence");
       create(
         path.join(jobDir(jobId, true), `reconciliation-${sequence}.json`),
         value,
       );
     },
+    listReconciliations(jobId: string) {
+      const dir = jobDir(jobId);
+      const sequences = fs
+        .readdirSync(dir)
+        .filter((name) => name.startsWith("reconciliation-"))
+        .map((name) => {
+          const match = /^reconciliation-(\d+)\.json$/.exec(name);
+          const sequence = match ? Number(match[1]) : NaN;
+          if (!Number.isSafeInteger(sequence) || sequence < 1)
+            failure("CORRUPT_STATE", "Invalid reconciliation evidence filename");
+          return { sequence, file: path.join(dir, name) };
+        })
+        .sort((left, right) => left.sequence - right.sequence);
+      if (new Set(sequences.map(({ sequence }) => sequence)).size !== sequences.length)
+        failure("CORRUPT_STATE", "Duplicate reconciliation evidence sequence");
+      return sequences.map(({ sequence, file }) => {
+        const value = optional<ReconciliationEvidence>(file);
+        if (value === null)
+          return failure("CORRUPT_STATE", "Reconciliation evidence is missing");
+        return { sequence, value };
+      });
+    },
   });
-}
+};
 
 /** Atomically replaces snapshots and refuses restart after ambiguous commits. */
-export function createSnapshotStore(directory: string): SnapshotStorePort {
+export const createSnapshotStore = (directory: string): SnapshotStorePort => {
   directory = path.resolve(directory);
   const created = fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (fs.lstatSync(directory).isSymbolicLink())
@@ -127,7 +209,7 @@ export function createSnapshotStore(directory: string): SnapshotStorePort {
   return Object.freeze({
     restore() {
       if (hasPending())
-        failure(
+        return failure(
           "STORAGE_UNAVAILABLE",
           "Snapshot durability is uncertain; reconcile the pending journal",
         );
@@ -135,7 +217,7 @@ export function createSnapshotStore(directory: string): SnapshotStorePort {
         return readBytes(file, MAX_SNAPSHOT_BYTES, file).toString("utf8");
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-        failure(
+        return failure(
           "CORRUPT_STATE",
           `Cannot restore broker snapshot: ${(error as Error).message}`,
         );
@@ -182,4 +264,4 @@ export function createSnapshotStore(directory: string): SnapshotStorePort {
       }
     },
   });
-}
+};
