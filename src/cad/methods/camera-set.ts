@@ -96,15 +96,6 @@ const cameraSetDefinitions = [
     dependencies: [{ symbol: "_camera_set_length" }, { symbol: "adsk" }],
   },
   {
-    symbol: "_camera_set_prepare_pose",
-    sourceId: "camera.set.prepare-pose",
-    dependencies: [
-      { symbol: "_restore_vector" },
-      { symbol: "_restore_direction" },
-      { symbol: "adsk" },
-    ],
-  },
-  {
     symbol: "_camera_set_pose",
     sourceId: "camera.set.pose",
     dependencies: [{ symbol: "adsk" }],
@@ -138,7 +129,6 @@ const cameraSetDefinitions = [
     dependencies: [
       { symbol: "_restore_camera_apply", when: "cameraSetCanApply" },
       { symbol: "_restore_camera_validate", when: "cameraSetCanApply" },
-      { symbol: "_camera_set_prepare_pose", when: "cameraSetCanApply" },
       {
         symbol: "_camera_set_apply_orthographic",
         when: "cameraSetOrthographic",
@@ -200,11 +190,6 @@ const cameraSetSources = [
     id: "camera.set.point",
     filename: cameraSetSource,
     symbol: "_camera_set_point",
-  },
-  {
-    id: "camera.set.prepare-pose",
-    filename: cameraSetSource,
-    symbol: "_camera_set_prepare_pose",
   },
   {
     id: "camera.set.pose",
@@ -315,8 +300,7 @@ const buildCameraSetWrapper = (
       '    angle = cast("int | float", angle)',
       "    if not _restore_math.isfinite(angle) or not 0 < angle < _restore_math.pi:",
       `        ${raisePython("Perspective angle must be between zero and pi radians")}`,
-      '    state["perspectiveAngle"] = float(angle)',
-      'camera_type_name = cast("str", state["cameraType"])'
+      '    state["perspectiveAngle"] = float(angle)'
     );
   } else if (plan.orthographic) {
     lines.push(
@@ -327,8 +311,7 @@ const buildCameraSetWrapper = (
       'extents = _restore_vector(state["extents"], "Camera extents", 2)',
       "if any(extent <= 0 for extent in extents):",
       `    ${raisePython("Camera extents must be two positive finite cm values")}`,
-      'state["extents"] = extents',
-      'camera_type_name = "OrthographicCameraType"'
+      'state["extents"] = extents'
     );
   } else {
     lines.push(
@@ -342,11 +325,10 @@ const buildCameraSetWrapper = (
       'angle = cast("int | float", angle)',
       "if not _restore_math.isfinite(angle) or not 0 < angle < _restore_math.pi:",
       `    ${raisePython("Perspective angle must be between zero and pi radians")}`,
-      'state["perspectiveAngle"] = float(angle)',
-      'camera_type_name = "PerspectiveCameraType"'
+      'state["perspectiveAngle"] = float(angle)'
     );
   }
-  lines.push("prepared = _camera_set_prepare_pose(state, camera_type_name)");
+  lines.push("prepared = _restore_camera_validate(doc, state)");
 
   const finishName = plan.hasOrientation
     ? "_camera_set_finish_orientation"

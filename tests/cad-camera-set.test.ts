@@ -292,7 +292,8 @@ test("camera.set specializes its source closure to the concrete request", () => 
   assert.ok(code.includes("def _camera_set_point("));
   assert.ok(!code.includes("def _camera_set_apply_orthographic("));
   assert.ok(!code.includes("def _camera_set_finish_orientation("));
-  assert.ok(code.includes("def _camera_set_prepare_pose("));
+  assert.ok(code.includes("prepared = _restore_camera_validate(doc, state)"));
+  assert.ok(!code.includes("def _camera_set_prepare_pose("));
   assert.ok(!code.includes("ViewOrientations"));
   for (const unrelated of [
     "_CadQueryContext",

@@ -88,34 +88,6 @@ def _camera_set_point(
     return [float(point.x), float(point.y), float(point.z)]
 
 
-def _camera_set_prepare_pose(
-    state: "dict[str, object]", camera_type_name: "str"
-) -> "dict[str, object]":
-    eye_values = _restore_vector(state["eye"], "Snapshot points", 3)
-    target_values = _restore_vector(state["target"], "Snapshot points", 3)
-    up = _restore_direction(state["up"])
-    direction = _restore_direction(
-        [target - eye for eye, target in zip(eye_values, target_values)]
-    )
-    if abs(sum(left * right for left, right in zip(direction, up))) > 1 - 1e-9:
-        raise ValueError("Camera up must not be parallel to sight direction")
-    eye = adsk.core.Point3D.create(*eye_values)
-    target = adsk.core.Point3D.create(*target_values)
-    if eye is None or target is None:
-        raise ValueError("Snapshot points must contain three finite numbers")
-    camera_type = cast(
-        "adsk.core.CameraTypes",
-        getattr(adsk.core.CameraTypes, camera_type_name),
-    )
-    return {
-        "state": state,
-        "cameraType": camera_type,
-        "eye": eye,
-        "target": target,
-        "up": up,
-    }
-
-
 def _camera_set_pose(
     camera: "adsk.core.Camera", prepared: "dict[str, object]"
 ) -> "adsk.core.Camera":
