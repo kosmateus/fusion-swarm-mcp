@@ -1,0 +1,152 @@
+import type { JsonValue } from "../../contracts";
+import type { CadMethodBuildInput, CadMethodModule } from "../types";
+import {
+  cadDocumentPinDefinitions,
+  cadDocumentPinPlan,
+  cadDocumentPinSources,
+  cadDocumentPinTypingSources,
+  cadDocumentTypingSources,
+} from "./shared/document";
+import {
+  cadStyleListDefinitions,
+  cadStyleListSources,
+  cadStyleListTypingSources,
+} from "./shared/style-list";
+
+const filename = "src/cad/methods/material-list.py";
+
+const isRecord = (
+  data: JsonValue
+): data is { readonly [key: string]: JsonValue } =>
+  data !== null && typeof data === "object" && !Array.isArray(data);
+
+interface MaterialListInput {
+  readonly library?: string;
+  readonly search?: string;
+}
+
+const readInput = (data: JsonValue): MaterialListInput => {
+  if (!isRecord(data))
+    throw new Error("material.list accepts only optional library and search");
+  const unsupported = Object.keys(data)
+    .filter((key) => key !== "library" && key !== "search")
+    .sort();
+  if (unsupported.length)
+    throw new Error(
+      `Missing inputs: []; unsupported inputs: [${unsupported
+        .map((key) => `'${key}'`)
+        .join(", ")}]`
+    );
+
+  const library = data["library"];
+  if (
+    Object.hasOwn(data, "library") &&
+    (typeof library !== "string" || !library)
+  )
+    throw new Error("library must be an exact loaded library ID");
+
+  const search = data["search"];
+  if (Object.hasOwn(data, "search") && typeof search !== "string")
+    throw new Error("search must be a name substring string");
+
+  return {
+    ...(typeof library === "string" ? { library } : {}),
+    ...(typeof search === "string" ? { search } : {}),
+  };
+};
+
+const roots = ({ data, document }: CadMethodBuildInput): readonly string[] => {
+  const input = readInput(data);
+  const documentPlan = cadDocumentPinPlan(document);
+  return [
+    "_cad_style_list_result",
+    "_cad_style_loaded_libraries",
+    input.search ? "_cad_style_search_items" : "_cad_style_items",
+    ...(input.library ? ["_cad_style_library_source"] : []),
+    ...documentPlan.roots,
+    "_cad_document_design",
+  ];
+};
+
+const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
+  const input = readInput(data);
+  const pin = JSON.stringify(document);
+  if (!pin) throw new Error("material.list requires an exact document pin");
+  const documentPlan = cadDocumentPinPlan(document);
+  const collection = input.library
+    ? `cast("_MaterialListLibrary", _cad_style_library_source(app.materialLibraries, ${JSON.stringify(input.library)})).materials`
+    : "design.materials";
+  const library = input.library ? JSON.stringify(input.library) : "None";
+  const items = input.search
+    ? `_cad_style_search_items(collection, ${JSON.stringify(input.search)})`
+    : "_cad_style_items(collection)";
+
+  return [
+    "from typing import cast",
+    "import adsk.core",
+    "import json",
+    "app = adsk.core.Application.get()",
+    `pin = cast("dict[str, object]", json.loads(${JSON.stringify(pin)}))`,
+    'pin_app = cast("_CadPinApplication[_CadPinDocument]", app)',
+    ...documentPlan.selectionLines({
+      app: "pin_app",
+    }),
+    "design = _cad_document_design(doc)",
+    `collection = ${collection}`,
+    `print(json.dumps(_cad_style_list_result(${items}, ${library}, _cad_style_loaded_libraries(app.materialLibraries), "material"), allow_nan=False))`,
+    "",
+  ].join("\n");
+};
+
+const materialListTypingSources = [
+  {
+    id: "material.list.type.type-checking",
+    filename,
+    symbol: "_MATERIAL_LIST_TYPE_CHECKING",
+    importName: "typing.TYPE_CHECKING",
+    typeOnly: true,
+  },
+  {
+    id: "material.list.type.protocol",
+    filename,
+    symbol: "_MATERIAL_LIST_PROTOCOL",
+    importName: "typing.Protocol",
+    guard: "_MATERIAL_LIST_TYPE_CHECKING",
+    typeOnly: true,
+  },
+  {
+    id: "material.list.type.core",
+    filename,
+    symbol: "_MATERIAL_LIST_CORE",
+    importName: "adsk.core",
+    guard: "_MATERIAL_LIST_TYPE_CHECKING",
+    typeOnly: true,
+  },
+  {
+    id: "material.list.type.library",
+    filename,
+    symbol: "_MaterialListLibrary",
+    guard: "_MATERIAL_LIST_TYPE_CHECKING",
+    typeOnly: true,
+  },
+] as const;
+
+export const cadMethod: CadMethodModule = {
+  operation: "material.list",
+  roots,
+  conditions: (input) => cadDocumentPinPlan(input.document).conditions,
+  definitions: [...cadDocumentPinDefinitions, ...cadStyleListDefinitions],
+  sources: [...cadDocumentPinSources, ...cadStyleListSources],
+  typingSources: [
+    ...cadDocumentPinTypingSources,
+    ...cadDocumentTypingSources.filter(
+      ({ symbol }) =>
+        symbol === "_CAD_FUSION" ||
+        symbol === "Callable" ||
+        symbol === "_CadProducts"
+    ),
+    ...cadStyleListTypingSources,
+    ...materialListTypingSources,
+  ],
+  buildWrapper,
+};
