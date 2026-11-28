@@ -22,34 +22,34 @@ export type PhysicalTurnStatusRequest = (request: {
 }) => Promise<{ status: number; body: Uint8Array }>;
 
 /** Read-only control endpoint. It cannot be redirected into MCP/SDK execution. */
-export function createPhysicalTurnStatusRequest(
+export const createPhysicalTurnStatusRequest = (
   config: AdmissionTransport = {},
   dependencies: Dependencies = {},
-): PhysicalTurnStatusRequest {
+): PhysicalTurnStatusRequest => {
   return createPhysicalControlRequest(
     "/physical/v1/turn-status",
     config,
     dependencies,
   );
-}
+};
 
 /** Historical evidence is passive and authenticated by the current grant. */
-export function createPhysicalTurnHistoryRequest(
+export const createPhysicalTurnHistoryRequest = (
   config: AdmissionTransport = {},
   dependencies: Dependencies = {},
-): PhysicalTurnStatusRequest {
+): PhysicalTurnStatusRequest => {
   return createPhysicalControlRequest(
     "/physical/v1/turn-history",
     config,
     dependencies,
   );
-}
+};
 
-function createPhysicalControlRequest(
+const createPhysicalControlRequest = (
   pathname: "/physical/v1/turn-status" | "/physical/v1/turn-history",
   config: AdmissionTransport,
   dependencies: Dependencies,
-): PhysicalTurnStatusRequest {
+): PhysicalTurnStatusRequest => {
   const post = createBytePost(config, dependencies, 65536);
   return (request) => {
     const endpoint = new URL(request.endpoint);
@@ -68,13 +68,13 @@ function createPhysicalControlRequest(
       );
     return post(request);
   };
-}
+};
 
-function createBytePost(
+const createBytePost = (
   config: AdmissionTransport,
   dependencies: Dependencies,
   limit: number,
-): PhysicalTurnStatusRequest {
+): PhysicalTurnStatusRequest => {
   const transport = config.transport ?? "node";
   if (transport !== "node" && transport !== "windows-curl")
     throw new Error("Unsupported admission transport");
@@ -155,4 +155,4 @@ function createBytePost(
       await dispatcher.destroy();
     }
   };
-}
+};

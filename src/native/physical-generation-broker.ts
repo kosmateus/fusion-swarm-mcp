@@ -18,21 +18,21 @@ export interface PhysicalGenerationClaim {
 /** Trusted composition only. This capability is not a public invocation DTO.
  * Provisioning is the local operator mailbox, never an SDK request or a fresh
  * store: its implementation must use the already provisioned host generation. */
-export function prepareBrokerPhysicalGeneration(options: {
+export const prepareBrokerPhysicalGeneration = (options: {
   runtime: Omit<PhysicalGenerationDescriptor, "brokerOwner">;
   clientId: string;
   provision(
     descriptor: PhysicalGenerationDescriptor,
   ): Promise<{ grantFile: string; grantDigest: string }>;
   transport?: "node" | "windows-curl";
-}) {
+}) => {
   const runtime = structuredClone(options.runtime);
   const clientId = options.clientId;
   let attempted = false;
   let issuanceAttempted = false;
   let authorization:
     ReturnType<typeof createPhysicalGenerationAuthorization> | undefined;
-  function unavailable(guardCode?: string): never {
+  const unavailable: (guardCode?: string) => never = (guardCode) => {
     throw Object.assign(
       new Error(
         "Physical generation has not been prepared" +
@@ -46,10 +46,10 @@ export function prepareBrokerPhysicalGeneration(options: {
           : { notStarted: true }),
       },
     );
-  }
-  function current() {
+  };
+  const current = () => {
     return authorization ?? unavailable();
-  }
+  };
   return {
     async preparePhysicalGeneration(context: PhysicalGenerationClaim) {
       if (attempted) unavailable();
@@ -131,4 +131,4 @@ export function prepareBrokerPhysicalGeneration(options: {
       return current().physicalTurnQuiescence(binding);
     },
   };
-}
+};

@@ -50,7 +50,7 @@ export type PhysicalTurnQuiescence =
       evidenceDigest: string;
     };
 
-function denied(): never {
+const denied: () => never = () => {
   throw Object.assign(
     new Error("Physical generation authorization is unavailable"),
     {
@@ -58,15 +58,15 @@ function denied(): never {
       notStarted: true,
     },
   );
-}
+};
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 /** Exact Python AdmissionStore._encode projection: sorted ASCII keys, compact
  * separators and ensure_ascii=True. Target remains an opaque exact string. */
-function releasedDigest(
+const releasedDigest = (
   binding: PhysicalTurnBinding,
   releasedBy: string,
-): string {
+): string => {
   const { physicalRuntime: runtime, generation } = binding;
   const encoded = JSON.stringify({
     binding: {
@@ -90,13 +90,13 @@ function releasedDigest(
     (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
   );
   return createHash("sha256").update(encoded, "utf8").digest("hex");
-}
+};
 
 /** Shared validation before a local operator can issue a grant. No file I/O. */
-export function validatePhysicalGenerationDescriptor(
+export const validatePhysicalGenerationDescriptor = (
   expected: PhysicalGenerationDescriptor,
   transport?: "node" | "windows-curl",
-) {
+) => {
   const base = new URL(expected.endpointURL);
   if (
     base.protocol !== "http:" ||
@@ -134,11 +134,11 @@ export function validatePhysicalGenerationDescriptor(
   )
     denied();
   return base;
-}
+};
 
 /** Only the trusted broker composition constructs this capability. Neither its
  * descriptor nor the grant path is taken from a public request/admission DTO. */
-export function createPhysicalGenerationAuthorization(
+export const createPhysicalGenerationAuthorization = (
   options: {
     grantFile: string;
     grantDigest: string;
@@ -154,7 +154,7 @@ export function createPhysicalGenerationAuthorization(
     request?: PhysicalTurnStatusRequest;
     historyRequest?: PhysicalTurnStatusRequest;
   } = {},
-) {
+) => {
   const expected = structuredClone(options.expected);
   const grantFile = options.grantFile;
   const grantDigest = options.grantDigest;
@@ -171,7 +171,7 @@ export function createPhysicalGenerationAuthorization(
   );
   const uid = process.getuid?.();
   const scope = new AsyncLocalStorage<PhysicalTurnBinding>();
-  function token(): string {
+  const token = (): string => {
     let fd: number | undefined;
     try {
       options.assertBrokerOwner();
@@ -232,8 +232,8 @@ export function createPhysicalGenerationAuthorization(
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
     }
-  }
-  function turnBinding(turnId: string, target: string): PhysicalTurnBinding {
+  };
+  const turnBinding = (turnId: string, target: string): PhysicalTurnBinding => {
     if (
       typeof turnId !== "string" ||
       !/^[\x21-\x7e]{1,256}$/.test(turnId) ||
@@ -249,11 +249,11 @@ export function createPhysicalGenerationAuthorization(
       turnId,
       target,
     });
-  }
-  function headers(
+  };
+  const headers = (
     endpoint: string,
     turn?: { turnId: string; target: string },
-  ) {
+  ) => {
     const scoped = scope.getStore();
     if (
       turn &&
@@ -286,21 +286,21 @@ export function createPhysicalGenerationAuthorization(
       ).toString("base64url");
     }
     return result;
-  }
-  function withPhysicalTurn<T>(
+  };
+  const withPhysicalTurn = <T>(
     binding: PhysicalTurnBinding,
     action: () => T,
-  ): T {
+  ): T => {
     if (
       !isDeepStrictEqual(binding, turnBinding(binding.turnId, binding.target))
     )
       denied();
     const immutable = Object.freeze(structuredClone(binding));
     return scope.run(immutable, action);
-  }
-  async function physicalTurnQuiescence(
+  };
+  const physicalTurnQuiescence = async (
     binding: PhysicalTurnBinding,
-  ): Promise<PhysicalTurnQuiescence> {
+  ): Promise<PhysicalTurnQuiescence> => {
     const original = structuredClone(binding);
     const unknown = (): PhysicalTurnQuiescence => ({
       state: "unknown",
@@ -402,13 +402,13 @@ export function createPhysicalGenerationAuthorization(
     } catch {
       return unknown();
     }
-  }
-  function bindPhysicalTurn(local: {
+  };
+  const bindPhysicalTurn = (local: {
     physicalRequestId: string;
     documentSelector?: object | null;
     kind?: string;
     brokerNonce?: string;
-  }): PhysicalTurnBinding {
+  }): PhysicalTurnBinding => {
     if (
       local.kind === "system-read" &&
       local.brokerNonce !== expected.brokerOwner.nonce
@@ -432,7 +432,7 @@ export function createPhysicalGenerationAuthorization(
             ),
           );
     return turnBinding(local.physicalRequestId, target);
-  }
+  };
   return {
     headers,
     turnBinding,
@@ -440,4 +440,4 @@ export function createPhysicalGenerationAuthorization(
     withPhysicalTurn,
     physicalTurnQuiescence,
   };
-}
+};

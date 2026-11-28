@@ -193,11 +193,11 @@ else:
     raise RuntimeError("Unsupported private action")
 `;
 
-function digest(bytes: Buffer): string {
+const digest = (bytes: Buffer): string => {
   return createHash("sha256").update(bytes).digest("hex");
-}
+};
 
-function privateDirectoryIdentity(fd: number) {
+const privateDirectoryIdentity = (fd: number) => {
   const info = fs.fstatSync(fd, { bigint: true });
   if (
     !info.isDirectory() ||
@@ -206,9 +206,9 @@ function privateDirectoryIdentity(fd: number) {
   )
     throw new Error("Private Linux directory required");
   return info;
-}
+};
 
-function readMappedFile(file: string): Buffer {
+const readMappedFile = (file: string): Buffer => {
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
   try {
     const info = fs.fstatSync(fd);
@@ -221,13 +221,13 @@ function readMappedFile(file: string): Buffer {
   } finally {
     fs.closeSync(fd);
   }
-}
+};
 
 /** One-shot supported local mailbox adapter. Uncertain outcomes retain their
  * private files; neither CLI calls nor grant issuance are automatically retried. */
-export function createNativePhysicalGenerationProvision(
+export const createNativePhysicalGenerationProvision = (
   options: NativePhysicalGenerationProvisionOptions,
-) {
+) => {
   const { getVerifiedActivation, assertBrokerOwner, ...configuration } =
     options;
   const pinned = structuredClone(configuration);
@@ -533,4 +533,4 @@ export function createNativePhysicalGenerationProvision(
       }
     },
   };
-}
+};

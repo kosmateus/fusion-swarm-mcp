@@ -3,7 +3,7 @@ import type { DocumentPin } from "../contracts";
 
 /** Literal caller unit stays intact, including future imports and its own globals.
  * The admission checker analyzes both the wrapper and the literal compile unit. */
-export function preparePinnedPython(code: string, document: DocumentPin) {
+export const preparePinnedPython = (code: string, document: DocumentPin) => {
   const sourceHash = createHash("sha256").update(code, "utf8").digest("hex");
   const source = `import adsk.core
 import os as _swarm_os
@@ -47,4 +47,4 @@ _mcp_result = _swarm_json.dumps({"swarmSourceHash": ${JSON.stringify(sourceHash)
     sourceHash,
     wireHash: createHash("sha256").update(source, "utf8").digest("hex"),
   });
-}
+};

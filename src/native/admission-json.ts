@@ -30,7 +30,7 @@ export const decodeAdmissionJson = (text: string): unknown => {
     }
     return fail();
   }
-  function decimal(raw: string): string {
+  const decimal = (raw: string): string => {
     const [mantissa = "", exponent = "0"] = raw.toLowerCase().split("e");
     const negative = mantissa.startsWith("-");
     const unsigned = negative ? mantissa.slice(1) : mantissa;
@@ -43,9 +43,9 @@ export const decodeAdmissionJson = (text: string): unknown => {
       scale++;
     }
     return `${negative ? "-" : ""}${digits}e${scale}`;
-  }
+  };
   const numberToken = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
-  function value(depth: number): void {
+  const value = (depth: number): void => {
     if (depth > 128) return fail();
     space();
     const char = text[cursor];
@@ -97,7 +97,7 @@ export const decodeAdmissionJson = (text: string): unknown => {
       (/[.eE]/.test(raw) && decimal(raw) !== decimal(String(number)))
     )
       return fail();
-  }
+  };
   space();
   value(0);
   space();
@@ -106,10 +106,10 @@ export const decodeAdmissionJson = (text: string): unknown => {
 };
 
 /** Copy data properties only; never invoke getters or serialization hooks. */
-export function admissionData(
+export const admissionData = (
   value: unknown,
   seen = new Set<object>(),
-): unknown {
+): unknown => {
   if (types.isProxy(value))
     throw new Error("Proxy admission input is forbidden");
   if (value === null || typeof value === "string" || typeof value === "boolean")
@@ -152,4 +152,4 @@ export function admissionData(
     throw new Error("Sparse admission array");
   seen.delete(value);
   return array ? items : result;
-}
+};

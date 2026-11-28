@@ -3,13 +3,13 @@ import { prepareBrokerPhysicalGeneration, type PhysicalGenerationClaim } from ".
 import { createNativePhysicalGenerationProvision } from "./physical-generation-provision";
 
 /** Private startup composition. Invocation DTOs cannot supply discovery or issuance. */
-export async function prepareNativeRuntime(
+export const prepareNativeRuntime = async (
   claim: PhysicalGenerationClaim,
   ports: {
     discover?: typeof discoverNormalNativeRuntime;
     createProvision?: typeof createNativePhysicalGenerationProvision;
   } = {},
-) {
+) => {
   claim.assertBrokerOwner();
   const profile = await (ports.discover ?? discoverNormalNativeRuntime)(claim.directory);
   claim.assertBrokerOwner();
@@ -39,4 +39,4 @@ export async function prepareNativeRuntime(
     transport,
     physical,
   });
-}
+};

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 /** Hash executable resources, never queue history, caches or the whole repository. */
-function fingerprint(root: string): string {
+const fingerprint = (root: string): string => {
   if (fs.realpathSync(root) !== root)
     throw new Error("Runtime root must be a canonical path");
   const hash = createHash("sha256");
@@ -29,9 +29,9 @@ function fingerprint(root: string): string {
   const runtime = path.join(root, "runtime");
   if (fs.existsSync(runtime)) visit(runtime);
   return hash.digest("hex");
-}
+};
 
-export function createSourceFence(root: string) {
+export const createSourceFence = (root: string) => {
   const expected = fingerprint(root);
   return Object.freeze({
     hash: expected,
@@ -46,4 +46,4 @@ export function createSourceFence(root: string) {
         throw Object.assign(new Error("Executable runtime resources changed"), { code: "BUILD_CHANGED" });
     },
   });
-}
+};
