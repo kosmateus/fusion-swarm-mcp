@@ -1,0 +1,260 @@
+import type {
+  ExecuteRequest,
+  JsonValue,
+} from "../contracts";
+import type {
+  ExecutionOutcome,
+  ExecutorPort,
+} from "./executor";
+import type {
+  BrokerGrant,
+  BrokerHold,
+} from "./session";
+import {
+  fail,
+  hash,
+  safeError,
+  validateOutcome,
+  validateTerminal,
+  type BrokerState,
+  type JobContext,
+  type PreparedJob,
+  type ResponseEvidence,
+  type StoredJob,
+} from "./state";
+
+type Grant = BrokerGrant<JobContext>;
+type Hold = BrokerHold<JobContext>;
+
+export interface BrokerExecutionServices {
+  readonly executor: ExecutorPort;
+  readonly requests: Map<string, ExecuteRequest>;
+  readonly prepared: Map<string, PreparedJob>;
+  getJob(id: string): StoredJob;
+  updateJob(id: string, change: Partial<StoredJob>): BrokerState;
+  commit(next: BrokerState): void;
+  acquireTurn(jobId: string): Grant;
+  isActiveTurn(jobId: string): boolean;
+  holdPhysical(
+    owner: Grant | Hold | null,
+    reason: string,
+    commitState?: BrokerState,
+  ): Hold;
+  releasePhysical(owner: Grant | Hold, commitState: BrokerState): void;
+  isQuarantined(document: StoredJob["document"]): boolean;
+  denyQuarantined(job: StoredJob): BrokerState;
+  recordNotStarted(job: StoredJob, outcome: JsonValue): Partial<StoredJob>;
+  persistResponse(
+    job: StoredJob,
+    sequence: number,
+    outcome: ResponseEvidence["outcome"],
+  ): void;
+  createDispatch(jobId: string, sequence: number, value: object): void;
+  quarantine(job: StoredJob): void;
+  isHeld(): boolean;
+  wakeScheduler(): void;
+}
+
+/** Prepares jobs concurrently and serializes all physical dispatches. */
+export function createBrokerExecution(
+  services: BrokerExecutionServices,
+  prepareConcurrency: number,
+) {
+  let prepareSlots = 0;
+  const prepareWaiters: (() => void)[] = [];
+
+  async function acquirePrepareSlot(): Promise<void> {
+    if (prepareSlots < prepareConcurrency) {
+      prepareSlots++;
+      return;
+    }
+    await new Promise<void>((resolve) => prepareWaiters.push(resolve));
+  }
+
+  function releasePrepareSlot(): void {
+    const next = prepareWaiters.shift();
+    if (next) next();
+    else prepareSlots--;
+  }
+
+  async function prepareJob(job: StoredJob): Promise<void> {
+    const request = services.requests.get(job.id);
+    if (!request || services.getJob(job.id).state !== "preparing") return;
+    await acquirePrepareSlot();
+    let bytes: Uint8Array | undefined;
+    let preparationFailed = false;
+    try {
+      bytes = await services.executor.prepare({
+        jobId: job.id,
+        request,
+        hashes: job.hashes,
+      });
+    } catch {
+      preparationFailed = true;
+    } finally {
+      releasePrepareSlot();
+    }
+
+    const current = services.getJob(job.id);
+    if (current.state !== "preparing") return;
+    if (preparationFailed || !(bytes instanceof Uint8Array)) {
+      const error = safeError(
+        "PREPARATION_FAILED",
+        "The accepted source could not be prepared; no physical execution was started.",
+      );
+      const evidenceChange = services.recordNotStarted(current, {
+        kind: "not-started",
+        error,
+      });
+      services.commit(services.updateJob(job.id, {
+        state: "failed",
+        error,
+        ...evidenceChange,
+      }));
+      return;
+    }
+    const sourceBytes = Uint8Array.from(bytes);
+    if (hash(sourceBytes) !== current.hashes.sourceHash) {
+      const error = safeError(
+        "SOURCE_HASH_MISMATCH",
+        "Prepared source differs from the accepted source; execution was not started.",
+      );
+      const evidenceChange = services.recordNotStarted(current, {
+        kind: "not-started",
+        error,
+      });
+      services.commit(services.updateJob(job.id, {
+        state: "failed",
+        error,
+        ...evidenceChange,
+      }));
+      return;
+    }
+    services.prepared.set(job.id, { sourceBytes });
+    if (services.isQuarantined(current.document)) {
+      services.commit(services.denyQuarantined(current));
+      return;
+    }
+    services.commit(services.updateJob(job.id, { state: "queued" }));
+    services.wakeScheduler();
+  }
+
+  async function execute(jobId: string): Promise<void> {
+    const original = services.getJob(jobId);
+    if (original.state !== "queued") return;
+    const preparedProgram = services.prepared.get(jobId);
+    const request = services.requests.get(jobId);
+    if (!preparedProgram || !request) {
+      const error = safeError(
+        "PREPARATION_FAILED",
+        "Prepared source is unavailable; execution was not started.",
+      );
+      const evidenceChange = services.recordNotStarted(original, {
+        kind: "not-started",
+        error,
+      });
+      services.commit(services.updateJob(jobId, {
+        state: "failed",
+        error,
+        ...evidenceChange,
+      }));
+      return;
+    }
+    if (services.isQuarantined(original.document)) {
+      services.commit(services.denyQuarantined(original));
+      return;
+    }
+    const sequence = original.attempt + 1;
+    const grant = services.acquireTurn(jobId);
+    try {
+      const running = services.updateJob(jobId, {
+        state: "running",
+        attempt: sequence,
+        error: undefined,
+      });
+      services.commit(running);
+      if (
+        hash(preparedProgram.sourceBytes) !== original.hashes.sourceHash ||
+        hash(JSON.stringify(request)) !== original.hashes.inputHash
+      )
+        fail("SOURCE_HASH_MISMATCH", "Accepted source changed before dispatch");
+      services.createDispatch(jobId, sequence, {
+        version: 1,
+        jobId,
+        requestId: original.requestId,
+        document: original.document,
+        hashes: original.hashes,
+        at: Date.now(),
+      });
+      services.commit(services.updateJob(jobId, { state: "sending" }));
+      const raw = await services.executor.execute({
+        jobId,
+        requestId: original.requestId,
+        document: original.document,
+        sourceBytes: Uint8Array.from(preparedProgram.sourceBytes),
+        hashes: original.hashes,
+        ...(request.timeoutMs === undefined
+          ? {}
+          : { timeoutMs: request.timeoutMs }),
+      });
+      const outcome = validateOutcome(raw);
+      services.persistResponse(original, sequence, outcome);
+      if (outcome.kind === "unknown") {
+        const error = safeError(
+          "RECONCILIATION_REQUIRED",
+          "Execution outcome is unknown; the broker will not replay it.",
+        );
+        const next = services.updateJob(jobId, {
+          state: "needs_reconciliation",
+          error,
+        });
+        services.quarantine(original);
+        if (outcome.turn.kind === "released")
+          services.releasePhysical(grant, next);
+        else services.holdPhysical(grant, outcome.turn.reason ?? outcome.reason, next);
+      } else {
+        const terminal = validateTerminal(outcome);
+        const next =
+          terminal.kind === "completed"
+            ? services.updateJob(jobId, {
+                state: "succeeded",
+                ...(terminal.result === undefined
+                  ? {}
+                  : { result: terminal.result }),
+                error: undefined,
+              })
+            : services.updateJob(jobId, { state: "failed", error: terminal.error });
+        services.releasePhysical(grant, next);
+      }
+      services.prepared.delete(jobId);
+    } catch {
+      const current = services.getJob(jobId);
+      const error = safeError(
+        "RECONCILIATION_REQUIRED",
+        "The executor stopped before a trusted release was observed; no replay is allowed.",
+      );
+      const sequenceNow = current.attempt;
+      try {
+        services.persistResponse(current, sequenceNow, {
+          kind: "unknown",
+          reason: "The executor response was not observed.",
+          turn: { kind: "unknown", reason: "The release was not observed." },
+        });
+      } catch {
+        // A missing response remains UNKNOWN on restart; never infer settlement.
+      }
+      const next = services.updateJob(jobId, {
+        state: "needs_reconciliation",
+        error,
+      });
+      services.quarantine(current);
+      if (services.isActiveTurn(jobId))
+        services.holdPhysical(grant, "The executor release was not observed.", next);
+      else if (services.isHeld())
+        services.commit(next);
+      services.prepared.delete(jobId);
+    }
+  }
+
+  return Object.freeze({ prepareJob, execute });
+}

@@ -1,0 +1,89 @@
+import type {
+  DocumentPin,
+  ExecuteRequest,
+  JsonValue,
+} from "../contracts";
+
+export interface BrokerHashes {
+  readonly inputHash: string;
+  readonly sourceHash: string;
+}
+
+export interface PrepareRequest {
+  readonly jobId: string;
+  readonly request: ExecuteRequest;
+  readonly hashes: BrokerHashes;
+}
+
+export interface DispatchRequest {
+  readonly jobId: string;
+  readonly requestId: string;
+  readonly document: DocumentPin;
+  readonly sourceBytes: Uint8Array;
+  readonly hashes: BrokerHashes;
+  readonly timeoutMs?: number;
+}
+
+export type PhysicalTurn =
+  | { readonly kind: "released" }
+  | { readonly kind: "held"; readonly reason?: string }
+  | { readonly kind: "unknown"; readonly reason?: string };
+
+export type TerminalExecution =
+  | { readonly kind: "completed"; readonly result?: JsonValue }
+  | {
+      readonly kind: "failed";
+      readonly error: { readonly code: string; readonly message: string };
+    };
+
+export type ExecutionOutcome =
+  | (TerminalExecution & { readonly turn: { readonly kind: "released" } })
+  | {
+      readonly kind: "unknown";
+      readonly reason: string;
+      readonly turn: PhysicalTurn;
+    };
+
+export interface RecoveryRequest {
+  readonly jobId: string;
+  readonly requestId: string;
+  readonly document: DocumentPin;
+  readonly hashes: BrokerHashes;
+}
+
+export type Reconciliation =
+  | {
+      readonly kind: "verified-not-dispatched";
+      readonly jobId: string;
+      readonly requestId: string;
+      readonly document: DocumentPin;
+      readonly hashes: BrokerHashes;
+      readonly turn: { readonly kind: "released" };
+    }
+  | {
+      readonly kind: "verified-settled";
+      readonly jobId: string;
+      readonly requestId: string;
+      readonly document: DocumentPin;
+      readonly hashes: BrokerHashes;
+      readonly outcome: TerminalExecution;
+      readonly turn: { readonly kind: "released" };
+    }
+  | {
+      readonly kind: "unresolved";
+      readonly jobId: string;
+      readonly requestId: string;
+      readonly document: DocumentPin;
+      readonly hashes: BrokerHashes;
+      readonly turn: PhysicalTurn;
+    };
+
+/** The host injects the only authority that can prepare, dispatch or attest a
+ * physical-turn release. This port deliberately has no Fusion SDK or transport
+ * dependency in the broker core. */
+export interface ExecutorPort {
+  prepare(input: PrepareRequest): Promise<Uint8Array>;
+  execute(input: DispatchRequest): Promise<ExecutionOutcome>;
+  recover(): Promise<PhysicalTurn>;
+  reconcile(input: RecoveryRequest): Promise<Reconciliation>;
+}
