@@ -6,7 +6,9 @@ Keep the broker core independent of Fusion, SDK, filesystem, transport and concr
 
 ## Pull request scope
 
-One method PR delivers exactly one minimal public CAD method with its tests. If a method first needs shared-code extraction or preparation of the minimum-payload mechanism, deliver that in a separate preparatory PR before the method PR. Preparatory PRs do not count as migrated methods; do not mix additional methods or unrelated shared refactoring into a method PR.
+One method PR delivers exactly one fully ready, minimal public CAD method, not a partial implementation or an offline-only stub. Before merge, its implementer must finish the implementation, historical/offline tests, strict Python admission, real live Fusion execution through the new fusion-swarm-mcp broker's normal public path, exact-target independent readback, actual caller/Native/RPC payload and hash evidence, required quality gates and CI; both sequential code reviews must report PASS. Count the method as delivered only after actual integration and required owned-fixture cleanup.
+
+If a method first needs shared-code extraction or preparation of the minimum-payload mechanism, deliver that in a separate preparatory PR before the method PR. Preparatory PRs do not count as migrated methods; do not mix additional methods or unrelated shared refactoring into a method PR.
 
 Put actionable review feedback directly on the GitHub PR, inline near the relevant code when possible. Write in short, natural English: name the bug or risk, its impact, and the needed fix; include a reproduction only when it helps. Skip generic essays and pasted logs.
 
@@ -14,9 +16,9 @@ The author replies in English and addresses each comment with a follow-up commit
 
 Use two independent reviewers in sequence for each PR, including preparatory PRs:
 
-The implementer verifies operation behavior through the required tests, live Fusion execution, exact-target independent readback and CI, and supplies the actual payload/hash evidence.
+The implementer verifies operation behavior through the required tests, live Fusion execution through the new fusion-swarm-mcp broker's normal public path, exact-target independent readback and CI, and supplies the actual payload/hash evidence. Forwarding execution to the old fmcad checkout does not qualify as migration.
 
-1. Reviewer 1 inspects code for absolute per-input payload minimum and code defects, including safety bugs. This is code review, not a second execution/testing stage: do not routinely repeat the implementer's tests, SDK calls or suite.
+1. Reviewer 1 inspects code for absolute per-input payload minimum and functional/safety code defects. Hexagonal architecture, dependency directions, ports and adapter boundaries belong exclusively to reviewer 2. This is code review, not a second execution/testing stage: do not routinely repeat the implementer's tests, SDK calls or suite.
 2. Only after reviewer 1 reports PASS, start independent reviewer 2. This reviewer checks hexagonal architecture, dependency directions, ports and adapter boundaries only, not payload minimum or a repeat of reviewer 1.
 
 Merge requires both PASS results for the applicable final changes. Revisit changed review scope when a subsequent fix affects it; do not repeat unaffected reviews.
