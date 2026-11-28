@@ -643,6 +643,70 @@ test("shutdown drains preparation and prevents writes after store ownership rele
   assert.equal(commits, committedAtDrain);
 });
 
+test("shutdown drains a reentrant dispatch callback before returning", async (t) => {
+  const dir = directory(t);
+  const store = createSnapshotStore(dir);
+  let commits = 0;
+  const snapshotStore: SnapshotStorePort = {
+    restore: () => store.restore(),
+    commit(serialized) {
+      commits++;
+      store.commit(serialized);
+    },
+  };
+  let broker!: Awaited<ReturnType<typeof createBroker>>;
+  let reconcileCalls = 0;
+  let releaseExecution!: () => void;
+  let executionStarted!: () => void;
+  const executionGate = new Promise<void>((resolve) => {
+    releaseExecution = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    executionStarted = resolve;
+  });
+  let shutdownPromise: Promise<void> | undefined;
+  let shutdownFinished = false;
+  const executor = fakeExecutor({
+    async execute() {
+      shutdownPromise = broker.internal.shutdown().then(() => {
+        shutdownFinished = true;
+      });
+      executionStarted();
+      await executionGate;
+      return {
+        kind: "unknown",
+        reason: "The reply was lost",
+        turn: { kind: "released" },
+      };
+    },
+    async reconcile() {
+      reconcileCalls++;
+      throw new Error("shutdown must not reconcile");
+    },
+  });
+  broker = await fileBackedBroker(dir, executor, snapshotStore);
+  await broker.submit("owner", request("unknown-before-shutdown"));
+  await started;
+
+  assert.ok(shutdownPromise);
+  await Promise.resolve();
+  assert.equal(shutdownFinished, false);
+  releaseExecution();
+  await shutdownPromise;
+  const commitsAtShutdown = commits;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  const unresolved = await broker.get("owner", "unknown-before-shutdown");
+  assert.equal(unresolved.state, "needs_reconciliation");
+  assert.equal(executor.dispatches.length, 1);
+  assert.equal(reconcileCalls, 0);
+  assert.equal(commits, commitsAtShutdown);
+  await assert.rejects(
+    broker.internal.reconcile(unresolved.id),
+    { code: "BROKER_SHUTTING_DOWN" },
+  );
+});
+
 test("shutdown preserves UNKNOWN without reconciling or replaying it", async (t) => {
   let reconcileCalls = 0;
   let releaseExecution!: () => void;
@@ -682,10 +746,7 @@ test("shutdown preserves UNKNOWN without reconciling or replaying it", async (t)
   await draining;
 
   const unresolved = await broker.get("owner", "unknown-before-shutdown");
-  assert.equal(
-    unresolved.state,
-    "needs_reconciliation",
-  );
+  assert.equal(unresolved.state, "needs_reconciliation");
   assert.equal(executor.dispatches.length, 1);
   assert.equal(reconcileCalls, 0);
   await assert.rejects(
