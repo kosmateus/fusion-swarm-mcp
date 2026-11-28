@@ -39,7 +39,8 @@ export interface CadMethodBuildInput {
 /** One independently-owned CAD operation module and its exact Python source plan. */
 export interface CadMethodModule {
   readonly operation: string;
-  readonly roots: readonly string[];
+  readonly roots:
+    readonly string[] | ((input: CadMethodBuildInput) => readonly string[]);
   readonly conditions:
     | Readonly<Record<string, boolean>>
     | ((input: CadMethodBuildInput) => Readonly<Record<string, boolean>>);
@@ -49,8 +50,9 @@ export interface CadMethodModule {
   readonly buildWrapper: (input: CadMethodBuildInput) => string;
 }
 
-/** A method whose request-dependent source conditions have already been resolved. */
-export type CadSourcePlan = Omit<CadMethodModule, "conditions"> & {
+/** A method whose request-dependent roots and conditions are already resolved. */
+export type CadSourcePlan = Omit<CadMethodModule, "conditions" | "roots"> & {
+  readonly roots: readonly string[];
   readonly conditions: Readonly<Record<string, boolean>>;
 };
 
