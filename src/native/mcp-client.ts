@@ -11,6 +11,7 @@ export const createNativeMcpClient = (options: {
   transport: "node" | "windows-curl";
   authorize(endpoint: string): Readonly<Record<string, string>>;
   assertOwner(): void;
+  capture?: ((payload: Record<string, unknown>) => void) | undefined;
 }, dependencies: { post?: typeof postHttp } = {}) => {
   const endpoint = new URL(options.endpoint);
   if (endpoint.protocol !== "http:" || endpoint.port !== "8765" ||
@@ -37,6 +38,7 @@ export const createNativeMcpClient = (options: {
     };
     fence?.();
     options.assertOwner();
+    if (payload["method"] === "tools/call") options.capture?.(payload);
     markSubmitted?.();
     return post(server, payload, request);
   };

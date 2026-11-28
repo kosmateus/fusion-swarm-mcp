@@ -17,6 +17,7 @@ import type { prepareNativeRuntime } from "../native/runtime";
 import type { createPythonAdmission, PythonAdmissionCertificate } from "../python";
 import { preparePinnedPython } from "./python";
 import { decodeNativeExecution } from "./execution-result";
+import { createWireCapture } from "./wire-capture";
 
 interface ExecutionRecord {
   version: 1;
@@ -78,6 +79,7 @@ export const createNativeExecutor = (options: {
     transport: runtime.transport,
     authorize: runtime.physical.authorizePhysicalRequest,
     assertOwner: options.assertOwner,
+    capture: createWireCapture(process.env["FS_CLI_TEST_WIRE_DIRECTORY"]),
   });
   let dispatching = false;
 
