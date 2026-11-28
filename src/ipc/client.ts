@@ -1,7 +1,6 @@
 import type {
   BrokerSnapshot,
   BrokerPort,
-  ExecuteRequest,
   JobState,
   JobView,
   JsonValue,
@@ -51,7 +50,7 @@ const validText = (value: string, label: string): void => {
 
 const isRecord = (
   value: unknown,
-  allowedKeys: readonly string[],
+  allowedKeys: readonly string[]
 ): value is Record<string, unknown> =>
   value !== null &&
   typeof value === "object" &&
@@ -59,11 +58,7 @@ const isRecord = (
   Object.keys(value).every((key) => allowedKeys.includes(key));
 
 const isJsonValue = (value: unknown, depth = 0): value is JsonValue => {
-  if (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "boolean"
-  )
+  if (value === null || typeof value === "string" || typeof value === "boolean")
     return true;
   if (typeof value === "number") return Number.isFinite(value);
   if (depth >= 128) return false;
@@ -78,7 +73,14 @@ const isJsonValue = (value: unknown, depth = 0): value is JsonValue => {
 
 const decodeJobView = (value: unknown, expectedRequestId: string): JobView => {
   if (
-    !isRecord(value, ["id", "requestId", "state", "sourceHash", "result", "error"]) ||
+    !isRecord(value, [
+      "id",
+      "requestId",
+      "state",
+      "sourceHash",
+      "result",
+      "error",
+    ]) ||
     !("id" in value) ||
     !("requestId" in value) ||
     !("state" in value) ||
@@ -118,7 +120,13 @@ const decodeJobView = (value: unknown, expectedRequestId: string): JobView => {
 
 const decodeBrokerSnapshot = (value: unknown): BrokerSnapshot => {
   if (
-    !isRecord(value, ["instanceId", "generation", "paused", "active", "unresolved"]) ||
+    !isRecord(value, [
+      "instanceId",
+      "generation",
+      "paused",
+      "active",
+      "unresolved",
+    ]) ||
     !("instanceId" in value) ||
     !("generation" in value) ||
     !("paused" in value) ||
@@ -144,15 +152,24 @@ const decodeBrokerSnapshot = (value: unknown): BrokerSnapshot => {
 const parseReply = (bytes: Buffer): Reply => {
   const newline = bytes.indexOf(10);
   if (newline < 1 || newline !== bytes.length - 1)
-    throw fail("IPC_OUTCOME_UNKNOWN", "Broker reply was incomplete; operation outcome is unknown");
+    throw fail(
+      "IPC_OUTCOME_UNKNOWN",
+      "Broker reply was incomplete; operation outcome is unknown"
+    );
   let value: unknown;
   try {
     value = JSON.parse(bytes.subarray(0, newline).toString("utf8"));
   } catch {
-    throw fail("IPC_OUTCOME_UNKNOWN", "Broker reply was invalid; operation outcome is unknown");
+    throw fail(
+      "IPC_OUTCOME_UNKNOWN",
+      "Broker reply was invalid; operation outcome is unknown"
+    );
   }
   if (!isRecord(value, ["ok", "result", "error"]))
-    throw fail("IPC_OUTCOME_UNKNOWN", "Broker reply was invalid; operation outcome is unknown");
+    throw fail(
+      "IPC_OUTCOME_UNKNOWN",
+      "Broker reply was invalid; operation outcome is unknown"
+    );
   if (value["ok"] === true && "result" in value && !("error" in value))
     return value as Reply;
   if (
@@ -165,7 +182,10 @@ const parseReply = (bytes: Buffer): Reply => {
     value["error"]["message"].length <= 2_048
   )
     return value as Reply;
-  throw fail("IPC_OUTCOME_UNKNOWN", "Broker reply was invalid; operation outcome is unknown");
+  throw fail(
+    "IPC_OUTCOME_UNKNOWN",
+    "Broker reply was invalid; operation outcome is unknown"
+  );
 };
 
 /**
@@ -174,7 +194,7 @@ const parseReply = (bytes: Buffer): Reply => {
  */
 export const createBrokerIpcClient = (
   endpoint: string,
-  options: BrokerIpcClientOptions = {},
+  options: BrokerIpcClientOptions = {}
 ): BrokerIpcClient => {
   const timeoutMs = options.rpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
   if (
@@ -182,13 +202,16 @@ export const createBrokerIpcClient = (
     timeoutMs < 1 ||
     timeoutMs > 2_147_483_647
   )
-    throw fail("INVALID_TIMEOUT", "IPC RPC timeout must be a bounded positive integer");
+    throw fail(
+      "INVALID_TIMEOUT",
+      "IPC RPC timeout must be a bounded positive integer"
+    );
 
   const call = async <T>(
     clientId: string | undefined,
     method: BrokerIpcMethod,
     input: unknown,
-    decode: (value: unknown) => T,
+    decode: (value: unknown) => T
   ): Promise<T> => {
     if (clientId !== undefined) validText(clientId, "clientId");
     const request = {
@@ -204,7 +227,10 @@ export const createBrokerIpcClient = (
       throw fail("INVALID_REQUEST", "IPC request is not JSON serializable");
     }
     if (frame.length > MAX_BROKER_IPC_BYTES)
-      throw fail("MESSAGE_TOO_LARGE", "Broker request exceeds the supported IPC limit");
+      throw fail(
+        "MESSAGE_TOO_LARGE",
+        "Broker request exceeds the supported IPC limit"
+      );
 
     return new Promise<T>((resolve, reject) => {
       const socket = net.createConnection(endpoint);
@@ -224,9 +250,9 @@ export const createBrokerIpcClient = (
             sent ? "IPC_OUTCOME_UNKNOWN" : "IPC_UNAVAILABLE",
             sent
               ? "Broker reply timed out; operation outcome is unknown and was not retried"
-              : "Broker IPC connection timed out before the request was sent",
-          ),
-        ),
+              : "Broker IPC connection timed out before the request was sent"
+          )
+        )
       );
       socket.once("connect", () => {
         sent = true;
@@ -238,8 +264,8 @@ export const createBrokerIpcClient = (
           finish(
             fail(
               "IPC_OUTCOME_UNKNOWN",
-              "Broker reply exceeded the supported limit; operation outcome is unknown",
-            ),
+              "Broker reply exceeded the supported limit; operation outcome is unknown"
+            )
           );
           return;
         }
@@ -256,12 +282,11 @@ export const createBrokerIpcClient = (
               finish(
                 fail(
                   "IPC_OUTCOME_UNKNOWN",
-                  "Broker reply did not match the requested contract; operation outcome is unknown",
-                ),
+                  "Broker reply did not match the requested contract; operation outcome is unknown"
+                )
               );
             }
-          }
-          else finish(fail(reply.error.code, reply.error.message));
+          } else finish(fail(reply.error.code, reply.error.message));
         } catch (cause) {
           finish(cause);
         }
@@ -272,36 +297,34 @@ export const createBrokerIpcClient = (
             sent ? "IPC_OUTCOME_UNKNOWN" : "IPC_UNAVAILABLE",
             sent
               ? "Broker connection ended after send; operation outcome is unknown and was not retried"
-              : `Broker IPC is unavailable (${cause.code ?? "socket error"})`,
-          ),
+              : `Broker IPC is unavailable (${cause.code ?? "socket error"})`
+          )
         );
       });
     });
   };
 
   const client: BrokerPort = {
-    submit(clientId, request) {
+    submit: (clientId, request) => {
       const decoded = decodeExecuteRequest(request);
       return call(clientId, "submit", decoded, (value) =>
-        decodeJobView(value, decoded.requestId),
+        decodeJobView(value, decoded.requestId)
       );
     },
-    get(clientId, requestId) {
+    get: (clientId, requestId) => {
       validText(requestId, "requestId");
       return call(clientId, "get", { requestId }, (value) =>
-        decodeJobView(value, requestId),
+        decodeJobView(value, requestId)
       );
     },
-    cancel(clientId, requestId) {
+    cancel: (clientId, requestId) => {
       validText(requestId, "requestId");
       return call(clientId, "cancel", { requestId }, (value) =>
-        decodeJobView(value, requestId),
+        decodeJobView(value, requestId)
       );
     },
-    status() {
-      return call(undefined, "status", undefined, decodeBrokerSnapshot);
-    },
-    control(action, requestId) {
+    status: () => call(undefined, "status", undefined, decodeBrokerSnapshot),
+    control: (action, requestId) => {
       if (action !== "pause" && action !== "resume")
         throw fail("INVALID_REQUEST", "Unknown broker control action");
       validText(requestId, "requestId");
@@ -309,7 +332,7 @@ export const createBrokerIpcClient = (
         undefined,
         "control",
         { action, requestId },
-        decodeBrokerSnapshot,
+        decodeBrokerSnapshot
       );
     },
   };

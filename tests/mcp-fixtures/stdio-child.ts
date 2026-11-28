@@ -31,19 +31,19 @@ const broker: BrokerPort = {
     return { ...job(requestId), state: "cancelled" };
   },
   status: async (): Promise<BrokerSnapshot> => ({
-      instanceId: "child-broker",
-      generation: 1,
-      paused: false,
-      active: null,
-      unresolved: 0,
-    }),
+    instanceId: "child-broker",
+    generation: 1,
+    paused: false,
+    active: null,
+    unresolved: 0,
+  }),
   control: async (): Promise<BrokerSnapshot> => ({
-      instanceId: "child-broker",
-      generation: 1,
-      paused: false,
-      active: null,
-      unresolved: 0,
-    }),
+    instanceId: "child-broker",
+    generation: 1,
+    paused: false,
+    active: null,
+    unresolved: 0,
+  }),
 };
 
 void serveStdio(broker).closed.then(() => {

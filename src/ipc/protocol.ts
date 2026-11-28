@@ -32,7 +32,7 @@ const fail = (): never => {
 
 const record = (
   value: unknown,
-  keys: readonly string[],
+  keys: readonly string[]
 ): Record<string, unknown> => {
   if (
     value === null ||
@@ -47,9 +47,7 @@ const record = (
 const text = (value: unknown): value is string =>
   typeof value === "string" && !!value.trim() && value.length <= 256;
 
-const requestId = (
-  input: unknown,
-): { readonly requestId: string } => {
+const requestId = (input: unknown): { readonly requestId: string } => {
   const value = record(input, ["requestId"]);
   if (!text(value["requestId"])) return fail();
   return Object.freeze({ requestId: value["requestId"] });

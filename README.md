@@ -4,8 +4,7 @@ A focused MCP server for coordinating Autodesk Fusion work across a swarm of age
 
 ## Development
 
-Use Node.js 24.15 or newer. The broker implementation is being migrated; the
-standalone runtime is not yet available.
+Use Node.js 24.15 or newer.
 
 Run the same checks as CI:
 
@@ -14,5 +13,35 @@ npm ci
 npm test
 ```
 
-The repository contains broker/MCP infrastructure only. CAD operation catalogs,
-client-side modeling helpers and the old control panel are outside its scope.
+## CLI and MCP
+
+Build once with `npm run build`. `fs-cli` connects to the shared broker and starts
+it when needed:
+
+```sh
+npm exec --offline -- fs-cli status
+npm exec --offline -- fs-cli execute request.json
+npm exec --offline -- fs-cli get unique-request-id
+npm exec --offline -- fs-cli mcp
+```
+
+`mcp` exposes the public MCP server over stdin/stdout. Use `--directory PATH`
+consistently on these commands to select a logical queue.
+
+An execution request contains ready-to-run Python and an exact document pin:
+
+```json
+{
+  "requestId": "unique-request-id",
+  "document": { "name": "Target", "creationId": "actual-document-creation-id" },
+  "code": "import adsk.core\nprint(adsk.core.Application.get().activeDocument.name)\n"
+}
+```
+
+Execution uses the supported Autodesk Fusion ADDIN runtime on port 8765; no CAD
+library is loaded by the broker. After a timeout or uncertain result, inspect the
+original request with `get` rather than submitting the operation again.
+
+The broker accepts ready-to-run Python. All 320 CAD operations and their required
+registry, helpers and tests will move into a separate module in this repository.
+The old control panel and inactive code are not part of that migration.

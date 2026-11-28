@@ -53,7 +53,10 @@ const sameFile = (file: string, identity: FileIdentity): boolean => {
 const identityOf = (file: string): fs.Stats => {
   const stat = fs.lstatSync(file);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_OWNER_BYTES)
-    throw failure("INVALID_LOCK", "Broker owner marker has an invalid file type or size");
+    throw failure(
+      "INVALID_LOCK",
+      "Broker owner marker has an invalid file type or size"
+    );
   return stat;
 };
 
@@ -76,13 +79,10 @@ const validOwner = (value: unknown): value is BrokerOwner => {
 const readFencedOwner = (
   file: string,
   store: BrokerLifetimeStore,
-  expected?: FileIdentity,
+  expected?: FileIdentity
 ): { readonly owner: BrokerOwner; readonly identity: fs.Stats } => {
   const before = identityOf(file);
-  if (
-    expected &&
-    (before.dev !== expected.dev || before.ino !== expected.ino)
-  )
+  if (expected && (before.dev !== expected.dev || before.ino !== expected.ino))
     throw failure("LOCK_CHANGED", "Broker owner marker changed");
   const value: unknown = store.readJson(file, MAX_OWNER_BYTES);
   const after = identityOf(file);
@@ -103,7 +103,10 @@ const ensurePrivateDirectory = (directory: string): string => {
     (stat.mode & 0o077) !== 0 ||
     (process.getuid && stat.uid !== process.getuid())
   )
-    throw failure("UNSAFE_DIRECTORY", "Broker runtime directory is not private and owned");
+    throw failure(
+      "UNSAFE_DIRECTORY",
+      "Broker runtime directory is not private and owned"
+    );
   return fs.realpathSync(absolute);
 };
 
@@ -112,7 +115,7 @@ const exactDead = (owner: BrokerOwner): boolean => {
   if (alive === null)
     throw failure(
       "OWNER_STATE_UNKNOWN",
-      "Cannot prove whether the previous broker process is alive",
+      "Cannot prove whether the previous broker process is alive"
     );
   return !alive;
 };
@@ -149,7 +152,10 @@ export const claimBrokerLifetime = (options: {
     if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause;
     const previous = readFencedOwner(lock, options.store);
     if (!exactDead(previous.owner))
-      throw failure("BROKER_ALREADY_RUNNING", "The previous broker owner is still alive");
+      throw failure(
+        "BROKER_ALREADY_RUNNING",
+        "The previous broker owner is still alive"
+      );
 
     const assertPreviousDead = () => {
       const current = readFencedOwner(lock, options.store, previous.identity);
@@ -180,10 +186,13 @@ export const claimBrokerLifetime = (options: {
         if (!exactDead(current.owner))
           throw failure(
             "BROKER_RECOVERY_IN_PROGRESS",
-            "Another broker is reclaiming its lock",
+            "Another broker is reclaiming its lock"
           );
         if (seen.has(current.owner.nonce))
-          throw failure("INVALID_LOCK", "Broker recovery marker chain is cyclic");
+          throw failure(
+            "INVALID_LOCK",
+            "Broker recovery marker chain is cyclic"
+          );
         seen.add(current.owner.nonce);
         recoveryFile = recoveryMarker(directory, current.owner.nonce);
       }
@@ -193,12 +202,13 @@ export const claimBrokerLifetime = (options: {
       const current = readFencedOwner(
         recoveryFile,
         options.store,
-        recoveryIdentity,
+        recoveryIdentity
       );
       if (!isDeepStrictEqual(current.owner, recoveryOwner))
         throw failure("LOCK_CHANGED", "Broker recovery marker changed");
     };
     let claimed = false;
+    let claimFailure: { cause: unknown } | undefined;
     try {
       assertRecovery();
       assertPreviousDead();
@@ -217,32 +227,35 @@ export const claimBrokerLifetime = (options: {
         if (!exactDead(current.owner))
           throw failure(
             "BROKER_ALREADY_RUNNING",
-            "Another broker claimed the recovered lock",
+            "Another broker claimed the recovered lock"
           );
         throw failure(
           "BROKER_RECOVERY_IN_PROGRESS",
-          "Another broker interrupted lock recovery",
+          "Another broker interrupted lock recovery"
         );
       }
       claimed = true;
-    } finally {
-      try {
-        assertRecovery();
-        if (!sameFile(recoveryFile, recoveryIdentity))
-          throw failure("LOCK_CHANGED", "Broker recovery marker changed");
-        fs.unlinkSync(recoveryFile);
-        options.store.syncDirectory(directory);
-      } catch (recoveryCause) {
-        // A marker left by a crash is superseded through the nonce chain.
-        // Once the owner lock exists, that older marker cannot block a restart.
-        if (!claimed) throw recoveryCause;
-      }
+    } catch (cause) {
+      claimFailure = { cause };
     }
+    try {
+      assertRecovery();
+      if (!sameFile(recoveryFile, recoveryIdentity))
+        throw failure("LOCK_CHANGED", "Broker recovery marker changed");
+      fs.unlinkSync(recoveryFile);
+      options.store.syncDirectory(directory);
+    } catch (recoveryCause) {
+      // A marker left by a crash is superseded through the nonce chain.
+      // Once the owner lock exists, that older marker cannot block a restart.
+      if (!claimed) throw recoveryCause;
+    }
+    if (claimFailure) throw claimFailure.cause;
   }
 
   let released = false;
   const assertOwned = () => {
-    if (released) throw failure("LOCK_RELEASED", "Broker ownership was released");
+    if (released)
+      throw failure("LOCK_RELEASED", "Broker ownership was released");
     if (!sameFile(lock, lockIdentity))
       throw failure("LOCK_CHANGED", "Broker owner marker changed");
     const current = readFencedOwner(lock, options.store, lockIdentity);
@@ -254,7 +267,7 @@ export const claimBrokerLifetime = (options: {
     owner,
     lock,
     assertOwned,
-    release() {
+    release: () => {
       if (released) return;
       assertOwned();
       if (!sameFile(lock, lockIdentity))
