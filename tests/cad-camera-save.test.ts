@@ -28,11 +28,9 @@ const golden = JSON.parse(
 };
 
 const runPython = (extra: string) =>
-  spawnSync(
-    "python3",
-    ["-I", "-S", "-B", "-c", `${pythonHarness}\n${extra}`],
-    { encoding: "utf8" }
-  );
+  spawnSync("python3", ["-I", "-S", "-B", "-c", `${pythonHarness}\n${extra}`], {
+    encoding: "utf8",
+  });
 
 const pythonHarness = `
 import ast, json, math, sys, types
