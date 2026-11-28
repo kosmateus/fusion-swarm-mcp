@@ -1,0 +1,486 @@
+import assert from "node:assert/strict";
+import { PassThrough } from "node:stream";
+import test from "node:test";
+import type {
+  BrokerPort,
+  BrokerSnapshot,
+  ExecuteRequest,
+  JobView,
+} from "../src/contracts";
+import {
+  MCP_MAX_STDOUT_FRAME_BYTES,
+  MCP_PROTOCOL_VERSIONS,
+  serveStdio,
+} from "../src/mcp";
+
+type BrokerCall =
+  | { method: "submit"; clientId: string; request: ExecuteRequest }
+  | { method: "get" | "cancel"; clientId: string; requestId: string }
+  | { method: "control"; action: "pause" | "resume"; requestId: string };
+
+function job(requestId: string, state: JobView["state"] = "queued"): JobView {
+  return {
+    id: `job-${requestId}`,
+    requestId,
+    state,
+    sourceHash: "a".repeat(64),
+  };
+}
+
+function snapshot(paused = false): BrokerSnapshot {
+  return {
+    instanceId: "broker",
+    generation: 1,
+    paused,
+    active: null,
+    unresolved: 0,
+  };
+}
+
+class FakeBroker implements BrokerPort {
+  readonly calls: BrokerCall[] = [];
+
+  async submit(clientId: string, request: ExecuteRequest): Promise<JobView> {
+    this.calls.push({ method: "submit", clientId, request });
+    return job(request.requestId);
+  }
+
+  async get(clientId: string, id: string): Promise<JobView> {
+    this.calls.push({ method: "get", clientId, requestId: id });
+    return job(id);
+  }
+
+  async cancel(clientId: string, id: string): Promise<JobView> {
+    this.calls.push({ method: "cancel", clientId, requestId: id });
+    return job(id, "cancelled");
+  }
+
+  async status(): Promise<BrokerSnapshot> {
+    return snapshot();
+  }
+
+  async control(
+    action: "pause" | "resume",
+    requestId: string,
+  ): Promise<BrokerSnapshot> {
+    this.calls.push({ method: "control", action, requestId });
+    return snapshot(action === "pause");
+  }
+}
+
+function object(value: unknown): Record<string, unknown> {
+  assert(value !== null && typeof value === "object" && !Array.isArray(value));
+  return value as Record<string, unknown>;
+}
+
+function field(value: unknown, ...keys: string[]): unknown {
+  return keys.reduce((current, key) => object(current)[key], value);
+}
+
+function start(broker: BrokerPort) {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const stderr = new PassThrough();
+  const frames: Buffer[] = [];
+  const diagnostics: Buffer[] = [];
+  output.on("data", (chunk: Buffer) => frames.push(Buffer.from(chunk)));
+  stderr.on("data", (chunk: Buffer) => diagnostics.push(Buffer.from(chunk)));
+  const session = serveStdio(broker, { input, output, stderr });
+  return { input, output, frames, diagnostics, session };
+}
+
+function messages(frames: Buffer[]): Record<string, unknown>[] {
+  return Buffer.concat(frames)
+    .toString("utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => object(JSON.parse(line) as unknown));
+}
+
+test("stdio exposes only broker tools and assigns one owner per transport", async () => {
+  const broker = new FakeBroker();
+  const transport = start(broker);
+  const requests = [
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "test-client", version: "1" },
+      },
+    },
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+    { jsonrpc: "2.0", id: 2, method: "ping" },
+    { jsonrpc: "2.0", id: 3, method: "tools/list", params: {} },
+    {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: {
+        name: "execute_python",
+        arguments: {
+          requestId: "request-owned-by-this-client",
+          code: "print('hello')",
+          document: {
+            name: "Target",
+            creationId: "creation-1",
+            fileId: "file-1",
+            version: 4,
+          },
+        },
+      },
+    },
+    {
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: {
+        name: "get_request",
+        arguments: { requestId: "request-owned-by-this-client" },
+      },
+    },
+    {
+      jsonrpc: "2.0",
+      id: 6,
+      method: "tools/call",
+      params: {
+        name: "cancel_request",
+        arguments: { requestId: "request-owned-by-this-client" },
+      },
+    },
+    {
+      jsonrpc: "2.0",
+      id: 7,
+      method: "tools/call",
+      params: { name: "queue_status", arguments: {} },
+    },
+    {
+      jsonrpc: "2.0",
+      id: 8,
+      method: "tools/call",
+      params: { name: "pause_queue", arguments: {} },
+    },
+    {
+      jsonrpc: "2.0",
+      id: 9,
+      method: "tools/call",
+      params: { name: "resume_queue", arguments: { requestId: "resume-1" } },
+    },
+    {
+      jsonrpc: "2.0",
+      id: 10,
+      method: "tools/call",
+      params: {
+        name: "execute_python",
+        arguments: {
+          clientId: "caller-claimed-owner",
+          code: "print('must not submit')",
+          document: { name: "Target", creationId: "creation-1" },
+        },
+      },
+    },
+    {
+      jsonrpc: "2.0",
+      id: 11,
+      method: "tools/call",
+      params: {
+        name: "queue_status",
+        extra: "unknown parameter",
+        arguments: {},
+      },
+    },
+  ];
+
+  transport.input.end(`${requests.map((request) => JSON.stringify(request)).join("\n")}\n`);
+  await transport.session.closed;
+
+  const replies = messages(transport.frames);
+  assert.equal(replies.length, requests.length - 1);
+  assert.equal(field(replies.find((reply) => reply["id"] === 1), "result", "protocolVersion"), "2025-11-25");
+  assert.deepEqual(
+    (field(replies.find((reply) => reply["id"] === 3), "result", "tools") as unknown[]).map(
+      (tool) => field(tool, "name"),
+    ),
+    [
+      "execute_python",
+      "get_request",
+      "cancel_request",
+      "queue_status",
+      "pause_queue",
+      "resume_queue",
+    ],
+  );
+
+  const executeResult = replies.find((reply) => reply["id"] === 4);
+  assert.equal(
+    field(executeResult, "result", "structuredContent", "requestId"),
+    "request-owned-by-this-client",
+  );
+  assert.equal(
+    field(executeResult, "result", "structuredContent", "state"),
+    "queued",
+  );
+  assert.equal(
+    field(replies.find((reply) => reply["id"] === 6), "result", "isError"),
+    true,
+  );
+  assert.equal(
+    field(replies.find((reply) => reply["id"] === 8), "result", "structuredContent", "paused"),
+    true,
+  );
+  assert.equal(
+    field(replies.find((reply) => reply["id"] === 9), "result", "structuredContent", "requestId"),
+    "resume-1",
+  );
+  assert.equal(field(replies.find((reply) => reply["id"] === 10), "error", "code"), -32602);
+  assert.equal(field(replies.find((reply) => reply["id"] === 11), "error", "code"), -32602);
+
+  const brokerCalls = broker.calls.filter(
+    (call): call is Extract<BrokerCall, { clientId: string }> =>
+      "clientId" in call,
+  );
+  assert.equal(brokerCalls.length, 3);
+  assert.ok(brokerCalls.every((call) => call.clientId === brokerCalls[0]?.clientId));
+  assert.notEqual(brokerCalls[0]?.clientId, "caller-claimed-owner");
+  const controls = broker.calls.filter(
+    (call): call is Extract<BrokerCall, { method: "control" }> =>
+      call.method === "control",
+  );
+  assert.equal(controls.length, 2);
+  assert.equal(controls[0]?.action, "pause");
+  assert.match(controls[0]?.requestId ?? "", /^[0-9a-f-]{36}$/i);
+  assert.deepEqual(controls[1], {
+    method: "control",
+    action: "resume",
+    requestId: "resume-1",
+  });
+  assert.equal(transport.diagnostics.length, 0);
+});
+
+test("missing execute requestId is generated and returned by the accepted job", async () => {
+  const broker = new FakeBroker();
+  const transport = start(broker);
+  transport.input.end(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "execute_python",
+        arguments: {
+          code: "print('generated')",
+          document: { name: "Target", creationId: "creation-1" },
+        },
+      },
+    })}\n`,
+  );
+  await transport.session.closed;
+
+  const response = messages(transport.frames)[0];
+  const requestId = field(response, "result", "structuredContent", "requestId");
+  assert.equal(typeof requestId, "string");
+  assert.match(requestId as string, /^[0-9a-f-]{36}$/i);
+  const submit = broker.calls.find((call) => call.method === "submit");
+  assert.equal(
+    submit?.method === "submit" ? submit.request.requestId : undefined,
+    requestId,
+  );
+});
+
+test("separate stdio transports use different client owners for request reads", async () => {
+  const owners = new Map<string, string>();
+  const broker = new FakeBroker();
+  broker.submit = async (clientId, request) => {
+    broker.calls.push({ method: "submit", clientId, request });
+    owners.set(request.requestId, clientId);
+    return job(request.requestId);
+  };
+  broker.get = async (clientId, id) => {
+    broker.calls.push({ method: "get", clientId, requestId: id });
+    if (owners.get(id) !== clientId) throw new Error("not found");
+    return job(id);
+  };
+
+  const owner = start(broker);
+  const other = start(broker);
+  owner.input.end(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "execute_python",
+        arguments: {
+          requestId: "private-request",
+          code: "print('private')",
+          document: { name: "Target", creationId: "creation-1" },
+        },
+      },
+    })}\n`,
+  );
+  other.input.end(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "get_request",
+        arguments: { requestId: "private-request" },
+      },
+    })}\n`,
+  );
+  await Promise.all([owner.session.closed, other.session.closed]);
+
+  const submit = broker.calls.find((call) => call.method === "submit");
+  const read = broker.calls.find((call) => call.method === "get");
+  assert.ok(submit && read && "clientId" in submit && "clientId" in read);
+  assert.notEqual(submit.clientId, read.clientId);
+  assert.equal(field(messages(owner.frames)[0], "result", "structuredContent", "requestId"), "private-request");
+  const denied = messages(other.frames)[0];
+  assert.equal(field(denied, "error", "code"), -32000);
+  assert.equal(JSON.stringify(denied).includes("job-private-request"), false);
+});
+
+test("oversized broker results return a bounded no-retry response with the requestId", async () => {
+  const broker = new FakeBroker();
+  broker.get = async (clientId, id) => {
+    broker.calls.push({ method: "get", clientId, requestId: id });
+    return { ...job(id), result: { payload: "x".repeat(8 * 1024 * 1024) } };
+  };
+  const transport = start(broker);
+  transport.input.end(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "get_request",
+        arguments: { requestId: "large-result" },
+      },
+    })}\n`,
+  );
+  await transport.session.closed;
+
+  const bytes = Buffer.concat(transport.frames);
+  assert.ok(bytes.length < MCP_MAX_STDOUT_FRAME_BYTES);
+  const response = messages(transport.frames)[0];
+  assert.equal(field(response, "error", "code"), -32000);
+  assert.deepEqual(field(response, "error", "data"), {
+    retry: false,
+    requestId: "large-result",
+  });
+});
+
+test("framing recovers after malformed JSON, invalid UTF-8, and an oversized frame", async () => {
+  const transport = start(new FakeBroker());
+  const oversized = Buffer.concat([
+    Buffer.alloc(10 * 1024 * 1024 + 1, 0x61),
+    Buffer.from("\n"),
+  ]);
+  const tail = Buffer.from(
+    [
+      JSON.stringify({ jsonrpc: "2.0", id: 30, method: "not-a-method" }),
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 31,
+        method: "initialize",
+        params: { protocolVersion: "2025-11-25" },
+      }),
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 32,
+        method: "initialize",
+        params: { protocolVersion: "unsupported", capabilities: {} },
+      }),
+      JSON.stringify({ jsonrpc: "2.0", id: 20, method: "ping" }),
+    ].join("\n"),
+    "utf8",
+  );
+  transport.input.end(
+    Buffer.concat([
+      Buffer.from(
+        '{"jsonrpc":"2.0","id":1,"method":\n' +
+          '{"jsonrpc":"2.0","id":false,"method":"ping"}\n',
+      ),
+      Buffer.from([0xff, 0x0a]),
+      oversized,
+      tail,
+    ]),
+  );
+  await transport.session.closed;
+
+  const replies = messages(transport.frames);
+  assert.deepEqual(
+    replies
+      .filter((reply) => reply["error"] !== undefined)
+      .map((reply) => field(reply, "error", "code"))
+      .sort((left, right) => Number(left) - Number(right)),
+    [-32700, -32700, -32602, -32601, -32600, -32600],
+  );
+  assert.deepEqual(replies.find((reply) => reply["id"] === 20), {
+    jsonrpc: "2.0",
+    id: 20,
+    result: {},
+  });
+  assert.equal(
+    field(replies.find((reply) => reply["id"] === 32), "result", "protocolVersion"),
+    "2025-06-18",
+  );
+});
+
+test("EOF waits for a submitted broker operation and does not cancel it", async () => {
+  let resolveSubmit!: (value: JobView) => void;
+  let signalSubmit!: () => void;
+  const submitted = new Promise<void>((resolve) => {
+    signalSubmit = resolve;
+  });
+  const broker = new FakeBroker();
+  broker.submit = async (clientId, request) => {
+    broker.calls.push({ method: "submit", clientId, request });
+    signalSubmit();
+    return new Promise<JobView>((resolve) => {
+      resolveSubmit = resolve;
+    });
+  };
+  const transport = start(broker);
+  transport.input.end(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "execute_python",
+        arguments: {
+          requestId: "accepted-before-eof",
+          code: "print('running')",
+          document: { name: "Target", creationId: "creation-1" },
+        },
+      },
+    })}\n`,
+  );
+
+  await submitted;
+  let closed = false;
+  void transport.session.closed.then(() => {
+    closed = true;
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(closed, false);
+  assert.equal(broker.calls.some((call) => call.method === "cancel"), false);
+
+  resolveSubmit(job("accepted-before-eof"));
+  await transport.session.closed;
+  assert.equal(messages(transport.frames).length, 1);
+});
+
+test("supported protocol versions retain the prior MCP compatibility set", () => {
+  assert.deepEqual(MCP_PROTOCOL_VERSIONS, [
+    "2024-11-05",
+    "2025-03-26",
+    "2025-06-18",
+    "2025-11-25",
+  ]);
+});
