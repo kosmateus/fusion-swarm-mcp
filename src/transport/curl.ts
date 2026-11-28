@@ -55,22 +55,23 @@ function safeCauseCode(cause: unknown): string | undefined {
   }
 }
 
-function parseCurlBytes(output: Buffer): {
+export function parseCurlBytes(output: Buffer | string): {
   status: number;
   headers: Readonly<Record<string, string>>;
   body: Buffer;
 } {
+  const buffer = Buffer.isBuffer(output) ? output : Buffer.from(output);
   let offset = 0;
-  while (offset < output.length) {
-    let end = output.indexOf("\r\n\r\n", offset);
+  while (offset < buffer.length) {
+    let end = buffer.indexOf("\r\n\r\n", offset);
     let separator = 4;
-    const lfEnd = output.indexOf("\n\n", offset);
+    const lfEnd = buffer.indexOf("\n\n", offset);
     if (lfEnd !== -1 && (end === -1 || lfEnd < end)) {
       end = lfEnd;
       separator = 2;
     }
     if (end === -1) break;
-    const lines = output
+    const lines = buffer
       .subarray(offset, end)
       .toString("latin1")
       .split(/\r?\n/);
@@ -91,7 +92,7 @@ function parseCurlBytes(output: Buffer): {
     offset = end + separator;
     if (status >= 100 && status < 200 && status !== 101) continue;
     if (status < 200 || status > 599) break;
-    const body = output.subarray(offset);
+    const body = buffer.subarray(offset);
     const length = headers["content-length"];
     if (
       length !== undefined &&
@@ -165,18 +166,28 @@ export async function postCurl(
   }
 }
 
-function requestCurlBytes(
+export function requestCurlBytes(
   request: {
     url: string;
     curlPath?: string | undefined;
-    body: Uint8Array;
+    method?: "POST" | "GET";
+    body?: Uint8Array;
     headers: Readonly<Record<string, string>>;
     timeoutMs: number;
     maxBuffer: number;
     signal?: AbortSignal | undefined;
   },
-  spawnImpl: Spawn,
+  spawnImpl: Spawn = spawn,
 ): Promise<ReturnType<typeof parseCurlBytes>> {
+  if (
+    request.method === "GET" &&
+    (request.url !== "http://127.0.0.1:8765/health" ||
+      request.body !== undefined ||
+      Object.keys(request.headers).length !== 0)
+  )
+    throw new Error(
+      "Private health GET requires the fixed endpoint without headers or body",
+    );
   const url = new URL(request.url);
   if (
     /[\x00-\x1f\x7f]/.test(request.url) ||
@@ -219,7 +230,7 @@ function requestCurlBytes(
     "--max-time",
     String(timeoutMs / 1000),
     "--request",
-    "POST",
+    request.method ?? "POST",
     "--config",
     "-",
   ];
@@ -229,7 +240,8 @@ function requestCurlBytes(
       ...Object.entries(headers).map(
         ([key, value]) => `header = ${quote(`${key}: ${value}`)}`,
       ),
-    ].join("\n") + '\ndata-binary = "';
+    ].join("\n") +
+    (request.method === "GET" ? "\n" : '\ndata-binary = "');
   const escapes: Readonly<Record<number, string>> = {
     34: '\\"',
     92: "\\\\",
@@ -238,7 +250,9 @@ function requestCurlBytes(
     11: "\\v",
     13: "\\r",
   };
-  const body = Buffer.from(request.body);
+  if (request.method === "GET" && request.body !== undefined)
+    throw new Error("GET byte requests must not carry a body");
+  const body = Buffer.from(request.body ?? []);
   const bodyParts: Buffer[] = [];
   let start = 0;
   for (let index = 0; index < body.length; index++) {
@@ -255,7 +269,7 @@ function requestCurlBytes(
   const config = Buffer.concat([
     Buffer.from(prefix),
     ...bodyParts,
-    Buffer.from('"\n'),
+    Buffer.from(request.method === "GET" ? "" : '"\n'),
   ]);
 
   return new Promise((resolve, reject) => {

@@ -5,8 +5,10 @@ import * as http from "node:http";
 import { test, type TestContext } from "node:test";
 import {
   parse,
+  parseCurlBytes,
   postCurl,
   postHttp,
+  requestCurlBytes,
   type Spawn,
 } from "../src/transport/index.js";
 
@@ -244,6 +246,53 @@ test("real curl submits exact request bytes and returns raw SSE without followin
   assert.equal(redirect.raw, "move");
   assert.equal(redirectTargets, 0);
   assert.equal(seen.length, 2);
+});
+
+test("raw curl byte API preserves request and response bytes on an ephemeral local port", async (t) => {
+  let requestBody: Buffer | undefined;
+  const responseBody = Buffer.from([0, 255, 10, 34]);
+  const url = await localServer(t, (request, response, body) => {
+    requestBody = body;
+    response.writeHead(202, {
+      "Content-Length": String(responseBody.length),
+      "X-Transport": "raw",
+    });
+    response.end(responseBody);
+  });
+  const body = Buffer.from("payload with newline\nand UTF-8 λ");
+  const response = await requestCurlBytes({
+    url: `${url}/bytes`,
+    curlPath: "/usr/bin/curl",
+    body,
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": String(body.length),
+    },
+    timeoutMs: 3000,
+    maxBuffer: 4096,
+  });
+
+  assert.deepEqual(requestBody, body);
+  assert.equal(response.status, 202);
+  assert.equal(response.headers["x-transport"], "raw");
+  assert.deepEqual(response.body, responseBody);
+  assert.deepEqual(
+    parseCurlBytes(
+      Buffer.concat([
+        Buffer.from(
+          `HTTP/1.1 202 Accepted\r\nContent-Length: ${responseBody.length}\r\n\r\n`,
+        ),
+        responseBody,
+      ]),
+    ).body,
+    responseBody,
+  );
+  assert.equal(
+    parseCurlBytes(
+      "HTTP/1.1 202 Accepted\nContent-Length: 2\n\n{}",
+    ).status,
+    202,
+  );
 });
 
 test("real curl preserves HTTP error status and classifies failures as unknown without retry", async (t) => {
