@@ -10,7 +10,7 @@ import type {
   RecoveryRequest,
   TerminalExecution,
 } from "../broker/executor";
-import { durable, readJson } from "../broker/adapters/records";
+import { durable, readJson, syncDirectory } from "../broker/adapters/records";
 import type { PhysicalTurnBinding } from "../native/generation-contracts";
 import { createNativeMcpClient } from "../native/mcp-client";
 import type { prepareNativeRuntime } from "../native/runtime";
@@ -188,6 +188,10 @@ export const createNativeExecutor = (options: {
       "jobId" in pointer &&
       pointer.jobId === null
     ) {
+      // A previous atomic rename may have become visible before its directory
+      // fsync failed. Complete that durability boundary before releasing the lane.
+      syncDirectory(directory);
+      outstanding = undefined;
       pendingPhysicalTurn = false;
       return { kind: "released" };
     }

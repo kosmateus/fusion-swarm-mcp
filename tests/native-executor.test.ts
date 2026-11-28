@@ -411,4 +411,56 @@ test("real checker → private journal → Native protocol → Python → bound 
     jobId: null,
   });
   assert.equal(calls, 4, "A fresh Native release proof does not retransmit A");
+
+  const fsync = fs.fsyncSync;
+  let eioRaised = false;
+  let successfulDirectorySyncs = 0;
+  fs.fsyncSync = (fd) => {
+    if (
+      fs.fstatSync(fd).isDirectory() &&
+      calls === 5 &&
+      JSON.parse(fs.readFileSync(activeFile, "utf8")).jobId === null
+    ) {
+      if (!eioRaised) {
+        eioRaised = true;
+        throw Object.assign(
+          new Error("Injected directory fsync failure after rename"),
+          { code: "EIO" }
+        );
+      }
+      successfulDirectorySyncs++;
+    }
+    fsync(fd);
+  };
+  try {
+    const job = input("directory-fsync-failure", "target-b");
+    const bytes = await holding.prepare(job);
+    await assert.rejects(
+      holding.execute({
+        jobId: job.jobId,
+        requestId: job.request.requestId,
+        document: job.request.document,
+        sourceBytes: bytes,
+        hashes: job.hashes,
+        attempt: 1,
+        attemptId: randomUUID(),
+      }),
+      { code: "EIO" }
+    );
+    assert.equal(holding.needsPhysicalRefresh(), true);
+    assert.equal((await holding.recover()).kind, "released");
+    assert.equal(
+      successfulDirectorySyncs,
+      1,
+      "Visible idle still requires a successful directory fsync"
+    );
+    assert.equal(holding.needsPhysicalRefresh(), false);
+    assert.equal(
+      calls,
+      5,
+      "Durability retry does not retransmit the operation"
+    );
+  } finally {
+    fs.fsyncSync = fsync;
+  }
 });
