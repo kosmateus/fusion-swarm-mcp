@@ -1,4 +1,5 @@
-export type PythonCheckStatus = "passed" | "failed" | "incomplete" | "tool_error";
+export type PythonCheckStatus =
+  "passed" | "failed" | "incomplete" | "tool_error";
 
 export interface PythonCheckDiagnostic {
   readonly severity: "error" | "warning" | "information";
@@ -71,6 +72,6 @@ export interface PythonCheckReport {
 export interface PythonChecker {
   check(
     request: PythonCheckRequest,
-    options?: { readonly signal?: AbortSignal },
+    options?: { readonly signal?: AbortSignal }
   ): Promise<PythonCheckReport>;
 }

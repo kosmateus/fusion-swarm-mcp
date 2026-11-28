@@ -14,14 +14,14 @@ export interface CheckerProcessResult {
 }
 
 /** No shell, stdin code execution, inherited Python paths or package installers. */
-export function runCheckerProcess(
+export const runCheckerProcess = (
   executable: string,
   args: readonly string[],
   cwd: string,
   limits: CheckerProcessLimits,
   input = "",
-  signal?: AbortSignal,
-): Promise<CheckerProcessResult> {
+  signal?: AbortSignal
+): Promise<CheckerProcessResult> => {
   if (signal?.aborted)
     return Promise.resolve({
       code: null,
@@ -91,4 +91,4 @@ export function runCheckerProcess(
       });
     });
   });
-}
+};

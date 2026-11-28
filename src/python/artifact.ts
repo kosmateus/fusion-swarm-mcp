@@ -17,9 +17,9 @@ export interface SourceInput {
   readonly embedded?: boolean;
 }
 
-export function preparePythonArtifact(
-  inputs: readonly SourceInput[],
-): PreparedPythonArtifact {
+export const preparePythonArtifact = (
+  inputs: readonly SourceInput[]
+): PreparedPythonArtifact => {
   const ids = new Set<string>();
   const filenames = new Set<string>();
   const units: PythonSourceUnit[] = [];
@@ -44,7 +44,7 @@ export function preparePythonArtifact(
         source: input.source,
         role: input.role,
         sha256: hash(input.source),
-      }),
+      })
     );
     if (input.embedded) continue;
     const count = input.source.split("\n").length;
@@ -54,7 +54,7 @@ export function preparePythonArtifact(
         generatedStartLine: line,
         generatedEndLine: line + count - 1,
         sourceStartLine: 1,
-      }),
+      })
     );
     parts.push(input.source);
     line += count + 1;
@@ -66,7 +66,7 @@ export function preparePythonArtifact(
   const request = null;
   const sha256 = hash(Buffer.from(bytes));
   const artifactHash = hash(
-    JSON.stringify({ version: 1, units, context, request, sourceMap, sha256 }),
+    JSON.stringify({ version: 1, units, context, request, sourceMap, sha256 })
   );
   return Object.freeze({
     version: 1,
@@ -80,9 +80,11 @@ export function preparePythonArtifact(
     sha256,
     artifactHash,
   });
-}
+};
 
-export function verifyPythonArtifact(artifact: PreparedPythonArtifact): void {
+export const verifyPythonArtifact = (
+  artifact: PreparedPythonArtifact
+): void => {
   if (artifact.version !== 1 || artifact.runtimeVersion !== "python-sdk-v1") {
     throw new Error("Unsupported prepared Python artifact version");
   }
@@ -100,14 +102,14 @@ export function verifyPythonArtifact(artifact: PreparedPythonArtifact): void {
       request: artifact.request,
       sourceMap: artifact.sourceMap,
       sha256: artifact.sha256,
-    }),
+    })
   );
   if (
     expected !== artifact.artifactHash ||
     artifact.units.some((unit) => hash(unit.source) !== unit.sha256)
   ) {
     throw new Error(
-      "Prepared Python artifact identity changed after preparation",
+      "Prepared Python artifact identity changed after preparation"
     );
   }
-}
+};
