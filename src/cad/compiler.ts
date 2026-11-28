@@ -55,17 +55,25 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
   const prepare = (input: CadOperationInput): PreparedCadOperation => {
     const method = methods.get(input.operation);
     if (!method) throw new Error(`Unknown CAD operation: ${input.operation}`);
-    const wrapperSource = method.buildWrapper({
+    const buildInput = {
       data: input.data,
       document: input.document,
-    });
+    };
+    const sourcePlan = {
+      ...method,
+      conditions:
+        typeof method.conditions === "function"
+          ? method.conditions(buildInput)
+          : method.conditions,
+    };
+    const wrapperSource = method.buildWrapper(buildInput);
     if (typeof wrapperSource !== "string" || !wrapperSource.trim())
       throw new Error(
         `CAD method returned an empty wrapper: ${input.operation}`
       );
     const sources = prepareRegisteredCadSources(
       options.sourceRoot,
-      method,
+      sourcePlan,
       wrapperSource
     );
     const artifact = preparePythonArtifact([

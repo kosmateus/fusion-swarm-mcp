@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { SourceInput } from "../python/artifact";
 import type {
-  CadMethodModule,
+  CadSourcePlan,
   CadSourceDefinition,
   CadSourceReference,
 } from "./types";
@@ -108,7 +108,7 @@ export const loadCadSourceDefinitions = (
 
 export const resolveCadSourceClosure = (
   sourceRoot: string,
-  method: CadMethodModule
+  method: CadSourcePlan
 ): readonly SourceInput[] => {
   const symbols = planPayloadDependencies(
     method.definitions,
@@ -156,7 +156,7 @@ export const resolveCadSourceClosure = (
 
 export const prepareRegisteredCadSources = (
   sourceRoot: string,
-  method: CadMethodModule,
+  method: CadSourcePlan,
   wrapperSource: string
 ): readonly SourceInput[] => {
   const units = [...resolveCadSourceClosure(sourceRoot, method)];
