@@ -72,6 +72,12 @@ export const classifyModule = (filename) => {
     return { kind: "composition" };
   }
 
+  // CAD modules compile source-bound Python payloads; they share the Python
+  // adapter boundary, not the broker's shared/core domain.
+  if (topLevel === "cad") {
+    return { kind: "adapter", family: "python" };
+  }
+
   const adapter = parts.find((part) => adapterFamilies.has(part));
   if (adapter) {
     return { kind: "adapter", family: adapter };
