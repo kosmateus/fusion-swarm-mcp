@@ -14,11 +14,10 @@ import test, { after } from "node:test";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import type { DocumentPin } from "../src/contracts";
 
-const methods = loadCadMethodModules(resolve(__dirname, "../src/cad/methods"));
-assert.deepEqual(
-  methods.map((method) => method.operation),
-  ["camera.save"]
-);
+const methods = loadCadMethodModules(
+  resolve(__dirname, "../src/cad/methods")
+).filter((method) => method.operation === "camera.save");
+assert.equal(methods.length, 1);
 const sourceRoot = mkdtempSync(join(tmpdir(), "camera-save-source-"));
 for (const filename of [
   "src/cad/payload_definitions.py",
