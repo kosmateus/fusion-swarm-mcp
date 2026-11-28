@@ -168,6 +168,78 @@ test("an established swarm owner cannot be rebound after its namespace mapping i
   );
 });
 
+test("an interrupted restart cannot move an established queue whose snapshot directory is missing", (t) => {
+  const root = fs.mkdtempSync(
+    path.join(os.tmpdir(), "swarm-namespace-interrupted-")
+  );
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const physicalDirectory = path.join(root, "physical");
+  const a = path.join(root, "queue-a");
+  const moved = path.join(root, "queue-a-moved");
+  const b = path.join(root, "queue-b");
+  for (const directory of [physicalDirectory, a, b])
+    fs.mkdirSync(directory, { mode: 0o700 });
+  fs.writeFileSync(
+    path.join(physicalDirectory, "queue-state.json"),
+    JSON.stringify({
+      version: 1,
+      jobs: { old: { state: "succeeded" } },
+    })
+  );
+  const bind = (directory: string) =>
+    prepareQueueNamespace({
+      physicalDirectory,
+      directory,
+      assertOwned: () => {},
+    });
+  const initial = bind(a);
+  fs.writeFileSync(
+    path.join(a, "queue-state.json"),
+    JSON.stringify({
+      version: 1,
+      instanceId: "instance-a",
+      jobs: { unknown: { state: "needs_reconciliation" } },
+    })
+  );
+  initial.ready("instance-a");
+  bind(a);
+  fs.renameSync(a, moved);
+
+  assert.throws(() => bind(b), {
+    code: "BROKER_NAMESPACE_REQUIRES_RECONCILIATION",
+  });
+  assert.equal(
+    fs.existsSync(a),
+    false,
+    "restoring a missing queue must not recreate it"
+  );
+  assert.deepEqual(
+    JSON.parse(
+      fs.readFileSync(path.join(physicalDirectory, "swarm-queue.json"), "utf8")
+    ),
+    {
+      version: 1,
+      directory: a,
+      state: "initializing",
+      instanceId: "instance-a",
+    }
+  );
+  assert.deepEqual(
+    JSON.parse(
+      fs.readFileSync(
+        path.join(physicalDirectory, "swarm-queue-established.json"),
+        "utf8"
+      )
+    ),
+    { version: 1, directory: a, instanceId: "instance-a" }
+  );
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(moved, "queue-state.json"), "utf8"))
+      .jobs.unknown.state,
+    "needs_reconciliation"
+  );
+});
+
 test("namespace migration refuses a previous queue with an unresolved snapshot journal", (t) => {
   const root = fs.mkdtempSync(
     path.join(os.tmpdir(), "swarm-namespace-journal-")

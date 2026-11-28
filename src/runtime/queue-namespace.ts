@@ -25,6 +25,12 @@ const read = (file: string, maximum: number): unknown => {
   }
 };
 const snapshot = (directory: string) => {
+  try {
+    fs.lstatSync(directory);
+  } catch (error) {
+    if (missing(error)) return undefined;
+    throw error;
+  }
   const serialized = createSnapshotStore(directory).restore();
   if (serialized === null) return undefined;
   const value = decodeAdmissionJson(serialized);
@@ -135,7 +141,12 @@ export const prepareQueueNamespace = (options: {
     }
     const prior = snapshot(previous["directory"]);
     if (prior === undefined) {
-      if (previous["state"] === "ready" || hasEvidence(previous["directory"]))
+      if (
+        previous["state"] === "ready" ||
+        (object(established) &&
+          established["directory"] === previous["directory"]) ||
+        hasEvidence(previous["directory"])
+      )
         refuse(
           "The previous queue snapshot is missing; it cannot be replaced by an empty store"
         );
