@@ -36,7 +36,7 @@ if _CAD_TYPE_CHECKING:
         "_CadPinDocumentT", bound=_CadPinDocument, covariant=True
     )
     _CadPinApplicationT = _CAD_TYPEVAR(
-        "_CadPinApplicationT", bound=_CadPinDocument
+        "_CadPinApplicationT", bound=_CadPinDocument, covariant=True
     )
     class _CadPinDocuments(_CAD_PROTOCOL, _CAD_GENERIC[_CadPinDocumentT]):
         @property
@@ -48,11 +48,7 @@ if _CAD_TYPE_CHECKING:
         @property
         def documents(
             self,
-        ) -> (
-            _CadPinDocuments[_CadPinApplicationT]
-            | list[_CadPinApplicationT]
-            | tuple[_CadPinApplicationT, ...]
-        ): ...
+        ) -> _CadPinDocuments[_CadPinApplicationT]: ...
 
     class _CadPinFileIdDocument(_CadPinDocument, _CAD_PROTOCOL):
         @property
@@ -106,7 +102,13 @@ def _cad_document_target(
         _cad_document_pin_validate_version(pin)
     else:
         _cad_document_pin_validate_file_id(pin)
-    document = _cad_document_target_identity(app, name, creation_id)
+    collection = app.documents
+    documents = (
+        list(collection)
+        if isinstance(collection, (list, tuple))
+        else [collection.item(index) for index in range(collection.count)]
+    )
+    document = _cad_document_target_identity(documents, name, creation_id)
     if version is not None:
         _cad_document_pin_verify_version(document, pin, name)
     elif file_id is not None:
@@ -114,9 +116,7 @@ def _cad_document_target(
     return document
 
 
-def _cad_document_pin_identity(
-    pin: object,
-) -> "tuple[dict[str, object], str, str]":
+def _cad_document_pin_names(pin: object) -> "tuple[str, str]":
     from typing import cast as _cad_document_cast
 
     if not isinstance(pin, dict):
@@ -133,18 +133,21 @@ def _cad_document_pin_identity(
         or creation_id.startswith("-")
     ):
         raise ValueError("document.creationId must be an exact identity")
-    return pin, name, creation_id
+    return name, creation_id
+
+
+def _cad_document_pin_identity(
+    pin: object,
+) -> "tuple[dict[str, object], str, str]":
+    from typing import cast as _cad_document_cast
+
+    name, creation_id = _cad_document_pin_names(pin)
+    return _cad_document_cast("dict[str, object]", pin), name, creation_id
 
 
 def _cad_document_target_identity(
-    app: "_CadPinApplication[_CadPinApplicationT]", name: str, creation_id: str
+    documents: "list[_CadPinApplicationT]", name: str, creation_id: str
 ) -> "_CadPinApplicationT":
-    collection = app.documents
-    documents = (
-        collection
-        if isinstance(collection, (list, tuple))
-        else [collection.item(index) for index in range(collection.count)]
-    )
     matches: list[_CadPinApplicationT] = []
     for document in documents:
         if document.name != name:
