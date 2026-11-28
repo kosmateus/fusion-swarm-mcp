@@ -1,16 +1,31 @@
 import type { CadMethodModule } from "../types";
 import {
-  cadDocumentDefinitions,
-  cadDocumentSources,
+  cadDocumentPinDefinitions,
+  cadDocumentPinPlan,
+  cadDocumentPinSources,
+  cadDocumentPinTypingSources,
   cadDocumentTypingSources,
 } from "./shared/document";
 
 const cameraSource = "src/cad/methods/camera-save.py";
+const cameraSaveTypingSources = [
+  ...cadDocumentPinTypingSources,
+  ...cadDocumentTypingSources.filter(
+    ({ id }) =>
+      id === "shared.document.type.design" ||
+      id === "shared.document.type.callable" ||
+      id === "shared.document.type._CadProducts"
+  ),
+];
 
 export const cadMethod: CadMethodModule = {
   operation: "camera.save",
-  roots: ["camera_save", "_cad_document_target", "_cad_document_design"],
-  conditions: {},
+  roots: (input) => [
+    "camera_save",
+    "_cad_document_design",
+    ...cadDocumentPinPlan(input.document).roots,
+  ],
+  conditions: (input) => cadDocumentPinPlan(input.document).conditions,
   definitions: [
     {
       symbol: "camera_save",
@@ -47,7 +62,7 @@ export const cadMethod: CadMethodModule = {
     },
     { symbol: "_camera_math", sourceId: "camera.math", dependencies: [] },
     { symbol: "adsk", sourceId: "camera.adsk", dependencies: [] },
-    ...cadDocumentDefinitions,
+    ...cadDocumentPinDefinitions,
   ],
   sources: [
     {
@@ -87,19 +102,26 @@ export const cadMethod: CadMethodModule = {
       symbol: "adsk",
       importName: "adsk.core",
     },
-    ...cadDocumentSources,
+    ...cadDocumentPinSources,
   ],
-  typingSources: cadDocumentTypingSources,
+  typingSources: cameraSaveTypingSources,
   buildWrapper: ({ data, document }) => {
     const input = JSON.stringify({ data, document });
+    const pinDocumentType =
+      document.version !== undefined && document.version !== null
+        ? "_CadPinVersionDocument"
+        : document.fileId !== undefined && document.fileId !== null
+          ? "_CadPinFileIdDocument"
+          : "_CadPinDocument";
     return [
       "from typing import cast",
       "import json",
       `request = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
-      "app = adsk.core.Application.get()",
-      'doc = _cad_document_target(cast("_CadApplication", app), request["document"])',
+      `app = cast("_CadPinApplication[${pinDocumentType}]", adsk.core.Application.get())`,
+      'pin = cast("dict[str, object]", request["document"])',
+      ...cadDocumentPinPlan(document).selectionLines(),
       "_cad_document_design(doc)",
-      'print(json.dumps(camera_save(app, cast("adsk.core.Document", doc)), allow_nan=False))',
+      'print(json.dumps(camera_save(cast("adsk.core.Application", app), cast("adsk.core.Document", doc)), allow_nan=False))',
       "",
     ].join("\n");
   },
