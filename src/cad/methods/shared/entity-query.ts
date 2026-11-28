@@ -18,6 +18,11 @@ export const cadEntityQueryFacetDefinitions: readonly CadSourceDefinition[] = [
     sourceId: "shared.entity-query.candidate-bodies",
     dependencies: [],
   },
+  {
+    symbol: "_entity_native_body_snapshot",
+    sourceId: "shared.entity-query.native-body-snapshot",
+    dependencies: [],
+  },
 ];
 
 export const cadEntityQueryFacetSources: readonly CadSourceReference[] =
@@ -26,6 +31,15 @@ export const cadEntityQueryFacetSources: readonly CadSourceReference[] =
     filename,
     symbol,
   }));
+
+export const cadEntityQueryFacetTypingSources: readonly CadSourceReference[] = [
+  {
+    id: "shared.entity-context.typing.Mapping",
+    filename: "src/cad/methods/shared/entity-context.py",
+    symbol: "Mapping",
+    importName: "collections.abc.Mapping",
+  },
+];
 
 export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
   ...cadEntityQueryFacetDefinitions,

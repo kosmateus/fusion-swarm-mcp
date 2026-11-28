@@ -6,6 +6,7 @@ import { createCadRuntime } from "../src/cad";
 import {
   cadEntityQueryFacetDefinitions,
   cadEntityQueryFacetSources,
+  cadEntityQueryFacetTypingSources,
 } from "../src/cad/methods/shared/entity-query";
 import { createPythonAdmission } from "../src/python";
 
@@ -110,4 +111,58 @@ test("native body enumeration does not emit other entity collections or filters"
     typingRoot: path.resolve("runtime/python/typing"),
   });
   await admission.check(admission.prepare(prepared.request.code));
+});
+
+test("body snapshot keeps historical output without general geometry and context code", async () => {
+  const runtime = createCadRuntime({
+    sourceRoot: process.cwd(),
+    methods: [
+      {
+        operation: "fixture.query-body-snapshot",
+        roots: ["_entity_native_body_snapshot"],
+        conditions: {},
+        definitions: cadEntityQueryFacetDefinitions,
+        sources: cadEntityQueryFacetSources,
+        typingSources: cadEntityQueryFacetTypingSources,
+        buildWrapper: () =>
+          [
+            "if TYPE_CHECKING:",
+            "    import adsk.fusion",
+            'print("BODY_SNAPSHOT_COMPILED")',
+            "",
+          ].join("\n"),
+      },
+    ],
+  });
+  const prepared = runtime.prepare({
+    operation: "fixture.query-body-snapshot",
+    data: { kind: "body" },
+    document: { name: "Owned", creationId: "offline-owned-query" },
+  });
+  for (const unused of [
+    "CadContext",
+    "FeatureHealthStates",
+    "Sketch",
+    "Profile",
+    "worldGeometry",
+    "radius",
+    "_entity_geometry",
+    "_entity_frame",
+    "_entity_neighbors",
+    "occurrence",
+    "groupBy",
+  ]) {
+    assert.equal(prepared.request.code.includes(unused), false, unused);
+  }
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(prepared.request.code));
+  const behavior = spawnSync(
+    "python3",
+    ["-I", "-S", "-B", "tests/fixtures/query-body-snapshot-test.py"],
+    { encoding: "utf8" }
+  );
+  assert.equal(behavior.status, 0, behavior.stderr);
+  assert.match(behavior.stdout, /BODY_SNAPSHOT_PASS/);
 });
