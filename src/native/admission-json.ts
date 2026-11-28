@@ -55,7 +55,6 @@ export const decodeAdmissionJson = (text: string): unknown => {
       const end = array ? "]" : "}";
       cursor++;
       const keys = array ? undefined : new Set<string>();
-      let index = 0;
       space();
       if (text[cursor] === end) {
         cursor++;
@@ -63,11 +62,9 @@ export const decodeAdmissionJson = (text: string): unknown => {
       }
       while (true) {
         space();
-        let key: string;
-        if (array) key = String(index++);
-        else {
+        if (!array) {
           if (text[cursor] !== '"') return fail();
-          key = string(true);
+          const key = string(true);
           if (keys!.has(key)) return fail();
           keys!.add(key);
           space();
@@ -108,7 +105,7 @@ export const decodeAdmissionJson = (text: string): unknown => {
 /** Copy data properties only; never invoke getters or serialization hooks. */
 export const admissionData = (
   value: unknown,
-  seen = new Set<object>(),
+  seen = new Set<object>()
 ): unknown => {
   if (types.isProxy(value))
     throw new Error("Proxy admission input is forbidden");

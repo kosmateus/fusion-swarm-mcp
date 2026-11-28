@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { createBroker } from "../broker";
-import { createBrokerEvidenceStore, createSnapshotStore } from "../broker/adapters/fs-store";
+import {
+  createBrokerEvidenceStore,
+  createSnapshotStore,
+} from "../broker/adapters/fs-store";
 import * as records from "../broker/adapters/records";
 import type { BrokerEvidenceStore } from "../broker/persistence";
 import { decodeExecuteRequest } from "../contracts";
@@ -36,57 +39,116 @@ export const startBrokerRuntime = async (options: {
   };
   try {
     const profile = await discoverNormalNativeRuntime(directory);
-    if (!profile) throw new Error("The supported Fusion ADDIN runtime is unavailable");
+    if (!profile)
+      throw new Error("The supported Fusion ADDIN runtime is unavailable");
     // Native authority is global to Fusion, not a second producer per logical
     // queue. Retain its observed namespace instead of bypassing it with a store.
     const physicalDirectory = profile.ownerQueueDirectory ?? directory;
     if (physicalDirectory !== directory)
-      physicalLifetime = claimBrokerLifetime({ dir: physicalDirectory, store: records });
+      physicalLifetime = claimBrokerLifetime({
+        dir: physicalDirectory,
+        store: records,
+      });
     const physicalOwner = physicalLifetime ?? lifetime;
     const namespace = prepareQueueNamespace({
-      physicalDirectory, directory,
+      physicalDirectory,
+      directory,
       existingPhysicalOwner: profile.ownerQueueDirectory !== undefined,
-      assertOwned: () => { lifetime.assertOwned(); physicalOwner.assertOwned(); },
+      assertOwned: () => {
+        lifetime.assertOwned();
+        physicalOwner.assertOwned();
+      },
     });
     // Claim first: concurrent clients must not refresh shared resources under a
     // broker that has already taken its source/checker fingerprint.
     await bootstrapPython(root);
     lifetime.assertOwned();
     physicalOwner.assertOwned();
-    const admission = createPythonAdmission({ typingRoot: path.join(root, "runtime/python/typing") });
+    const admission = createPythonAdmission({
+      typingRoot: path.join(root, "runtime/python/typing"),
+    });
     const probe = admission.prepare("pass\n");
     (await admission.check(probe)).fence(probe.source);
     const source = createSourceFence(root);
     const assertOwner = () => {
-      lifetime.assertOwned(); physicalOwner.assertOwned(); source.assert();
+      lifetime.assertOwned();
+      physicalOwner.assertOwned();
+      source.assert();
     };
-    const runtime = await prepareNativeRuntime({
-      directory: physicalDirectory, owner: physicalOwner.owner, buildHash: source.hash,
-      configHash: createHash("sha256").update(JSON.stringify({
-        directory, physicalDirectory, prepareConcurrency: options.prepareConcurrency ?? 10,
-      })).digest("hex"),
-      assertBrokerOwner: assertOwner,
-    }, { discover: async () => profile });
+    const runtime = await prepareNativeRuntime(
+      {
+        directory: physicalDirectory,
+        owner: physicalOwner.owner,
+        buildHash: source.hash,
+        configHash: createHash("sha256")
+          .update(
+            JSON.stringify({
+              directory,
+              physicalDirectory,
+              prepareConcurrency: options.prepareConcurrency ?? 10,
+            })
+          )
+          .digest("hex"),
+        assertBrokerOwner: assertOwner,
+      },
+      { discover: async () => profile }
+    );
     const snapshot = createSnapshotStore(directory);
     const evidence = createBrokerEvidenceStore(directory);
     const evidenceStore: BrokerEvidenceStore = {
-      createRequest: (...args) => { assertOwner(); evidence.createRequest(...args); },
-      readRequest: <T>(id: string) => { assertOwner(); return evidence.readRequest<T>(id); },
-      createDispatch: (...args) => { assertOwner(); evidence.createDispatch(...args); },
-      hasDispatch: (...args) => { assertOwner(); return evidence.hasDispatch(...args); },
-      createResponse: (...args) => { assertOwner(); evidence.createResponse(...args); },
-      readResponse: <T>(id: string, sequence: number) => {
-        assertOwner(); return evidence.readResponse<T>(id, sequence);
+      createRequest: (...args) => {
+        assertOwner();
+        evidence.createRequest(...args);
       },
-      createEvent: (...args) => { assertOwner(); evidence.createEvent(...args); },
-      createReconciliation: (...args) => { assertOwner(); evidence.createReconciliation(...args); },
-      listReconciliations: (...args) => { assertOwner(); return evidence.listReconciliations(...args); },
+      readRequest: <T>(id: string) => {
+        assertOwner();
+        return evidence.readRequest<T>(id);
+      },
+      createDispatch: (...args) => {
+        assertOwner();
+        evidence.createDispatch(...args);
+      },
+      hasDispatch: (...args) => {
+        assertOwner();
+        return evidence.hasDispatch(...args);
+      },
+      createResponse: (...args) => {
+        assertOwner();
+        evidence.createResponse(...args);
+      },
+      readResponse: <T>(id: string, sequence: number) => {
+        assertOwner();
+        return evidence.readResponse<T>(id, sequence);
+      },
+      createEvent: (...args) => {
+        assertOwner();
+        evidence.createEvent(...args);
+      },
+      createReconciliation: (...args) => {
+        assertOwner();
+        evidence.createReconciliation(...args);
+      },
+      listReconciliations: (...args) => {
+        assertOwner();
+        return evidence.listReconciliations(...args);
+      },
     };
-    const executor = createNativeExecutor({ directory, runtime, admission, assertOwner });
+    const executor = createNativeExecutor({
+      directory,
+      runtime,
+      admission,
+      assertOwner,
+    });
     const broker = await createBroker({
       snapshotStore: {
-        restore: () => { assertOwner(); return snapshot.restore(); },
-        commit: (serialized) => { assertOwner(); snapshot.commit(serialized); },
+        restore: () => {
+          assertOwner();
+          return snapshot.restore();
+        },
+        commit: (serialized) => {
+          assertOwner();
+          snapshot.commit(serialized);
+        },
       },
       evidenceStore,
       executor,
@@ -98,16 +160,31 @@ export const startBrokerRuntime = async (options: {
       refresh: () => broker.internal.refreshPhysicalTurn(),
     });
     namespace.ready((await broker.status()).instanceId);
-    ipc = await listenBrokerIpc(resolveBrokerIpcEndpoint(directory), async (message) => {
-      assertOwner();
-      switch (message.method) {
-        case "submit": return broker.submit(message.clientId, decodeExecuteRequest(message.input));
-        case "get": return broker.get(message.clientId, message.input.requestId);
-        case "cancel": return broker.cancel(message.clientId, message.input.requestId);
-        case "status": return broker.status();
-        case "control": return broker.control(message.input.action, message.input.requestId);
-      }
-    }, { assertOwner });
+    ipc = await listenBrokerIpc(
+      resolveBrokerIpcEndpoint(directory),
+      async (message) => {
+        assertOwner();
+        switch (message.method) {
+          case "submit":
+            return broker.submit(
+              message.clientId,
+              decodeExecuteRequest(message.input)
+            );
+          case "get":
+            return broker.get(message.clientId, message.input.requestId);
+          case "cancel":
+            return broker.cancel(message.clientId, message.input.requestId);
+          case "status":
+            return broker.status();
+          case "control":
+            return broker.control(
+              message.input.action,
+              message.input.requestId
+            );
+        }
+      },
+      { assertOwner }
+    );
     const close = async () => {
       // A missing lifecycle port is an explicit compatibility error, never a
       // reason to release ownership under still-running asynchronous callbacks.
@@ -116,7 +193,12 @@ export const startBrokerRuntime = async (options: {
       physicalLifetime?.release();
       lifetime.release();
     };
-    return Object.freeze({ broker, close, directory, endpoint: resolveBrokerIpcEndpoint(directory) });
+    return Object.freeze({
+      broker,
+      close,
+      directory,
+      endpoint: resolveBrokerIpcEndpoint(directory),
+    });
   } catch (error) {
     await Promise.all([drain(), monitor?.close()]);
     await ipc?.close();

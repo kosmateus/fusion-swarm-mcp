@@ -9,9 +9,14 @@ export const monitorPhysicalTurn = (options: {
   let closing = false;
   const timer = setInterval(() => {
     if (closing || task || !options.pending()) return;
-    task = Promise.resolve().then(options.refresh).catch(() => {
-      // Lack of a release proof keeps the physical hold; it is not success.
-    }).finally(() => { task = undefined; });
+    task = Promise.resolve()
+      .then(options.refresh)
+      .catch(() => {
+        // Lack of a release proof keeps the physical hold; it is not success.
+      })
+      .finally(() => {
+        task = undefined;
+      });
   }, options.intervalMs ?? 1000);
   timer.unref();
   return {

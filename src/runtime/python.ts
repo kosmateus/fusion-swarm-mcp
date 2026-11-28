@@ -21,13 +21,21 @@ if len(_swarm_matches) != 1:
     raise ValueError("DOCUMENT_IDENTITY_MISMATCH")
 _swarm_document = _swarm_matches[0]
 
-${document.fileId === undefined ? "" : `def _swarm_assert_file(_swarm_file: adsk.core.DataFile | None) -> None:
+${
+  document.fileId === undefined
+    ? ""
+    : `def _swarm_assert_file(_swarm_file: adsk.core.DataFile | None) -> None:
     if _swarm_file is None or _swarm_file.id != ${JSON.stringify(document.fileId)}:
         raise ValueError("DOCUMENT_FILE_MISMATCH")
-${document.version === undefined ? "" : `    if _swarm_file.versionNumber != ${document.version}:
+${
+  document.version === undefined
+    ? ""
+    : `    if _swarm_file.versionNumber != ${document.version}:
         raise ValueError("DOCUMENT_VERSION_MISMATCH")
-`}
-`}
+`
+}
+`
+}
 def _swarm_assert_target() -> None:
     if _swarm_document.name != ${JSON.stringify(document.name)} or _swarm_document.creationId != ${JSON.stringify(document.creationId)}:
         raise ValueError("DOCUMENT_IDENTITY_MISMATCH")

@@ -13,11 +13,22 @@ test("guarded discovery retains the existing physical namespace through a read-o
     handoffId: "normal-start-instance-epoch",
     generation: { instance: "instance", epoch: "epoch" },
     endpointURL: "http://127.0.0.1:8765/mcp",
-    physicalRuntime: { pid: 42, birth: "birth", version: "native", source: "source", build: "build" },
+    physicalRuntime: {
+      pid: 42,
+      birth: "birth",
+      version: "native",
+      source: "source",
+      build: "build",
+    },
   };
-  const config = { kind: "fmcad-normal-native-runtime", version: 1, descriptor };
+  const config = {
+    kind: "fmcad-normal-native-runtime",
+    version: 1,
+    descriptor,
+  };
   const ownerQueueDirectory = path.join(root, "previous-physical-owner");
-  const program = `
+  const program =
+    `
 import hashlib,json,sqlite3,sys,types
 from pathlib import Path
 e=json.loads(sys.stdin.read())
@@ -38,19 +49,29 @@ normal=types.ModuleType("lib.normal_runtime")
 normal.discover=lambda: e["config"]
 sys.modules["lib"]=lib
 sys.modules["lib.normal_runtime"]=normal
-` + nativeOwnerDiscovery + `
+` +
+    nativeOwnerDiscovery +
+    `
 assert Path(provision["database"]).read_bytes()==before, "Discovery changed the authority database"
 `;
   for (const epoch of ["epoch", "foreign"]) {
     const result = spawnSync("python3", ["-I", "-c", program], {
       input: JSON.stringify({
-        config, descriptor, epoch, ownerQueue: ownerQueueDirectory,
+        config,
+        descriptor,
+        epoch,
+        ownerQueue: ownerQueueDirectory,
         database: path.join(root, `${epoch}.sqlite`),
-      }), encoding: "utf8", timeout: 5000,
+      }),
+      encoding: "utf8",
+      timeout: 5000,
     });
     if (epoch === "epoch") {
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(JSON.parse(result.stdout), { config, ownerQueueDirectory });
+      assert.deepEqual(JSON.parse(result.stdout), {
+        config,
+        ownerQueueDirectory,
+      });
     } else {
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /Native owner generation changed/);

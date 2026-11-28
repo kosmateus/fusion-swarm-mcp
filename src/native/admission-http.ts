@@ -24,31 +24,31 @@ export type PhysicalTurnStatusRequest = (request: {
 /** Read-only control endpoint. It cannot be redirected into MCP/SDK execution. */
 export const createPhysicalTurnStatusRequest = (
   config: AdmissionTransport = {},
-  dependencies: Dependencies = {},
+  dependencies: Dependencies = {}
 ): PhysicalTurnStatusRequest => {
   return createPhysicalControlRequest(
     "/physical/v1/turn-status",
     config,
-    dependencies,
+    dependencies
   );
 };
 
 /** Historical evidence is passive and authenticated by the current grant. */
 export const createPhysicalTurnHistoryRequest = (
   config: AdmissionTransport = {},
-  dependencies: Dependencies = {},
+  dependencies: Dependencies = {}
 ): PhysicalTurnStatusRequest => {
   return createPhysicalControlRequest(
     "/physical/v1/turn-history",
     config,
-    dependencies,
+    dependencies
   );
 };
 
 const createPhysicalControlRequest = (
   pathname: "/physical/v1/turn-status" | "/physical/v1/turn-history",
   config: AdmissionTransport,
-  dependencies: Dependencies,
+  dependencies: Dependencies
 ): PhysicalTurnStatusRequest => {
   const post = createBytePost(config, dependencies, 65536);
   return (request) => {
@@ -64,7 +64,7 @@ const createPhysicalControlRequest = (
       endpoint.hash
     )
       throw new Error(
-        "Physical turn status requires its exact private control endpoint",
+        "Physical turn status requires its exact private control endpoint"
       );
     return post(request);
   };
@@ -73,7 +73,7 @@ const createPhysicalControlRequest = (
 const createBytePost = (
   config: AdmissionTransport,
   dependencies: Dependencies,
-  limit: number,
+  limit: number
 ): PhysicalTurnStatusRequest => {
   const transport = config.transport ?? "node";
   if (transport !== "node" && transport !== "windows-curl")
@@ -97,7 +97,7 @@ const createBytePost = (
           timeoutMs,
           maxBuffer: limit,
         },
-        dependencies.spawn,
+        dependencies.spawn
       );
       return { status: response.status, body: response.body };
     };
@@ -129,7 +129,7 @@ const createBytePost = (
       // Node's bundled undici types. Keep that version bridge at the call.
       const response = await fetchOnce(
         endpoint,
-        init as unknown as RequestInit,
+        init as unknown as RequestInit
       );
       const chunks: Uint8Array[] = [];
       let size = 0;

@@ -22,7 +22,7 @@ export const prepareBrokerPhysicalGeneration = (options: {
   runtime: Omit<PhysicalGenerationDescriptor, "brokerOwner">;
   clientId: string;
   provision(
-    descriptor: PhysicalGenerationDescriptor,
+    descriptor: PhysicalGenerationDescriptor
   ): Promise<{ grantFile: string; grantDigest: string }>;
   transport?: "node" | "windows-curl";
 }) => {
@@ -36,7 +36,7 @@ export const prepareBrokerPhysicalGeneration = (options: {
     throw Object.assign(
       new Error(
         "Physical generation has not been prepared" +
-          (guardCode === undefined ? "" : ` (${guardCode})`),
+          (guardCode === undefined ? "" : ` (${guardCode})`)
       ),
       {
         code: "PHYSICAL_GENERATION_REJECTED",
@@ -44,14 +44,14 @@ export const prepareBrokerPhysicalGeneration = (options: {
         ...(issuanceAttempted
           ? { grantIssuance: "unknown" }
           : { notStarted: true }),
-      },
+      }
     );
   };
   const current = () => {
     return authorization ?? unavailable();
   };
   return {
-    async preparePhysicalGeneration(context: PhysicalGenerationClaim) {
+    preparePhysicalGeneration: async (context: PhysicalGenerationClaim) => {
       if (attempted) unavailable();
       attempted = true;
       context.assertBrokerOwner();
@@ -105,30 +105,26 @@ export const prepareBrokerPhysicalGeneration = (options: {
         unavailable(
           error instanceof PhysicalGenerationProvisionError
             ? error.safeGuardCode()
-            : undefined,
+            : undefined
         );
       }
     },
     authorization: current,
     // These deferred ports are installed before startup but cannot expose a
     // credential until the real post-claim hook has published the capability.
-    authorizePhysicalRequest(endpoint: string) {
-      return current().headers(endpoint);
-    },
-    bindPhysicalTurn(
+    authorizePhysicalRequest: (endpoint: string) => current().headers(endpoint),
+    bindPhysicalTurn: (
       request: Parameters<
         ReturnType<
           typeof createPhysicalGenerationAuthorization
         >["bindPhysicalTurn"]
-      >[0],
-    ) {
-      return current().bindPhysicalTurn(request);
-    },
-    withPhysicalTurn<T>(binding: PhysicalTurnBinding, send: () => Promise<T>) {
-      return current().withPhysicalTurn(binding, send);
-    },
-    physicalTurnQuiescence(binding: PhysicalTurnBinding) {
-      return current().physicalTurnQuiescence(binding);
-    },
+      >[0]
+    ) => current().bindPhysicalTurn(request),
+    withPhysicalTurn: <T>(
+      binding: PhysicalTurnBinding,
+      send: () => Promise<T>
+    ) => current().withPhysicalTurn(binding, send),
+    physicalTurnQuiescence: (binding: PhysicalTurnBinding) =>
+      current().physicalTurnQuiescence(binding),
   };
 };

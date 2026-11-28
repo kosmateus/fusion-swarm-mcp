@@ -23,7 +23,7 @@ for (const guard of ["NATIVE_CACHE_PRESENT", "private-secret-not-a-guard"]) {
     const prepared = prepareBrokerPhysicalGeneration({
       runtime: f.expected,
       clientId: f.expected.brokerOwner.clientId,
-      async provision() {
+      provision: async () => {
         attempts++;
         throw new PhysicalGenerationProvisionError("notStarted", guard);
       },
@@ -33,34 +33,47 @@ for (const guard of ["NATIVE_CACHE_PRESENT", "private-secret-not-a-guard"]) {
       owner: f.expected.brokerOwner,
       buildHash: "a".repeat(64),
       configHash: "b".repeat(64),
-      assertBrokerOwner() {},
+      assertBrokerOwner: () => {},
     };
-    await assert.rejects(prepared.preparePhysicalGeneration(context), (error: unknown) => {
-      assert.ok(error instanceof Error);
-      assert.equal(Reflect.get(error, "code"), "PHYSICAL_GENERATION_REJECTED");
-      assert.equal(Reflect.get(error, "notStarted"), true);
-      if (guard === "NATIVE_CACHE_PRESENT") {
-        assert.equal(Reflect.get(error, "guardCode"), guard);
-        assert.ok(error.message.includes(guard));
-      } else {
-        assert.equal(Reflect.get(error, "guardCode"), undefined);
-        assert.equal(error.message, "Physical generation has not been prepared");
-        assert.equal(JSON.stringify(error).includes(guard), false);
-        assert.equal(error.stack?.includes(guard), false);
+    await assert.rejects(
+      prepared.preparePhysicalGeneration(context),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.equal(
+          Reflect.get(error, "code"),
+          "PHYSICAL_GENERATION_REJECTED"
+        );
+        assert.equal(Reflect.get(error, "notStarted"), true);
+        if (guard === "NATIVE_CACHE_PRESENT") {
+          assert.equal(Reflect.get(error, "guardCode"), guard);
+          assert.ok(error.message.includes(guard));
+        } else {
+          assert.equal(Reflect.get(error, "guardCode"), undefined);
+          assert.equal(
+            error.message,
+            "Physical generation has not been prepared"
+          );
+          assert.equal(JSON.stringify(error).includes(guard), false);
+          assert.equal(error.stack?.includes(guard), false);
+        }
+        return true;
       }
-      return true;
-    });
+    );
     await assert.rejects(prepared.preparePhysicalGeneration(context), {
       code: "PHYSICAL_GENERATION_REJECTED",
     });
-    assert.equal(attempts, 1, "reporting a refusal must not retry provisioning");
+    assert.equal(
+      attempts,
+      1,
+      "reporting a refusal must not retry provisioning"
+    );
   });
 }
 
-function pythonEvidence(
+const pythonEvidence = (
   binding: unknown,
-  releasedBy = "dispatch-finally",
-): string {
+  releasedBy = "dispatch-finally"
+): string => {
   const result = spawnSync(
     "python3",
     [
@@ -70,13 +83,13 @@ function pythonEvidence(
     {
       input: JSON.stringify({ binding, state: "released", releasedBy }),
       encoding: "utf8",
-    },
+    }
   );
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim();
-}
+};
 
-function fixture(t: { after(action: () => void): void }) {
+const fixture = (t: { after(action: () => void): void }) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-physical-grant-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const expected: PhysicalGenerationDescriptor = {
@@ -108,12 +121,12 @@ function fixture(t: { after(action: () => void): void }) {
     grantFile,
     expected,
     grantDigest: createHash("sha256").update(bytes).digest("hex"),
-    assertBrokerOwner() {
+    assertBrokerOwner: () => {
       assert.equal(process.pid, expected.brokerOwner.pid);
     },
   };
   return { root, expected, secret, grantFile, options };
-}
+};
 
 test("a private FIFO cannot block grant authorization", (t) => {
   const f = fixture(t);
@@ -139,12 +152,12 @@ test("a private FIFO cannot block grant authorization", (t) => {
       require.resolve("../src/native/physical-generation"),
       JSON.stringify(f.options),
     ],
-    { encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" },
+    { encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" }
   );
   assert.equal(
     result.error,
     undefined,
-    "Grant reader must not block on a FIFO",
+    "Grant reader must not block on a FIFO"
   );
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), "PHYSICAL_GENERATION_REJECTED");
@@ -164,7 +177,7 @@ for (const outcome of [
     const prepared = prepareBrokerPhysicalGeneration({
       runtime: f.expected,
       clientId: f.expected.brokerOwner.clientId,
-      async provision(descriptor) {
+      provision: async (descriptor) => {
         provisions++;
         assert.deepEqual(descriptor, f.expected);
         assert.equal("protocol" in descriptor.brokerOwner, false);
@@ -177,7 +190,7 @@ for (const outcome of [
             {
               cause: new Error(f.grantFile),
               token: f.secret,
-            },
+            }
           );
         if (outcome === "owner-changed") validOwner = false;
         if (outcome === "wrong-grant")
@@ -187,7 +200,7 @@ for (const outcome of [
               ...f.expected,
               brokerOwner: descriptor.brokerOwner,
               token: f.secret,
-            }),
+            })
           );
         if (outcome === "issued-file-unavailable") fs.unlinkSync(f.grantFile);
         return { grantFile: f.grantFile, grantDigest: f.options.grantDigest };
@@ -201,7 +214,7 @@ for (const outcome of [
       owner: { ...f.expected.brokerOwner, protocol: 2 },
       buildHash: "a".repeat(64),
       configHash: "b".repeat(64),
-      assertBrokerOwner() {
+      assertBrokerOwner: () => {
         assert.ok(validOwner, "claim was replaced");
       },
     };
@@ -211,11 +224,11 @@ for (const outcome of [
         prepared.authorization().headers(f.expected.endpointURL)[
           "X-Fmcad-Physical-Grant"
         ],
-        f.secret,
+        f.secret
       );
       validOwner = false;
       assert.throws(() =>
-        prepared.authorization().headers(f.expected.endpointURL),
+        prepared.authorization().headers(f.expected.endpointURL)
       );
     } else {
       await assert.rejects(
@@ -227,7 +240,7 @@ for (const outcome of [
           if (outcome === "operator-failed") {
             assert.equal(
               error.message,
-              "Physical generation has not been prepared",
+              "Physical generation has not been prepared"
             );
             assert.equal("cause" in error, false);
             assert.equal("notStarted" in error, false);
@@ -236,7 +249,7 @@ for (const outcome of [
             assert.equal(error.stack?.includes(f.secret), false);
           }
           return true;
-        },
+        }
       );
       assert.throws(() => prepared.authorization(), {
         code: "PHYSICAL_GENERATION_REJECTED",
@@ -248,7 +261,7 @@ for (const outcome of [
     assert.equal(
       provisions,
       1,
-      "uncertain local provisioning must never be retried",
+      "uncertain local provisioning must never be retried"
     );
   });
 }
@@ -274,7 +287,7 @@ for (const invalid of [
     const prepared = prepareBrokerPhysicalGeneration({
       runtime: f.expected,
       clientId: invalid === "client" ? "" : f.expected.brokerOwner.clientId,
-      async provision() {
+      provision: async () => {
         provisions++;
         return { grantFile: f.grantFile, grantDigest: f.options.grantDigest };
       },
@@ -288,8 +301,8 @@ for (const invalid of [
         },
         buildHash: "a".repeat(64),
         configHash: "b".repeat(64),
-        assertBrokerOwner() {},
-      }),
+        assertBrokerOwner: () => {},
+      })
     );
     assert.equal(provisions, 0);
     assert.throws(() => prepared.authorization());
@@ -309,11 +322,11 @@ test("physical capability pins exact grant bytes and preserves exact target stri
       turnId: binding.turnId,
       target: binding.target,
     })["X-Fmcad-Physical-Target"],
-    Buffer.from(target).toString("base64url"),
+    Buffer.from(target).toString("base64url")
   );
   assert.equal(
     authorization.headers(f.expected.endpointURL)["X-Fmcad-Physical-Grant"],
-    f.secret,
+    f.secret
   );
   assert.equal(JSON.stringify(binding).includes(f.secret), false);
 });
@@ -327,7 +340,7 @@ test("broker ports stay unavailable through asynchronous grant preparation and b
   const prepared = prepareBrokerPhysicalGeneration({
     runtime: f.expected,
     clientId: f.expected.brokerOwner.clientId,
-    async provision() {
+    provision: async () => {
       await wait;
       return { grantFile: f.grantFile, grantDigest: f.options.grantDigest };
     },
@@ -337,7 +350,7 @@ test("broker ports stay unavailable through asynchronous grant preparation and b
     documentSelector: { creationId: "target" },
   };
   assert.throws(() =>
-    prepared.authorizePhysicalRequest(f.expected.endpointURL),
+    prepared.authorizePhysicalRequest(f.expected.endpointURL)
   );
   assert.throws(() => prepared.bindPhysicalTurn(request));
   const preparation = prepared.preparePhysicalGeneration({
@@ -348,7 +361,7 @@ test("broker ports stay unavailable through asynchronous grant preparation and b
     assertBrokerOwner: f.options.assertBrokerOwner,
   });
   assert.throws(() =>
-    prepared.authorizePhysicalRequest(f.expected.endpointURL),
+    prepared.authorizePhysicalRequest(f.expected.endpointURL)
   );
   assert.throws(() => prepared.bindPhysicalTurn(request));
   assert.ok(finishProvision);
@@ -363,9 +376,9 @@ test("broker ports stay unavailable through asynchronous grant preparation and b
     assert.equal(
       Buffer.from(
         headers["X-Fmcad-Physical-Target"] ?? "",
-        "base64url",
+        "base64url"
       ).toString("utf8"),
-      binding.target,
+      binding.target
     );
     return "sent-once";
   });
@@ -374,7 +387,7 @@ test("broker ports stay unavailable through asynchronous grant preparation and b
     prepared.authorizePhysicalRequest(f.expected.endpointURL)[
       "X-Fmcad-Physical-Turn"
     ],
-    undefined,
+    undefined
   );
 });
 
@@ -384,8 +397,8 @@ test("concurrent physical turns keep the same pinned binding through asynchronou
   const turns = ["A", "B"].map((id) =>
     authorization.turnBinding(
       `turn-${id}`,
-      JSON.stringify({ creationId: `document-${id}` }),
-    ),
+      JSON.stringify({ creationId: `document-${id}` })
+    )
   );
   await Promise.all(
     turns.map((binding) =>
@@ -396,9 +409,9 @@ test("concurrent physical turns keep the same pinned binding through asynchronou
         assert.equal(
           Buffer.from(
             headers["X-Fmcad-Physical-Target"]!,
-            "base64url",
+            "base64url"
           ).toString(),
-          binding.target,
+          binding.target
         );
         assert.throws(
           () =>
@@ -406,14 +419,14 @@ test("concurrent physical turns keep the same pinned binding through asynchronou
               turnId: "foreign-turn",
               target: binding.target,
             }),
-          { code: "PHYSICAL_GENERATION_REJECTED" },
+          { code: "PHYSICAL_GENERATION_REJECTED" }
         );
-      }),
-    ),
+      })
+    )
   );
   assert.equal(
     authorization.headers(f.expected.endpointURL)["X-Fmcad-Physical-Turn"],
-    undefined,
+    undefined
   );
   assert.throws(
     () =>
@@ -422,9 +435,9 @@ test("concurrent physical turns keep the same pinned binding through asynchronou
           ...turns[0]!,
           grantDigest: "f".repeat(64),
         },
-        () => undefined,
+        () => undefined
       ),
-    { code: "PHYSICAL_GENERATION_REJECTED" },
+    { code: "PHYSICAL_GENERATION_REJECTED" }
   );
 });
 
@@ -442,13 +455,13 @@ test("broker binding factory pins the physical child ID and exact canonical sele
   assert.equal(bound.turnId, "physical-child-not-jsonrpc-id-three");
   assert.equal(
     bound.target,
-    '{"creationId":"saved-doc","fileId":"saved-file","version":3}',
+    '{"creationId":"saved-doc","fileId":"saved-file","version":3}'
   );
   assert.equal(
     authorization.bindPhysicalTurn({
       physicalRequestId: "no-document-child",
     }).target,
-    "null",
+    "null"
   );
   assert.throws(
     () =>
@@ -457,7 +470,7 @@ test("broker binding factory pins the physical child ID and exact canonical sele
         brokerNonce: "foreign-broker",
         physicalRequestId: "probe",
       }),
-    { code: "PHYSICAL_GENERATION_REJECTED" },
+    { code: "PHYSICAL_GENERATION_REJECTED" }
   );
   assert.equal(
     authorization.bindPhysicalTurn({
@@ -466,7 +479,7 @@ test("broker binding factory pins the physical child ID and exact canonical sele
       physicalRequestId: "probe",
       documentSelector: { metadataOnly: true },
     }).target,
-    '{"metadataOnly":true}',
+    '{"metadataOnly":true}'
   );
 });
 
@@ -491,14 +504,14 @@ for (const state of [
     const before = fs.readFileSync(f.grantFile);
     let queries = 0;
     const authorization = createPhysicalGenerationAuthorization(f.options, {
-      async request(request) {
+      request: async (request) => {
         const body: Record<string, unknown> = JSON.parse(
-          Buffer.from(request.body).toString("utf8"),
+          Buffer.from(request.body).toString("utf8")
         );
         queries++;
         assert.equal(
           request.endpoint,
-          "http://127.0.0.1:8765/physical/v1/turn-status",
+          "http://127.0.0.1:8765/physical/v1/turn-status"
         );
         assert.equal(request.headers["X-Fmcad-Physical-Grant"], f.secret);
         if (state === "disconnected") throw new Error("Connection lost");
@@ -545,7 +558,7 @@ for (const state of [
                   ? "cancelled-before-sdk"
                   : state === "unrecognized-reason"
                     ? "operator-assumption"
-                    : "dispatch-finally",
+                    : "dispatch-finally"
               );
         const raw = JSON.stringify({
           state: release ? "released" : state,
@@ -563,10 +576,10 @@ for (const state of [
             state === "duplicate-state"
               ? raw.replace(
                   '"state":"released"',
-                  '"state":"active","state":"released"',
+                  '"state":"active","state":"released"'
                 )
               : raw,
-            "utf8",
+            "utf8"
           ),
         };
       },
@@ -575,7 +588,7 @@ for (const state of [
       "original-turn",
       state === "released-unicode"
         ? '{"creationId":"zażółć 📐 \ufffd"}'
-        : '{"creationId":"original"}',
+        : '{"creationId":"original"}'
     );
     const proof = await authorization.physicalTurnQuiescence(binding);
     assert.equal(
@@ -584,7 +597,7 @@ for (const state of [
         ? "released"
         : ["active", "unknown"].includes(state)
           ? state
-          : "unknown",
+          : "unknown"
     );
     assert.deepEqual(proof.binding, binding);
     assert.equal(queries, 1);
@@ -612,7 +625,7 @@ for (const kind of [
     if (kind === "malformed-utf8") {
       f.expected.physicalRuntime.source = "source-\ufffd";
       const encoded = Buffer.from(
-        JSON.stringify({ ...f.expected, token: f.secret }),
+        JSON.stringify({ ...f.expected, token: f.secret })
       );
       const position = encoded.indexOf(Buffer.from("\ufffd"));
       assert.ok(position >= 0);
@@ -650,7 +663,7 @@ for (const kind of [
       assert.ok(value && typeof value === "object");
       fs.writeFileSync(
         f.grantFile,
-        JSON.stringify({ ...value, unbound: true }),
+        JSON.stringify({ ...value, unbound: true })
       );
       f.options.grantDigest = createHash("sha256")
         .update(fs.readFileSync(f.grantFile))
@@ -660,7 +673,7 @@ for (const kind of [
       const original = fs.readFileSync(f.grantFile, "utf8");
       fs.writeFileSync(
         f.grantFile,
-        '{"kind":"foreign-kind",' + original.slice(1),
+        '{"kind":"foreign-kind",' + original.slice(1)
       );
       f.options.grantDigest = createHash("sha256")
         .update(fs.readFileSync(f.grantFile))
@@ -672,14 +685,14 @@ for (const kind of [
         authorization.headers(
           kind === "foreign-endpoint"
             ? "http://127.0.0.1:27182/mcp"
-            : f.expected.endpointURL,
+            : f.expected.endpointURL
         ),
       (error: unknown) => {
         assert.ok(error instanceof Error && "code" in error);
         assert.equal(error.code, "PHYSICAL_GENERATION_REJECTED");
         assert.equal(error.message.includes(f.secret), false);
         return true;
-      },
+      }
     );
   });
 }
@@ -690,7 +703,7 @@ for (const transport of ["node", "windows-curl"] as const) {
     const original = createPhysicalGenerationAuthorization(f.options);
     const binding = original.turnBinding(
       "invalid-utf8-turn",
-      '{"creationId":"document-\ufffd"}',
+      '{"creationId":"document-\ufffd"}'
     );
     const digest = pythonEvidence(binding);
     const encoded = Buffer.from(
@@ -699,7 +712,7 @@ for (const transport of ["node", "windows-curl"] as const) {
         binding,
         evidenceDigest: digest,
         physicalEvidenceReference: `fmcad-physical-turn:sha256:${digest}`,
-      }),
+      })
     );
     const position = encoded.indexOf(Buffer.from("\ufffd"));
     assert.ok(position >= 0);
@@ -723,7 +736,7 @@ for (const transport of ["node", "windows-curl"] as const) {
           sends++;
           const response = Buffer.concat([
             Buffer.from(
-              `HTTP/1.1 200 OK\r\nContent-Length: ${corrupt.length}\r\n\r\n`,
+              `HTTP/1.1 200 OK\r\nContent-Length: ${corrupt.length}\r\n\r\n`
             ),
             corrupt,
           ]);
@@ -733,18 +746,18 @@ for (const transport of ["node", "windows-curl"] as const) {
               "-e",
               `process.stdin.resume();process.stdin.on("end",()=>process.stdout.write(Buffer.from("${response.toString("base64")}","base64")));`,
             ],
-            options,
+            options
           );
         },
-      },
+      }
     );
     const authorization = createPhysicalGenerationAuthorization(
       { ...f.options, transport },
-      { request: port },
+      { request: port }
     );
     assert.equal(
       (await authorization.physicalTurnQuiescence(binding)).state,
-      "unknown",
+      "unknown"
     );
     assert.equal(sends, 1);
   });
@@ -755,7 +768,7 @@ test("physical control byte port cannot dispatch to an SDK endpoint", () => {
     {},
     {
       fetch: async () => assert.fail("No physical SDK dispatch"),
-    },
+    }
   );
   for (const endpoint of [
     "http://127.0.0.1:8765/mcp",
@@ -769,7 +782,7 @@ test("physical control byte port cannot dispatch to an SDK endpoint", () => {
           body: new Uint8Array(),
           timeoutMs: 1000,
         }),
-      /exact private control endpoint/,
+      /exact private control endpoint/
     );
 });
 
@@ -784,7 +797,7 @@ for (const state of [
   test(`historical quiescence uses original binding and current private grant: ${state}`, async (t) => {
     const f = fixture(t);
     const previous = createPhysicalGenerationAuthorization(
-      f.options,
+      f.options
     ).turnBinding("original-old-turn", '{"creationId":"original-document"}');
     previous.grantDigest = "c".repeat(64);
     previous.generation = { instance: "old-instance", epoch: "old-epoch" };
@@ -808,7 +821,7 @@ for (const state of [
           assert.ok(init?.body instanceof Uint8Array);
           assert.deepEqual(
             JSON.parse(Buffer.from(init.body).toString("utf8")),
-            previous,
+            previous
           );
           if (state === "active" || state === "unknown")
             return Response.json({ state, binding: previous });
@@ -820,9 +833,9 @@ for (const state of [
             state === "current-proof"
               ? createPhysicalGenerationAuthorization(f.options).turnBinding(
                   previous.turnId,
-                  previous.target,
+                  previous.target
                 )
-              : responseBinding,
+              : responseBinding
           );
           return Response.json({
             state: "released",
@@ -831,12 +844,12 @@ for (const state of [
             physicalEvidenceReference: `fmcad-physical-turn:sha256:${digest}`,
           });
         },
-      },
+      }
     );
     const authorization = createPhysicalGenerationAuthorization(
       {
         ...f.options,
-        assertBrokerOwner() {
+        assertBrokerOwner: () => {
           assert.notEqual(state, "revoked-current-owner");
         },
       },
@@ -844,19 +857,19 @@ for (const state of [
         request: async () =>
           assert.fail("Old binding must never use current status"),
         historyRequest,
-      },
+      }
     );
     const result = await authorization.physicalTurnQuiescence(previous);
     assert.deepEqual(result.binding, previous);
     assert.equal(
       result.state,
-      state === "released" || state === "active" ? state : "unknown",
+      state === "released" || state === "active" ? state : "unknown"
     );
     assert.equal(sends, state === "revoked-current-owner" ? 0 : 1);
     assert.throws(() =>
       authorization.withPhysicalTurn(previous, () =>
-        assert.fail("No old SDK dispatch"),
-      ),
+        assert.fail("No old SDK dispatch")
+      )
     );
   });
 }
@@ -866,7 +879,7 @@ test("history byte port refuses SDK and current-status routes", () => {
     {},
     {
       fetch: async () => assert.fail("No SDK or current-status dispatch"),
-    },
+    }
   );
   for (const pathname of ["/mcp", "/admission/v1", "/physical/v1/turn-status"])
     assert.throws(
@@ -877,7 +890,7 @@ test("history byte port refuses SDK and current-status routes", () => {
           body: new Uint8Array(),
           timeoutMs: 1000,
         }),
-      /exact private control endpoint/,
+      /exact private control endpoint/
     );
 });
 
@@ -903,7 +916,7 @@ for (const invalid of [
     });
     const binding = authorization.turnBinding(
       "original",
-      '{"creationId":"doc"}',
+      '{"creationId":"doc"}'
     );
     binding.grantDigest = "c".repeat(64);
     if (invalid === "null-turn") Reflect.set(binding, "turnId", null);
@@ -914,7 +927,7 @@ for (const invalid of [
     if (invalid === "null-digest") Reflect.set(binding, "grantDigest", null);
     assert.equal(
       (await authorization.physicalTurnQuiescence(binding)).state,
-      "unknown",
+      "unknown"
     );
     assert.equal(queries, 0);
   });

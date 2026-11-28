@@ -6,16 +6,21 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { createBroker } from "../src/broker";
-import { createBrokerEvidenceStore, createSnapshotStore } from "../src/broker/adapters/fs-store";
+import {
+  createBrokerEvidenceStore,
+  createSnapshotStore,
+} from "../src/broker/adapters/fs-store";
 import * as records from "../src/broker/adapters/records";
 import { decodeExecuteRequest } from "../src/contracts";
 import { claimBrokerLifetime } from "../src/lifecycle";
 import { listenBrokerIpc, resolveBrokerIpcEndpoint } from "../src/ipc";
 
 test("public fs-cli help is available without a broker, SDK execution or queue creation", () => {
-  const result = spawnSync(process.execPath, [
-    path.resolve(__dirname, "../../dist/cli/index.js"), "--help",
-  ], { encoding: "utf8", timeout: 5000 });
+  const result = spawnSync(
+    process.execPath,
+    [path.resolve(__dirname, "../../dist/cli/index.js"), "--help"],
+    { encoding: "utf8", timeout: 5000 }
+  );
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Usage: fs-cli/);
   assert.match(result.stdout, /execute REQUEST.json/);
@@ -27,14 +32,25 @@ test("public CLI rejects invalid execution input before autostart or creating a 
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const request = path.join(root, "request.json");
   const directory = path.join(root, "queue");
-  fs.writeFileSync(request, JSON.stringify({
-    requestId: "invalid", code: "print('must not run')",
-    document: { name: "target" },
-  }));
-  const result = spawnSync(process.execPath, [
-    path.resolve(__dirname, "../../dist/cli/index.js"),
-    "execute", request, "--directory", directory,
-  ], { encoding: "utf8", timeout: 5000 });
+  fs.writeFileSync(
+    request,
+    JSON.stringify({
+      requestId: "invalid",
+      code: "print('must not run')",
+      document: { name: "target" },
+    })
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      path.resolve(__dirname, "../../dist/cli/index.js"),
+      "execute",
+      request,
+      "--directory",
+      directory,
+    ],
+    { encoding: "utf8", timeout: 5000 }
+  );
   assert.equal(result.status, 1);
   assert.equal(result.stdout, "");
   assert.match(result.stderr, /creationId/);
@@ -52,21 +68,41 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
       prepare: async ({ request }) => Buffer.from(request.code),
       execute: async () => {
         dispatches++;
-        return { kind: "completed", result: { stdout: "fixture-result" }, turn: { kind: "released" } };
+        return {
+          kind: "completed",
+          result: { stdout: "fixture-result" },
+          turn: { kind: "released" },
+        };
       },
       recover: async () => ({ kind: "released" }),
-      reconcile: async (input) => ({ ...input, kind: "unresolved", turn: { kind: "released" } }),
+      reconcile: async (input) => ({
+        ...input,
+        kind: "unresolved",
+        turn: { kind: "released" },
+      }),
     },
   });
-  const server = await listenBrokerIpc(resolveBrokerIpcEndpoint(directory), async (message) => {
-    switch (message.method) {
-      case "status": return broker.status();
-      case "submit": return broker.submit(message.clientId, decodeExecuteRequest(message.input));
-      case "get": return broker.get(message.clientId, message.input.requestId);
-      case "cancel": return broker.cancel(message.clientId, message.input.requestId);
-      case "control": return broker.control(message.input.action, message.input.requestId);
-    }
-  }, { assertOwner: lifetime.assertOwned });
+  const server = await listenBrokerIpc(
+    resolveBrokerIpcEndpoint(directory),
+    async (message) => {
+      switch (message.method) {
+        case "status":
+          return broker.status();
+        case "submit":
+          return broker.submit(
+            message.clientId,
+            decodeExecuteRequest(message.input)
+          );
+        case "get":
+          return broker.get(message.clientId, message.input.requestId);
+        case "cancel":
+          return broker.cancel(message.clientId, message.input.requestId);
+        case "control":
+          return broker.control(message.input.action, message.input.requestId);
+      }
+    },
+    { assertOwner: lifetime.assertOwned }
+  );
   t.after(async () => {
     await broker.internal.shutdown();
     await server.close();
@@ -74,23 +110,38 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
     fs.rmSync(directory, { recursive: true, force: true });
   });
   const run = async (...args: string[]) => {
-    const result = await promisify(execFile)(process.execPath, [
-      path.resolve(__dirname, "../../dist/cli/index.js"), ...args, "--directory", directory,
-    ], { encoding: "utf8", timeout: 8000 });
+    const result = await promisify(execFile)(
+      process.execPath,
+      [
+        path.resolve(__dirname, "../../dist/cli/index.js"),
+        ...args,
+        "--directory",
+        directory,
+      ],
+      { encoding: "utf8", timeout: 8000 }
+    );
     assert.equal(result.stderr, "");
     return JSON.parse(result.stdout) as Record<string, unknown>;
   };
   assert.equal((await run("status"))["unresolved"], 0);
   const request = path.join(directory, "request.json");
-  fs.writeFileSync(request, JSON.stringify({
-    requestId: "cli-pipeline", code: "print('fixture')",
-    document: { name: "fixture", creationId: "fixture" },
-  }));
+  fs.writeFileSync(
+    request,
+    JSON.stringify({
+      requestId: "cli-pipeline",
+      code: "print('fixture')",
+      document: { name: "fixture", creationId: "fixture" },
+    })
+  );
   assert.equal((await run("execute", request))["requestId"], "cli-pipeline");
   const result = await run("get", "cli-pipeline");
   assert.equal(result["state"], "succeeded");
   assert.deepEqual(result["result"], { stdout: "fixture-result" });
   await run("get", "cli-pipeline");
   assert.equal(dispatches, 1, "Reading a request never executes it again");
-  assert.equal(fs.existsSync(path.join(directory, "daemon.log")), false, "An available daemon is not restarted");
+  assert.equal(
+    fs.existsSync(path.join(directory, "daemon.log")),
+    false,
+    "An available daemon is not restarted"
+  );
 });

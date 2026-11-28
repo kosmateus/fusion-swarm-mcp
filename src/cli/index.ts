@@ -32,24 +32,31 @@ const main = async () => {
   const flag = args.indexOf("--directory");
   if (flag !== -1) {
     const value = args[flag + 1];
-    if (!value || value.startsWith("-")) throw new Error("--directory requires a path");
+    if (!value || value.startsWith("-"))
+      throw new Error("--directory requires a path");
     directory = path.resolve(value);
     args.splice(flag, 2);
   }
   const [command, argument] = args;
   if (args.length > 2) throw new Error("Unexpected command arguments");
   if (command === "serve") {
-    if (argument !== undefined) throw new Error("serve takes no positional arguments");
+    if (argument !== undefined)
+      throw new Error("serve takes no positional arguments");
     const runtime = await startBrokerRuntime({
-      root: path.resolve(__dirname, "../.."), directory,
+      root: path.resolve(__dirname, "../.."),
+      directory,
     });
     const stop = () => {
       void runtime.close().then(
-        () => { process.exitCode = 0; },
-        (error: unknown) => {
-          process.stderr.write(`${error instanceof Error ? error.message : "Broker shutdown failed"}\n`);
-          process.exitCode = 1;
+        () => {
+          process.exitCode = 0;
         },
+        (error: unknown) => {
+          process.stderr.write(
+            `${error instanceof Error ? error.message : "Broker shutdown failed"}\n`
+          );
+          process.exitCode = 1;
+        }
       );
     };
     process.once("SIGTERM", stop);
@@ -57,14 +64,32 @@ const main = async () => {
     await new Promise<void>(() => {});
     return;
   }
-  if (!["mcp", "execute", "get", "cancel", "status", "pause", "resume"].includes(command ?? ""))
+  if (
+    !["mcp", "execute", "get", "cancel", "status", "pause", "resume"].includes(
+      command ?? ""
+    )
+  )
     throw new Error(`Unknown command: ${command ?? ""}`);
-  const needsArgument = ["execute", "get", "cancel", "pause", "resume"].includes(command!);
+  const needsArgument = [
+    "execute",
+    "get",
+    "cancel",
+    "pause",
+    "resume",
+  ].includes(command!);
   if (needsArgument !== (argument !== undefined))
-    throw new Error(needsArgument ? "This command requires an argument" : "This command takes no argument");
+    throw new Error(
+      needsArgument
+        ? "This command requires an argument"
+        : "This command takes no argument"
+    );
   // Input is validated before startup; malformed calls cannot cause SDK work.
-  const request = command === "execute"
-    ? decodeExecuteRequest(JSON.parse(await fs.readFile(argument!, "utf8")) as unknown) : undefined;
+  const request =
+    command === "execute"
+      ? decodeExecuteRequest(
+          JSON.parse(await fs.readFile(argument!, "utf8")) as unknown
+        )
+      : undefined;
   const broker = await connectBroker(directory);
   if (command === "mcp") {
     await serveStdio(broker).closed;
@@ -73,17 +98,31 @@ const main = async () => {
   const clientId = `fs-cli:${process.getuid?.() ?? "local"}`;
   let result: unknown;
   switch (command) {
-    case "execute": result = await broker.submit(clientId, request!); break;
-    case "get": result = await broker.get(clientId, argument!); break;
-    case "cancel": result = await broker.cancel(clientId, argument!); break;
-    case "status": result = await broker.status(); break;
-    case "pause": result = await broker.control("pause", argument!); break;
-    case "resume": result = await broker.control("resume", argument!); break;
+    case "execute":
+      result = await broker.submit(clientId, request!);
+      break;
+    case "get":
+      result = await broker.get(clientId, argument!);
+      break;
+    case "cancel":
+      result = await broker.cancel(clientId, argument!);
+      break;
+    case "status":
+      result = await broker.status();
+      break;
+    case "pause":
+      result = await broker.control("pause", argument!);
+      break;
+    case "resume":
+      result = await broker.control("resume", argument!);
+      break;
   }
   process.stdout.write(JSON.stringify(result) + "\n");
 };
 
 void main().catch((error: unknown) => {
-  process.stderr.write(`${error instanceof Error ? error.message : "fs-cli failed"}\n`);
+  process.stderr.write(
+    `${error instanceof Error ? error.message : "fs-cli failed"}\n`
+  );
   process.exitCode = 1;
 });

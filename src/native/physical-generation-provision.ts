@@ -22,7 +22,7 @@ export interface NativePhysicalGenerationProvisionOptions {
   /** Trusted local composition only, after native-authenticated root approval.
    * This is not an invocation field and never changes the public descriptor. */
   getVerifiedActivation?: (
-    descriptor: PhysicalGenerationDescriptor,
+    descriptor: PhysicalGenerationDescriptor
   ) => Promise<NativePhysicalActivation | undefined>;
   /** Actual maintained broker-owner capability from private composition. */
   assertBrokerOwner?: () => void;
@@ -39,7 +39,7 @@ export interface NativePhysicalActivation {
 export class PhysicalGenerationProvisionError extends Error {
   constructor(
     readonly grantIssuance: "notStarted" | "unknown",
-    readonly guardCode?: string,
+    readonly guardCode?: string
   ) {
     super(`Private physical grant provisioning failed (${grantIssuance})`);
     this.name = "PhysicalGenerationProvisionError";
@@ -226,7 +226,7 @@ const readMappedFile = (file: string): Buffer => {
 /** One-shot supported local mailbox adapter. Uncertain outcomes retain their
  * private files; neither CLI calls nor grant issuance are automatically retried. */
 export const createNativePhysicalGenerationProvision = (
-  options: NativePhysicalGenerationProvisionOptions,
+  options: NativePhysicalGenerationProvisionOptions
 ) => {
   const { getVerifiedActivation, assertBrokerOwner, ...configuration } =
     options;
@@ -272,9 +272,9 @@ export const createNativePhysicalGenerationProvision = (
 
   let used = false;
   return {
-    async provision(
-      descriptor: PhysicalGenerationDescriptor,
-    ): Promise<{ grantFile: string; grantDigest: string }> {
+    provision: async (
+      descriptor: PhysicalGenerationDescriptor
+    ): Promise<{ grantFile: string; grantDigest: string }> => {
       if (used) throw new PhysicalGenerationProvisionError("unknown");
       used = true;
       let issuanceStarted = false;
@@ -292,8 +292,8 @@ export const createNativePhysicalGenerationProvision = (
           if (
             digest(
               fs.readFileSync(
-                path.join(pinned.mappedInstalledForkDirectory, name),
-              ),
+                path.join(pinned.mappedInstalledForkDirectory, name)
+              )
             ) !== sha
           )
             throw new Error("Installed package differs");
@@ -325,7 +325,7 @@ export const createNativePhysicalGenerationProvision = (
               shell: false,
               windowsHide: true,
               stdio: ["pipe", "pipe", "ignore"],
-            },
+            }
           );
           let output = Buffer.alloc(0);
           let overflow = false;
@@ -349,7 +349,7 @@ export const createNativePhysicalGenerationProvision = (
             if (code === 78 && !overflow) {
               try {
                 const refusal = decodeAdmissionJson(
-                  new TextDecoder("utf-8", { fatal: true }).decode(output),
+                  new TextDecoder("utf-8", { fatal: true }).decode(output)
                 ) as Record<string, unknown>;
                 if (
                   refusal &&
@@ -372,7 +372,7 @@ export const createNativePhysicalGenerationProvision = (
                   new TextDecoder("utf-8", {
                     fatal: true,
                     ignoreBOM: true,
-                  }).decode(output),
+                  }).decode(output)
                 );
               } catch {
                 reject(new Error("Invalid private subprocess output"));
@@ -380,7 +380,7 @@ export const createNativePhysicalGenerationProvision = (
             }
           });
           child.stdin.end(
-            JSON.stringify({ pins: pinned, descriptor: snapshot, ...action }),
+            JSON.stringify({ pins: pinned, descriptor: snapshot, ...action })
           );
         });
       };
@@ -397,7 +397,7 @@ export const createNativePhysicalGenerationProvision = (
           pinned.linuxGrantDirectory,
           fs.constants.O_RDONLY |
             fs.constants.O_DIRECTORY |
-            fs.constants.O_NOFOLLOW,
+            fs.constants.O_NOFOLLOW
         );
         const originalDirectory = privateDirectoryIdentity(directoryFd);
         const directoryAtOpen = fs.lstatSync(pinned.linuxGrantDirectory, {
@@ -413,7 +413,7 @@ export const createNativePhysicalGenerationProvision = (
         const raw = Buffer.from(JSON.stringify(snapshot));
         if (raw.length > 1_048_576) throw new Error("Descriptor too large");
         const approval = await getVerifiedActivation?.(
-          structuredClone(snapshot),
+          structuredClone(snapshot)
         );
         assertBrokerOwner?.();
         const activation =
@@ -436,7 +436,7 @@ export const createNativePhysicalGenerationProvision = (
         const attempt = randomUUID();
         const nativeDirectory = path.win32.join(
           pinned.nativePrivateDirectory,
-          attempt,
+          attempt
         );
         const request = path.win32.join(nativeDirectory, "request.json");
         const output = path.win32.join(nativeDirectory, "grant.json");
@@ -459,7 +459,7 @@ export const createNativePhysicalGenerationProvision = (
             output,
             timeout: timeout / 1000,
             activationRaw,
-          }),
+          })
         );
         assertBrokerOwner?.();
         if (
@@ -478,7 +478,7 @@ export const createNativePhysicalGenerationProvision = (
         assertBrokerOwner?.();
         if (!validSha(grantDigest)) throw new Error("Invalid grant digest");
         const rawGrant = readMappedFile(
-          path.posix.join(pinned.mappedPrivateDirectory, attempt, "grant.json"),
+          path.posix.join(pinned.mappedPrivateDirectory, attempt, "grant.json")
         );
         if (digest(rawGrant) !== grantDigest)
           throw new Error("Grant digest mismatch");
@@ -496,7 +496,7 @@ export const createNativePhysicalGenerationProvision = (
             fs.constants.O_CREAT |
             fs.constants.O_EXCL |
             fs.constants.O_NOFOLLOW,
-          0o600,
+          0o600
         );
         try {
           fs.writeFileSync(fd, rawGrant);
@@ -526,7 +526,7 @@ export const createNativePhysicalGenerationProvision = (
       } catch (error) {
         throw new PhysicalGenerationProvisionError(
           issuanceStarted ? "unknown" : "notStarted",
-          error instanceof NativeBootstrapRefusal ? error.guardCode : undefined,
+          error instanceof NativeBootstrapRefusal ? error.guardCode : undefined
         );
       } finally {
         if (directoryFd !== undefined) fs.closeSync(directoryFd);

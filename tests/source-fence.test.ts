@@ -16,7 +16,10 @@ test("runtime source fence ignores queue history but detects changed or substitu
   const source = createSourceFence(root);
   source.assert();
   fs.mkdirSync(path.join(root, "state"));
-  fs.writeFileSync(path.join(root, "state", "old-unknown.json"), '{"outcome":"unknown"}');
+  fs.writeFileSync(
+    path.join(root, "state", "old-unknown.json"),
+    '{"outcome":"unknown"}'
+  );
   source.assert();
   fs.writeFileSync(code, "module.exports = 2;\n");
   assert.throws(() => source.assert(), { code: "BUILD_CHANGED" });

@@ -11,12 +11,15 @@ const fingerprint = (root: string): string => {
   let bytes = 0;
   const visit = (file: string) => {
     const stat = fs.lstatSync(file);
-    if (stat.isSymbolicLink()) throw new Error("Runtime resources must not be symlinks");
+    if (stat.isSymbolicLink())
+      throw new Error("Runtime resources must not be symlinks");
     if (stat.isDirectory()) {
-      for (const name of fs.readdirSync(file).sort()) visit(path.join(file, name));
+      for (const name of fs.readdirSync(file).sort())
+        visit(path.join(file, name));
       return;
     }
-    if (!stat.isFile()) throw new Error("Runtime resource must be a regular file");
+    if (!stat.isFile())
+      throw new Error("Runtime resource must be a regular file");
     if (file.endsWith(".d.ts") || file.endsWith(".map")) return;
     if (++files > 4096 || (bytes += stat.size) > 32 * 1024 * 1024)
       throw new Error("Executable resource inventory exceeds its bounds");
@@ -35,15 +38,19 @@ export const createSourceFence = (root: string) => {
   const expected = fingerprint(root);
   return Object.freeze({
     hash: expected,
-    assert() {
+    assert: () => {
       let actual: string;
       try {
         actual = fingerprint(root);
       } catch {
-        throw Object.assign(new Error("Executable runtime resources changed"), { code: "BUILD_CHANGED" });
+        throw Object.assign(new Error("Executable runtime resources changed"), {
+          code: "BUILD_CHANGED",
+        });
       }
       if (actual !== expected)
-        throw Object.assign(new Error("Executable runtime resources changed"), { code: "BUILD_CHANGED" });
+        throw Object.assign(new Error("Executable runtime resources changed"), {
+          code: "BUILD_CHANGED",
+        });
     },
   });
 };

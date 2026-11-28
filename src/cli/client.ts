@@ -16,20 +16,32 @@ export const connectBroker = async (directory: string) => {
     // Startup races are resolved by the daemon's exact PID/birth owner lock.
   }
   ensurePrivateDirectory(directory);
-  const log = fs.openSync(path.join(directory, "daemon.log"),
-    fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW, 0o600);
+  const log = fs.openSync(
+    path.join(directory, "daemon.log"),
+    fs.constants.O_WRONLY |
+      fs.constants.O_APPEND |
+      fs.constants.O_CREAT |
+      fs.constants.O_NOFOLLOW,
+    0o600
+  );
   let child: ReturnType<typeof spawn>;
   try {
-    child = spawn(process.execPath, [
-      path.join(__dirname, "index.js"), "serve", "--directory", directory,
-    ], { detached: true, stdio: ["ignore", "ignore", log] });
+    child = spawn(
+      process.execPath,
+      [path.join(__dirname, "index.js"), "serve", "--directory", directory],
+      { detached: true, stdio: ["ignore", "ignore", log] }
+    );
   } finally {
     fs.closeSync(log);
   }
   let launchError: Error | undefined;
   let exited = false;
-  child.once("error", (error) => { launchError = error; });
-  child.once("exit", () => { exited = true; });
+  child.once("error", (error) => {
+    launchError = error;
+  });
+  child.once("exit", () => {
+    exited = true;
+  });
   child.unref();
   const deadline = performance.now() + 120_000;
   while (performance.now() < deadline) {
@@ -39,9 +51,13 @@ export const connectBroker = async (directory: string) => {
       return createBrokerIpcClient(endpoint);
     } catch {
       if (exited && !fs.existsSync(path.join(directory, "broker.lock")))
-        throw new Error(`Broker startup failed; inspect ${path.join(directory, "daemon.log")}`);
+        throw new Error(
+          `Broker startup failed; inspect ${path.join(directory, "daemon.log")}`
+        );
       await delay(100);
     }
   }
-  throw new Error(`Broker did not become ready; inspect ${path.join(directory, "daemon.log")}`);
+  throw new Error(
+    `Broker did not become ready; inspect ${path.join(directory, "daemon.log")}`
+  );
 };

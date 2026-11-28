@@ -28,7 +28,7 @@ const denied: () => never = () => {
     {
       code: "PHYSICAL_GENERATION_REJECTED",
       notStarted: true,
-    },
+    }
   );
 };
 const utf8 = new TextDecoder("utf-8", { fatal: true });
@@ -37,7 +37,7 @@ const utf8 = new TextDecoder("utf-8", { fatal: true });
  * separators and ensure_ascii=True. Target remains an opaque exact string. */
 const releasedDigest = (
   binding: PhysicalTurnBinding,
-  releasedBy: string,
+  releasedBy: string
 ): string => {
   const { physicalRuntime: runtime, generation } = binding;
   const encoded = JSON.stringify({
@@ -59,7 +59,7 @@ const releasedDigest = (
     state: "released",
   }).replace(
     /[\u007f-\uffff]/g,
-    (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
+    (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0")
   );
   return createHash("sha256").update(encoded, "utf8").digest("hex");
 };
@@ -67,7 +67,7 @@ const releasedDigest = (
 /** Shared validation before a local operator can issue a grant. No file I/O. */
 export const validatePhysicalGenerationDescriptor = (
   expected: PhysicalGenerationDescriptor,
-  transport?: "node" | "windows-curl",
+  transport?: "node" | "windows-curl"
 ) => {
   const base = new URL(expected.endpointURL);
   if (
@@ -125,7 +125,7 @@ export const createPhysicalGenerationAuthorization = (
     /** Private test/transport seam, never a request-controlled capability. */
     request?: PhysicalTurnStatusRequest;
     historyRequest?: PhysicalTurnStatusRequest;
-  } = {},
+  } = {}
 ) => {
   const expected = structuredClone(options.expected);
   const grantFile = options.grantFile;
@@ -139,7 +139,7 @@ export const createPhysicalGenerationAuthorization = (
     denied();
   const base = validatePhysicalGenerationDescriptor(
     expected,
-    options.transport,
+    options.transport
   );
   const uid = process.getuid?.();
   const scope = new AsyncLocalStorage<PhysicalTurnBinding>();
@@ -164,7 +164,7 @@ export const createPhysicalGenerationAuthorization = (
         grantFile,
         fs.constants.O_RDONLY |
           fs.constants.O_NOFOLLOW |
-          fs.constants.O_NONBLOCK,
+          fs.constants.O_NONBLOCK
       );
       const before = fs.fstatSync(fd, { bigint: true });
       if (
@@ -224,7 +224,7 @@ export const createPhysicalGenerationAuthorization = (
   };
   const headers = (
     endpoint: string,
-    turn?: { turnId: string; target: string },
+    turn?: { turnId: string; target: string }
   ) => {
     const scoped = scope.getStore();
     if (
@@ -242,7 +242,7 @@ export const createPhysicalGenerationAuthorization = (
       destination.username ||
       destination.password ||
       !["/mcp", "/admission/v1", "/physical/v1/turn-status"].includes(
-        destination.pathname,
+        destination.pathname
       )
     )
       denied();
@@ -254,14 +254,14 @@ export const createPhysicalGenerationAuthorization = (
       result["X-Fmcad-Physical-Turn"] = turn.turnId;
       result["X-Fmcad-Physical-Target"] = Buffer.from(
         turn.target,
-        "utf8",
+        "utf8"
       ).toString("base64url");
     }
     return result;
   };
   const withPhysicalTurn = <T>(
     binding: PhysicalTurnBinding,
-    action: () => T,
+    action: () => T
   ): T => {
     if (
       !isDeepStrictEqual(binding, turnBinding(binding.turnId, binding.target))
@@ -271,7 +271,7 @@ export const createPhysicalGenerationAuthorization = (
     return scope.run(immutable, action);
   };
   const physicalTurnQuiescence = async (
-    binding: PhysicalTurnBinding,
+    binding: PhysicalTurnBinding
   ): Promise<PhysicalTurnQuiescence> => {
     const original = structuredClone(binding);
     const unknown = (): PhysicalTurnQuiescence => ({
@@ -281,7 +281,7 @@ export const createPhysicalGenerationAuthorization = (
     try {
       const current = isDeepStrictEqual(
         original,
-        turnBinding(original.turnId, original.target),
+        turnBinding(original.turnId, original.target)
       );
       if (
         !current &&
@@ -320,18 +320,18 @@ export const createPhysicalGenerationAuthorization = (
         return unknown();
       const endpoint = new URL(
         current ? "/physical/v1/turn-status" : "/physical/v1/turn-history",
-        base,
+        base
       ).href;
       const request = current
         ? (dependencies.request ??
           createPhysicalTurnStatusRequest(
             { transport: options.transport },
-            { spawn: dependencies.spawn },
+            { spawn: dependencies.spawn }
           ))
         : (dependencies.historyRequest ??
           createPhysicalTurnHistoryRequest(
             { transport: options.transport },
-            { spawn: dependencies.spawn },
+            { spawn: dependencies.spawn }
           ));
       const response = await request({
         endpoint,
@@ -357,7 +357,7 @@ export const createPhysicalGenerationAuthorization = (
         proof["state"] !== "released" ||
         typeof evidence !== "string" ||
         !["dispatch-finally", "cancelled-before-sdk"].some(
-          (reason) => releasedDigest(original, reason) === evidence,
+          (reason) => releasedDigest(original, reason) === evidence
         ) ||
         proof["physicalEvidenceReference"] !==
           `fmcad-physical-turn:sha256:${evidence}` ||
@@ -399,9 +399,9 @@ export const createPhysicalGenerationAuthorization = (
         : JSON.stringify(
             Object.fromEntries(
               Object.entries(selector).sort(([left], [right]) =>
-                left < right ? -1 : left > right ? 1 : 0,
-              ),
-            ),
+                left < right ? -1 : left > right ? 1 : 0
+              )
+            )
           );
     return turnBinding(local.physicalRequestId, target);
   };

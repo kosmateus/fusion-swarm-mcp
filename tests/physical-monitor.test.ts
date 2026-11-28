@@ -5,11 +5,16 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { createBroker } from "../src/broker";
-import { createBrokerEvidenceStore, createSnapshotStore } from "../src/broker/adapters/fs-store";
+import {
+  createBrokerEvidenceStore,
+  createSnapshotStore,
+} from "../src/broker/adapters/fs-store";
 import { monitorPhysicalTurn } from "../src/runtime/physical-monitor";
 
 test("host release observation resumes an independent queued target without settling or replaying UNKNOWN", async (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-physical-monitor-"));
+  const directory = fs.mkdtempSync(
+    path.join(os.tmpdir(), "swarm-physical-monitor-")
+  );
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   let nativeActive = false;
   let pending = false;
@@ -23,16 +28,28 @@ test("host release observation resumes an independent queued target without sett
         dispatches.push(requestId);
         if (requestId === "unknown-a") {
           nativeActive = pending = true;
-          return { kind: "unknown", reason: "Accepted handler outlived its response", turn: { kind: "held" } };
+          return {
+            kind: "unknown",
+            reason: "Accepted handler outlived its response",
+            turn: { kind: "held" },
+          };
         }
-        return { kind: "completed", result: { target: "b" }, turn: { kind: "released" } };
+        return {
+          kind: "completed",
+          result: { target: "b" },
+          turn: { kind: "released" },
+        };
       },
       recover: async () => {
         if (nativeActive) return { kind: "held" };
         pending = false;
         return { kind: "released" };
       },
-      reconcile: async (input) => ({ ...input, kind: "unresolved", turn: { kind: "released" } }),
+      reconcile: async (input) => ({
+        ...input,
+        kind: "unresolved",
+        turn: { kind: "released" },
+      }),
     },
   });
   const monitor = monitorPhysicalTurn({
@@ -50,20 +67,36 @@ test("host release observation resumes an independent queued target without sett
     assert.fail(`Expected ${requestId} to reach ${state}`);
   };
   await broker.submit("host", {
-    requestId: "unknown-a", code: "pass\n", document: { name: "a", creationId: "a" },
+    requestId: "unknown-a",
+    code: "pass\n",
+    document: { name: "a", creationId: "a" },
   });
   await waitFor("unknown-a", "needs_reconciliation");
   await broker.submit("host", {
-    requestId: "independent-b", code: "pass\n", document: { name: "b", creationId: "b" },
+    requestId: "independent-b",
+    code: "pass\n",
+    document: { name: "b", creationId: "b" },
   });
   await delay(30);
-  assert.deepEqual(dispatches, ["unknown-a"], "A live SDK turn still owns the physical slot");
+  assert.deepEqual(
+    dispatches,
+    ["unknown-a"],
+    "A live SDK turn still owns the physical slot"
+  );
   nativeActive = false; // The injected physical port now has its real release proof.
-  assert.deepEqual((await waitFor("independent-b", "succeeded")).result, { target: "b" });
-  assert.equal((await broker.get("host", "unknown-a")).state, "needs_reconciliation");
+  assert.deepEqual((await waitFor("independent-b", "succeeded")).result, {
+    target: "b",
+  });
+  assert.equal(
+    (await broker.get("host", "unknown-a")).state,
+    "needs_reconciliation"
+  );
   assert.deepEqual(dispatches, ["unknown-a", "independent-b"]);
   await Promise.all([broker.internal.shutdown(), monitor.close()]);
   const snapshot = fs.readFileSync(path.join(directory, "queue-state.json"));
   await delay(30);
-  assert.deepEqual(fs.readFileSync(path.join(directory, "queue-state.json")), snapshot);
+  assert.deepEqual(
+    fs.readFileSync(path.join(directory, "queue-state.json")),
+    snapshot
+  );
 });
