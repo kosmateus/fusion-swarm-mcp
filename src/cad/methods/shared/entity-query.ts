@@ -36,6 +36,38 @@ const geometryDefinitions: readonly CadSourceDefinition[] = geometryKinds.map(
 export const cadEntityQueryFacetDefinitions: readonly CadSourceDefinition[] = [
   ...geometryDefinitions,
   {
+    symbol: "_entity_input_keys",
+    sourceId: "shared.entity-query.input-keys",
+    dependencies: [],
+  },
+  {
+    symbol: "_entity_object",
+    sourceId: "shared.entity-query.object",
+    dependencies: [{ symbol: "_cad_cast" }],
+  },
+  {
+    symbol: "_entity_interval_limits",
+    sourceId: "shared.entity-query.interval-limits",
+    dependencies: [
+      { symbol: "_cad_cast" },
+      { symbol: "_entity_object" },
+      { symbol: "_entity_input_keys" },
+    ],
+  },
+  {
+    symbol: "_entity_count",
+    sourceId: "shared.entity-query.count",
+    dependencies: [],
+  },
+  {
+    symbol: "_entity_count_interval",
+    sourceId: "shared.entity-query.count-interval",
+    dependencies: [
+      { symbol: "_entity_count" },
+      { symbol: "_entity_interval_limits" },
+    ],
+  },
+  {
     symbol: "_entity_metric_stats",
     sourceId: "shared.entity-query.metric-stats",
     dependencies: [],
@@ -82,6 +114,7 @@ export const cadEntityQueryFacetSources: readonly CadSourceReference[] =
 export const cadEntityQueryFacetTypingSources: readonly CadSourceReference[] = [
   "Mapping",
   "Sequence",
+  "Callable",
 ].map((symbol) => ({
   id: `shared.entity-context.typing.${symbol}`,
   filename: "src/cad/methods/shared/entity-context.py",
@@ -153,7 +186,7 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_entity_fields",
     sourceId: "shared.entity-query.entity-fields",
-    dependencies: [],
+    dependencies: [{ symbol: "_entity_input_keys" }],
   },
   {
     symbol: "_ENTITY_TYPES",
@@ -234,7 +267,7 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_entity_json_object",
     sourceId: "shared.entity-query.entity-json-object",
-    dependencies: [{ symbol: "_cad_cast" }],
+    dependencies: [{ symbol: "_cad_cast" }, { symbol: "_entity_object" }],
   },
   {
     symbol: "_entity_vector",
@@ -300,8 +333,8 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
     symbol: "_entity_interval",
     sourceId: "shared.entity-query.entity-interval",
     dependencies: [
-      { symbol: "_entity_fields" },
-      { symbol: "_entity_json_object" },
+      { symbol: "_entity_count_interval" },
+      { symbol: "_entity_interval_limits" },
     ],
   },
   {

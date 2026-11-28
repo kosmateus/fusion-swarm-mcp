@@ -85,11 +85,15 @@ _ENTITY_FRAME_GROUP = 'fmcad.frames'
 _ENTITY_PARAMETER_GROUP = 'fmcad.parameter'
 
 
-def _entity_fields(data: "Mapping[str, object]", required: tuple[str, ...]=(), optional: tuple[str, ...]=()) -> None:
+def _entity_input_keys(data: "Mapping[str, object]", required: tuple[str, ...]=(), optional: tuple[str, ...]=()) -> None:
     missing = set(required) - data.keys()
     unknown = data.keys() - set(required) - set(optional)
     if missing or unknown:
         raise ValueError('Missing inputs: %s; unsupported inputs: %s' % (sorted(missing), sorted(unknown)))
+
+
+def _entity_fields(data: "Mapping[str, object]", required: tuple[str, ...]=(), optional: tuple[str, ...]=()) -> None:
+    _entity_input_keys(data, required, optional)
     for key in ('confirm', 'overwrite', 'unique', 'replace', 'includeModel'):
         if key in data and type(data[key]) is not bool:
             raise ValueError(key + ' must be boolean')
@@ -300,13 +304,17 @@ def _entity_sketch_model_point(sketch: "adsk.fusion.Sketch",
     return _cad_xyz(sketch.sketchToModelSpace(point))
 
 
-def _entity_json_object(value: "JsonValue", label: str) -> "JsonObject":
+def _entity_object(value: object, label: str) -> dict[str, object]:
     if not isinstance(value, dict):
         raise ValueError(label + ' must be an object')
-    entries = _cad_cast("dict[object, JsonValue]", value)
+    entries = _cad_cast("dict[object, object]", value)
     if any(not isinstance(key, str) for key in entries):
         raise ValueError(label + ' keys must be strings')
-    return _cad_cast("JsonObject", entries)
+    return _cad_cast("dict[str, object]", entries)
+
+
+def _entity_json_object(value: "JsonValue", label: str) -> "JsonObject":
+    return _cad_cast("JsonObject", _entity_object(value, label))
 
 
 def _entity_vector(value: "JsonValue", label: str) -> list[float]:
@@ -428,29 +436,43 @@ def _entity_frame(ctx: "CadContext", frame: "str | JsonObject", owner: "adsk.fus
     return _entity_multiply(_entity_inverse(target), source), label
 
 
-def _entity_interval(ctx: "CadContext", value: "JsonValue", label: str,
-                     count: bool = False, signed: bool = False) -> tuple[int | float | None, int | float | None]:
-    def scalar(v: "JsonValue") -> int | float:
-        if count:
-            if type(v) is not int or v < 0:
-                raise ValueError(label + ' requires nonnegative integer counts')
-            return v
-        number = ctx.length(v)
-        if not signed and number < 0:
-            raise ValueError(label + ' cannot be negative')
-        return number
+def _entity_interval_limits(value: object, label: str,
+                            scalar: "Callable[[object], int | float]") -> tuple[int | float | None, int | float | None]:
     if isinstance(value, dict):
-        value = _entity_json_object(value, label + ' interval')
-        _entity_fields(value, optional=('min', 'max'))
-        if not value:
+        entries = _entity_object(_cad_cast(object, value), label + ' interval')
+        _entity_input_keys(entries, optional=('min', 'max'))
+        if not entries:
             raise ValueError(label + ' interval cannot be empty')
-        low = scalar(value['min']) if 'min' in value else None
-        high = scalar(value['max']) if 'max' in value else None
+        low = scalar(entries['min']) if 'min' in entries else None
+        high = scalar(entries['max']) if 'max' in entries else None
     else:
         low = high = scalar(value)
     if low is not None and high is not None and low > high:
         raise ValueError(label + ' interval min exceeds max')
     return low, high
+
+
+def _entity_count(value: object, label: str) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError(label + ' requires nonnegative integer counts')
+    return value
+
+
+def _entity_count_interval(value: object, label: str) -> tuple[int | float | None, int | float | None]:
+    return _entity_interval_limits(value, label, lambda item: _entity_count(item, label))
+
+
+def _entity_interval(ctx: "CadContext", value: "JsonValue", label: str,
+                     count: bool = False, signed: bool = False) -> tuple[int | float | None, int | float | None]:
+    if count:
+        return _entity_count_interval(value, label)
+
+    def scalar(v: object) -> float:
+        number = ctx.length(v)
+        if not signed and number < 0:
+            raise ValueError(label + ' cannot be negative')
+        return number
+    return _entity_interval_limits(value, label, scalar)
 
 
 def _entity_attribute_filters(value: "JsonValue") -> list["_EntityAttributePredicate"]:

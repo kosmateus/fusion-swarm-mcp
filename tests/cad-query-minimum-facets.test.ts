@@ -4,6 +4,10 @@ import path from "node:path";
 import test from "node:test";
 import { createCadRuntime } from "../src/cad";
 import {
+  cadEntityContextDefinitions,
+  cadEntityContextSources,
+} from "../src/cad/methods/shared/entity-context";
+import {
   cadEntityQueryFacetDefinitions,
   cadEntityQueryFacetSources,
   cadEntityQueryFacetTypingSources,
@@ -110,6 +114,70 @@ test("one metric aggregates known and missing values without geometry or query c
   );
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /METRIC_STATS_PASS/);
+});
+
+test("count intervals preserve exact integer validation without unit evaluation or context", async () => {
+  const runtime = createCadRuntime({
+    sourceRoot: process.cwd(),
+    methods: [
+      {
+        operation: "fixture.query-count",
+        roots: ["_entity_count_interval"],
+        conditions: {},
+        definitions: [
+          ...cadEntityContextDefinitions,
+          ...cadEntityQueryFacetDefinitions,
+        ],
+        sources: [...cadEntityContextSources, ...cadEntityQueryFacetSources],
+        typingSources: cadEntityQueryFacetTypingSources,
+        buildWrapper: () =>
+          [
+            'assert _entity_count_interval(1, "expect") == (1, 1)',
+            'assert _entity_count_interval({"min": 0}, "expect") == (0, None)',
+            'assert _entity_count_interval({"max": 2}, "expect") == (None, 2)',
+            'assert _entity_count_interval({"min": 1, "max": 3}, "expect") == (1, 3)',
+            "bad_counts: list[object] = [True, 1.0, -1, '1', None]",
+            "for bad in bad_counts:",
+            "    try:",
+            '        _entity_count_interval(bad, "expect")',
+            "    except ValueError as error:",
+            '        assert str(error) == "expect requires nonnegative integer counts"',
+            "    else:",
+            "        raise AssertionError('Invalid count accepted')",
+            "bad_intervals: list[object] = [{}, {'other': 1}, {'min': 3, 'max': 1}, {'min': None}, {1: 2}]",
+            "for bad_interval in bad_intervals:",
+            "    try:",
+            '        _entity_count_interval(bad_interval, "expect")',
+            "    except ValueError:",
+            "        pass",
+            "    else:",
+            "        raise AssertionError('Invalid interval accepted')",
+            'print("COUNT_INTERVAL_PASS")',
+            "",
+          ].join("\n"),
+      },
+    ],
+  });
+  const prepared = runtime.prepare({
+    operation: "fixture.query-count",
+    data: { expect: { min: 0 } },
+    document: { name: "Owned", creationId: "offline-owned-query" },
+  });
+  assert.doesNotMatch(
+    prepared.request.code,
+    /CadContext|JsonValue|JsonObject|adsk|unitsManager|\.length\(|_entity_fields\(|_entity_interval\(|confirm|overwrite/
+  );
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(prepared.request.code));
+  const result = spawnSync(
+    "python3",
+    ["-I", "-S", "-B", "-c", prepared.request.code],
+    { encoding: "utf8" }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /COUNT_INTERVAL_PASS/);
 });
 
 test("native body enumeration does not emit other entity collections or filters", async () => {
