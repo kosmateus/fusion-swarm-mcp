@@ -20,7 +20,8 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
   ],
   _cad_items: [],
   _cad_entity_candidate_bodies: [],
-  _cad_entity_native_body_snapshot: [],
+  _cad_entity_assert_body_valid: [],
+  _cad_entity_native_body_snapshot: ["_cad_entity_assert_body_valid"],
   _cad_type: [],
   _cad_kind: ["_cad_type", "_CAD_KINDS"],
   _cad_owner: ["_cad_cast", "_cad_kind"],
@@ -75,16 +76,52 @@ export const cadEntityBodyCandidatesPlan = {
   ],
 } as const;
 
-export const cadEntityBodySnapshotPlan = {
-  roots: ["_cad_entity_native_body_snapshot"],
+export const cadEntityBodyValidityPlan = {
+  roots: ["_cad_entity_assert_body_valid"],
   definitions: [
     {
-      symbol: "_cad_entity_native_body_snapshot",
-      sourceId: sourceId("_cad_entity_native_body_snapshot"),
+      symbol: "_cad_entity_assert_body_valid",
+      sourceId: sourceId("_cad_entity_assert_body_valid"),
       dependencies: [],
     },
   ],
   sources: [
+    {
+      id: sourceId("_cad_entity_assert_body_valid"),
+      filename,
+      symbol: "_cad_entity_assert_body_valid",
+    },
+  ],
+  typingSources: [
+    {
+      id: `${sourceId("body-validity-typing")}.adsk.fusion`,
+      filename,
+      symbol: "adsk",
+      importName: "adsk.fusion",
+    },
+  ],
+} as const;
+
+export const cadEntityBodySnapshotPlan = {
+  roots: ["_cad_entity_native_body_snapshot"],
+  definitions: [
+    {
+      symbol: "_cad_entity_assert_body_valid",
+      sourceId: sourceId("_cad_entity_assert_body_valid"),
+      dependencies: [],
+    },
+    {
+      symbol: "_cad_entity_native_body_snapshot",
+      sourceId: sourceId("_cad_entity_native_body_snapshot"),
+      dependencies: [{ symbol: "_cad_entity_assert_body_valid" }],
+    },
+  ],
+  sources: [
+    {
+      id: sourceId("_cad_entity_assert_body_valid"),
+      filename,
+      symbol: "_cad_entity_assert_body_valid",
+    },
     {
       id: sourceId("_cad_entity_native_body_snapshot"),
       filename,

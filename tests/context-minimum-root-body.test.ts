@@ -6,6 +6,7 @@ import { createCadRuntime } from "../src/cad";
 import {
   cadEntityBodyCandidatesPlan,
   cadEntityBodySnapshotPlan,
+  cadEntityBodyValidityPlan,
   cadEntityRootBodyContextPlan,
 } from "../src/cad/methods/shared/entity-context";
 import { createPythonAdmission } from "../src/python";
@@ -113,7 +114,7 @@ test("root/body context emits pinned identity and body-only ref members", async 
       "design.rootComponent = Fixture()",
       "body = Fixture(); body.name = 'OwnedBody'; body.entityToken = 'body-token'",
       "ctx = _cad_entity_root_body_context(doc, design)",
-      "assert ctx.root is design.rootComponent and ctx.component is ctx.root",
+      "assert ctx.root is design.rootComponent and not hasattr(ctx, 'component')",
       "assert ctx.ref(body) == {'token': 'body-token', 'kind': 'body', 'name': 'OwnedBody', 'component': {'kind': 'component', 'name': 'root'}}",
       "doc.creationId = 'changed'",
       "try: ctx.assert_identity()",
@@ -174,6 +175,50 @@ test("body-candidate facet emits only native body enumeration", async () => {
   );
 });
 
+test("body-validity facet emits only the shared topology guard", async () => {
+  const code = preparePlan(
+    "fixture.entity-context.body-validity",
+    cadEntityBodyValidityPlan,
+    () =>
+      [
+        "def assert_body_valid(body: 'adsk.fusion.BRepBody') -> None:",
+        "    _cad_entity_assert_body_valid(body)",
+        "",
+      ].join("\n")
+  );
+
+  assert.match(code, /def _cad_entity_assert_body_valid\(/);
+  assert.match(
+    code,
+    /if not body\.isValid:\s+raise ValueError\('Invalid entity; re-query current topology'\)/
+  );
+  for (const excluded of [
+    "def _cad_entity_candidate_bodies(",
+    "def _cad_entity_native_body_snapshot(",
+    "class CadContext",
+    "_CadQueryContext",
+    "Mapping",
+    "import json",
+    "import math",
+    "import re",
+  ]) {
+    assert.equal(code.includes(excluded), false, excluded);
+  }
+  await checkStrict(code);
+  runPython(
+    code,
+    [
+      "class Body: pass",
+      "body = Body(); body.isValid = True",
+      "_cad_entity_assert_body_valid(body)",
+      "body.isValid = False",
+      "try: _cad_entity_assert_body_valid(body)",
+      "except ValueError as error: assert str(error) == 'Invalid entity; re-query current topology'",
+      "else: raise AssertionError('invalid body was accepted')",
+    ].join("\n")
+  );
+});
+
 test("body snapshot facet emits only the validated native body projection", async () => {
   const code = preparePlan(
     "fixture.entity-context.body-snapshot",
@@ -187,7 +232,9 @@ test("body snapshot facet emits only the validated native body projection", asyn
   );
 
   for (const required of [
+    "def _cad_entity_assert_body_valid(",
     "def _cad_entity_native_body_snapshot(",
+    "_cad_entity_assert_body_valid(body)",
     "if not body.isValid",
     "body.objectType",
     "body.boundingBox",
@@ -197,6 +244,7 @@ test("body snapshot facet emits only the validated native body projection", asyn
   ]) {
     assert.ok(code.includes(required), required);
   }
+  assert.equal((code.match(/if not body\.isValid/g) ?? []).length, 1);
   for (const excluded of [
     "class CadContext",
     "_CadQueryContext",

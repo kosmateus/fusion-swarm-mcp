@@ -418,11 +418,15 @@ class _CadQueryContext(CadContext):
         return _cad_cast('adsk.core.Point3D', point)
 
 
+def _cad_entity_assert_body_valid(body: 'adsk.fusion.BRepBody') -> None:
+    if not body.isValid:
+        raise ValueError('Invalid entity; re-query current topology')
+
+
 def _cad_entity_native_body_snapshot(
         body: 'adsk.fusion.BRepBody', reference: 'Mapping[str, object]'
         ) -> 'dict[str, object]':
-    if not body.isValid:
-        raise ValueError('Invalid entity; re-query current topology')
+    _cad_entity_assert_body_valid(body)
     result = dict(reference)
     result['objectType'] = body.objectType
     result['isValid'] = body.isValid
@@ -447,7 +451,6 @@ class _CadDocumentContext:
         self.doc = doc
         self.design = design
         self.root = design.rootComponent
-        self.component = self.root
         self._document_creation_id = doc.creationId
 
     def assert_identity(self) -> None:
