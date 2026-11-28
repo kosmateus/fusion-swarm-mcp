@@ -545,3 +545,79 @@ test("guarded decorated types preserve indentation and exclude semicolon sibling
     rmSync(isolatedRoot, { recursive: true, force: true });
   }
 });
+
+test("guarded imports retain runtime indentation and keep type-only imports unguarded", () => {
+  const isolatedRoot = createIsolatedSourceRoot({
+    "tests/fixtures/guarded-imports.py":
+      "if TYPE_CHECKING:\n" +
+      "    import math as _cad_guarded_runtime_import\n" +
+      "    import typing as _CadTypingAlias\n",
+  });
+  try {
+    const method: CadMethodModule = {
+      operation: "fixture.guarded-imports",
+      roots: ["_cad_guarded_runtime_import"],
+      conditions: {},
+      definitions: [
+        {
+          symbol: "_cad_guarded_runtime_import",
+          sourceId: "fixture.guarded.runtime-import",
+          dependencies: [],
+        },
+      ],
+      sources: [
+        {
+          id: "fixture.guarded.runtime-import",
+          filename: "tests/fixtures/guarded-imports.py",
+          symbol: "_cad_guarded_runtime_import",
+          importName: "math",
+          guard: "TYPE_CHECKING",
+        },
+      ],
+      typingSources: [
+        {
+          id: "fixture.guarded.typing-import",
+          filename: "tests/fixtures/guarded-imports.py",
+          symbol: "_CadTypingAlias",
+          importName: "typing",
+          guard: "TYPE_CHECKING",
+          typeOnly: true,
+        },
+      ],
+      buildWrapper: () =>
+        "def _cad_type(value: '_CadTypingAlias.Any'):\n" +
+        "    return value\n" +
+        "print('ready')\n",
+    };
+    const isolatedRuntime = createCadRuntime({
+      sourceRoot: isolatedRoot,
+      methods: [method],
+    });
+    const prepared = isolatedRuntime.prepare({
+      ...input,
+      operation: "fixture.guarded-imports",
+    });
+    const execution = spawnSync(
+      "python3",
+      ["-I", "-S", "-B", "-c", prepared.request.code],
+      { encoding: "utf8" }
+    );
+
+    assert.match(
+      prepared.request.code,
+      /if TYPE_CHECKING:\n {4}import math as _cad_guarded_runtime_import/
+    );
+    assert.match(
+      prepared.request.code,
+      /if TYPE_CHECKING:\n {4}import typing as _CadTypingAlias/
+    );
+    assert.doesNotMatch(
+      prepared.request.code,
+      /if TYPE_CHECKING:\n {4}if TYPE_CHECKING:/
+    );
+    assert.equal(execution.status, 0, execution.stderr);
+    assert.equal(execution.stdout.trim(), "ready");
+  } finally {
+    rmSync(isolatedRoot, { recursive: true, force: true });
+  }
+});
