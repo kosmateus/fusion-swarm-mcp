@@ -11,7 +11,8 @@ Run the same checks as CI:
 
 ```sh
 npm ci
-npm test
+npm run bootstrap:python
+npm run quality
 ```
 
 The repository contains broker/MCP infrastructure only. CAD operation catalogs,

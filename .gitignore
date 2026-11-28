@@ -4,3 +4,7 @@ dist/
 .env
 .env.*
 !.env.example
+.test-artifacts/
+runtime/python/typing/current.json
+runtime/python/typing/snapshots/
+__pycache__/

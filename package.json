@@ -11,13 +11,30 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "bootstrap:python": "node scripts/sdk/bootstrap.mjs",
-    "test": "npm run build && tsc -p tsconfig.test.json && node --test .test-build/tests/*.test.js"
+    "lint": "eslint .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
+    "test": "npm run build && tsc -p tsconfig.test.json && node --test .test-build/tests/*.test.js",
+    "test:quality": "node --test scripts/quality/quality-gates.test.mjs scripts/quality/hooks.test.mjs",
+    "test:architecture": "node --test scripts/quality/architecture.test.mjs && npm run check:cycles && npm run check:boundaries",
+    "check:cycles": "node scripts/quality/check-cycles.mjs",
+    "check:boundaries": "node scripts/quality/check-boundaries.mjs",
+    "quality": "npm run lint && npm run format:check && npm run typecheck && npm test && npm run test:quality && npm run test:architecture",
+    "prepare": "husky && npm --prefix scripts/quality/dependency-graph ci"
   },
   "dependencies": {
     "basedpyright": "1.40.2"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "@types/node": "24.19.2",
+    "eslint": "10.16.0",
+    "eslint-plugin-prefer-arrow-functions": "3.10.2",
+    "globals": "17.14.0",
+    "husky": "9.1.7",
+    "lint-staged": "17.6.3",
+    "prettier": "3.10.1",
+    "typescript-eslint": "8.74.0",
     "typescript": "6.0.3"
   }
 }
