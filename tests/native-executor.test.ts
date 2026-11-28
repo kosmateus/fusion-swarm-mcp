@@ -208,9 +208,14 @@ test("real checker → private journal → Native protocol → Python → bound 
   });
   assert.equal(outcomeA.kind, "unknown");
   assert.equal(outcomeA.turn.kind, "released", errors);
-  assert.equal(
-    fs.existsSync(path.join(directory, "native-execution/active.json")),
-    false,
+  assert.deepEqual(
+    JSON.parse(
+      fs.readFileSync(
+        path.join(directory, "native-execution/active.json"),
+        "utf8"
+      )
+    ),
+    { jobId: null },
     "A released SDK turn must not remain active even when its result is UNKNOWN"
   );
   loseReply = false;
@@ -286,4 +291,124 @@ test("real checker → private journal → Native protocol → Python → bound 
     2,
     "Neither restart nor reconciliation retransmits UNKNOWN"
   );
+  const activeFile = path.join(directory, "native-execution/active.json");
+  const idle = fs.readFileSync(activeFile);
+  fs.unlinkSync(activeFile);
+  assert.equal((await restarted.recover()).kind, "unknown");
+  assert.equal(restarted.needsPhysicalRefresh(), true);
+  const missingMarker = input("missing-marker", "target-b");
+  const missingBytes = await restarted.prepare(missingMarker);
+  await assert.rejects(
+    restarted.execute({
+      jobId: missingMarker.jobId,
+      requestId: missingMarker.request.requestId,
+      document: missingMarker.request.document,
+      sourceBytes: missingBytes,
+      hashes: missingMarker.hashes,
+      attempt: 1,
+      attemptId: randomUUID(),
+    }),
+    /not proven the preceding SDK turn released/
+  );
+  assert.equal(calls, 2, "Losing the marker never authorizes another SDK turn");
+  fs.writeFileSync(activeFile, idle);
+
+  let failPublication = true;
+  const flaky = createNativeExecutor({
+    directory,
+    runtime: {
+      ...runtime,
+      physical: {
+        ...runtime.physical,
+        physicalTurnQuiescence: async (binding) => {
+          const proof = await runtime.physical.physicalTurnQuiescence(binding);
+          if (failPublication && proof.state === "released")
+            fs.chmodSync(path.dirname(activeFile), 0o500);
+          return proof;
+        },
+      },
+    },
+    admission,
+    client,
+    assertOwner: () => {},
+  });
+  failInitialization = false;
+  const retry = input("publication-failure", "target-b");
+  const retryBytes = await flaky.prepare(retry);
+  try {
+    await assert.rejects(
+      flaky.execute({
+        jobId: retry.jobId,
+        requestId: retry.request.requestId,
+        document: retry.request.document,
+        sourceBytes: retryBytes,
+        hashes: retry.hashes,
+        attempt: 1,
+        attemptId: randomUUID(),
+      }),
+      { code: "EACCES" }
+    );
+    assert.equal(
+      flaky.needsPhysicalRefresh(),
+      true,
+      "Failed durable release publication must remain observable by the host monitor"
+    );
+  } finally {
+    fs.chmodSync(path.dirname(activeFile), 0o700);
+    failPublication = false;
+  }
+  assert.equal((await flaky.recover()).kind, "released");
+  assert.equal(flaky.needsPhysicalRefresh(), false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(activeFile, "utf8")), {
+    jobId: null,
+  });
+  assert.equal(
+    calls,
+    3,
+    "Retrying release publication does not retransmit Python"
+  );
+  let held = true;
+  const holding = createNativeExecutor({
+    directory,
+    admission,
+    client,
+    assertOwner: () => {},
+    runtime: {
+      ...runtime,
+      physical: {
+        ...runtime.physical,
+        physicalTurnQuiescence: async (binding) =>
+          held
+            ? { state: "active", binding }
+            : runtime.physical.physicalTurnQuiescence(binding),
+      },
+    },
+  });
+  const heldJob = input("held-pointer-loss", "target-b");
+  const heldBytes = await holding.prepare(heldJob);
+  assert.equal(
+    (
+      await holding.execute({
+        jobId: heldJob.jobId,
+        requestId: heldJob.request.requestId,
+        document: heldJob.request.document,
+        sourceBytes: heldBytes,
+        hashes: heldJob.hashes,
+        attempt: 1,
+        attemptId: randomUUID(),
+      })
+    ).kind,
+    "unknown"
+  );
+  fs.unlinkSync(activeFile);
+  assert.equal((await holding.recover()).kind, "held");
+  assert.equal(holding.needsPhysicalRefresh(), true);
+  assert.equal(calls, 4, "A missing pointer cannot release a held turn");
+  held = false;
+  assert.equal((await holding.recover()).kind, "released");
+  assert.equal(holding.needsPhysicalRefresh(), false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(activeFile, "utf8")), {
+    jobId: null,
+  });
+  assert.equal(calls, 4, "A fresh Native release proof does not retransmit A");
 });

@@ -10,7 +10,7 @@ import type {
   RecoveryRequest,
   TerminalExecution,
 } from "../broker/executor";
-import { durable, readJson, syncDirectory } from "../broker/adapters/records";
+import { durable, readJson } from "../broker/adapters/records";
 import type { PhysicalTurnBinding } from "../native/generation-contracts";
 import { createNativeMcpClient } from "../native/mcp-client";
 import type { prepareNativeRuntime } from "../native/runtime";
@@ -109,13 +109,20 @@ export const createNativeExecutor = (options: {
     });
   let dispatching = false;
   let pendingPhysicalTurn = false;
+  let outstanding: ExecutionRecord | undefined;
   const releaseActive = (jobId: string) => {
     options.assertOwner();
-    const pointer = readJson(activeFile, 4096) as { jobId?: unknown };
+    let pointer: { jobId?: unknown };
+    try {
+      pointer = readJson(activeFile, 4096) as { jobId?: unknown };
+    } catch (error) {
+      if (!missing(error) || outstanding?.jobId !== jobId) throw error;
+      pointer = { jobId };
+    }
     if (pointer?.jobId !== jobId)
       throw new Error("Native active execution identity changed");
-    fs.unlinkSync(activeFile);
-    syncDirectory(directory);
+    durable(activeFile, { jobId: null });
+    outstanding = undefined;
   };
 
   const readRecord = (jobId: string): ExecutionRecord | null => {
@@ -148,13 +155,41 @@ export const createNativeExecutor = (options: {
   };
   const recover = async (): Promise<PhysicalTurn> => {
     options.assertOwner();
+    pendingPhysicalTurn = true;
     let pointer: unknown;
     try {
       pointer = readJson(activeFile, 4096);
     } catch (error) {
-      // Initial Native grant issuance already fenced the predecessor generation.
-      if (missing(error)) return { kind: "released" };
-      throw error;
+      // Only a never-used journal has no active/idle marker. Missing evidence
+      // after dispatch is not a release proof.
+      if (missing(error)) {
+        if (outstanding) pointer = { jobId: outstanding.jobId };
+        else {
+          if (
+            fs
+              .readdirSync(directory)
+              .some((name) => /^[a-f0-9]{64}\.json$/.test(name))
+          )
+            return {
+              kind: "unknown",
+              reason: "Native active execution pointer is missing",
+            };
+          pendingPhysicalTurn = false;
+          return { kind: "released" };
+        }
+      } else {
+        throw error;
+      }
+    }
+    if (
+      pointer &&
+      typeof pointer === "object" &&
+      Object.keys(pointer).length === 1 &&
+      "jobId" in pointer &&
+      pointer.jobId === null
+    ) {
+      pendingPhysicalTurn = false;
+      return { kind: "released" };
     }
     if (
       !pointer ||
@@ -169,8 +204,12 @@ export const createNativeExecutor = (options: {
         kind: "unknown",
         reason: "Native execution evidence is unavailable",
       };
+    if (outstanding && !isDeepStrictEqual(outstanding.binding, record.binding))
+      throw new Error("Native outstanding execution binding changed");
+    outstanding = record;
     if (record.notDispatched) {
       releaseActive(record.jobId);
+      pendingPhysicalTurn = false;
       return { kind: "released" };
     }
     const turn = await turnFor(record.binding);
@@ -180,7 +219,7 @@ export const createNativeExecutor = (options: {
   };
 
   return {
-    needsPhysicalRefresh: () => pendingPhysicalTurn,
+    needsPhysicalRefresh: () => pendingPhysicalTurn && !dispatching,
     prepare: async (input) => {
       options.assertOwner();
       const source = Buffer.from(input.request.code, "utf8");
@@ -261,6 +300,7 @@ export const createNativeExecutor = (options: {
                   item.certificate.fence(item.code);
                   durable(recordFile(input.jobId), record, true);
                   durable(activeFile, { jobId: input.jobId });
+                  outstanding = record;
                   intentWritten = true;
                 }
               )
@@ -308,9 +348,10 @@ export const createNativeExecutor = (options: {
         const turn: PhysicalTurn = notDispatched
           ? { kind: "released" }
           : await turnFor(binding);
-        pendingPhysicalTurn = turn.kind !== "released";
+        pendingPhysicalTurn = true;
         if (intentWritten && turn.kind === "released")
           releaseActive(input.jobId);
+        pendingPhysicalTurn = turn.kind !== "released";
         if (outcome && turn.kind === "released") return { ...outcome, turn };
         return {
           kind: "unknown",

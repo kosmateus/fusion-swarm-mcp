@@ -45,6 +45,8 @@ if _swarm_app.activeDocument != _swarm_document:
     if not _swarm_document.activate():
         raise ValueError("DOCUMENT_ACTIVATION_FAILED")
 _swarm_assert_target()
+if _swarm_app.activeDocument != _swarm_document:
+    raise ValueError("DOCUMENT_ACTIVATION_MISMATCH")
 _swarm_scope: dict[str, object] = {"__name__": "__main__"}
 exec(compile(${JSON.stringify(code)}, "<swarm-caller>", "exec"), _swarm_scope)
 if _swarm_document.isValid and _swarm_document.creationId != ${JSON.stringify(document.creationId)}:

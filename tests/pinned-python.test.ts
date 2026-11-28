@@ -65,6 +65,28 @@ test("wrong document identity refuses caller before any side effect", () => {
   assert.match(run.stderr, /DOCUMENT_IDENTITY_MISMATCH/);
 });
 
+test("activation reporting success cannot let the caller run in a peer document", () => {
+  const prepared = preparePinnedPython('print("MUST_NOT_RUN")', {
+    name: "target",
+    creationId: "target",
+  });
+  const run = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-c",
+      sdk +
+        "\napp.activeDocument = app.documents.item(0)\n" +
+        "app.documents.item(1).activate = lambda: True\n" +
+        prepared.code,
+    ],
+    { encoding: "utf8" }
+  );
+  assert.notEqual(run.status, 0);
+  assert.doesNotMatch(run.stdout, /MUST_NOT_RUN/);
+  assert.match(run.stderr, /DOCUMENT_ACTIVATION_MISMATCH/);
+});
+
 test("file pin refuses an unsaved target before caller execution", () => {
   const prepared = preparePinnedPython('print("MUST_NOT_RUN")', {
     name: "target",
