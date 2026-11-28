@@ -1,16 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type {
-  ExecuteRequest,
-  JsonValue,
-} from "../contracts";
-import type {
-  ExecutionOutcome,
-  ExecutorPort,
-} from "./executor";
-import type {
-  BrokerGrant,
-  BrokerHold,
-} from "./session";
+import type { ExecuteRequest, JsonValue } from "../contracts";
+import type { ExecutorPort } from "./contracts/executor";
+import type { BrokerGrant, BrokerHold } from "./session";
 import {
   fail,
   hash,
@@ -18,12 +9,11 @@ import {
   validateOutcome,
   validateTerminal,
   type BrokerState,
-  type DispatchEvidence,
   type JobContext,
   type PreparedJob,
-  type ResponseEvidence,
   type StoredJob,
 } from "./state";
+import type { DispatchEvidence, ResponseEvidence } from "./persistence";
 
 type Grant = BrokerGrant<JobContext>;
 type Hold = BrokerHold<JobContext>;
@@ -40,7 +30,7 @@ export interface BrokerExecutionServices {
   holdPhysical(
     owner: Grant | Hold | null,
     reason: string,
-    commitState?: BrokerState,
+    commitState?: BrokerState
   ): Hold;
   releasePhysical(owner: Grant | Hold, commitState: BrokerState): void;
   isQuarantined(document: StoredJob["document"]): boolean;
@@ -50,12 +40,12 @@ export interface BrokerExecutionServices {
     job: StoredJob,
     sequence: number,
     attemptId: string | null,
-    outcome: ResponseEvidence["outcome"],
+    outcome: ResponseEvidence["outcome"]
   ): void;
   createDispatch(
     jobId: string,
     sequence: number,
-    value: DispatchEvidence,
+    value: DispatchEvidence
   ): void;
   quarantine(job: StoredJob): void;
   isHeld(): boolean;
@@ -65,7 +55,7 @@ export interface BrokerExecutionServices {
 /** Prepares jobs concurrently and serializes all physical dispatches. */
 export const createBrokerExecution = (
   services: BrokerExecutionServices,
-  prepareConcurrency: number,
+  prepareConcurrency: number
 ) => {
   let prepareSlots = 0;
   const prepareWaiters: (() => void)[] = [];
@@ -107,34 +97,38 @@ export const createBrokerExecution = (
     if (preparationFailed || !(bytes instanceof Uint8Array)) {
       const error = safeError(
         "PREPARATION_FAILED",
-        "The accepted source could not be prepared; no physical execution was started.",
+        "The accepted source could not be prepared; no physical execution was started."
       );
       const evidenceChange = services.recordNotStarted(current, {
         kind: "not-started",
         error,
       });
-      services.commit(services.updateJob(job.id, {
-        state: "failed",
-        error,
-        ...evidenceChange,
-      }));
+      services.commit(
+        services.updateJob(job.id, {
+          state: "failed",
+          error,
+          ...evidenceChange,
+        })
+      );
       return;
     }
     const sourceBytes = Uint8Array.from(bytes);
     if (hash(sourceBytes) !== current.hashes.sourceHash) {
       const error = safeError(
         "SOURCE_HASH_MISMATCH",
-        "Prepared source differs from the accepted source; execution was not started.",
+        "Prepared source differs from the accepted source; execution was not started."
       );
       const evidenceChange = services.recordNotStarted(current, {
         kind: "not-started",
         error,
       });
-      services.commit(services.updateJob(job.id, {
-        state: "failed",
-        error,
-        ...evidenceChange,
-      }));
+      services.commit(
+        services.updateJob(job.id, {
+          state: "failed",
+          error,
+          ...evidenceChange,
+        })
+      );
       return;
     }
     services.prepared.set(job.id, { sourceBytes });
@@ -154,17 +148,19 @@ export const createBrokerExecution = (
     if (!preparedProgram || !request) {
       const error = safeError(
         "PREPARATION_FAILED",
-        "Prepared source is unavailable; execution was not started.",
+        "Prepared source is unavailable; execution was not started."
       );
       const evidenceChange = services.recordNotStarted(original, {
         kind: "not-started",
         error,
       });
-      services.commit(services.updateJob(jobId, {
-        state: "failed",
-        error,
-        ...evidenceChange,
-      }));
+      services.commit(
+        services.updateJob(jobId, {
+          state: "failed",
+          error,
+          ...evidenceChange,
+        })
+      );
       return;
     }
     if (services.isQuarantined(original.document)) {
@@ -218,7 +214,7 @@ export const createBrokerExecution = (
       if (outcome.kind === "unknown") {
         const error = safeError(
           "RECONCILIATION_REQUIRED",
-          "Execution outcome is unknown; the broker will not replay it.",
+          "Execution outcome is unknown; the broker will not replay it."
         );
         const next = services.updateJob(jobId, {
           state: "needs_reconciliation",
@@ -227,7 +223,12 @@ export const createBrokerExecution = (
         services.quarantine(original);
         if (outcome.turn.kind === "released")
           services.releasePhysical(grant, next);
-        else services.holdPhysical(grant, outcome.turn.reason ?? outcome.reason, next);
+        else
+          services.holdPhysical(
+            grant,
+            outcome.turn.reason ?? outcome.reason,
+            next
+          );
       } else {
         const terminal = validateTerminal(outcome);
         const next =
@@ -239,7 +240,10 @@ export const createBrokerExecution = (
                   : { result: terminal.result }),
                 error: undefined,
               })
-            : services.updateJob(jobId, { state: "failed", error: terminal.error });
+            : services.updateJob(jobId, {
+                state: "failed",
+                error: terminal.error,
+              });
         services.releasePhysical(grant, next);
       }
       services.prepared.delete(jobId);
@@ -247,7 +251,7 @@ export const createBrokerExecution = (
       const current = services.getJob(jobId);
       const error = safeError(
         "RECONCILIATION_REQUIRED",
-        "The executor stopped before a trusted release was observed; no replay is allowed.",
+        "The executor stopped before a trusted release was observed; no replay is allowed."
       );
       const sequenceNow = current.attempt;
       try {
@@ -265,9 +269,12 @@ export const createBrokerExecution = (
       });
       services.quarantine(current);
       if (services.isActiveTurn(jobId))
-        services.holdPhysical(grant, "The executor release was not observed.", next);
-      else if (services.isHeld())
-        services.commit(next);
+        services.holdPhysical(
+          grant,
+          "The executor release was not observed.",
+          next
+        );
+      else if (services.isHeld()) services.commit(next);
       services.prepared.delete(jobId);
     }
   };
