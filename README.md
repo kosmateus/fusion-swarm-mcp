@@ -4,15 +4,15 @@ A focused MCP server for coordinating Autodesk Fusion work across a swarm of age
 
 ## Development
 
-The project is being bootstrapped. Runtime setup and development commands will be documented as the server implementation is added.
+Use Node.js 24.15 or newer. The broker implementation is being migrated; the
+standalone runtime is not yet available.
 
-Until then, the CI gate can be run locally with:
+Run the same checks as CI:
 
 ```sh
-node --version
-test -s README.md
-test -s .gitignore
-test -s .github/workflows/ci.yml
+npm ci
+npm test
 ```
 
-The workflow uses Node.js 24; no package installation is required for this bootstrap.
+The repository contains broker/MCP infrastructure only. CAD operation catalogs,
+client-side modeling helpers and the old control panel are outside its scope.
