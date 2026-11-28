@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
 import type { SourceInput } from "../python/artifact";
 import type {
   CadSourcePlan,
@@ -43,23 +43,33 @@ export const planPayloadDependencies = (
   return symbols;
 };
 
+const resolveSourcePath = (sourceRoot: string, filename: string): string => {
+  if (isAbsolute(filename))
+    throw new Error("CAD source filename must be relative to the repository");
+  const canonicalFilename = realpathSync(resolve(sourceRoot, filename));
+  const path = relative(sourceRoot, canonicalFilename);
+  if (!path || path.startsWith("..") || isAbsolute(path))
+    throw new Error("CAD source filename escapes the repository");
+  return canonicalFilename;
+};
+
 export const loadCadSourceDefinitions = (
   sourceRoot: string,
   references: readonly CadSourceReference[]
 ): readonly SourceInput[] => {
   if (!references.length) return [];
+  const canonicalRoot = realpathSync(sourceRoot);
+  const extractor = resolveSourcePath(
+    canonicalRoot,
+    "src/cad/payload_definitions.py"
+  );
   const ids = new Set<string>();
   const files = new Map<string, string>();
   const input = references.map((reference) => {
     if (ids.has(reference.id))
       throw new Error(`Duplicate canonical source ID: ${reference.id}`);
     ids.add(reference.id);
-    if (isAbsolute(reference.filename))
-      throw new Error("CAD source filename must be relative to the repository");
-    const filename = resolve(sourceRoot, reference.filename);
-    const path = relative(sourceRoot, filename);
-    if (!path || path.startsWith("..") || isAbsolute(path))
-      throw new Error("CAD source filename escapes the repository");
+    const filename = resolveSourcePath(canonicalRoot, reference.filename);
     let source = files.get(reference.filename);
     if (source === undefined) {
       source = readFileSync(filename, "utf8");
@@ -68,16 +78,12 @@ export const loadCadSourceDefinitions = (
     return { ...reference, source };
   });
   const encoded = JSON.stringify({ definitions: input });
-  const parsed = spawnSync(
-    "python3",
-    ["-I", "-S", "-B", join(sourceRoot, "src/cad/payload_definitions.py")],
-    {
-      input: encoded,
-      encoding: "utf8",
-      timeout: 30000,
-      maxBuffer: Math.max(1024 * 1024, Buffer.byteLength(encoded) * 2),
-    }
-  );
+  const parsed = spawnSync("python3", ["-I", "-S", "-B", extractor], {
+    input: encoded,
+    encoding: "utf8",
+    timeout: 30000,
+    maxBuffer: Math.max(1024 * 1024, Buffer.byteLength(encoded) * 2),
+  });
   if (parsed.error || parsed.status !== 0)
     throw new Error(
       "CAD source extraction failed: " +
@@ -128,7 +134,6 @@ export const resolveCadSourceClosure = (
   const selected = symbols.flatMap((symbol) => {
     const definition = definitions.get(symbol);
     if (!definition) throw new Error(`Missing payload definition: ${symbol}`);
-    if (sourceIds.has(definition.sourceId)) return [];
     const reference = byId.get(definition.sourceId);
     if (!reference)
       throw new Error(
@@ -138,6 +143,7 @@ export const resolveCadSourceClosure = (
       throw new Error(
         `Mismatched canonical source symbol: ${definition.sourceId}`
       );
+    if (sourceIds.has(definition.sourceId)) return [];
     sourceIds.add(definition.sourceId);
     return [reference];
   });
@@ -159,12 +165,17 @@ export const prepareRegisteredCadSources = (
   method: CadSourcePlan,
   wrapperSource: string
 ): readonly SourceInput[] => {
-  const units = [...resolveCadSourceClosure(sourceRoot, method)];
+  const canonicalRoot = realpathSync(sourceRoot);
+  const extractor = resolveSourcePath(
+    canonicalRoot,
+    "src/cad/payload_definitions.py"
+  );
+  const units = [...resolveCadSourceClosure(canonicalRoot, method)];
   const typingReferences = method.typingSources ?? [];
   if (!typingReferences.length) return units;
 
   const typing = loadCadSourceDefinitions(
-    sourceRoot,
+    canonicalRoot,
     typingReferences.map((reference) => ({ ...reference, typeOnly: true }))
   );
   const encoded = JSON.stringify({
@@ -175,16 +186,12 @@ export const prepareRegisteredCadSources = (
       source: unit.source,
     })),
   });
-  const selection = spawnSync(
-    "python3",
-    ["-I", "-S", "-B", join(sourceRoot, "src/cad/payload_definitions.py")],
-    {
-      input: encoded,
-      encoding: "utf8",
-      timeout: 30000,
-      maxBuffer: Math.max(1024 * 1024, Buffer.byteLength(encoded) * 2),
-    }
-  );
+  const selection = spawnSync("python3", ["-I", "-S", "-B", extractor], {
+    input: encoded,
+    encoding: "utf8",
+    timeout: 30000,
+    maxBuffer: Math.max(1024 * 1024, Buffer.byteLength(encoded) * 2),
+  });
   if (selection.error || selection.status !== 0)
     throw new Error(
       "CAD typing closure failed: " +

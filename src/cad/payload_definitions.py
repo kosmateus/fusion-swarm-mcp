@@ -127,6 +127,7 @@ def extract_definition(source, symbol, import_name=None, guard=None, members=Non
                       for child in statement.body]
     if import_name is not None:
         matches = []
+        matched_statements = []
         for statement in statements:
             if isinstance(statement, (ast.Import, ast.ImportFrom)):
                 for alias in statement.names:
@@ -137,12 +138,18 @@ def extract_definition(source, symbol, import_name=None, guard=None, members=Non
                     if path == import_name and bound == symbol:
                         if isinstance(statement, ast.Import):
                             matches.append(ast.Import(names=[alias]))
+                            matched_statements.append(statement)
                         elif statement.level == 0:
                             matches.append(ast.ImportFrom(module=statement.module,
                                                           names=[alias], level=0))
+                            matched_statements.append(statement)
         if len(matches) != 1:
             raise ValueError('Expected one exact canonical import: ' + import_name)
         selected = ast.unparse(matches[0]) + '\n'
+        if guard is not None and not type_only:
+            line = source.splitlines(keepends=True)[matched_statements[0].lineno - 1].encode('utf-8')
+            indentation = line[:len(line) - len(line.lstrip(b' \t'))].decode('utf-8')
+            selected = indentation + selected
     else:
         matches = [node for node in statements if symbol in bindings(node)]
         if len(matches) != 1 or bindings(matches[0]) != [symbol]:
@@ -169,13 +176,30 @@ def extract_definition(source, symbol, import_name=None, guard=None, members=Non
                          if isinstance(statement, ast.ImportFrom) and statement.level == 0
                          and statement.module == 'typing' for alias in statement.names if alias.name == 'overload'}
             return project_class(node, members, bindings_plan or {}, overloads, typing_members)
-        decorators = getattr(node, 'decorator_list', [])
-        first = min([node.lineno] + [item.lineno for item in decorators])
         lines = source.splitlines(keepends=True)
-        selected = ''.join(lines[first - 1:node.end_lineno - 1])
-        selected += lines[node.end_lineno - 1].encode('utf-8')[:node.end_col_offset].decode('utf-8') + '\n'
+        decorators = getattr(node, 'decorator_list', [])
+        if decorators:
+            first = decorators[0].lineno
+            first_line = lines[first - 1].encode('utf-8')
+            start_col = first_line.rfind(b'@', 0, decorators[0].col_offset)
+            if start_col < 0:
+                raise ValueError('Could not locate canonical decorator')
+        else:
+            first = node.lineno
+            start_col = node.col_offset
+            first_line = lines[first - 1].encode('utf-8')
+        indentation = b''
+        if guard is not None:
+            indentation = first_line[:len(first_line) - len(first_line.lstrip(b' \t'))]
+        end_line = lines[node.end_lineno - 1].encode('utf-8')
+        if first == node.end_lineno:
+            selected = (indentation + first_line[start_col:node.end_col_offset]).decode('utf-8') + '\n'
+        else:
+            selected = (indentation + first_line[start_col:]).decode('utf-8')
+            selected += ''.join(lines[first:node.end_lineno - 1])
+            selected += end_line[:node.end_col_offset].decode('utf-8') + '\n'
     if guard is not None and not type_only:
-        return 'if ' + guard + ':\n' + ''.join('    ' + line for line in selected.splitlines(keepends=True))
+        return 'if ' + guard + ':\n' + selected
     if type_only:
         return textwrap.dedent(selected.replace('\r\n', '\n'))
     return selected
