@@ -21,11 +21,12 @@ export const syncDirectory = (directory: string): void => {
 export const durableBytes = (
   file: string,
   bytes: string | Uint8Array,
-  exclusive = false,
+  exclusive = false
 ): void => {
   const temporary = `${file}.${randomUUID()}.tmp`;
   let created = false;
-  let primary: (Error & { cleanupErrors?: unknown[] }) | undefined;
+  let operationFailed = false;
+  let operationError: unknown;
   try {
     const fd = fs.openSync(temporary, "wx", 0o600);
     created = true;
@@ -39,26 +40,35 @@ export const durableBytes = (
     else fs.renameSync(temporary, file);
     syncDirectory(path.dirname(file));
   } catch (error) {
-    primary = error as Error;
-    throw error;
-  } finally {
-    if (created) {
-      try {
-        fs.unlinkSync(temporary);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-          if (!primary) throw error;
-          (primary.cleanupErrors ??= []).push(error);
-        }
+    operationFailed = true;
+    operationError = error;
+  }
+
+  let cleanupFailed = false;
+  let cleanupError: unknown;
+  if (created) {
+    try {
+      fs.unlinkSync(temporary);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        cleanupFailed = true;
+        cleanupError = error;
       }
     }
   }
+
+  if (cleanupFailed) {
+    if (!operationError) throw cleanupError;
+    const primary = operationError as Error & { cleanupErrors?: unknown[] };
+    (primary.cleanupErrors ??= []).push(cleanupError);
+  }
+  if (operationFailed) throw operationError;
 };
 
 export const durable = (
   file: string,
   value: unknown,
-  exclusive = false,
+  exclusive = false
 ): void => {
   durableBytes(file, JSON.stringify(value), exclusive);
 };
@@ -66,13 +76,13 @@ export const durable = (
 export const readBytes = (
   file: string,
   maxBytes: number,
-  expectedPath = file,
+  expectedPath = file
 ): Buffer => {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
     failure("INVALID_LIMIT", "Read limit must be a positive safe integer");
   const fd = fs.openSync(
     file,
-    fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+    fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK
   );
   try {
     if (process.platform === "linux") {
@@ -82,11 +92,14 @@ export const readBytes = (
       } catch (cause) {
         throw Object.assign(
           new Error("Cannot verify opened broker record path", { cause }),
-          { code: "STORAGE_UNAVAILABLE" },
+          { code: "STORAGE_UNAVAILABLE" }
         );
       }
       if (openedPath !== expectedPath)
-        failure("INVALID_ARTIFACT", "Broker record escaped its verified directory");
+        failure(
+          "INVALID_ARTIFACT",
+          "Broker record escaped its verified directory"
+        );
     }
     const stat = fs.fstatSync(fd);
     if (!stat.isFile())
@@ -111,7 +124,9 @@ export const readBytes = (
 export const readJson = (
   file: string,
   maxBytes = MAX_JSON_RECORD_BYTES,
-  expectedPath = file,
+  expectedPath = file
 ): unknown => {
-  return JSON.parse(readBytes(file, maxBytes, expectedPath).toString("utf8")) as unknown;
+  return JSON.parse(
+    readBytes(file, maxBytes, expectedPath).toString("utf8")
+  ) as unknown;
 };

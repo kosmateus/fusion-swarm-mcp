@@ -9,7 +9,7 @@ interface SchedulerPorts<Selection> {
 
 /** Selects at most one physical turn while maintenance remains independent. */
 export const createBrokerScheduler = <Selection>(
-  ports: SchedulerPorts<Selection>,
+  ports: SchedulerPorts<Selection>
 ) => {
   let deferred = false;
   let selecting = false;

@@ -31,7 +31,7 @@ const directory = (t: TestContext): string => {
 const fileBackedBroker = (
   dir: string,
   executor: ExecutorPort,
-  snapshotStore: SnapshotStorePort = createSnapshotStore(dir),
+  snapshotStore: SnapshotStorePort = createSnapshotStore(dir)
 ) => {
   return createBroker({
     snapshotStore,
@@ -47,13 +47,13 @@ const failBeforeSnapshotCommit = (
       string,
       { state: string; reconciliationSequence: number; attempt: number }
     >;
-  }) => boolean,
+  }) => boolean
 ): SnapshotStorePort => {
   const store = createSnapshotStore(dir);
   let injected = false;
   return {
     restore: () => store.restore(),
-    commit(serialized) {
+    commit: (serialized) => {
       const snapshot = JSON.parse(serialized) as {
         jobs: Record<
           string,
@@ -74,7 +74,7 @@ const failBeforeSnapshotCommit = (
 const request = (
   requestId: string,
   creationId = `creation-${requestId}`,
-  code = `print("${requestId}")`,
+  code = `print("${requestId}")`
 ): ExecuteRequest => {
   return {
     requestId,
@@ -94,7 +94,7 @@ const completed = (result: JsonValue = { ok: true }): ExecutionOutcome => {
 const waitFor = <T>(
   read: () => Promise<T>,
   predicate: (value: T) => boolean,
-  label: string,
+  label: string
 ): Promise<T> => {
   return (async () => {
     for (let attempt = 0; attempt < 500; attempt++) {
@@ -112,7 +112,7 @@ const fakeExecutor = (
     execute?: (input: DispatchRequest) => Promise<ExecutionOutcome>;
     recover?: () => Promise<PhysicalTurn>;
     reconcile?: (input: RecoveryRequest) => Promise<Reconciliation>;
-  } = {},
+  } = {}
 ): ExecutorPort & {
   readonly dispatches: DispatchRequest[];
   readonly maximumActive: () => number;
@@ -121,12 +121,11 @@ const fakeExecutor = (
   let active = 0;
   let maximumActive = 0;
   return {
-    async prepare(input) {
-      return options.prepare
+    prepare: async (input) =>
+      options.prepare
         ? options.prepare(input)
-        : new TextEncoder().encode(input.request.code);
-    },
-    async execute(input) {
+        : new TextEncoder().encode(input.request.code),
+    execute: async (input) => {
       active++;
       maximumActive = Math.max(maximumActive, active);
       dispatches.push(input);
@@ -136,12 +135,11 @@ const fakeExecutor = (
         active--;
       }
     },
-    async recover() {
-      return options.recover ? options.recover() : { kind: "released" };
-    },
-    async reconcile(input) {
-      return options.reconcile
-      ? options.reconcile(input)
+    recover: async () =>
+      options.recover ? options.recover() : { kind: "released" },
+    reconcile: async (input) =>
+      options.reconcile
+        ? options.reconcile(input)
         : {
             kind: "unresolved",
             jobId: input.jobId,
@@ -151,8 +149,7 @@ const fakeExecutor = (
             document: input.document,
             hashes: input.hashes,
             turn: { kind: "unknown", reason: "No fixture evidence" },
-          };
-    },
+          },
     dispatches,
     maximumActive: () => maximumActive,
   };
@@ -162,20 +159,19 @@ const waitState = async (
   broker: Awaited<ReturnType<typeof createBroker>>,
   clientId: string,
   requestId: string,
-  state: JobView["state"],
+  state: JobView["state"]
 ): Promise<JobView> => {
   return waitFor(
     () => broker.get(clientId, requestId),
     (job) => job.state === state,
-    `${requestId} to reach ${state}`,
+    `${requestId} to reach ${state}`
   );
 };
 
 test("request IDs are owner-scoped, immutable, and public views omit source code", async (t) => {
   const executor = fakeExecutor({
-    async execute(input) {
-      return completed({ sourceHash: input.hashes.sourceHash });
-    },
+    execute: async (input) =>
+      completed({ sourceHash: input.hashes.sourceHash }),
   });
   const broker = await fileBackedBroker(directory(t), executor);
   const originalRequest = request("same", "doc-a", "print('secret source')");
@@ -186,14 +182,17 @@ test("request IDs are owner-scoped, immutable, and public views omit source code
   assert.equal(duplicate.id, first.id);
   await waitState(broker, "client-a", "same", "succeeded");
   assert.equal(executor.dispatches.length, 1);
-  assert.doesNotMatch(JSON.stringify(await broker.get("client-a", "same")), /secret source/);
+  assert.doesNotMatch(
+    JSON.stringify(await broker.get("client-a", "same")),
+    /secret source/
+  );
 
   await assert.rejects(
     broker.submit("client-a", {
       ...originalRequest,
       code: "print('changed')",
     }),
-    { code: "REQUEST_CONFLICT" },
+    { code: "REQUEST_CONFLICT" }
   );
   await assert.rejects(broker.get("client-b", "same"), {
     code: "JOB_NOT_FOUND",
@@ -204,18 +203,18 @@ test("request IDs are owner-scoped, immutable, and public views omit source code
 
   const peer = await broker.submit(
     "client-b",
-    request("same", "doc-b", "print('peer secret')"),
+    request("same", "doc-b", "print('peer secret')")
   );
   assert.notEqual(peer.id, first.id);
   await waitState(broker, "client-b", "same", "succeeded");
   assert.equal(executor.dispatches.length, 2);
   assert.notDeepEqual(
     (await broker.get("client-a", "same")).result,
-    (await broker.get("client-b", "same")).result,
+    (await broker.get("client-b", "same")).result
   );
   assert.doesNotMatch(
     JSON.stringify(await broker.get("client-b", "same")),
-    /peer secret/,
+    /peer secret/
   );
 });
 
@@ -239,7 +238,7 @@ test("preparation is bounded at ten while physical execution remains single-turn
     executionStarted = resolve;
   });
   const executor = fakeExecutor({
-    async prepare(input) {
+    prepare: async (input) => {
       preparing++;
       maximumPreparing = Math.max(maximumPreparing, preparing);
       if (preparing === 10) tenPrepared();
@@ -247,7 +246,7 @@ test("preparation is bounded at ten while physical execution remains single-turn
       preparing--;
       return new TextEncoder().encode(input.request.code);
     },
-    async execute() {
+    execute: async () => {
       executionStarted();
       await executionGate;
       return completed();
@@ -255,7 +254,7 @@ test("preparation is bounded at ten while physical execution remains single-turn
   });
   const broker = await fileBackedBroker(directory(t), executor);
   const submitted = Array.from({ length: 12 }, (_, index) =>
-    broker.submit("parallel-client", request(`parallel-${index}`)),
+    broker.submit("parallel-client", request(`parallel-${index}`))
   );
   await tenStarted;
   assert.equal(maximumPreparing, 10);
@@ -268,7 +267,7 @@ test("preparation is bounded at ten while physical execution remains single-turn
   const activeRequestId = executor.dispatches[0]!.requestId;
   assert.equal(
     (await broker.cancel("parallel-client", activeRequestId)).state,
-    "sending",
+    "sending"
   );
   releaseExecution();
   for (const job of jobs)
@@ -279,7 +278,7 @@ test("preparation is bounded at ten while physical execution remains single-turn
 
 test("released UNKNOWN quarantines only its document; verified evidence clears it", async (t) => {
   const executor = fakeExecutor({
-    async execute(input) {
+    execute: async (input) => {
       if (input.requestId === "uncertain")
         return {
           kind: "unknown",
@@ -288,39 +287,34 @@ test("released UNKNOWN quarantines only its document; verified evidence clears i
         };
       return completed({ requestId: input.requestId });
     },
-    async reconcile(input) {
-      return {
-        kind: "verified-settled",
-        jobId: input.jobId,
-        requestId: input.requestId,
-        attempt: input.attempt,
-        attemptId: input.attemptId,
-        document: input.document,
-        hashes: input.hashes,
-        outcome: { kind: "completed", result: { reconciled: true } },
-        turn: { kind: "released" },
-      };
-    },
+    reconcile: async (input) => ({
+      kind: "verified-settled",
+      jobId: input.jobId,
+      requestId: input.requestId,
+      attempt: input.attempt,
+      attemptId: input.attemptId,
+      document: input.document,
+      hashes: input.hashes,
+      outcome: { kind: "completed", result: { reconciled: true } },
+      turn: { kind: "released" },
+    }),
   });
   const broker = await fileBackedBroker(directory(t), executor);
   const uncertain = await broker.submit(
     "owner-a",
-    request("uncertain", "shared-document"),
+    request("uncertain", "shared-document")
   );
   await waitState(broker, "owner-a", "uncertain", "needs_reconciliation");
 
   const conflict = await broker.submit(
     "owner-b",
-    request("conflict", "shared-document"),
+    request("conflict", "shared-document")
   );
   assert.equal(conflict.state, "failed");
   assert.equal(conflict.error?.code, "DOCUMENT_REQUIRES_UNLOCK");
   assert.equal(executor.dispatches.length, 1);
 
-  const independent = await broker.submit(
-    "owner-b",
-    request("independent", "other-document"),
-  );
+  await broker.submit("owner-b", request("independent", "other-document"));
   await waitState(broker, "owner-b", "independent", "succeeded");
   assert.equal(executor.dispatches.length, 2);
 
@@ -329,7 +323,7 @@ test("released UNKNOWN quarantines only its document; verified evidence clears i
   assert.deepEqual(resolved.result, { reconciled: true });
   const readmitted = await broker.submit(
     "owner-c",
-    request("after-reconcile", "shared-document"),
+    request("after-reconcile", "shared-document")
   );
   await waitState(broker, "owner-c", "after-reconcile", "succeeded");
   assert.equal(readmitted.state, "queued");
@@ -339,7 +333,7 @@ test("released UNKNOWN quarantines only its document; verified evidence clears i
 test("only verified not-dispatched evidence can re-admit an unresolved request", async (t) => {
   let attempts = 0;
   const executor = fakeExecutor({
-    async execute() {
+    execute: async () => {
       attempts++;
       return attempts === 1
         ? {
@@ -349,18 +343,16 @@ test("only verified not-dispatched evidence can re-admit an unresolved request",
           }
         : completed({ attempt: attempts });
     },
-    async reconcile(input) {
-      return {
-        kind: "verified-not-dispatched",
-        jobId: input.jobId,
-        requestId: input.requestId,
-        attempt: input.attempt,
-        attemptId: input.attemptId,
-        document: input.document,
-        hashes: input.hashes,
-        turn: { kind: "released" },
-      };
-    },
+    reconcile: async (input) => ({
+      kind: "verified-not-dispatched",
+      jobId: input.jobId,
+      requestId: input.requestId,
+      attempt: input.attempt,
+      attemptId: input.attemptId,
+      document: input.document,
+      hashes: input.hashes,
+      turn: { kind: "released" },
+    }),
   });
   const broker = await fileBackedBroker(directory(t), executor);
   const original = await broker.submit("owner", request("verified-retry"));
@@ -375,7 +367,7 @@ test("a verified not-dispatched checkpoint cannot authorize a later dispatch att
   let attempts = 0;
   let firstProof: Reconciliation | undefined;
   const executor = fakeExecutor({
-    async execute() {
+    execute: async () => {
       attempts++;
       return {
         kind: "unknown",
@@ -383,7 +375,7 @@ test("a verified not-dispatched checkpoint cannot authorize a later dispatch att
         turn: { kind: "released" },
       };
     },
-    async reconcile(input) {
+    reconcile: async (input) => {
       firstProof ??= {
         kind: "verified-not-dispatched",
         jobId: input.jobId,
@@ -412,25 +404,25 @@ test("a verified not-dispatched checkpoint cannot authorize a later dispatch att
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(
     (staleProofError as { code?: string } | undefined)?.code,
-    "RECEIPT_MISMATCH",
+    "RECEIPT_MISMATCH"
   );
   assert.equal(attempts, 2);
   assert.equal(executor.dispatches.length, 2);
   assert.deepEqual(
     executor.dispatches.map(({ attempt }) => attempt),
-    [1, 2],
+    [1, 2]
   );
   assert.match(executor.dispatches[0]!.attemptId, /^[a-f0-9-]{36}$/);
   assert.notEqual(
     executor.dispatches[0]!.attemptId,
-    executor.dispatches[1]!.attemptId,
+    executor.dispatches[1]!.attemptId
   );
 });
 
 test("unconfirmed physical release blocks all dispatch until the executor confirms release", async (t) => {
   let runtimeTurn: PhysicalTurn = { kind: "released" };
   const executor = fakeExecutor({
-    async execute(input) {
+    execute: async (input) => {
       if (input.requestId === "held")
         return {
           kind: "unknown",
@@ -439,9 +431,7 @@ test("unconfirmed physical release blocks all dispatch until the executor confir
         };
       return completed({ requestId: input.requestId });
     },
-    async recover() {
-      return runtimeTurn;
-    },
+    recover: async () => runtimeTurn,
   });
   const broker = await fileBackedBroker(directory(t), executor);
   await broker.submit("client-a", request("held", "doc-held"));
@@ -460,32 +450,31 @@ test("unconfirmed physical release blocks all dispatch until the executor confir
 
 test("reconciling one released job cannot release another job's held turn", async (t) => {
   const executor = fakeExecutor({
-    async execute(input) {
-      return {
-        kind: "unknown",
-        reason: "Fixture lost observation",
-        turn:
-          input.requestId === "second-held"
-            ? { kind: "held" }
-            : { kind: "released" },
-      };
-    },
-    async reconcile(input) {
-      return {
-        kind: "verified-settled",
-        jobId: input.jobId,
-        requestId: input.requestId,
-        attempt: input.attempt,
-        attemptId: input.attemptId,
-        document: input.document,
-        hashes: input.hashes,
-        outcome: { kind: "completed", result: { reconciled: true } },
-        turn: { kind: "released" },
-      };
-    },
+    execute: async (input) => ({
+      kind: "unknown",
+      reason: "Fixture lost observation",
+      turn:
+        input.requestId === "second-held"
+          ? { kind: "held" }
+          : { kind: "released" },
+    }),
+    reconcile: async (input) => ({
+      kind: "verified-settled",
+      jobId: input.jobId,
+      requestId: input.requestId,
+      attempt: input.attempt,
+      attemptId: input.attemptId,
+      document: input.document,
+      hashes: input.hashes,
+      outcome: { kind: "completed", result: { reconciled: true } },
+      turn: { kind: "released" },
+    }),
   });
   const broker = await fileBackedBroker(directory(t), executor);
-  const first = await broker.submit("owner", request("first-released", "doc-first"));
+  const first = await broker.submit(
+    "owner",
+    request("first-released", "doc-first")
+  );
   await waitState(broker, "owner", "first-released", "needs_reconciliation");
   await broker.submit("owner", request("second-held", "doc-second"));
   await waitState(broker, "owner", "second-held", "needs_reconciliation");
@@ -507,14 +496,12 @@ test("a durable reconciliation checkpoint is restored after a pre-snapshot crash
   let reconcileCalls = 0;
   let settledProof: Reconciliation | undefined;
   const firstExecutor = fakeExecutor({
-    async execute() {
-      return {
-        kind: "unknown",
-        reason: "The result is initially unknown",
-        turn: { kind: "released" },
-      };
-    },
-    async reconcile(input) {
+    execute: async () => ({
+      kind: "unknown",
+      reason: "The result is initially unknown",
+      turn: { kind: "released" },
+    }),
+    reconcile: async (input) => {
       reconcileCalls++;
       settledProof = {
         kind: "verified-settled",
@@ -533,13 +520,11 @@ test("a durable reconciliation checkpoint is restored after a pre-snapshot crash
   const broker = await fileBackedBroker(
     dir,
     firstExecutor,
-    failBeforeSnapshotCommit(
-      dir,
-      (snapshot) =>
-        Object.values(snapshot.jobs).some(
-          (job) => job.state === "succeeded" && job.reconciliationSequence === 1,
-        ),
-    ),
+    failBeforeSnapshotCommit(dir, (snapshot) =>
+      Object.values(snapshot.jobs).some(
+        (job) => job.state === "succeeded" && job.reconciliationSequence === 1
+      )
+    )
   );
   const admitted = await broker.submit("owner", request("reconcile-crash"));
   await waitState(broker, "owner", "reconcile-crash", "needs_reconciliation");
@@ -548,7 +533,7 @@ test("a durable reconciliation checkpoint is restored after a pre-snapshot crash
   });
 
   const recoveredExecutor = fakeExecutor({
-    async reconcile() {
+    reconcile: async () => {
       reconcileCalls++;
       return settledProof!;
     },
@@ -565,18 +550,18 @@ test("a durable reconciliation checkpoint is restored after a pre-snapshot crash
   assert.deepEqual(restored.result, { recovered: true });
   assert.equal(
     (retryError as { code?: string } | undefined)?.code,
-    "INVALID_STATE",
+    "INVALID_STATE"
   );
   assert.equal(reconcileCalls, 1);
   await reopened.submit(
     "another-owner",
-    request("after-reconcile-crash", "creation-reconcile-crash"),
+    request("after-reconcile-crash", "creation-reconcile-crash")
   );
   await waitState(
     reopened,
     "another-owner",
     "after-reconcile-crash",
-    "succeeded",
+    "succeeded"
   );
   assert.equal(recoveredExecutor.dispatches.length, 1);
 });
@@ -594,7 +579,7 @@ test("cancel only settles work that has not crossed dispatch", async (t) => {
   assert.equal(executor.dispatches.length, 0);
   assert.equal(
     (await broker.submit("client", request("cancel-me"))).state,
-    "cancelled",
+    "cancelled"
   );
 });
 
@@ -604,7 +589,7 @@ test("shutdown drains preparation and prevents writes after store ownership rele
   let commits = 0;
   const snapshotStore: SnapshotStorePort = {
     restore: () => store.restore(),
-    commit(serialized) {
+    commit: (serialized) => {
       commits++;
       store.commit(serialized);
     },
@@ -618,7 +603,7 @@ test("shutdown drains preparation and prevents writes after store ownership rele
     preparationStarted = resolve;
   });
   const executor = fakeExecutor({
-    async prepare(input) {
+    prepare: async (input) => {
       preparationStarted();
       await preparationGate;
       return new TextEncoder().encode(input.request.code);
@@ -631,14 +616,17 @@ test("shutdown drains preparation and prevents writes after store ownership rele
   const draining = broker.internal.shutdown();
   await assert.rejects(
     broker.submit("owner", request("rejected-during-shutdown")),
-    { code: "BROKER_SHUTTING_DOWN" },
+    { code: "BROKER_SHUTTING_DOWN" }
   );
   releasePreparation();
   await Promise.all([submitted, draining]);
   const committedAtDrain = commits;
   await new Promise<void>((resolve) => setImmediate(resolve));
 
-  assert.equal((await broker.get("owner", "shutdown-during-prepare")).state, "queued");
+  assert.equal(
+    (await broker.get("owner", "shutdown-during-prepare")).state,
+    "queued"
+  );
   assert.equal(executor.dispatches.length, 0);
   assert.equal(commits, committedAtDrain);
 });
@@ -649,12 +637,11 @@ test("shutdown drains a reentrant dispatch callback before returning", async (t)
   let commits = 0;
   const snapshotStore: SnapshotStorePort = {
     restore: () => store.restore(),
-    commit(serialized) {
+    commit: (serialized) => {
       commits++;
       store.commit(serialized);
     },
   };
-  let broker!: Awaited<ReturnType<typeof createBroker>>;
   let reconcileCalls = 0;
   let releaseExecution!: () => void;
   let executionStarted!: () => void;
@@ -667,7 +654,7 @@ test("shutdown drains a reentrant dispatch callback before returning", async (t)
   let shutdownPromise: Promise<void> | undefined;
   let shutdownFinished = false;
   const executor = fakeExecutor({
-    async execute() {
+    execute: async () => {
       shutdownPromise = broker.internal.shutdown().then(() => {
         shutdownFinished = true;
       });
@@ -679,12 +666,12 @@ test("shutdown drains a reentrant dispatch callback before returning", async (t)
         turn: { kind: "released" },
       };
     },
-    async reconcile() {
+    reconcile: async () => {
       reconcileCalls++;
       throw new Error("shutdown must not reconcile");
     },
   });
-  broker = await fileBackedBroker(dir, executor, snapshotStore);
+  const broker = await fileBackedBroker(dir, executor, snapshotStore);
   await broker.submit("owner", request("unknown-before-shutdown"));
   await started;
 
@@ -701,10 +688,9 @@ test("shutdown drains a reentrant dispatch callback before returning", async (t)
   assert.equal(executor.dispatches.length, 1);
   assert.equal(reconcileCalls, 0);
   assert.equal(commits, commitsAtShutdown);
-  await assert.rejects(
-    broker.internal.reconcile(unresolved.id),
-    { code: "BROKER_SHUTTING_DOWN" },
-  );
+  await assert.rejects(broker.internal.reconcile(unresolved.id), {
+    code: "BROKER_SHUTTING_DOWN",
+  });
 });
 
 test("shutdown preserves UNKNOWN without reconciling or replaying it", async (t) => {
@@ -718,7 +704,7 @@ test("shutdown preserves UNKNOWN without reconciling or replaying it", async (t)
     executionStarted = resolve;
   });
   const executor = fakeExecutor({
-    async execute() {
+    execute: async () => {
       executionStarted();
       await executionGate;
       return {
@@ -727,7 +713,7 @@ test("shutdown preserves UNKNOWN without reconciling or replaying it", async (t)
         turn: { kind: "released" },
       };
     },
-    async reconcile() {
+    reconcile: async () => {
       reconcileCalls++;
       throw new Error("shutdown must not reconcile");
     },
@@ -749,10 +735,9 @@ test("shutdown preserves UNKNOWN without reconciling or replaying it", async (t)
   assert.equal(unresolved.state, "needs_reconciliation");
   assert.equal(executor.dispatches.length, 1);
   assert.equal(reconcileCalls, 0);
-  await assert.rejects(
-    broker.internal.reconcile(unresolved.id),
-    { code: "BROKER_SHUTTING_DOWN" },
-  );
+  await assert.rejects(broker.internal.reconcile(unresolved.id), {
+    code: "BROKER_SHUTTING_DOWN",
+  });
 });
 
 test("a durable cancellation response is restored before a queued job can resume", async (t) => {
@@ -761,11 +746,9 @@ test("a durable cancellation response is restored before a queued job can resume
   const broker = await fileBackedBroker(
     dir,
     firstExecutor,
-    failBeforeSnapshotCommit(
-      dir,
-      (snapshot) =>
-        Object.values(snapshot.jobs).some((job) => job.state === "cancelled"),
-    ),
+    failBeforeSnapshotCommit(dir, (snapshot) =>
+      Object.values(snapshot.jobs).some((job) => job.state === "cancelled")
+    )
   );
   await broker.control("pause", "pause-before-cancel-crash");
   await broker.submit("owner", request("cancel-crash"));
@@ -780,7 +763,7 @@ test("a durable cancellation response is restored before a queued job can resume
   const restored = await waitFor(
     () => reopened.get("owner", "cancel-crash"),
     (job) => ["succeeded", "cancelled"].includes(job.state),
-    "cancel recovery",
+    "cancel recovery"
   );
   assert.equal(restored.state, "cancelled");
   assert.equal(resumedExecutor.dispatches.length, 0);
@@ -790,14 +773,12 @@ test("a retry cancellation is restored from its pre-dispatch response after a cr
   const dir = directory(t);
   let reconcileCalls = 0;
   const firstExecutor = fakeExecutor({
-    async execute() {
-      return {
-        kind: "unknown",
-        reason: "The first dispatch reply was lost",
-        turn: { kind: "released" },
-      };
-    },
-    async reconcile(input) {
+    execute: async () => ({
+      kind: "unknown",
+      reason: "The first dispatch reply was lost",
+      turn: { kind: "released" },
+    }),
+    reconcile: async (input) => {
       reconcileCalls++;
       return {
         kind: "verified-not-dispatched",
@@ -814,26 +795,28 @@ test("a retry cancellation is restored from its pre-dispatch response after a cr
   const broker = await fileBackedBroker(
     dir,
     firstExecutor,
-    failBeforeSnapshotCommit(
-      dir,
-      (snapshot) =>
-        Object.values(snapshot.jobs).some(
-          (job) => job.state === "cancelled" && job.attempt === 1,
-        ),
-    ),
+    failBeforeSnapshotCommit(dir, (snapshot) =>
+      Object.values(snapshot.jobs).some(
+        (job) => job.state === "cancelled" && job.attempt === 1
+      )
+    )
   );
   await broker.control("pause", "pause-before-first-attempt");
   await broker.submit("owner", request("retry-cancel-crash"));
   await broker.control("resume", "resume-first-attempt");
-  await waitState(broker, "owner", "retry-cancel-crash", "needs_reconciliation");
+  await waitState(
+    broker,
+    "owner",
+    "retry-cancel-crash",
+    "needs_reconciliation"
+  );
   await broker.control("pause", "pause-before-reconciliation");
   const unresolved = await broker.get("owner", "retry-cancel-crash");
   const readmitted = await broker.internal.reconcile(unresolved.id);
   assert.equal(readmitted.state, "queued");
-  await assert.rejects(
-    broker.cancel("owner", "retry-cancel-crash"),
-    { code: "STORAGE_UNAVAILABLE" },
-  );
+  await assert.rejects(broker.cancel("owner", "retry-cancel-crash"), {
+    code: "STORAGE_UNAVAILABLE",
+  });
 
   const resumedExecutor = fakeExecutor();
   const reopened = await fileBackedBroker(dir, resumedExecutor);
@@ -841,8 +824,8 @@ test("a retry cancellation is restored from its pre-dispatch response after a cr
   const response = JSON.parse(
     fs.readFileSync(
       path.join(dir, "jobs", unresolved.id, "response-2.json"),
-      "utf8",
-    ),
+      "utf8"
+    )
   ) as { attempt: number; attemptId: string | null; outcome: { kind: string } };
   assert.equal(restored.state, "cancelled");
   assert.equal(response.attempt, 2);
@@ -856,70 +839,71 @@ test(
   "restart converts an observed in-flight send to UNKNOWN and never replays it",
   { timeout: 20_000 },
   async (t) => {
-  const dir = directory(t);
-  const workerPath = path.join(
-    process.cwd(),
-    "tests/broker-fixtures/in-flight-worker.cjs",
-  );
-  const worker: ChildProcess = spawn(process.execPath, [workerPath, dir], {
-    cwd: process.cwd(),
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let output = "";
-  const dispatched = new Promise<void>((resolve, reject) => {
-    worker.stdout?.on("data", (chunk: Buffer) => {
-      output += chunk.toString("utf8");
-      if (output.includes("PHYSICAL_DISPATCH")) resolve();
+    const dir = directory(t);
+    const workerPath = path.join(
+      process.cwd(),
+      "tests/broker-fixtures/in-flight-worker.cjs"
+    );
+    const worker: ChildProcess = spawn(process.execPath, [workerPath, dir], {
+      cwd: process.cwd(),
+      stdio: ["ignore", "pipe", "pipe"],
     });
-    worker.once("error", reject);
-    worker.once("exit", (code) => {
-      if (!output.includes("PHYSICAL_DISPATCH"))
-        reject(new Error(`worker exited before dispatch (${code})`));
+    let output = "";
+    const dispatched = new Promise<void>((resolve, reject) => {
+      worker.stdout?.on("data", (chunk: Buffer) => {
+        output += chunk.toString("utf8");
+        if (output.includes("PHYSICAL_DISPATCH")) resolve();
+      });
+      worker.once("error", reject);
+      worker.once("exit", (code) => {
+        if (!output.includes("PHYSICAL_DISPATCH"))
+          reject(new Error(`worker exited before dispatch (${code})`));
+      });
     });
-  });
-  try {
-    await dispatched;
-  } catch (error) {
+    try {
+      await dispatched;
+    } catch (error) {
+      const exit = once(worker, "exit");
+      worker.kill("SIGKILL");
+      await exit;
+      throw error;
+    }
     const exit = once(worker, "exit");
     worker.kill("SIGKILL");
     await exit;
-    throw error;
+
+    let dispatchCount = 0;
+    const executor = fakeExecutor({
+      execute: async () => {
+        dispatchCount++;
+        return completed();
+      },
+    });
+    const broker = await fileBackedBroker(dir, executor);
+    const recovered = await broker.get("restart-owner", "restart-request");
+    assert.equal(recovered.state, "needs_reconciliation");
+    assert.equal(dispatchCount, 0);
+    const duplicate = await broker.submit(
+      "restart-owner",
+      request("restart-request", "restart-document", "print('restart-request')")
+    );
+    assert.equal(duplicate.id, recovered.id);
+    assert.equal(duplicate.state, "needs_reconciliation");
+    assert.equal(dispatchCount, 0);
+
+    await broker.submit(
+      "restart-owner",
+      request("new-document", "other-document")
+    );
+    await waitState(broker, "restart-owner", "new-document", "succeeded");
+    assert.equal(dispatchCount, 1);
   }
-  const exit = once(worker, "exit");
-  worker.kill("SIGKILL");
-  await exit;
-
-  let dispatchCount = 0;
-  const executor = fakeExecutor({
-    async execute() {
-      dispatchCount++;
-      return completed();
-    },
-  });
-  const broker = await fileBackedBroker(dir, executor);
-  const recovered = await broker.get("restart-owner", "restart-request");
-  assert.equal(recovered.state, "needs_reconciliation");
-  assert.equal(dispatchCount, 0);
-  const duplicate = await broker.submit(
-    "restart-owner",
-    request("restart-request", "restart-document", "print('restart-request')"),
-  );
-  assert.equal(duplicate.id, recovered.id);
-  assert.equal(duplicate.state, "needs_reconciliation");
-  assert.equal(dispatchCount, 0);
-
-  await broker.submit("restart-owner", request("new-document", "other-document"));
-  await waitState(broker, "restart-owner", "new-document", "succeeded");
-  assert.equal(dispatchCount, 1);
-  },
 );
 
 test("terminal response evidence is durable and restored for its owner only", async (t) => {
   const dir = directory(t);
   const executor = fakeExecutor({
-    async execute() {
-      return completed({ durable: true });
-    },
+    execute: async () => completed({ durable: true }),
   });
   const broker = await fileBackedBroker(dir, executor);
   const accepted = await broker.submit("owner", request("durable"));
@@ -932,14 +916,17 @@ test("terminal response evidence is durable and restored for its owner only", as
     outcome: { kind: string };
   };
   const dispatch = JSON.parse(
-    fs.readFileSync(path.join(dir, "jobs", accepted.id, "dispatch-1.json"), "utf8"),
+    fs.readFileSync(
+      path.join(dir, "jobs", accepted.id, "dispatch-1.json"),
+      "utf8"
+    )
   ) as {
     attempt: number;
     attemptId: string;
     hashes: { inputHash: string; sourceHash: string };
   };
   const requestEvidence = JSON.parse(
-    fs.readFileSync(path.join(dir, "jobs", accepted.id, "request.json"), "utf8"),
+    fs.readFileSync(path.join(dir, "jobs", accepted.id, "request.json"), "utf8")
   ) as {
     hashes: { inputHash: string; sourceHash: string };
   };
@@ -951,12 +938,15 @@ test("terminal response evidence is durable and restored for its owner only", as
   assert.equal(response.attemptId, dispatch.attemptId);
   assert.equal(
     new TextDecoder().decode(executor.dispatches[0]!.sourceBytes),
-    "print(\"durable\")",
+    'print("durable")'
   );
   assert.equal(response.outcome.kind, "completed");
 
   const reopened = await fileBackedBroker(dir, fakeExecutor());
-  assert.deepEqual(await reopened.get("owner", "durable"), await broker.get("owner", "durable"));
+  assert.deepEqual(
+    await reopened.get("owner", "durable"),
+    await broker.get("owner", "durable")
+  );
   await assert.rejects(reopened.get("not-owner", "durable"), {
     code: "JOB_NOT_FOUND",
   });
@@ -969,20 +959,20 @@ test("an unresolved snapshot journal prevents startup recovery and SDK calls", a
   fs.writeFileSync(
     path.join(dir, "queue-state.pending.json"),
     '{"recoveryRequired":true}',
-    { mode: 0o600 },
+    { mode: 0o600 }
   );
   let recoverCalls = 0;
   await assert.rejects(
     fileBackedBroker(
       dir,
       fakeExecutor({
-        async recover() {
+        recover: async () => {
           recoverCalls++;
           return { kind: "released" };
         },
-      }),
+      })
     ),
-    { code: "STORAGE_UNAVAILABLE" },
+    { code: "STORAGE_UNAVAILABLE" }
   );
   assert.equal(recoverCalls, 0);
 });
