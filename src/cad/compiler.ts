@@ -59,8 +59,13 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       data: input.data,
       document: input.document,
     };
+    const roots =
+      typeof method.roots === "function"
+        ? method.roots(buildInput)
+        : method.roots;
     const sourcePlan = {
       ...method,
+      roots: [...roots],
       conditions:
         typeof method.conditions === "function"
           ? method.conditions(buildInput)
