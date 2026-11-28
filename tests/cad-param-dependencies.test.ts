@@ -111,7 +111,8 @@ test("param.dependencies compiles a minimal exact-document payload and reports p
   for (const expected of [
     "def _param_dependencies(",
     "def _param_dependencies_items(",
-    "def _param_dependencies_unique(",
+    "def _param_dependencies_parameter(",
+    "def _param_dependencies_response(",
     "app.activeDocument",
     "Active Fusion document does not match the exact pin",
     'getattr(adsk.fusion.Design, "cast")',
@@ -126,6 +127,9 @@ test("param.dependencies compiles a minimal exact-document payload and reports p
     "_cad_document_design",
     "_CadDocuments",
     "_CadProducts",
+    "def _param_dependencies_named(",
+    "def _param_dependencies_unique(",
+    'if "name" in data',
     "isinstance(collection, list)",
     "isinstance(collection, tuple)",
     "from fmcad",
@@ -172,6 +176,20 @@ test("param.dependencies compiles a minimal exact-document payload and reports p
 
 test("param.dependencies filters one exact name and rejects missing or ambiguous matches", () => {
   const named = prepare({ name: "double" });
+  for (const expected of [
+    "def _param_dependencies_named(",
+    "def _param_dependencies_unique(",
+    '_param_dependencies_named(design, "double")',
+  ])
+    assert.ok(named.request.code.includes(expected), expected);
+  for (const unrelated of [
+    "def _param_dependencies(design:",
+    "parameters = _param_dependencies_items(",
+    'if "name" in data',
+    "json.loads",
+  ])
+    assert.ok(!named.request.code.includes(unrelated), unrelated);
+
   const namedExecution = runPython(named.request.code);
   assert.equal(
     namedExecution.status,
@@ -216,6 +234,17 @@ test("param.dependencies filters one exact name and rejects missing or ambiguous
   });
 });
 
+test("param.dependencies selects the matching static payload plan for each input", () => {
+  const all = prepare();
+  const named = prepare({ name: "double" });
+  const allAgain = prepare();
+
+  assert.ok(!all.request.code.includes("def _param_dependencies_named("));
+  assert.ok(named.request.code.includes("def _param_dependencies_named("));
+  assert.ok(!named.request.code.includes("def _param_dependencies(design:"));
+  assert.equal(allAgain.request.code, all.request.code);
+});
+
 test("param.dependencies refuses a switched active document without duplicating broker file-pin checks", () => {
   const switched = runPython(
     prepare({ name: "base" }).request.code,
@@ -248,12 +277,18 @@ test("param.dependencies rejects unsupported input fields before compilation", (
     () => prepare(["base"]),
     /param\.dependencies accepts only optional name/
   );
+  assert.throws(
+    () => prepare({ name: 42 }),
+    /param\.dependencies name must be a string/
+  );
 });
 
-test("param.dependencies prepared payload passes strict SDK admission", async () => {
-  const prepared = prepare();
+test("param.dependencies static input payloads pass strict SDK admission", async () => {
   const admission = createPythonAdmission({
     typingRoot: resolve(sourceRoot, "runtime/python/typing"),
   });
-  await admission.check(admission.prepare(prepared.request.code));
+  for (const input of [{}, { name: "base" }]) {
+    const prepared = prepare(input);
+    await admission.check(admission.prepare(prepared.request.code));
+  }
 });
