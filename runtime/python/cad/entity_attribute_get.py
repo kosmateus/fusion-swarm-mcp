@@ -1,0 +1,88 @@
+"""Read namespaced attributes from one explicitly resolved Fusion entity."""
+
+from typing import Protocol, cast
+
+
+class _AttributeCollection(Protocol):
+    def itemByName(
+        self, groupName: str, name: str, /
+    ) -> "adsk.core.Attribute | None": ...
+
+    def itemsByGroup(self, groupName: str, /) -> "list[adsk.core.Attribute]": ...
+
+
+def _attr_entity(
+    ctx: "CadContext", data: dict[str, object]
+) -> "tuple[adsk.core.Base, _AttributeCollection]":
+    entity = ctx.resolve(data["ref"])
+    if not hasattr(entity, "attributes"):
+        raise ValueError(
+            "Target does not expose attributes; select a component, body, face, occurrence, or parameter"
+        )
+    attributes_value = cast("object | None", getattr(entity, "attributes", None))
+    if attributes_value is None:
+        raise ValueError(
+            "Target does not expose attributes; select a component, body, face, occurrence, or parameter"
+        )
+    return entity, cast("_AttributeCollection", attributes_value)
+
+
+def entity_attribute_get(
+    ctx: "CadContext", data: object
+) -> dict[str, object]:
+    if not isinstance(data, dict):
+        raise TypeError("Operation data must be an object")
+    operation_data = cast("dict[str, object]", data)
+    missing = {"ref", "group"} - operation_data.keys()
+    unknown = operation_data.keys() - {"ref", "group", "name"}
+    if missing or unknown:
+        raise ValueError(
+            "Missing inputs: %s; unsupported inputs: %s"
+            % (sorted(missing), sorted(unknown))
+        )
+
+    entity, attributes_collection = _attr_entity(ctx, operation_data)
+    group = operation_data["group"]
+    if not isinstance(group, str) or not group.strip():
+        raise ValueError("group (namespace) must be a nonempty string")
+    if "name" in operation_data:
+        name = operation_data["name"]
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("name must be a nonempty string")
+        attribute = attributes_collection.itemByName(group, name)
+        attributes: list[dict[str, str]] = (
+            []
+            if attribute is None
+            else [{"name": attribute.name, "value": attribute.value}]
+        )
+    else:
+        attributes = [
+            {"name": attribute.name, "value": attribute.value}
+            for attribute in attributes_collection.itemsByGroup(group)
+        ]
+
+    result: dict[str, object] = {
+        "resourceIdentity": ctx.ref(entity),
+        "group": group,
+        "attributes": attributes,
+        "count": len(attributes),
+        "limitations": [
+            "Reads the named group only; other namespaces are not enumerated."
+        ],
+    }
+    result.update(
+        schemaVersion=1,
+        operation="entity.attribute.get",
+        status="pass",
+        success=True,
+        documentIdentity={
+            "creationId": getattr(ctx.doc, "creationId", None),
+            "name": ctx.doc.name,
+        },
+        units={},
+        frame={"space": "component", "component": ctx.ref(ctx.component)},
+        warnings=[],
+        method="Public Fusion Attributes.itemByName/itemsByGroup API (GM29)",
+        provenance={"requirement": "GM29", "source": "docs/APPEARANCES.md"},
+    )
+    return result

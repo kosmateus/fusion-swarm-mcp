@@ -40,12 +40,19 @@ export interface CadMethodBuildInput {
 export interface CadMethodModule {
   readonly operation: string;
   readonly roots: readonly string[];
-  readonly conditions: Readonly<Record<string, boolean>>;
+  readonly conditions:
+    | Readonly<Record<string, boolean>>
+    | ((input: CadMethodBuildInput) => Readonly<Record<string, boolean>>);
   readonly definitions: readonly CadSourceDefinition[];
   readonly sources: readonly CadSourceReference[];
   readonly typingSources?: readonly CadSourceReference[];
   readonly buildWrapper: (input: CadMethodBuildInput) => string;
 }
+
+/** A method whose request-dependent source conditions have already been resolved. */
+export type CadSourcePlan = Omit<CadMethodModule, "conditions"> & {
+  readonly conditions: Readonly<Record<string, boolean>>;
+};
 
 export interface CadOperationInput {
   readonly operation: string;
