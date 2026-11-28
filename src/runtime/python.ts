@@ -39,8 +39,9 @@ if _swarm_app.activeDocument != _swarm_document:
 _swarm_assert_target()
 _swarm_scope: dict[str, object] = {"__name__": "__main__"}
 exec(compile(${JSON.stringify(code)}, "<swarm-caller>", "exec"), _swarm_scope)
-_swarm_assert_target()
-_mcp_result = _swarm_json.dumps({"swarmSourceHash": ${JSON.stringify(sourceHash)}, "pid": _swarm_os.getpid(), "document": {"name": _swarm_document.name, "creationId": _swarm_document.creationId}, "returnValue": str(_swarm_scope["_mcp_result"]) if _swarm_scope.get("_mcp_result") is not None else None})
+if _swarm_document.isValid and _swarm_document.creationId != ${JSON.stringify(document.creationId)}:
+    raise ValueError("DOCUMENT_IDENTITY_MISMATCH")
+_mcp_result = _swarm_json.dumps({"swarmSourceHash": ${JSON.stringify(sourceHash)}, "pid": _swarm_os.getpid(), "document": {"name": ${JSON.stringify(document.name)}, "creationId": ${JSON.stringify(document.creationId)}}, "returnValue": str(_swarm_scope["_mcp_result"]) if _swarm_scope.get("_mcp_result") is not None else None})
 `;
   return Object.freeze({
     code: source,

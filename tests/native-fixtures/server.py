@@ -18,6 +18,7 @@ class Document:
         self.name = name
         self.creationId = name
         self.dataFile = None
+        self.isValid = True
 
     def activate(self):
         app.activeDocument = self

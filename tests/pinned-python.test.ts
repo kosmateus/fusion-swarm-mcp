@@ -10,8 +10,13 @@ class Document:
     def __init__(self, name, creationId):
         self.name, self.creationId = name, creationId
         self.dataFile = None
+        self.isValid = True
     def activate(self):
         app.activeDocument = self
+        return True
+    def close(self, save):
+        self.isValid = False
+        app.activeDocument = None
         return True
 class Documents:
     def __init__(self):
@@ -60,6 +65,8 @@ test("file pin refuses an unsaved target before caller execution", () => {
 test("peer focus changes are not identity failures but target substitution is", () => {
   for (const [caller, success] of [
     ['import adsk.core\nadsk.core.Application.get().documents.item(0).activate()', true],
+    ['import adsk.core\nadsk.core.Application.get().activeDocument.name = "renamed"', true],
+    ['import adsk.core\nassert adsk.core.Application.get().activeDocument.close(False)', true],
     ['import adsk.core\nadsk.core.Application.get().activeDocument.creationId = "foreign"', false],
   ] as const) {
     const prepared = preparePinnedPython(caller, { name: "target", creationId: "target" });

@@ -54,7 +54,7 @@ export const createNativeExecutor = (options: {
   admission: ReturnType<typeof createPythonAdmission>;
   assertOwner(): void;
   client?: ReturnType<typeof createNativeMcpClient>;
-}): ExecutorPort => {
+}): ExecutorPort & { needsPhysicalRefresh(): boolean } => {
   const directory = path.join(options.directory, "native-execution");
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const stat = fs.lstatSync(directory);
@@ -82,6 +82,7 @@ export const createNativeExecutor = (options: {
     capture: createWireCapture(process.env["FS_CLI_TEST_WIRE_DIRECTORY"]),
   });
   let dispatching = false;
+  let pendingPhysicalTurn = false;
 
   const readRecord = (jobId: string): ExecutionRecord | null => {
     let value: unknown;
@@ -114,10 +115,13 @@ export const createNativeExecutor = (options: {
     const record = readRecord(pointer.jobId);
     if (!record) return { kind: "unknown", reason: "Native execution evidence is unavailable" };
     if (record.notDispatched) return { kind: "released" };
-    return turnFor(record.binding);
+    const turn = await turnFor(record.binding);
+    pendingPhysicalTurn = turn.kind !== "released";
+    return turn;
   };
 
   return {
+    needsPhysicalRefresh: () => pendingPhysicalTurn,
     prepare: async (input) => {
       options.assertOwner();
       const source = Buffer.from(input.request.code, "utf8");
@@ -197,6 +201,7 @@ export const createNativeExecutor = (options: {
         }
       }
       const turn: PhysicalTurn = notDispatched ? { kind: "released" } : await turnFor(binding);
+      pendingPhysicalTurn = turn.kind !== "released";
       if (outcome && turn.kind === "released") return { ...outcome, turn };
       return { kind: "unknown", reason: "Native execution lacks a bound terminal result or SDK release", turn };
       } finally {

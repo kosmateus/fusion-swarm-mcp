@@ -14,6 +14,8 @@ import { bootstrapPython } from "./bootstrap";
 import { createNativeExecutor } from "./native-executor";
 import { createSourceFence } from "./source";
 import { ensurePrivateDirectory } from "./paths";
+import { prepareQueueNamespace } from "./queue-namespace";
+import { monitorPhysicalTurn } from "./physical-monitor";
 
 export const startBrokerRuntime = async (options: {
   root: string;
@@ -27,6 +29,7 @@ export const startBrokerRuntime = async (options: {
   let physicalLifetime: ReturnType<typeof claimBrokerLifetime> | undefined;
   let ipc: Awaited<ReturnType<typeof listenBrokerIpc>> | undefined;
   let createdBroker: Awaited<ReturnType<typeof createBroker>> | undefined;
+  let monitor: ReturnType<typeof monitorPhysicalTurn> | undefined;
   const drain = async () => {
     if (!createdBroker) return;
     await createdBroker.internal.shutdown();
@@ -40,6 +43,11 @@ export const startBrokerRuntime = async (options: {
     if (physicalDirectory !== directory)
       physicalLifetime = claimBrokerLifetime({ dir: physicalDirectory, store: records });
     const physicalOwner = physicalLifetime ?? lifetime;
+    const namespace = prepareQueueNamespace({
+      physicalDirectory, directory,
+      existingPhysicalOwner: profile.ownerQueueDirectory !== undefined,
+      assertOwned: () => { lifetime.assertOwned(); physicalOwner.assertOwned(); },
+    });
     // Claim first: concurrent clients must not refresh shared resources under a
     // broker that has already taken its source/checker fingerprint.
     await bootstrapPython(root);
@@ -74,16 +82,22 @@ export const startBrokerRuntime = async (options: {
       createReconciliation: (...args) => { assertOwner(); evidence.createReconciliation(...args); },
       listReconciliations: (...args) => { assertOwner(); return evidence.listReconciliations(...args); },
     };
+    const executor = createNativeExecutor({ directory, runtime, admission, assertOwner });
     const broker = await createBroker({
       snapshotStore: {
         restore: () => { assertOwner(); return snapshot.restore(); },
         commit: (serialized) => { assertOwner(); snapshot.commit(serialized); },
       },
       evidenceStore,
-      executor: createNativeExecutor({ directory, runtime, admission, assertOwner }),
+      executor,
       prepareConcurrency: options.prepareConcurrency ?? 10,
     });
     createdBroker = broker;
+    monitor = monitorPhysicalTurn({
+      pending: executor.needsPhysicalRefresh,
+      refresh: () => broker.internal.refreshPhysicalTurn(),
+    });
+    namespace.ready((await broker.status()).instanceId);
     ipc = await listenBrokerIpc(resolveBrokerIpcEndpoint(directory), async (message) => {
       assertOwner();
       switch (message.method) {
@@ -97,14 +111,14 @@ export const startBrokerRuntime = async (options: {
     const close = async () => {
       // A missing lifecycle port is an explicit compatibility error, never a
       // reason to release ownership under still-running asynchronous callbacks.
-      await drain();
+      await Promise.all([drain(), monitor?.close()]);
       await ipc?.close();
       physicalLifetime?.release();
       lifetime.release();
     };
     return Object.freeze({ broker, close, directory, endpoint: resolveBrokerIpcEndpoint(directory) });
   } catch (error) {
-    await drain();
+    await Promise.all([drain(), monitor?.close()]);
     await ipc?.close();
     physicalLifetime?.release();
     lifetime.release();
