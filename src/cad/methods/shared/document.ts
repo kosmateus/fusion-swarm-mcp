@@ -30,6 +30,19 @@ export const cadDocumentSources: readonly CadSourceReference[] = [
 
 export const cadDocumentTypingSources: readonly CadSourceReference[] = [
   {
+    id: "shared.document.type.design",
+    filename,
+    symbol: "adsk",
+    importName: "adsk.fusion",
+    guard: "_CAD_TYPE_CHECKING",
+  },
+  {
+    id: "shared.document.type.callable",
+    filename,
+    symbol: "Callable",
+    importName: "collections.abc.Callable",
+  },
+  {
     id: "shared.document.type.protocol",
     filename,
     symbol: "_CAD_PROTOCOL",

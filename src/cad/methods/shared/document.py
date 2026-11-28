@@ -1,9 +1,12 @@
 """Exact, non-activating document selection shared by CAD method wrappers."""
 
 from typing import TYPE_CHECKING as _CAD_TYPE_CHECKING, Protocol as _CAD_PROTOCOL
+from collections.abc import Callable
 
 
 if _CAD_TYPE_CHECKING:
+    import adsk.fusion
+
     class _CadDataFile(_CAD_PROTOCOL):
         @property
         def id(self) -> str: ...
@@ -16,14 +19,23 @@ if _CAD_TYPE_CHECKING:
         def count(self) -> int: ...
 
     class _CadProducts(_CAD_PROTOCOL):
-        def itemByProductType(self, product_type: str) -> object | None: ...
+        def itemByProductType(self, product_type: str, /) -> object | None: ...
 
     class _CadDocument(_CAD_PROTOCOL):
-        name: str
-        creationId: str
-        dataFile: _CadDataFile | None
-        allDocumentReferences: _CadDocumentReferences
-        products: _CadProducts
+        @property
+        def name(self) -> str: ...
+
+        @property
+        def creationId(self) -> str: ...
+
+        @property
+        def dataFile(self) -> _CadDataFile | None: ...
+
+        @property
+        def allDocumentReferences(self) -> _CadDocumentReferences: ...
+
+        @property
+        def products(self) -> _CadProducts: ...
 
     class _CadDocuments(_CAD_PROTOCOL):
         @property
@@ -32,14 +44,18 @@ if _CAD_TYPE_CHECKING:
         def item(self, index: int, /) -> _CadDocument: ...
 
     class _CadApplication(_CAD_PROTOCOL):
-        documents: _CadDocuments | list[_CadDocument] | tuple[_CadDocument, ...]
+        @property
+        def documents(self) -> _CadDocuments | list[_CadDocument] | tuple[_CadDocument, ...]: ...
 
 
 def _cad_document_target(
-    app: "_CadApplication", pin: "dict[str, object]"
+    app: "_CadApplication", pin: object
 ) -> "_CadDocument":
+    from typing import cast as _cad_document_cast
+
     if not isinstance(pin, dict):
         raise ValueError("An exact document pin is required")
+    pin = _cad_document_cast("dict[str, object]", pin)
     name = pin.get("name")
     creation_id = pin.get("creationId")
     if not isinstance(name, str) or not name.strip():
@@ -122,8 +138,13 @@ def _cad_document_target(
 
 def _cad_document_design(document: "_CadDocument") -> "adsk.fusion.Design":
     import adsk.fusion
+    from typing import cast as _cad_document_cast
 
-    design = adsk.fusion.Design.cast(
+    design_cast = _cad_document_cast(
+        "Callable[[object], adsk.fusion.Design | None]",
+        getattr(adsk.fusion.Design, "cast"),
+    )
+    design = design_cast(
         document.products.itemByProductType("DesignProductType")
     )
     if design is None:
