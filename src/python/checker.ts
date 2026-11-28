@@ -684,9 +684,11 @@ export const createPythonChecker = (
         summary["errorCount"] !== severityCounts.error ||
         summary["warningCount"] !== severityCounts.warning ||
         summary["informationCount"] !== severityCounts.information ||
-        (result.code === 1) !== (severityCounts.error > 0)
+        (result.code === 1) !== severityCounts.error > 0
       )
-        throw new Error("Inconsistent checker severity totals/diagnostics/exit");
+        throw new Error(
+          "Inconsistent checker severity totals/diagnostics/exit"
+        );
       if (
         diagnostics.some(
           (item) =>
