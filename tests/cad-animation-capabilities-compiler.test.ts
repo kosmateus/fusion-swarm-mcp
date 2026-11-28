@@ -43,6 +43,14 @@ calls = []
 class References:
     count = 0
 
+class Documents:
+    def __init__(self, items):
+        self.items = items
+        self.count = len(items)
+
+    def item(self, index):
+        return self.items[index]
+
 class Document:
     def __init__(self, name, creation_id, top_level=True):
         self.name = name
@@ -93,7 +101,7 @@ target = Document(
     request["document"]["name"], request["document"]["creationId"]
 )
 child = Document(target.name, "nested-document", top_level=False)
-app = types.SimpleNamespace(documents=[child, target])
+app = types.SimpleNamespace(documents=Documents([child, target]))
 core = types.ModuleType("adsk.core")
 core.Application = type("Application", (), {"get": staticmethod(lambda: app)})
 fusion = types.ModuleType("adsk.fusion")
@@ -130,12 +138,14 @@ test("compiled animation.capabilities pins one document and emits only its minim
   assert.deepEqual(prepared.request.document, document);
   for (const required of [
     "def _animation_capabilities(",
-    "def _cad_document_pin_identity(",
+    "def _cad_document_pin_names(",
     "def _cad_document_target_identity(",
     "def _cad_document_design(",
     "type(manager)",
     'getattr(manager_type, "storyboards", None)',
     'getattr(adsk.fusion, "Storyboards", None)',
+    "_cad_document_pin_names(",
+    ".documents.item(index)",
     "animationManager",
     "activateAnimationWorkspace",
     "doc.creationId",
@@ -146,16 +156,27 @@ test("compiled animation.capabilities pins one document and emits only its minim
     assert.ok(code.includes(required), required);
   for (const unnecessary of [
     "def _cad_document_target(",
+    "def _cad_document_pin_identity(",
     "def _cad_document_pin_validate_file_id(",
     "def _cad_document_pin_validate_version(",
     "def _cad_document_pin_verify_file_id(",
     "def _cad_document_pin_verify_version(",
+    "def _cad_document_pin_file_id_data_file(",
+    "def _cad_document_pin_version_data_file(",
     "class _CadPinFileDataFile(",
     "class _CadPinVersionDataFile(",
     "class _CadDataFile(",
     "class _CadDocument(",
     "class _CadDocuments(",
     "class _CadApplication(",
+    "list[_CadPinApplicationT] |",
+    "tuple[_CadPinApplicationT",
+    "isinstance(collection, (list, tuple))",
+    "collection = app.documents",
+    "cad_document_pin, cad_document_name",
+    "fileId",
+    "version",
+    "dataFile",
     "def _animation_native(",
     "def _animation_manager(",
     "def _animation_row(",
