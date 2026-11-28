@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { createCadRuntime } from "../src/cad";
+import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import { cadMethod } from "../src/cad/methods/animation-capabilities";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
@@ -14,6 +14,17 @@ const document: DocumentPin = {
   creationId: "animation-capabilities-offline",
 };
 const runtime = createCadRuntime({ sourceRoot, methods: [cadMethod] });
+
+test("animation.capabilities is discovered from its independent method module", () => {
+  const methods = loadCadMethodModules(
+    resolve(__dirname, "../src/cad/methods")
+  );
+  assert.equal(
+    methods.filter((method) => method.operation === "animation.capabilities")
+      .length,
+    1
+  );
+});
 
 const prepare = (data: JsonValue = {}, pin = document) =>
   runtime.prepare({
