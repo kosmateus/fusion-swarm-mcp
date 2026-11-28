@@ -1,0 +1,179 @@
+import type { BrokerPort, JobView, JsonValue } from "../contracts";
+import type { CadOperationInput, PreparedCadOperation } from "./types";
+
+/** Immutable records: an interrupted claim is deliberately not a retry permit. */
+export interface CadObservationJournal {
+  read(key: string): Promise<JsonValue | undefined>;
+  create(key: string, value: JsonValue): Promise<boolean>;
+}
+
+export interface CadObservedRoot {
+  readonly clientId: string;
+  readonly requestId: string;
+  readonly buildId: string;
+  readonly input: CadOperationInput;
+}
+
+export interface CadObservedStep {
+  readonly kind: "observe" | "execute";
+  readonly prepared: Pick<PreparedCadOperation, "request" | "sourceHash">;
+}
+
+export type CadObservedAdvance =
+  | { readonly state: "pending"; readonly job: JobView }
+  | { readonly state: "observed"; readonly job: JobView }
+  | { readonly state: "finished"; readonly job: JobView }
+  | { readonly state: "needs_reconciliation"; readonly requestId: string };
+
+export interface CadObservedPlanner {
+  /** Must be deterministic for a bound build, input and accepted observations. */
+  next(
+    root: CadObservedRoot,
+    observations: readonly JsonValue[]
+  ): CadObservedStep;
+}
+
+const conflict = (message: string): never => {
+  throw Object.assign(new Error(message), { code: "CAD_OBSERVATION_CONFLICT" });
+};
+
+// Canonical keys bind values, not object insertion order. Undefined fields are
+// rejected rather than silently changing the durable input after serialization.
+const canonical = (value: unknown): string => {
+  if (value === null || typeof value === "string" || typeof value === "boolean")
+    return JSON.stringify(value);
+  if (typeof value === "number" && Number.isFinite(value))
+    return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (typeof value === "object" && value !== null) {
+    const object = value as Record<string, unknown>;
+    return `{${Object.keys(object)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical(object[key])}`)
+      .join(",")}}`;
+  }
+  return conflict("Observation binding must contain only finite JSON values.");
+};
+
+const same = (left: unknown, right: unknown): boolean =>
+  canonical(left) === canonical(right);
+
+const checkJob = (
+  job: JobView,
+  prepared: CadObservedStep["prepared"],
+  accepted?: JsonValue
+): void => {
+  if (
+    job.requestId !== prepared.request.requestId ||
+    job.sourceHash !== prepared.sourceHash ||
+    (accepted !== undefined &&
+      (!Array.isArray(accepted) ||
+        accepted[0] !== job.id ||
+        accepted[1] !== job.requestId ||
+        accepted[2] !== job.sourceHash))
+  )
+    conflict(
+      "Broker child identity or source differs from its durable intent."
+    );
+};
+
+/**
+ * One explicit advance performs at most one new submit. No get failure,
+ * interrupted submit, UNKNOWN state or absent receipt ever authorizes replay.
+ * The journal must durably and exclusively create records across processes.
+ */
+export const advanceObservedCad = async (
+  journal: CadObservationJournal,
+  broker: BrokerPort,
+  planner: CadObservedPlanner,
+  supplied: CadObservedRoot
+): Promise<CadObservedAdvance> => {
+  // Detach before crossing the first async boundary.
+  const binding = canonical(supplied);
+  const root = JSON.parse(binding) as CadObservedRoot;
+  if (!root.clientId || !root.requestId || !root.buildId)
+    conflict(
+      "Observed execution requires host client, root and build identity."
+    );
+  const prefix = canonical([root.clientId, root.requestId]);
+  const rootKey = `${prefix}/root`;
+  const previous = await journal.read(rootKey);
+  if (previous === undefined) {
+    if (!(await journal.create(rootKey, binding))) {
+      if ((await journal.read(rootKey)) !== binding)
+        conflict("Root request already has another binding.");
+    }
+  } else if (previous !== binding) {
+    conflict("Root request already has another binding.");
+  }
+
+  const observations: JsonValue[] = [];
+  for (let index = 0; ; index += 1) {
+    const step = planner.next(root, observations);
+    const prepared = step.prepared;
+    const childId = `${root.requestId}/cad/${index}`;
+    if (
+      prepared.request.requestId !== childId ||
+      !same(prepared.request.document, root.input.document)
+    )
+      conflict("Planner changed the child request identity or exact target.");
+    const intent: JsonValue = canonical({
+      kind: step.kind,
+      request: prepared.request,
+      sourceHash: prepared.sourceHash,
+    });
+    const key = `${prefix}/${index}`;
+    const stored = await journal.read(`${key}/intent`);
+    if (stored !== undefined && stored !== intent)
+      conflict("The bound planner emitted a different child.");
+    if (
+      stored === undefined &&
+      (await journal.create(`${key}/intent`, intent))
+    ) {
+      let job: JobView;
+      try {
+        job = await broker.submit(root.clientId, prepared.request);
+      } catch {
+        return { state: "needs_reconciliation", requestId: childId };
+      }
+      checkJob(job, prepared);
+      const receipt: JsonValue = [job.id, job.requestId, job.sourceHash];
+      if (!(await journal.create(`${key}/receipt`, receipt)))
+        conflict("Child receipt already exists after exclusive submission.");
+      return { state: "pending", job };
+    }
+    const receipt = await journal.read(`${key}/receipt`);
+    if (receipt === undefined)
+      return { state: "needs_reconciliation", requestId: childId };
+    // Errors propagate. In particular NOT_FOUND is not a submit permission.
+    const job = await broker.get(root.clientId, childId);
+    checkJob(job, prepared, receipt);
+    if (job.state === "needs_reconciliation")
+      return { state: "needs_reconciliation", requestId: childId };
+    if (job.state !== "succeeded" || step.kind === "execute")
+      return {
+        state:
+          job.state === "failed" ||
+          job.state === "cancelled" ||
+          job.state === "expired" ||
+          job.state === "succeeded"
+            ? "finished"
+            : "pending",
+        job,
+      };
+    if (job.result === undefined)
+      conflict("A successful observation has no result.");
+    const result = job.result as JsonValue;
+    const accepted = await journal.read(`${key}/observation`);
+    if (accepted === undefined) {
+      if (!(await journal.create(`${key}/observation`, result))) {
+        if (!same(await journal.read(`${key}/observation`), result))
+          conflict("Concurrent observation differs from the broker result.");
+      }
+      return { state: "observed", job };
+    }
+    if (!same(accepted, result))
+      conflict("Accepted observation differs from the broker result.");
+    observations.push(accepted);
+  }
+};
