@@ -4,7 +4,7 @@ const {
   createSnapshotStore,
 } = require("../../dist/broker/store");
 
-async function main() {
+const main = async () => {
   const directory = process.argv[2];
   const executor = {
     async prepare({ request }) {
@@ -22,6 +22,8 @@ async function main() {
         kind: "unresolved",
         jobId: input.jobId,
         requestId: input.requestId,
+        attempt: input.attempt,
+        attemptId: input.attemptId,
         document: input.document,
         hashes: input.hashes,
         turn: { kind: "unknown" },
@@ -45,6 +47,6 @@ async function main() {
     },
   );
   setInterval(() => {}, 60_000);
-}
+};
 
 void main();

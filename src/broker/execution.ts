@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type {
   ExecuteRequest,
   JsonValue,
@@ -17,6 +18,7 @@ import {
   validateOutcome,
   validateTerminal,
   type BrokerState,
+  type DispatchEvidence,
   type JobContext,
   type PreparedJob,
   type ResponseEvidence,
@@ -47,37 +49,42 @@ export interface BrokerExecutionServices {
   persistResponse(
     job: StoredJob,
     sequence: number,
+    attemptId: string | null,
     outcome: ResponseEvidence["outcome"],
   ): void;
-  createDispatch(jobId: string, sequence: number, value: object): void;
+  createDispatch(
+    jobId: string,
+    sequence: number,
+    value: DispatchEvidence,
+  ): void;
   quarantine(job: StoredJob): void;
   isHeld(): boolean;
   wakeScheduler(): void;
 }
 
 /** Prepares jobs concurrently and serializes all physical dispatches. */
-export function createBrokerExecution(
+export const createBrokerExecution = (
   services: BrokerExecutionServices,
   prepareConcurrency: number,
-) {
+) => {
   let prepareSlots = 0;
   const prepareWaiters: (() => void)[] = [];
 
-  async function acquirePrepareSlot(): Promise<void> {
+  const acquirePrepareSlot = async (): Promise<void> => {
     if (prepareSlots < prepareConcurrency) {
       prepareSlots++;
       return;
     }
     await new Promise<void>((resolve) => prepareWaiters.push(resolve));
-  }
+  };
 
-  function releasePrepareSlot(): void {
+  const releasePrepareSlot = (): void => {
     const next = prepareWaiters.shift();
     if (next) next();
     else prepareSlots--;
-  }
+  };
 
-  async function prepareJob(job: StoredJob): Promise<void> {
+  const prepareJob = async (job: StoredJob): Promise<void> => {
     const request = services.requests.get(job.id);
     if (!request || services.getJob(job.id).state !== "preparing") return;
     await acquirePrepareSlot();
@@ -137,9 +144,9 @@ export function createBrokerExecution(
     }
     services.commit(services.updateJob(job.id, { state: "queued" }));
     services.wakeScheduler();
-  }
+  };
 
-  async function execute(jobId: string): Promise<void> {
+  const execute = async (jobId: string): Promise<void> => {
     const original = services.getJob(jobId);
     if (original.state !== "queued") return;
     const preparedProgram = services.prepared.get(jobId);
@@ -165,13 +172,18 @@ export function createBrokerExecution(
       return;
     }
     const sequence = original.attempt + 1;
+    const attemptId = randomUUID();
     const grant = services.acquireTurn(jobId);
     try {
       const running = services.updateJob(jobId, {
         state: "running",
         attempt: sequence,
+        attemptId,
         error: undefined,
       });
+      const dispatchJob = running.jobs[jobId];
+      if (!dispatchJob)
+        return fail("CORRUPT_STATE", "Dispatch job disappeared");
       services.commit(running);
       if (
         hash(preparedProgram.sourceBytes) !== original.hashes.sourceHash ||
@@ -182,6 +194,8 @@ export function createBrokerExecution(
         version: 1,
         jobId,
         requestId: original.requestId,
+        attempt: sequence,
+        attemptId,
         document: original.document,
         hashes: original.hashes,
         at: Date.now(),
@@ -190,6 +204,8 @@ export function createBrokerExecution(
       const raw = await services.executor.execute({
         jobId,
         requestId: original.requestId,
+        attempt: sequence,
+        attemptId,
         document: original.document,
         sourceBytes: Uint8Array.from(preparedProgram.sourceBytes),
         hashes: original.hashes,
@@ -198,7 +214,7 @@ export function createBrokerExecution(
           : { timeoutMs: request.timeoutMs }),
       });
       const outcome = validateOutcome(raw);
-      services.persistResponse(original, sequence, outcome);
+      services.persistResponse(dispatchJob, sequence, attemptId, outcome);
       if (outcome.kind === "unknown") {
         const error = safeError(
           "RECONCILIATION_REQUIRED",
@@ -235,7 +251,7 @@ export function createBrokerExecution(
       );
       const sequenceNow = current.attempt;
       try {
-        services.persistResponse(current, sequenceNow, {
+        services.persistResponse(current, sequenceNow, current.attemptId, {
           kind: "unknown",
           reason: "The executor response was not observed.",
           turn: { kind: "unknown", reason: "The release was not observed." },
@@ -254,7 +270,7 @@ export function createBrokerExecution(
         services.commit(next);
       services.prepared.delete(jobId);
     }
-  }
+  };
 
   return Object.freeze({ prepareJob, execute });
-}
+};

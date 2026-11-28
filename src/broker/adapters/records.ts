@@ -4,25 +4,25 @@ import { randomUUID } from "node:crypto";
 
 export const MAX_JSON_RECORD_BYTES = 16 * 1024 * 1024;
 
-export function failure(code: string, message: string): never {
+export const failure = (code: string, message: string): never => {
   throw Object.assign(new Error(message), { code });
-}
+};
 
-export function syncDirectory(directory: string): void {
+export const syncDirectory = (directory: string): void => {
   const fd = fs.openSync(directory, "r");
   try {
     fs.fsyncSync(fd);
   } finally {
     fs.closeSync(fd);
   }
-}
+};
 
 /** Atomic replacement, or exclusive immutable creation when requested. */
-export function durableBytes(
+export const durableBytes = (
   file: string,
   bytes: string | Uint8Array,
   exclusive = false,
-): void {
+): void => {
   const temporary = `${file}.${randomUUID()}.tmp`;
   let created = false;
   let primary: (Error & { cleanupErrors?: unknown[] }) | undefined;
@@ -53,21 +53,21 @@ export function durableBytes(
       }
     }
   }
-}
+};
 
-export function durable(
+export const durable = (
   file: string,
   value: unknown,
   exclusive = false,
-): void {
+): void => {
   durableBytes(file, JSON.stringify(value), exclusive);
-}
+};
 
-export function readBytes(
+export const readBytes = (
   file: string,
   maxBytes: number,
   expectedPath = file,
-): Buffer {
+): Buffer => {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
     failure("INVALID_LIMIT", "Read limit must be a positive safe integer");
   const fd = fs.openSync(
@@ -106,12 +106,12 @@ export function readBytes(
   } finally {
     fs.closeSync(fd);
   }
-}
+};
 
-export function readJson(
+export const readJson = (
   file: string,
   maxBytes = MAX_JSON_RECORD_BYTES,
   expectedPath = file,
-): unknown {
+): unknown => {
   return JSON.parse(readBytes(file, maxBytes, expectedPath).toString("utf8")) as unknown;
-}
+};

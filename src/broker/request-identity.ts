@@ -7,12 +7,12 @@ export interface AdmittedRequest {
   readonly request: Record<string, unknown>;
 }
 
-export function matchAdmittedRequest(
+export const matchAdmittedRequest = (
   jobs: readonly AdmittedRequest[],
   clientId: string,
   requestId: string,
   expected: Record<string, unknown>,
-): string | null {
+): string | null => {
   if (expected["requestId"] !== requestId)
     throw Object.assign(
       new Error("Lookup requires the exact submitted request identity"),
@@ -28,4 +28,4 @@ export function matchAdmittedRequest(
       { code: "REQUEST_CONFLICT" },
     );
   return original.id;
-}
+};
