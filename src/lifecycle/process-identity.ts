@@ -10,10 +10,13 @@ export const processBirth = (pid = process.pid): string => {
   if (process.platform !== "linux")
     throw failure(
       "UNSUPPORTED_HOST",
-      "Broker lifecycle ownership currently requires Linux process identity",
+      "Broker lifecycle ownership currently requires Linux process identity"
     );
   if (!Number.isSafeInteger(pid) || pid < 1)
-    throw failure("INVALID_PROCESS_IDENTITY", "Process ID must be a positive integer");
+    throw failure(
+      "INVALID_PROCESS_IDENTITY",
+      "Process ID must be a positive integer"
+    );
 
   const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
   const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
@@ -23,11 +26,16 @@ export const processBirth = (pid = process.pid): string => {
   if (!startTicks || !/^\d+$/.test(startTicks))
     throw failure(
       "INVALID_PROCESS_IDENTITY",
-      "Process birth ticks are unavailable",
+      "Process birth ticks are unavailable"
     );
-  const bootId = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+  const bootId = fs
+    .readFileSync("/proc/sys/kernel/random/boot_id", "utf8")
+    .trim();
   if (!/^[a-f0-9-]{36}$/i.test(bootId))
-    throw failure("INVALID_PROCESS_IDENTITY", "Kernel boot identity is unavailable");
+    throw failure(
+      "INVALID_PROCESS_IDENTITY",
+      "Kernel boot identity is unavailable"
+    );
   return `${bootId}:${startTicks}`;
 };
 
