@@ -15,7 +15,7 @@ import { discoverNormalNativeRuntime } from "../native/normal-native-runtime";
 import { createPythonAdmission } from "../python";
 import { bootstrapPython } from "./bootstrap";
 import { createNativeExecutor } from "./native-executor";
-import { createSourceFence } from "./source";
+import type { SourceFence } from "./source";
 import { ensurePrivateDirectory } from "./paths";
 import { prepareQueueNamespace } from "./queue-namespace";
 import { monitorPhysicalTurn } from "./physical-monitor";
@@ -23,9 +23,14 @@ import { monitorPhysicalTurn } from "./physical-monitor";
 export const startBrokerRuntime = async (options: {
   root: string;
   directory: string;
+  source: SourceFence;
   prepareConcurrency?: number;
 }) => {
   const root = path.resolve(options.root);
+  const source = options.source;
+  if (source.root !== root)
+    throw new Error("Executable build pin belongs to another root");
+  source.assert();
   const directory = path.resolve(options.directory);
   ensurePrivateDirectory(directory);
   const lifetime = claimBrokerLifetime({ dir: directory, store: records });
@@ -69,7 +74,7 @@ export const startBrokerRuntime = async (options: {
     });
     const probe = admission.prepare("pass\n");
     (await admission.check(probe)).fence(probe.source);
-    const source = createSourceFence(root);
+    source.assert();
     const assertOwner = () => {
       lifetime.assertOwned();
       physicalOwner.assertOwned();

@@ -10,6 +10,15 @@ const fingerprint = (root: string): string => {
   let files = 0;
   let bytes = 0;
   const visit = (file: string) => {
+    const relative = path.relative(root, file).split(path.sep).join("/");
+    // SDK snapshots are produced during startup and have their own exact-byte
+    // admission fence. They are not the executable build being pinned here.
+    if (
+      relative === "runtime/python/typing/current.json" ||
+      relative === "runtime/python/typing/snapshots" ||
+      relative === "runtime/python/typing/__pycache__"
+    )
+      return;
     const stat = fs.lstatSync(file);
     if (stat.isSymbolicLink())
       throw new Error("Runtime resources must not be symlinks");
@@ -31,12 +40,15 @@ const fingerprint = (root: string): string => {
   visit(path.join(root, "dist"));
   const runtime = path.join(root, "runtime");
   if (fs.existsSync(runtime)) visit(runtime);
+  const bootstrap = path.join(root, "scripts/sdk");
+  if (fs.existsSync(bootstrap)) visit(bootstrap);
   return hash.digest("hex");
 };
 
 export const createSourceFence = (root: string) => {
   const expected = fingerprint(root);
   return Object.freeze({
+    root,
     hash: expected,
     assert: () => {
       let actual: string;
@@ -54,3 +66,5 @@ export const createSourceFence = (root: string) => {
     },
   });
 };
+
+export type SourceFence = ReturnType<typeof createSourceFence>;
