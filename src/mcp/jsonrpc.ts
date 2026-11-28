@@ -19,7 +19,7 @@ export const errorResponse = (
   id: JsonRpcId,
   code: number,
   message: string,
-  data?: unknown,
+  data?: unknown
 ): JsonRpcResponse => ({
   jsonrpc: "2.0",
   id,
@@ -47,7 +47,7 @@ export const parseJsonRpcRequest = (line: string): ParsedJsonRpcRequest => {
       error: errorResponse(
         null,
         -32600,
-        "Expected a JSON-RPC request or notification",
+        "Expected a JSON-RPC request or notification"
       ),
     };
   }

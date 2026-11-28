@@ -6,15 +6,11 @@ import { JsonLineDecoder, type InputFrame } from "./frames";
 import { MCP_MAX_PENDING_REQUESTS } from "./constants";
 import { parseJsonRpcRequest } from "./jsonrpc";
 import { McpFrameWriter } from "./writer";
-import type { JsonRpcResponse } from "./types";
 import type { McpStdioOptions, McpStdioSession } from "./stdio-types";
 
 export type { McpStdioOptions, McpStdioSession } from "./stdio-types";
 
-const diagnostic = (
-  stderr: Pick<Writable, "write">,
-  message: string,
-): void => {
+const diagnostic = (stderr: Pick<Writable, "write">, message: string): void => {
   try {
     stderr.write(`fusion-swarm-mcp: ${message}\n`);
   } catch {
@@ -28,7 +24,7 @@ const diagnostic = (
  */
 export const serveStdio = (
   broker: BrokerPort,
-  options: McpStdioOptions = {},
+  options: McpStdioOptions = {}
 ): McpStdioSession => {
   const input: Readable = options.input ?? process.stdin;
   const output: Writable = options.output ?? process.stdout;
@@ -47,7 +43,14 @@ export const serveStdio = (
     settleClosed = resolve;
   });
 
-  let stopInput: () => void;
+  const stopInput = (): void => {
+    if (!accepting) return;
+    accepting = false;
+    input.pause();
+    decoder.discard();
+    input.destroy();
+    void finish(false);
+  };
   const writer = new McpFrameWriter(output, (error) => {
     if (error && (error as NodeJS.ErrnoException).code !== "EPIPE")
       diagnostic(stderr, "stdout closed");
@@ -88,9 +91,10 @@ export const serveStdio = (
   const reportHandlerFailure = (error: unknown): void => {
     diagnostic(
       stderr,
-      error instanceof Error && (error as NodeJS.ErrnoException).code === "EPIPE"
+      error instanceof Error &&
+        (error as NodeJS.ErrnoException).code === "EPIPE"
         ? "stdout closed"
-        : "MCP request handling failed",
+        : "MCP request handling failed"
     );
     stopInput();
   };
@@ -101,12 +105,14 @@ export const serveStdio = (
       await Promise.race(pending);
     if (!accepting) return;
 
-    let work: Promise<void>;
-    work = Promise.resolve()
+    const work = Promise.resolve()
       .then(() => handle(frame))
-      .catch((error: unknown) => reportHandlerFailure(error))
-      .finally(() => pending.delete(work));
+      .catch((error: unknown) => reportHandlerFailure(error));
     pending.add(work);
+    void work.then(
+      () => pending.delete(work),
+      () => pending.delete(work)
+    );
   };
 
   const finish = (withFinalFrame: boolean): Promise<void> => {
@@ -131,15 +137,6 @@ export const serveStdio = (
         settleClosed();
       });
     return finalizing;
-  };
-
-  stopInput = () => {
-    if (!accepting) return;
-    accepting = false;
-    input.pause();
-    decoder.discard();
-    input.destroy();
-    void finish(false);
   };
 
   const onData = (chunk: Buffer | Uint8Array): void => {

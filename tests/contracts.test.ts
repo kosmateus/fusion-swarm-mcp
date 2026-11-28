@@ -21,7 +21,10 @@ test("invalid or incomplete target pins and budgets are rejected", () => {
   for (const invalid of [
     { ...request, document: {} },
     { ...request, document: { name: "Target", creationId: "bad pin" } },
-    { ...request, document: { name: "Target", creationId: "creation", version: 2 } },
+    {
+      ...request,
+      document: { name: "Target", creationId: "creation", version: 2 },
+    },
     { ...request, timeoutMs: 0 },
     { ...request, timeoutMs: Infinity },
     { ...request, code: "" },

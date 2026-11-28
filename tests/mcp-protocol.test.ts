@@ -21,7 +21,7 @@ type BrokerCall =
 
 const job = (
   requestId: string,
-  state: JobView["state"] = "queued",
+  state: JobView["state"] = "queued"
 ): JobView => {
   return {
     id: `job-${requestId}`,
@@ -29,7 +29,7 @@ const job = (
     state,
     sourceHash: "a".repeat(64),
   };
-}
+};
 
 const snapshot = (paused = false): BrokerSnapshot => {
   return {
@@ -39,7 +39,7 @@ const snapshot = (paused = false): BrokerSnapshot => {
     active: null,
     unresolved: 0,
   };
-}
+};
 
 class FakeBroker implements BrokerPort {
   readonly calls: BrokerCall[] = [];
@@ -65,7 +65,7 @@ class FakeBroker implements BrokerPort {
 
   async control(
     action: "pause" | "resume",
-    requestId: string,
+    requestId: string
   ): Promise<BrokerSnapshot> {
     this.calls.push({ method: "control", action, requestId });
     return snapshot(action === "pause");
@@ -75,11 +75,11 @@ class FakeBroker implements BrokerPort {
 const object = (value: unknown): Record<string, unknown> => {
   assert(value !== null && typeof value === "object" && !Array.isArray(value));
   return value as Record<string, unknown>;
-}
+};
 
 const field = (value: unknown, ...keys: string[]): unknown => {
   return keys.reduce((current, key) => object(current)[key], value);
-}
+};
 
 const start = (broker: BrokerPort) => {
   const input = new PassThrough();
@@ -91,7 +91,7 @@ const start = (broker: BrokerPort) => {
   stderr.on("data", (chunk: Buffer) => diagnostics.push(Buffer.from(chunk)));
   const session = serveStdio(broker, { input, output, stderr });
   return { input, output, frames, diagnostics, session };
-}
+};
 
 const messages = (frames: Buffer[]): Record<string, unknown>[] => {
   return Buffer.concat(frames)
@@ -100,7 +100,7 @@ const messages = (frames: Buffer[]): Record<string, unknown>[] => {
     .split("\n")
     .filter(Boolean)
     .map((line) => object(JSON.parse(line) as unknown));
-}
+};
 
 test("stdio exposes only broker tools and assigns one owner per transport", async () => {
   const broker = new FakeBroker();
@@ -198,16 +198,29 @@ test("stdio exposes only broker tools and assigns one owner per transport", asyn
     },
   ];
 
-  transport.input.end(`${requests.map((request) => JSON.stringify(request)).join("\n")}\n`);
+  transport.input.end(
+    `${requests.map((request) => JSON.stringify(request)).join("\n")}\n`
+  );
   await transport.session.closed;
 
   const replies = messages(transport.frames);
   assert.equal(replies.length, requests.length - 1);
-  assert.equal(field(replies.find((reply) => reply["id"] === 1), "result", "protocolVersion"), "2025-11-25");
-  assert.deepEqual(
-    (field(replies.find((reply) => reply["id"] === 3), "result", "tools") as unknown[]).map(
-      (tool) => field(tool, "name"),
+  assert.equal(
+    field(
+      replies.find((reply) => reply["id"] === 1),
+      "result",
+      "protocolVersion"
     ),
+    "2025-11-25"
+  );
+  assert.deepEqual(
+    (
+      field(
+        replies.find((reply) => reply["id"] === 3),
+        "result",
+        "tools"
+      ) as unknown[]
+    ).map((tool) => field(tool, "name")),
     [
       "execute_python",
       "get_request",
@@ -215,43 +228,73 @@ test("stdio exposes only broker tools and assigns one owner per transport", asyn
       "queue_status",
       "pause_queue",
       "resume_queue",
-    ],
+    ]
   );
 
   const executeResult = replies.find((reply) => reply["id"] === 4);
   assert.equal(
     field(executeResult, "result", "structuredContent", "requestId"),
-    "request-owned-by-this-client",
+    "request-owned-by-this-client"
   );
   assert.equal(
     field(executeResult, "result", "structuredContent", "state"),
-    "queued",
+    "queued"
   );
   assert.equal(
-    field(replies.find((reply) => reply["id"] === 6), "result", "isError"),
-    true,
+    field(
+      replies.find((reply) => reply["id"] === 6),
+      "result",
+      "isError"
+    ),
+    true
   );
   assert.equal(
-    field(replies.find((reply) => reply["id"] === 8), "result", "structuredContent", "paused"),
-    true,
+    field(
+      replies.find((reply) => reply["id"] === 8),
+      "result",
+      "structuredContent",
+      "paused"
+    ),
+    true
   );
   assert.equal(
-    field(replies.find((reply) => reply["id"] === 9), "result", "structuredContent", "requestId"),
-    "resume-1",
+    field(
+      replies.find((reply) => reply["id"] === 9),
+      "result",
+      "structuredContent",
+      "requestId"
+    ),
+    "resume-1"
   );
-  assert.equal(field(replies.find((reply) => reply["id"] === 10), "error", "code"), -32602);
-  assert.equal(field(replies.find((reply) => reply["id"] === 11), "error", "code"), -32602);
+  assert.equal(
+    field(
+      replies.find((reply) => reply["id"] === 10),
+      "error",
+      "code"
+    ),
+    -32602
+  );
+  assert.equal(
+    field(
+      replies.find((reply) => reply["id"] === 11),
+      "error",
+      "code"
+    ),
+    -32602
+  );
 
   const brokerCalls = broker.calls.filter(
     (call): call is Extract<BrokerCall, { clientId: string }> =>
-      "clientId" in call,
+      "clientId" in call
   );
   assert.equal(brokerCalls.length, 3);
-  assert.ok(brokerCalls.every((call) => call.clientId === brokerCalls[0]?.clientId));
+  assert.ok(
+    brokerCalls.every((call) => call.clientId === brokerCalls[0]?.clientId)
+  );
   assert.notEqual(brokerCalls[0]?.clientId, "caller-claimed-owner");
   const controls = broker.calls.filter(
     (call): call is Extract<BrokerCall, { method: "control" }> =>
-      call.method === "control",
+      call.method === "control"
   );
   assert.equal(controls.length, 2);
   assert.equal(controls[0]?.action, "pause");
@@ -279,7 +322,7 @@ test("missing execute requestId is generated and returned by the accepted job", 
           document: { name: "Target", creationId: "creation-1" },
         },
       },
-    })}\n`,
+    })}\n`
   );
   await transport.session.closed;
 
@@ -290,7 +333,7 @@ test("missing execute requestId is generated and returned by the accepted job", 
   const submit = broker.calls.find((call) => call.method === "submit");
   assert.equal(
     submit?.method === "submit" ? submit.request.requestId : undefined,
-    requestId,
+    requestId
   );
 });
 
@@ -323,7 +366,7 @@ test("separate stdio transports use different client owners for request reads", 
           document: { name: "Target", creationId: "creation-1" },
         },
       },
-    })}\n`,
+    })}\n`
   );
   other.input.end(
     `${JSON.stringify({
@@ -334,7 +377,7 @@ test("separate stdio transports use different client owners for request reads", 
         name: "get_request",
         arguments: { requestId: "private-request" },
       },
-    })}\n`,
+    })}\n`
   );
   await Promise.all([owner.session.closed, other.session.closed]);
 
@@ -342,7 +385,15 @@ test("separate stdio transports use different client owners for request reads", 
   const read = broker.calls.find((call) => call.method === "get");
   assert.ok(submit && read && "clientId" in submit && "clientId" in read);
   assert.notEqual(submit.clientId, read.clientId);
-  assert.equal(field(messages(owner.frames)[0], "result", "structuredContent", "requestId"), "private-request");
+  assert.equal(
+    field(
+      messages(owner.frames)[0],
+      "result",
+      "structuredContent",
+      "requestId"
+    ),
+    "private-request"
+  );
   const denied = messages(other.frames)[0];
   assert.equal(field(denied, "error", "code"), -32000);
   assert.equal(JSON.stringify(denied).includes("job-private-request"), false);
@@ -364,7 +415,7 @@ test("oversized broker results return a bounded no-retry response with the reque
         name: "get_request",
         arguments: { requestId: "large-result" },
       },
-    })}\n`,
+    })}\n`
   );
   await transport.session.closed;
 
@@ -414,16 +465,20 @@ test("stdio bounds broker work while backpressure drains admitted requests", asy
     });
   const requests = Array.from(
     { length: MCP_MAX_PENDING_REQUESTS + 2 },
-    (_, index) => requestLine(index + 1),
+    (_, index) => requestLine(index + 1)
   );
-  transport.input.write(`${requests.slice(0, MCP_MAX_PENDING_REQUESTS + 1).join("\n")}\n`);
+  transport.input.write(
+    `${requests.slice(0, MCP_MAX_PENDING_REQUESTS + 1).join("\n")}\n`
+  );
 
   await capacityReached;
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(submitted, MCP_MAX_PENDING_REQUESTS);
 
   releaseAdmitted();
-  transport.input.end(`${requests.slice(MCP_MAX_PENDING_REQUESTS + 1).join("\n")}\n`);
+  transport.input.end(
+    `${requests.slice(MCP_MAX_PENDING_REQUESTS + 1).join("\n")}\n`
+  );
   await transport.session.closed;
   assert.equal(submitted, requests.length);
   assert.equal(messages(transport.frames).length, requests.length);
@@ -436,7 +491,7 @@ test("stdio waits for a write callback and handles its late stream error after E
     signalWriteStarted = resolve;
   });
   const output = new Writable({
-    write(_chunk, _encoding, callback) {
+    write: (_chunk, _encoding, callback) => {
       completeWrite = callback;
       signalWriteStarted();
     },
@@ -489,7 +544,7 @@ test("stdio removes writer listeners after an error when stdout disables close e
   });
   const output = new Writable({
     emitClose: false,
-    write(_chunk, _encoding, callback) {
+    write: (_chunk, _encoding, callback) => {
       completeWrite = callback;
       signalWriteStarted();
     },
@@ -535,7 +590,7 @@ test("stdio waits for the callback and drain when stdout is backpressured", asyn
   const chunks: Buffer[] = [];
   const output = new Writable({
     highWaterMark: 1,
-    write(chunk, _encoding, callback) {
+    write: (chunk, _encoding, callback) => {
       chunks.push(Buffer.from(chunk));
       completeWrite = callback;
       signalWriteStarted();
@@ -566,9 +621,7 @@ test("stdio waits for the callback and drain when stdout is backpressured", asyn
   assert.equal(output.writableNeedDrain, false);
   assert.equal(output.listenerCount("drain"), 0);
   assert.equal(output.listenerCount("error"), 0);
-  assert.deepEqual(messages(chunks), [
-    { jsonrpc: "2.0", id: 2, result: {} },
-  ]);
+  assert.deepEqual(messages(chunks), [{ jsonrpc: "2.0", id: 2, result: {} }]);
 });
 
 test("stdio bounds a stalled stdout write and cleans up after timeout", async (t) => {
@@ -578,7 +631,7 @@ test("stdio bounds a stalled stdout write and cleans up after timeout", async (t
     signalWriteStarted = resolve;
   });
   const output = new Writable({
-    write() {
+    write: () => {
       signalWriteStarted();
     },
   });
@@ -628,18 +681,18 @@ test("framing recovers after malformed JSON, invalid UTF-8, and an oversized fra
       }),
       JSON.stringify({ jsonrpc: "2.0", id: 20, method: "ping" }),
     ].join("\n"),
-    "utf8",
+    "utf8"
   );
   transport.input.end(
     Buffer.concat([
       Buffer.from(
         '{"jsonrpc":"2.0","id":1,"method":\n' +
-          '{"jsonrpc":"2.0","id":false,"method":"ping"}\n',
+          '{"jsonrpc":"2.0","id":false,"method":"ping"}\n'
       ),
       Buffer.from([0xff, 0x0a]),
       oversized,
       tail,
-    ]),
+    ])
   );
   await transport.session.closed;
 
@@ -649,16 +702,23 @@ test("framing recovers after malformed JSON, invalid UTF-8, and an oversized fra
       .filter((reply) => reply["error"] !== undefined)
       .map((reply) => field(reply, "error", "code"))
       .sort((left, right) => Number(left) - Number(right)),
-    [-32700, -32700, -32602, -32601, -32600, -32600],
+    [-32700, -32700, -32602, -32601, -32600, -32600]
   );
-  assert.deepEqual(replies.find((reply) => reply["id"] === 20), {
-    jsonrpc: "2.0",
-    id: 20,
-    result: {},
-  });
+  assert.deepEqual(
+    replies.find((reply) => reply["id"] === 20),
+    {
+      jsonrpc: "2.0",
+      id: 20,
+      result: {},
+    }
+  );
   assert.equal(
-    field(replies.find((reply) => reply["id"] === 32), "result", "protocolVersion"),
-    "2025-06-18",
+    field(
+      replies.find((reply) => reply["id"] === 32),
+      "result",
+      "protocolVersion"
+    ),
+    "2025-06-18"
   );
 });
 
@@ -690,7 +750,7 @@ test("EOF waits for a submitted broker operation and does not cancel it", async 
           document: { name: "Target", creationId: "creation-1" },
         },
       },
-    })}\n`,
+    })}\n`
   );
 
   await submitted;
@@ -700,11 +760,17 @@ test("EOF waits for a submitted broker operation and does not cancel it", async 
   });
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(closed, false);
-  assert.equal(broker.calls.some((call) => call.method === "cancel"), false);
+  assert.equal(
+    broker.calls.some((call) => call.method === "cancel"),
+    false
+  );
 
   resolveSubmit(job("accepted-before-eof"));
   await transport.session.closed;
-  assert.equal(broker.calls.some((call) => call.method === "cancel"), false);
+  assert.equal(
+    broker.calls.some((call) => call.method === "cancel"),
+    false
+  );
   assert.equal(messages(transport.frames).length, 1);
 });
 

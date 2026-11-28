@@ -1,10 +1,10 @@
 export const unknownOutcome = (
   message: string,
-  code: string,
+  code: string
 ): Error & { code: string } =>
   Object.assign(
     new Error(`${message}; outcome unknown; inspect before retry`),
-    { code },
+    { code }
   );
 
 const parseJson = (text: string): unknown => {

@@ -15,19 +15,17 @@ import {
 type Handler = (
   request: http.IncomingMessage,
   response: http.ServerResponse,
-  body: Buffer,
+  body: Buffer
 ) => void;
 
 const localServer = async (
   t: TestContext,
-  handler: Handler,
+  handler: Handler
 ): Promise<string> => {
   const server = http.createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", () =>
-      handler(request, response, Buffer.concat(chunks)),
-    );
+    request.on("end", () => handler(request, response, Buffer.concat(chunks)));
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -36,7 +34,7 @@ const localServer = async (
       new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
         server.closeAllConnections();
-      }),
+      })
   );
   const address = server.address();
   assert.ok(address && typeof address !== "string");
@@ -64,7 +62,12 @@ test("HTTP POST preserves JSON bytes, scoped MCP headers, and raw response", asy
     response.setHeader("Mcp-Protocol-Version", "2025-03-26");
     response.end('{"jsonrpc":"2.0","id":7,"result":{"ok":true}}');
   });
-  const payload = { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "λ" } };
+  const payload = {
+    jsonrpc: "2.0",
+    id: 7,
+    method: "tools/call",
+    params: { name: "λ" },
+  };
   const expectedBody = Buffer.from(JSON.stringify(payload));
 
   assert.deepEqual(
@@ -81,23 +84,20 @@ test("HTTP POST preserves JSON bytes, scoped MCP headers, and raw response", asy
       {
         sessionId: "session-1",
         protocolVersion: "2025-03-26",
-      },
+      }
     ),
     {
       status: 200,
       sessionId: "session-1",
       raw: '{"jsonrpc":"2.0","id":7,"result":{"ok":true}}',
-    },
+    }
   );
 
   assert.ok(received);
   assert.deepEqual(received.body, expectedBody);
   assert.equal(received.headers["content-length"], String(expectedBody.length));
   assert.equal(received.headers["content-type"], "application/json");
-  assert.equal(
-    received.headers.accept,
-    "application/json, text/event-stream",
-  );
+  assert.equal(received.headers.accept, "application/json, text/event-stream");
   assert.equal(received.headers.authorization, "Bearer local-test");
   assert.equal(received.headers["mcp-session-id"], "session-1");
   assert.equal(received.headers["mcp-protocol-version"], "2025-03-26");
@@ -136,23 +136,23 @@ test("HTTP bounds observations and rejects response session and protocol mismatc
 
   await assert.rejects(
     postHttp({ url: `${url}/slow`, timeoutMs: 40 }, payload, {}),
-    (error) => unknownOutcome(error, "ETIMEDOUT"),
+    (error) => unknownOutcome(error, "ETIMEDOUT")
   );
   await assert.rejects(
     postHttp({ url: `${url}/large`, maxBuffer: 128 }, payload, {}),
-    (error) => unknownOutcome(error, "ENOBUFS"),
+    (error) => unknownOutcome(error, "ENOBUFS")
   );
   await assert.rejects(
     postHttp({ url: `${url}/bad-session` }, payload, {
       sessionId: "expected",
     }),
-    (error) => unknownOutcome(error, "EPROTO"),
+    (error) => unknownOutcome(error, "EPROTO")
   );
   await assert.rejects(
     postHttp({ url: `${url}/bad-version` }, payload, {
       protocolVersion: "expected",
     }),
-    (error) => unknownOutcome(error, "EPROTO"),
+    (error) => unknownOutcome(error, "EPROTO")
   );
 
   const controller = new AbortController();
@@ -166,8 +166,11 @@ test("HTTP bounds observations and rejects response session and protocol mismatc
 });
 
 test("real curl submits exact request bytes and returns raw SSE without following redirects", async (t) => {
-  const seen: Array<{ path: string; body: Buffer; headers: http.IncomingHttpHeaders }> =
-    [];
+  const seen: Array<{
+    path: string;
+    body: Buffer;
+    headers: http.IncomingHttpHeaders;
+  }> = [];
   let redirectTargets = 0;
   const url = await localServer(t, (request, response, body) => {
     seen.push({ path: request.url ?? "", body, headers: request.headers });
@@ -185,7 +188,7 @@ test("real curl submits exact request bytes and returns raw SSE without followin
     response.setHeader("Mcp-Protocol-Version", "2025-03-26");
     response.setHeader("Content-Type", "text/event-stream");
     response.end(
-      ': heartbeat\n\nevent: message\ndata: {"jsonrpc":"2.0",\ndata: "id":9,"result":{"text":"λ"}}\n\ndata: {"jsonrpc":"2.0","method":"notice"}\n\n',
+      ': heartbeat\n\nevent: message\ndata: {"jsonrpc":"2.0",\ndata: "id":9,"result":{"text":"λ"}}\n\ndata: {"jsonrpc":"2.0","method":"notice"}\n\n'
     );
   });
   const payload = {
@@ -220,7 +223,7 @@ test("real curl submits exact request bytes and returns raw SSE without followin
     },
     payload,
     { sessionId: "session-2", protocolVersion: "2025-03-26" },
-    curlSpawn,
+    curlSpawn
   );
   assert.equal(response.status, 200);
   assert.equal(response.sessionId, "session-2");
@@ -243,7 +246,7 @@ test("real curl submits exact request bytes and returns raw SSE without followin
   const redirect = await postCurl(
     { url: `${url}/redirect`, curlPath: "curl", timeoutMs: 3000 },
     { method: "ping" },
-    {},
+    {}
   );
   assert.equal(redirect.status, 307);
   assert.equal(redirect.raw, "move");
@@ -283,18 +286,16 @@ test("raw curl byte API preserves request and response bytes on an ephemeral loc
     parseCurlBytes(
       Buffer.concat([
         Buffer.from(
-          `HTTP/1.1 202 Accepted\r\nContent-Length: ${responseBody.length}\r\n\r\n`,
+          `HTTP/1.1 202 Accepted\r\nContent-Length: ${responseBody.length}\r\n\r\n`
         ),
         responseBody,
-      ]),
+      ])
     ).body,
-    responseBody,
+    responseBody
   );
   assert.equal(
-    parseCurlBytes(
-      "HTTP/1.1 202 Accepted\nContent-Length: 2\n\n{}",
-    ).status,
-    202,
+    parseCurlBytes("HTTP/1.1 202 Accepted\nContent-Length: 2\n\n{}").status,
+    202
   );
 });
 
@@ -332,10 +333,10 @@ test("real curl preserves HTTP error status and classifies failures as unknown w
     (error) => {
       assert.equal(
         (error as Error & { transportPhase?: string }).transportPhase,
-        "response",
+        "response"
       );
       return unknownOutcome(error, "EPROTO");
-    },
+    }
   );
   await assert.rejects(
     postCurl(server("/bad-version"), payload, {
@@ -344,43 +345,43 @@ test("real curl preserves HTTP error status and classifies failures as unknown w
     (error) => {
       assert.equal(
         (error as Error & { transportPhase?: string }).transportPhase,
-        "response",
+        "response"
       );
       return unknownOutcome(error, "EPROTO");
-    },
+    }
   );
   await assert.rejects(
     postCurl({ ...server("/large"), maxBuffer: 256 }, payload, {}),
     (error) => {
       assert.equal(
         (error as Error & { transportPhase?: string }).transportPhase,
-        "output",
+        "output"
       );
       return unknownOutcome(error, "ENOBUFS");
-    },
+    }
   );
   await assert.rejects(
     postCurl({ ...server("/slow"), timeoutMs: 75 }, payload, {}),
-    (error) => unknownOutcome(error, "ETIMEDOUT"),
+    (error) => unknownOutcome(error, "ETIMEDOUT")
   );
   await assert.rejects(
     postCurl(
       { ...server("/unused"), curlPath: "/not/a/real/curl", timeoutMs: 1000 },
       payload,
-      {},
+      {}
     ),
     (error) => {
       unknownOutcome(error, "ECHILD");
       assert.equal(
         (error as Error & { transportPhase?: string }).transportPhase,
-        "process",
+        "process"
       );
       assert.equal(
         (error as Error & { causeCode?: string }).causeCode,
-        "ENOENT",
+        "ENOENT"
       );
       return true;
-    },
+    }
   );
   assert.equal(requests, 5);
 });
@@ -397,11 +398,39 @@ test("invalid bounds, oversized requests, and header injection fail before netwo
     { timeoutMs: 0 },
     { timeoutMs: Infinity },
     { maxBuffer: 32 * 1024 * 1024 + 1 },
-    { headers: { Authorization: "Bearer test\r\nInjected: yes" } },
   ]) {
     const server = { url, curlPath: "/not/a/real/curl", ...settings };
     await assert.rejects(postHttp(server, payload, {}));
     await assert.rejects(postCurl(server, payload, {}));
+  }
+  const controlCharacters = Array.from({ length: 0x20 }, (_, code) =>
+    String.fromCharCode(code)
+  ).concat(String.fromCharCode(0x7f));
+  for (const control of controlCharacters) {
+    const headers = { Authorization: `Bearer test${control}` };
+    const server = { url, curlPath: "/not/a/real/curl", headers };
+    await assert.rejects(postHttp(server, payload, {}));
+    await assert.rejects(postCurl(server, payload, {}));
+    assert.throws(
+      () =>
+        requestCurlBytes({
+          url: `${url}/bytes`,
+          body: Buffer.from("payload"),
+          headers,
+          timeoutMs: 1000,
+          maxBuffer: 4096,
+        }),
+      /Invalid byte request settings/
+    );
+    await assert.rejects(
+      requestCurlBytes({
+        url: `${url}/bytes${control}`,
+        headers: {},
+        timeoutMs: 1000,
+        maxBuffer: 4096,
+      }),
+      /loopback URL without userinfo/
+    );
   }
   assert.equal(requests, 0);
 });
@@ -414,9 +443,9 @@ test("JSON and SSE parser keeps the matching response, rejects malformed input w
   });
   assert.deepEqual(
     parse(
-      ': heartbeat\n\ndata: {"jsonrpc":"2.0",\ndata: "id":4,"result":{}}\n\ndata: {"jsonrpc":"2.0","method":"notice"}\n\n',
+      ': heartbeat\n\ndata: {"jsonrpc":"2.0",\ndata: "id":4,"result":{}}\n\ndata: {"jsonrpc":"2.0","method":"notice"}\n\n'
     ),
-    { jsonrpc: "2.0", id: 4, result: {} },
+    { jsonrpc: "2.0", id: 4, result: {} }
   );
   assert.throws(
     () => parse("private-credential-is-not-json"),
@@ -424,6 +453,6 @@ test("JSON and SSE parser keeps the matching response, rejects malformed input w
       assert.equal((error as NodeJS.ErrnoException).code, "EPROTO");
       assert.doesNotMatch((error as Error).message, /private-credential/);
       return true;
-    },
+    }
   );
 });

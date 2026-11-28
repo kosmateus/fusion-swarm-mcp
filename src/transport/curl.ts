@@ -7,7 +7,7 @@ import type {
   Spawn,
 } from "./contracts.js";
 import { unknownOutcome } from "./response.js";
-import { requestSettings } from "./settings.js";
+import { hasHttpControlCharacters, requestSettings } from "./settings.js";
 import { parseCurlBytes, responseFromCurl } from "./curl-response.js";
 
 export { parseCurlBytes } from "./curl-response.js";
@@ -16,12 +16,7 @@ const quote = (value: string) =>
   '"' + value.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
 
 type TransportPhase =
-  | "spawn"
-  | "process"
-  | "stdin"
-  | "output"
-  | "response"
-  | "observation";
+  "spawn" | "process" | "stdin" | "output" | "response" | "observation";
 
 const CAUSE_CODES = new Set([
   "ENOENT",
@@ -50,19 +45,17 @@ const safeCauseCode = (cause: unknown): string | undefined => {
     const descriptor = Object.getOwnPropertyDescriptor(cause, "code");
     const code: unknown =
       descriptor && "value" in descriptor ? descriptor.value : undefined;
-    return typeof code === "string" && CAUSE_CODES.has(code)
-      ? code
-      : undefined;
+    return typeof code === "string" && CAUSE_CODES.has(code) ? code : undefined;
   } catch {
     return undefined;
   }
-}
+};
 
 export const postCurl = async (
   server: Server,
   payload: ObjectValue,
   options: RequestOptions,
-  spawnImpl: Spawn = spawn,
+  spawnImpl: Spawn = spawn
 ): Promise<Response> => {
   const body = Buffer.from(JSON.stringify(payload));
   const settings = requestSettings(server, options, body);
@@ -74,7 +67,7 @@ export const postCurl = async (
       ...settings,
       signal: options.signal,
     },
-    spawnImpl,
+    spawnImpl
   );
   try {
     const result = responseFromCurl(response, options);
@@ -95,12 +88,12 @@ export const postCurl = async (
     throw Object.assign(
       unknownOutcome(
         "windows-curl invalid HTTP response or session mismatch",
-        "EPROTO",
+        "EPROTO"
       ),
-      { transportPhase: "response" },
+      { transportPhase: "response" }
     );
   }
-}
+};
 
 export const requestCurlBytes = (
   request: {
@@ -113,7 +106,7 @@ export const requestCurlBytes = (
     maxBuffer: number;
     signal?: AbortSignal | undefined;
   },
-  spawnImpl: Spawn = spawn,
+  spawnImpl: Spawn = spawn
 ): Promise<ReturnType<typeof parseCurlBytes>> => {
   if (
     request.method === "GET" &&
@@ -122,18 +115,20 @@ export const requestCurlBytes = (
       Object.keys(request.headers).length !== 0)
   )
     throw new Error(
-      "Private health GET requires the fixed endpoint without headers or body",
+      "Private health GET requires the fixed endpoint without headers or body"
     );
   const url = new URL(request.url);
   if (
-    /[\x00-\x1f\x7f]/.test(request.url) ||
+    hasHttpControlCharacters(request.url) ||
     !["http:", "https:"].includes(url.protocol) ||
     !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
     url.username ||
     url.password
   )
     return Promise.reject(
-      new Error("windows-curl requires an HTTP(S) loopback URL without userinfo"),
+      new Error(
+        "windows-curl requires an HTTP(S) loopback URL without userinfo"
+      )
     );
 
   const { headers, timeoutMs, maxBuffer } = request;
@@ -144,13 +139,13 @@ export const requestCurlBytes = (
     maxBuffer <= 0 ||
     Object.entries(headers).some(
       ([key, value]) =>
-        !/^[A-Za-z0-9-]+$/.test(key) || /[\x00-\x1f\x7f]/.test(value),
+        !/^[A-Za-z0-9-]+$/.test(key) || hasHttpControlCharacters(value)
     )
   )
     throw new Error("Invalid byte request settings");
   if (request.signal?.aborted)
     return Promise.reject(
-      unknownOutcome("Observation aborted before submission", "ABORT_ERR"),
+      unknownOutcome("Observation aborted before submission", "ABORT_ERR")
     );
 
   const args = [
@@ -174,10 +169,9 @@ export const requestCurlBytes = (
     [
       `url = ${quote(request.url)}`,
       ...Object.entries(headers).map(
-        ([key, value]) => `header = ${quote(`${key}: ${value}`)}`,
+        ([key, value]) => `header = ${quote(`${key}: ${value}`)}`
       ),
-    ].join("\n") +
-    (request.method === "GET" ? "\n" : '\ndata-binary = "');
+    ].join("\n") + (request.method === "GET" ? "\n" : '\ndata-binary = "');
   const escapes: Readonly<Record<number, string>> = {
     34: '\\"',
     92: "\\\\",
@@ -219,7 +213,7 @@ export const requestCurlBytes = (
       message: string,
       code: string,
       transportPhase: TransportPhase,
-      cause?: unknown,
+      cause?: unknown
     ) => {
       if (settled) return;
       settled = true;
@@ -230,19 +224,19 @@ export const requestCurlBytes = (
         Object.assign(unknownOutcome(`windows-curl ${message}`, code), {
           transportPhase,
           ...(causeCode === undefined ? {} : { causeCode }),
-        }),
+        })
       );
     };
     const abort = () => fail("observation aborted", "ABORT_ERR", "observation");
     const timer = setTimeout(
       () => fail(`timeout after ${timeoutMs} ms`, "ETIMEDOUT", "observation"),
-      timeoutMs,
+      timeoutMs
     );
     try {
       child = spawnImpl(
         request.curlPath ?? "/mnt/c/Windows/System32/curl.exe",
         args,
-        { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] },
+        { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }
       );
     } catch (error) {
       fail("spawn failed", "ECHILD", "spawn", error);
@@ -258,18 +252,19 @@ export const requestCurlBytes = (
       stream.on("data", (chunk: Buffer) => {
         if (settled) return;
         bytes += chunk.length;
-        if (bytes > maxBuffer) fail("output exceeds maxBuffer", "ENOBUFS", "output");
+        if (bytes > maxBuffer)
+          fail("output exceeds maxBuffer", "ENOBUFS", "output");
         else if (keep) chunks.push(chunk);
       });
       stream.on("error", (error) =>
-        fail("output stream failed", "EIO", "output", error),
+        fail("output stream failed", "EIO", "output", error)
       );
     }
     child.on("error", (error) =>
-      fail("process failed", "ECHILD", "process", error),
+      fail("process failed", "ECHILD", "process", error)
     );
     child.stdin.on("error", (error) =>
-      fail("stdin failed", "EPIPE", "stdin", error),
+      fail("stdin failed", "EPIPE", "stdin", error)
     );
     child.on("close", (code, signal) => {
       if (settled) return;
@@ -277,7 +272,7 @@ export const requestCurlBytes = (
         fail(
           `failed (exit ${code}, signal ${signal ?? "none"})`,
           code === 28 ? "ETIMEDOUT" : "ECHILD",
-          "process",
+          "process"
         );
         return;
       }
@@ -292,4 +287,4 @@ export const requestCurlBytes = (
     });
     child.stdin.end(config);
   });
-}
+};

@@ -2,10 +2,18 @@ import type { RequestOptions, Server } from "./contracts.js";
 
 const DEFAULT_LIMIT = 32 * 1024 * 1024;
 
+export const hasHttpControlCharacters = (value: string): boolean => {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+};
+
 export const requestSettings = (
   server: Server,
   options: RequestOptions,
-  body: Buffer,
+  body: Buffer
 ) => {
   const timeoutMs = server.timeoutMs ?? 180000;
   const maxBuffer = server.maxBuffer ?? DEFAULT_LIMIT;
@@ -18,14 +26,14 @@ export const requestSettings = (
     maxBuffer > DEFAULT_LIMIT
   ) {
     throw new Error(
-      "Transport requires bounded positive timeoutMs and maxBuffer <= 32 MiB",
+      "Transport requires bounded positive timeoutMs and maxBuffer <= 32 MiB"
     );
   }
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(server.headers ?? {})) {
     if (
       !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) ||
-      /[\x00-\x1f\x7f]/.test(value)
+      hasHttpControlCharacters(value)
     )
       throw new Error("Invalid transport header");
     headers[name.toLowerCase()] = value;
@@ -39,7 +47,7 @@ export const requestSettings = (
   if (options.protocolVersion)
     headers["mcp-protocol-version"] = options.protocolVersion;
   for (const value of Object.values(headers)) {
-    if (/[\x00-\x1f\x7f]/.test(value))
+    if (hasHttpControlCharacters(value))
       throw new Error("Invalid transport header");
   }
   if (body.length > maxBuffer)
