@@ -156,11 +156,15 @@ const run = (data: JsonValue, mode = "normal") => {
 const assertNameCreationPin = (source: string) => {
   assert.match(
     source,
-    /cad_document_pin, cad_document_name, cad_document_creation_id = _cad_document_pin_identity\(request\["document"\]\)/
+    /cad_document_name, cad_document_creation_id = _cad_document_pin_names\(request\["document"\]\)/
+  );
+  assert.doesNotMatch(
+    source,
+    /_cad_document_pin_identity|cad_document_pin,\s*cad_document_name/
   );
   assert.match(
     source,
-    /doc = _cad_document_target_identity\(_cad_cast\("_CadPinApplication\[_CadPinDocument\]", app\), cad_document_name, cad_document_creation_id\)/
+    /doc = _cad_document_target_identity\(\[.*\.documents\.item\(index\) for index in range\(.*\.documents\.count\)\], cad_document_name, cad_document_creation_id\)/
   );
   assert.match(source, /\.allDocumentReferences\.count/);
   assert.match(source, /doc-id mismatch for document/);
@@ -184,7 +188,7 @@ test("param.inspect uses only its basic context and canonical snapshot closure",
     "def _param_inspect(",
     "def _cad_parameter_snapshot(",
     "def _cad_unique(",
-    "def _cad_document_pin_identity(",
+    "def _cad_document_pin_names(",
     "def _cad_document_target_identity(",
     "_ENTITY_PARAMETER_GROUP",
   ]) {
@@ -202,6 +206,9 @@ test("param.inspect uses only its basic context and canonical snapshot closure",
     "def _entity_geometry(",
     "def _entity_resolve_reference(",
     "def _cad_document_target(",
+    "class _CadApplication",
+    "list[_CadDocument] | tuple[_CadDocument",
+    "isinstance(collection, (list, tuple))",
     "fileId",
     "version",
     "dataFile",
