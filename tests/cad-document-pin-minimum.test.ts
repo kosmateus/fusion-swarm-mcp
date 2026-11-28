@@ -32,11 +32,17 @@ const runtime = createCadRuntime({
             ? JSON.parse(data["selectorPin"])
             : document;
         const encodedPin = JSON.stringify(JSON.stringify(selectorPin));
+        const pinDocumentType =
+          document.version !== undefined && document.version !== null
+            ? "_CadPinVersionDocument"
+            : document.fileId !== undefined && document.fileId !== null
+              ? "_CadPinFileIdDocument"
+              : "_CadPinDocument";
         return [
           "import adsk.core",
           "import json",
           "from typing import cast",
-          "app = cast('_CadPinApplication', adsk.core.Application.get())",
+          `app = cast('_CadPinApplication[${pinDocumentType}]', adsk.core.Application.get())`,
           `pin = cast("dict[str, object]", json.loads(${encodedPin}))`,
           ...cadDocumentPinPlan(document).selectionLines(),
           "",
@@ -46,7 +52,7 @@ const runtime = createCadRuntime({
   ],
 });
 
-const prepare = (document: DocumentPin, selectorPin: DocumentPin = document) =>
+const prepare = (document: DocumentPin, selectorPin: unknown = document) =>
   runtime.prepare({
     operation: "document.pin.minimum",
     data: { selectorPin: JSON.stringify(selectorPin) },
@@ -141,8 +147,11 @@ test("a name and creationId pin omits file and version selection support", async
   assert.match(code, /document\.creationId must be an exact identity/);
   assert.doesNotMatch(
     code,
-    /fileId|version|dataFile|doc-file-id|_CadDataFile|_CadProducts|_CadPinProducts|adsk\.fusion/
+    /fileId|version|dataFile|doc-file-id|_CadDataFile|_CadProducts|_CadPinProducts|_CadPinFile|_CadPinVersion|_CadPinDataFileT|adsk\.fusion/
   );
+  assert.equal([...code.matchAll(/\.allDocumentReferences\.count/g)].length, 1);
+  assert.equal([...code.matchAll(/doc-id mismatch/g)].length, 1);
+  assert.doesNotMatch(code, /_cad_document_target_pin_identity/);
   await admission.check(admission.prepare(code));
 
   const execution = runPython(code, [
@@ -170,7 +179,11 @@ test("a fileId pin emits only fileId guards and fails closed for local files", a
 
   assert.match(code, /document\.fileId must be an exact identity/);
   assert.match(code, /doc-file-id mismatch/);
-  assert.doesNotMatch(code, /document\.version|versionNumber|_CadDataFile/);
+  assert.match(code, /dataFile\(self\) -> _CadPinFileDataFile \| None/);
+  assert.doesNotMatch(
+    code,
+    /document\.version|versionNumber|_CadDataFile|_CadPinVersion|_CadPinDataFileT|getattr|_cad_document_cast\("(?:object|str|int)"/
+  );
   await admission.check(admission.prepare(code));
 
   const matching = runPython(code, [
@@ -252,6 +265,8 @@ test("a version pin emits fileId and version guards and verifies both identities
   assert.match(code, /doc-file-id mismatch/);
   assert.match(code, /document\.version mismatch/);
   assert.match(code, /versionNumber/);
+  assert.match(code, /dataFile\(self\) -> _CadPinVersionDataFile \| None/);
+  assert.doesNotMatch(code, /getattr|_cad_document_cast\("(?:object|str|int)"/);
   await admission.check(admission.prepare(code));
 
   const matching = runPython(code, [
@@ -277,6 +292,27 @@ test("a version pin emits fileId and version guards and verifies both identities
     "document.version mismatch for document Target: expected 4, got 5"
   );
 
+  const booleanVersion = runPython(
+    prepare({
+      name: "Target",
+      creationId: "creation",
+      fileId: "file",
+      version: 1,
+    }),
+    [
+      {
+        name: "Target",
+        creationId: "creation",
+        fileData: { id: "file", versionNumber: true },
+      },
+    ]
+  );
+  assert.equal(booleanVersion.status, 0, booleanVersion.stderr);
+  assert.equal(
+    JSON.parse(booleanVersion.stdout).error,
+    "document.version mismatch for document Target: expected 1, got True"
+  );
+
   const versionWithoutFile = prepare(
     { name: "Target", creationId: "creation", fileId: "file", version: 4 },
     { name: "Target", creationId: "creation", version: 4 }
@@ -285,6 +321,23 @@ test("a version pin emits fileId and version guards and verifies both identities
   assert.equal(missingFileExecution.status, 0, missingFileExecution.stderr);
   assert.equal(
     JSON.parse(missingFileExecution.stdout).error,
+    "document.version requires a file pin and positive integer"
+  );
+
+  const booleanRequestedVersion = runPython(
+    prepare(
+      { name: "Target", creationId: "creation", fileId: "file", version: 1 },
+      { name: "Target", creationId: "creation", fileId: "file", version: true }
+    ),
+    []
+  );
+  assert.equal(
+    booleanRequestedVersion.status,
+    0,
+    booleanRequestedVersion.stderr
+  );
+  assert.equal(
+    JSON.parse(booleanRequestedVersion.stdout).error,
     "document.version requires a file pin and positive integer"
   );
 });

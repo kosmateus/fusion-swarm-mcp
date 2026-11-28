@@ -7,7 +7,54 @@ export const cadDocumentDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_cad_document_target",
     sourceId: "shared.document.target",
+    dependencies: [
+      { symbol: "_cad_document_pin_identity" },
+      { symbol: "_cad_document_target_identity" },
+      { symbol: "_cad_document_pin_validate_file_id" },
+      { symbol: "_cad_document_pin_validate_version" },
+      { symbol: "_cad_document_pin_verify_file_id" },
+      { symbol: "_cad_document_pin_verify_version" },
+    ],
+  },
+  {
+    symbol: "_cad_document_pin_identity",
+    sourceId: "shared.document.pin.identity",
     dependencies: [],
+  },
+  {
+    symbol: "_cad_document_target_identity",
+    sourceId: "shared.document.target.identity",
+    dependencies: [],
+  },
+  {
+    symbol: "_cad_document_pin_validate_file_id",
+    sourceId: "shared.document.pin.validate-file-id",
+    dependencies: [],
+  },
+  {
+    symbol: "_cad_document_pin_validate_version",
+    sourceId: "shared.document.pin.validate-version",
+    dependencies: [],
+  },
+  {
+    symbol: "_cad_document_pin_file_id_data_file",
+    sourceId: "shared.document.pin.file-id-data-file",
+    dependencies: [],
+  },
+  {
+    symbol: "_cad_document_pin_version_data_file",
+    sourceId: "shared.document.pin.version-data-file",
+    dependencies: [],
+  },
+  {
+    symbol: "_cad_document_pin_verify_file_id",
+    sourceId: "shared.document.pin.verify-file-id",
+    dependencies: [{ symbol: "_cad_document_pin_file_id_data_file" }],
+  },
+  {
+    symbol: "_cad_document_pin_verify_version",
+    sourceId: "shared.document.pin.verify-version",
+    dependencies: [{ symbol: "_cad_document_pin_version_data_file" }],
   },
   {
     symbol: "_cad_document_design",
@@ -21,6 +68,46 @@ export const cadDocumentSources: readonly CadSourceReference[] = [
     id: "shared.document.target",
     filename,
     symbol: "_cad_document_target",
+  },
+  {
+    id: "shared.document.pin.identity",
+    filename,
+    symbol: "_cad_document_pin_identity",
+  },
+  {
+    id: "shared.document.target.identity",
+    filename,
+    symbol: "_cad_document_target_identity",
+  },
+  {
+    id: "shared.document.pin.validate-file-id",
+    filename,
+    symbol: "_cad_document_pin_validate_file_id",
+  },
+  {
+    id: "shared.document.pin.validate-version",
+    filename,
+    symbol: "_cad_document_pin_validate_version",
+  },
+  {
+    id: "shared.document.pin.file-id-data-file",
+    filename,
+    symbol: "_cad_document_pin_file_id_data_file",
+  },
+  {
+    id: "shared.document.pin.version-data-file",
+    filename,
+    symbol: "_cad_document_pin_version_data_file",
+  },
+  {
+    id: "shared.document.pin.verify-file-id",
+    filename,
+    symbol: "_cad_document_pin_verify_file_id",
+  },
+  {
+    id: "shared.document.pin.verify-version",
+    filename,
+    symbol: "_cad_document_pin_verify_version",
   },
   {
     id: "shared.document.design",
@@ -49,9 +136,32 @@ export const cadDocumentTypingSources: readonly CadSourceReference[] = [
     symbol: "_CAD_PROTOCOL",
     importName: "typing.Protocol",
   },
+  {
+    id: "shared.document.type.generic",
+    filename,
+    symbol: "_CAD_GENERIC",
+    importName: "typing.Generic",
+    guard: "_CAD_TYPE_CHECKING",
+  },
+  {
+    id: "shared.document.type.typevar",
+    filename,
+    symbol: "_CAD_TYPEVAR",
+    importName: "typing.TypeVar",
+    guard: "_CAD_TYPE_CHECKING",
+  },
   ...[
+    "_CadPinDocumentReferences",
+    "_CadPinDocument",
+    "_CadPinFileDataFile",
+    "_CadPinVersionDataFile",
+    "_CadPinDocumentT",
+    "_CadPinApplicationT",
+    "_CadPinDocuments",
+    "_CadPinApplication",
+    "_CadPinFileIdDocument",
+    "_CadPinVersionDocument",
     "_CadDataFile",
-    "_CadDocumentReferences",
     "_CadProducts",
     "_CadDocument",
     "_CadDocuments",
@@ -73,7 +183,7 @@ export const cadDocumentPinDefinitions: readonly CadSourceDefinition[] = [
     dependencies: [],
   },
   {
-    symbol: "_cad_document_target_pin_identity",
+    symbol: "_cad_document_target_identity",
     sourceId: pinSourceId("target-identity"),
     dependencies: [
       { symbol: "_cad_document_pin_identity" },
@@ -106,19 +216,24 @@ export const cadDocumentPinDefinitions: readonly CadSourceDefinition[] = [
     dependencies: [],
   },
   {
-    symbol: "_cad_document_pin_data_file",
-    sourceId: pinSourceId("data-file"),
+    symbol: "_cad_document_pin_file_id_data_file",
+    sourceId: pinSourceId("file-id-data-file"),
+    dependencies: [],
+  },
+  {
+    symbol: "_cad_document_pin_version_data_file",
+    sourceId: pinSourceId("version-data-file"),
     dependencies: [],
   },
   {
     symbol: "_cad_document_pin_verify_file_id",
     sourceId: pinSourceId("verify-file-id"),
-    dependencies: [{ symbol: "_cad_document_pin_data_file" }],
+    dependencies: [{ symbol: "_cad_document_pin_file_id_data_file" }],
   },
   {
     symbol: "_cad_document_pin_verify_version",
     sourceId: pinSourceId("verify-version"),
-    dependencies: [{ symbol: "_cad_document_pin_data_file" }],
+    dependencies: [{ symbol: "_cad_document_pin_version_data_file" }],
   },
   {
     symbol: "_cad_document_design",
@@ -136,7 +251,7 @@ export const cadDocumentPinSources: readonly CadSourceReference[] = [
   {
     id: pinSourceId("target-identity"),
     filename,
-    symbol: "_cad_document_target_pin_identity",
+    symbol: "_cad_document_target_identity",
   },
   {
     id: pinSourceId("validate-file-id"),
@@ -149,9 +264,14 @@ export const cadDocumentPinSources: readonly CadSourceReference[] = [
     symbol: "_cad_document_pin_validate_version",
   },
   {
-    id: pinSourceId("data-file"),
+    id: pinSourceId("file-id-data-file"),
     filename,
-    symbol: "_cad_document_pin_data_file",
+    symbol: "_cad_document_pin_file_id_data_file",
+  },
+  {
+    id: pinSourceId("version-data-file"),
+    filename,
+    symbol: "_cad_document_pin_version_data_file",
   },
   {
     id: pinSourceId("verify-file-id"),
@@ -177,31 +297,37 @@ export const cadDocumentPinTypingSources: readonly CadSourceReference[] = [
     symbol: "_CAD_PROTOCOL",
     importName: "typing.Protocol",
   },
+  {
+    id: `${pinSourceId("typing")}.generic`,
+    filename,
+    symbol: "_CAD_GENERIC",
+    importName: "typing.Generic",
+    guard: "_CAD_TYPE_CHECKING",
+  },
+  {
+    id: `${pinSourceId("typing")}.typevar`,
+    filename,
+    symbol: "_CAD_TYPEVAR",
+    importName: "typing.TypeVar",
+    guard: "_CAD_TYPE_CHECKING",
+  },
   ...[
     "_CadPinDocumentReferences",
     "_CadPinDocument",
+    "_CadPinFileDataFile",
+    "_CadPinVersionDataFile",
+    "_CadPinDocumentT",
+    "_CadPinApplicationT",
     "_CadPinDocuments",
     "_CadPinApplication",
-    "_CadProducts",
+    "_CadPinFileIdDocument",
+    "_CadPinVersionDocument",
   ].map((symbol) => ({
     id: `${pinSourceId("typing")}.${symbol}`,
     filename,
     symbol,
     guard: "_CAD_TYPE_CHECKING",
   })),
-  {
-    id: `${pinSourceId("typing")}.callable`,
-    filename,
-    symbol: "Callable",
-    importName: "collections.abc.Callable",
-  },
-  {
-    id: `${pinSourceId("typing")}.adsk-fusion`,
-    filename,
-    symbol: "_CAD_FUSION",
-    importName: "adsk.fusion",
-    guard: "_CAD_TYPE_CHECKING",
-  },
 ];
 
 export interface CadDocumentPinSelectionExpressions {
@@ -216,7 +342,7 @@ export const cadDocumentPinPlan = (pin: DocumentPin) => {
   const fileIdOnly = hasFileId && !hasVersion;
 
   return {
-    roots: ["_cad_document_target_pin_identity"],
+    roots: ["_cad_document_target_identity"],
     conditions: {
       documentPinFileId: fileIdOnly,
       documentPinVersion: hasVersion,
@@ -232,7 +358,7 @@ export const cadDocumentPinPlan = (pin: DocumentPin) => {
         : hasVersion
           ? ["_cad_document_pin_validate_version(cad_document_pin)"]
           : []),
-      `${document} = _cad_document_target_pin_identity(${app}, cad_document_name, cad_document_creation_id)`,
+      `${document} = _cad_document_target_identity(${app}, cad_document_name, cad_document_creation_id)`,
       ...(fileIdOnly
         ? [
             `_cad_document_pin_verify_file_id(${document}, cad_document_pin, cad_document_name)`,
