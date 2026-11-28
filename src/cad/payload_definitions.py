@@ -176,7 +176,9 @@ def extract_definition(source, symbol, import_name=None, guard=None, members=Non
         selected += lines[node.end_lineno - 1].encode('utf-8')[:node.end_col_offset].decode('utf-8') + '\n'
     if guard is not None and not type_only:
         return 'if ' + guard + ':\n' + ''.join('    ' + line for line in selected.splitlines(keepends=True))
-    return textwrap.dedent(selected) if type_only else selected
+    if type_only:
+        return textwrap.dedent(selected.replace('\r\n', '\n'))
+    return selected
 
 
 def main():
