@@ -1,4 +1,9 @@
 import type { CadMethodModule } from "../types";
+import {
+  cadDocumentDefinitions,
+  cadDocumentSources,
+  cadDocumentTypingSources,
+} from "./shared/document";
 
 const restoreSource = "src/cad/methods/camera-restore.py";
 
@@ -13,7 +18,6 @@ const definitions = [
       { symbol: "_restore_camera_viewport" },
       { symbol: "_restore_camera_state" },
       { symbol: "_restore_camera_apply" },
-      { symbol: "_restore_document_target" },
     ],
   },
   {
@@ -97,13 +101,9 @@ const definitions = [
     dependencies: [],
   },
   { symbol: "cast", sourceId: "restore.cast", dependencies: [] },
-  {
-    symbol: "_restore_document_target",
-    sourceId: "restore.document-target",
-    dependencies: [{ symbol: "cast" }, { symbol: "adsk" }],
-  },
   { symbol: "_restore_math", sourceId: "restore.math", dependencies: [] },
   { symbol: "adsk", sourceId: "restore.adsk", dependencies: [] },
+  ...cadDocumentDefinitions,
 ] as const;
 
 const sources = [
@@ -168,11 +168,6 @@ const sources = [
     symbol: "_restore_require_result",
   },
   {
-    id: "restore.document-target",
-    filename: restoreSource,
-    symbol: "_restore_document_target",
-  },
-  {
     id: "restore.cast",
     filename: restoreSource,
     symbol: "cast",
@@ -190,22 +185,24 @@ const sources = [
     symbol: "adsk",
     importName: "adsk.core",
   },
+  ...cadDocumentSources,
 ] as const;
 
 export const cadMethod: CadMethodModule = {
   operation: "camera.restore",
-  roots: ["camera_restore"],
+  roots: ["camera_restore", "_cad_document_target"],
   conditions: {},
   definitions,
   sources,
+  typingSources: cadDocumentTypingSources,
   buildWrapper: ({ data, document }) => {
     const input = JSON.stringify({ data, document });
     return [
       "import json",
       `request = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
       "app = adsk.core.Application.get()",
-      'doc = _restore_document_target(app, request["document"])',
-      'print(json.dumps(camera_restore(app, doc, cast("dict[str, object]", request["data"])), allow_nan=False))',
+      'doc = _cad_document_target(cast("_CadApplication", app), request["document"])',
+      'print(json.dumps(camera_restore(app, cast("adsk.core.Document", doc), cast("dict[str, object]", request["data"])), allow_nan=False))',
       "",
     ].join("\n");
   },

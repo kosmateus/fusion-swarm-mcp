@@ -55,7 +55,6 @@ import contextlib, copy, io, json, math, sys, types
 adsk = types.ModuleType("adsk")
 adsk.__path__ = []
 adsk.core = types.ModuleType("adsk.core")
-adsk.fusion = types.ModuleType("adsk.fusion")
 adsk.core.CameraTypes = types.SimpleNamespace(
     OrthographicCameraType=0,
     PerspectiveCameraType=1,
@@ -69,7 +68,7 @@ class Point:
         return Point(x, y, z)
 adsk.core.Point3D = Point
 adsk.core.Vector3D = Point
-sys.modules.update({"adsk": adsk, "adsk.core": adsk.core, "adsk.fusion": adsk.fusion})
+sys.modules.update({"adsk": adsk, "adsk.core": adsk.core})
 
 events = []
 class Camera:
@@ -157,7 +156,6 @@ class Document:
     creationId = ${JSON.stringify(pin.creationId)}
     dataFile = None
     allDocumentReferences = types.SimpleNamespace(count=0)
-    products = types.SimpleNamespace(itemByProductType=lambda name: object() if name == "DesignProductType" else None)
 class Documents:
     count = 1
     def item(self, index):
@@ -190,7 +188,6 @@ app = types.SimpleNamespace(
     activeViewport=viewport,
 )
 adsk.core.Application = types.SimpleNamespace(get=lambda: app)
-adsk.fusion.Design = types.SimpleNamespace(cast=lambda value: value)
 ${setup}
 program = ${JSON.stringify(code)}
 captured = io.StringIO()
@@ -232,7 +229,7 @@ test("camera.restore compiles only its registered closure and exact document pin
     "def camera_restore(",
     "def _restore_camera_apply(",
     "def _restore_camera_validate(",
-    "def _restore_document_target(",
+    "def _cad_document_target(",
     "camera rollback also failed",
   ])
     assert.ok(code.includes(expected), expected);
