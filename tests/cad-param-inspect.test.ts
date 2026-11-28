@@ -1,0 +1,301 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
+import test from "node:test";
+import { createCadRuntime } from "../src/cad";
+import { cadMethod } from "../src/cad/methods/param-inspect";
+import { createPythonAdmission } from "../src/python";
+import type { JsonValue } from "../src/contracts";
+
+const sourceRoot = resolve(__dirname, "../..");
+const runtime = createCadRuntime({ sourceRoot, methods: [cadMethod] });
+const document = { name: "Parameter fixture", creationId: "parameter-fixture" };
+
+const harness = String.raw`
+import json, sys, types
+
+request = json.load(sys.stdin)
+adsk = types.ModuleType("adsk")
+adsk.__path__ = []
+core = types.ModuleType("adsk.core")
+fusion = types.ModuleType("adsk.fusion")
+app = None
+
+class Application:
+    @staticmethod
+    def get():
+        return app
+
+class Design:
+    @staticmethod
+    def cast(value):
+        return value
+
+core.Application = Application
+core.Base = type("Base", (), {})
+fusion.Design = Design
+adsk.core, adsk.fusion = core, fusion
+sys.modules.update({
+    "adsk": adsk,
+    "adsk.core": core,
+    "adsk.fusion": fusion,
+})
+
+class Collection:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+    def item(self, index):
+        return self.values[index]
+
+class Attributes:
+    def __init__(self, values):
+        self.values = values
+    def itemByName(self, group, name):
+        value = self.values.get((group, name))
+        return types.SimpleNamespace(value=value) if value is not None else None
+
+class Parameter:
+    def __init__(self, name, unit, expression, value, text_value, comment, metadata):
+        self.name, self.unit, self.expression = name, unit, expression
+        self._value, self.textValue, self.comment = value, text_value, comment
+        self.attributes = Attributes(metadata)
+    @property
+    def value(self):
+        if self.unit.lower() == "text":
+            raise AssertionError("text parameters must not read numeric value")
+        return self._value
+
+def parameter(name, unit, expression, value, text_value, comment, metadata):
+    return Parameter(
+        name, unit, expression, value, text_value, comment,
+        {("fmcad.parameter", "metadata"): json.dumps(metadata)} if metadata else {},
+    )
+
+primary = parameter(
+    "primary", "mm", "12 mm", 1.2, None, "primary comment",
+    {"source": "fixture-primary", "rank": 1},
+)
+model = parameter(
+    "model-dimension", "mm", "25 mm", 2.5, None, "model comment",
+    {"source": "fixture-model"},
+)
+secondary = parameter(
+    "secondary", "cm", "2 cm", 2.0, None, "secondary comment",
+    {"source": "fixture-secondary"},
+)
+label = parameter(
+    "label", "Text", "'alpha'", None, "alpha", "text comment",
+    {"source": "fixture-text"},
+)
+user_parameters = [primary, secondary, label]
+all_parameters = [primary, model, secondary, label]
+if request["mode"] == "ambiguous":
+    user_parameters.append(parameter("primary", "mm", "99 mm", 9.9, None, "", {}))
+
+class Document:
+    name = "Parameter fixture"
+    creationId = "parameter-fixture"
+    isValid = True
+    allDocumentReferences = Collection([])
+    def __init__(self, design):
+        self.products = types.SimpleNamespace(
+            itemByProductType=lambda product_type: design
+        )
+
+document = Document(None)
+design = types.SimpleNamespace(
+    parentDocument=document,
+    rootComponent=object(),
+    userParameters=Collection(user_parameters),
+    allParameters=Collection(all_parameters),
+)
+document.products = types.SimpleNamespace(
+    itemByProductType=lambda product_type: design
+)
+app = types.SimpleNamespace(
+    documents=Collection([document]),
+    activeDocument=document,
+)
+
+try:
+    exec(compile(request["source"], "<param-inspect>", "exec"), globals())
+except Exception as error:
+    print(json.dumps({"error": type(error).__name__ + ": " + str(error)}))
+`;
+
+const prepare = (data: JsonValue) =>
+  runtime.prepare({
+    operation: "param.inspect",
+    data,
+    document,
+    requestId: "param-inspect-offline",
+  });
+
+const run = (data: JsonValue, mode = "normal") => {
+  const prepared = prepare(data);
+  const execution = spawnSync(
+    process.env["PYTHON"] ?? "python3",
+    ["-I", "-S", "-B", "-c", harness],
+    {
+      input: JSON.stringify({ source: prepared.request.code, mode }),
+      encoding: "utf8",
+      timeout: 15_000,
+      maxBuffer: 1024 * 1024,
+    }
+  );
+  assert.equal(execution.error, undefined, execution.error?.message);
+  assert.equal(execution.status, 0, execution.stdout + execution.stderr);
+  return {
+    prepared,
+    result: JSON.parse(execution.stdout) as Record<string, unknown>,
+  };
+};
+
+test("param.inspect uses only its basic context and shared parameter-info closure", async () => {
+  const prepared = prepare({});
+  const source = prepared.request.code;
+
+  assert.deepEqual(prepared.request.document, document);
+  assert.equal(
+    prepared.sourceHash,
+    createHash("sha256").update(source).digest("hex")
+  );
+  for (const required of [
+    "def _param_inspect(",
+    "def _cad_parameter_info(",
+    "def _cad_unique(",
+    "def _cad_document_target(",
+    "CadContext = object",
+    "_ENTITY_PARAMETER_GROUP",
+  ]) {
+    assert.ok(source.includes(required), required);
+  }
+  for (const excluded of [
+    "def _cad_entity_context(",
+    "def _cad_items(",
+    "class CadContext:",
+    "def _entity_fields(",
+    "def _cad_owner(",
+    "def _cad_kind(",
+    "class _CadQueryContext",
+    "def _entity_query(",
+    "def _entity_geometry(",
+    "def _entity_resolve_reference(",
+  ]) {
+    assert.equal(source.includes(excluded), false, excluded);
+  }
+
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(source));
+});
+
+test("param.inspect preserves default order, caller name order, and metadata", () => {
+  const { result: defaults } = run({});
+  assert.deepEqual(Object.keys(defaults), ["parameters"]);
+  assert.deepEqual(
+    (defaults["parameters"] as Record<string, unknown>[]).map(
+      (item) => item["name"]
+    ),
+    ["primary", "secondary", "label"]
+  );
+
+  const { result } = run({ names: ["secondary", "primary", "secondary"] });
+  assert.deepEqual(
+    (result["parameters"] as Record<string, unknown>[]).map(
+      (item) => item["name"]
+    ),
+    ["secondary", "primary", "secondary"]
+  );
+  assert.deepEqual(result["parameters"], [
+    {
+      name: "secondary",
+      expression: "2 cm",
+      unit: "cm",
+      value: 2,
+      valueType: "numeric",
+      valueUnits: "Fusion internal units (cm, rad, kg, s)",
+      comment: "secondary comment",
+      metadata: { source: "fixture-secondary" },
+    },
+    {
+      name: "primary",
+      expression: "12 mm",
+      unit: "mm",
+      value: 1.2,
+      valueType: "numeric",
+      valueUnits: "Fusion internal units (cm, rad, kg, s)",
+      comment: "primary comment",
+      metadata: { source: "fixture-primary", rank: 1 },
+    },
+    {
+      name: "secondary",
+      expression: "2 cm",
+      unit: "cm",
+      value: 2,
+      valueType: "numeric",
+      valueUnits: "Fusion internal units (cm, rad, kg, s)",
+      comment: "secondary comment",
+      metadata: { source: "fixture-secondary" },
+    },
+  ]);
+});
+
+test("param.inspect includes model parameters only when requested and reads text values", () => {
+  const { result } = run({ includeModel: true });
+  const parameters = result["parameters"] as Record<string, unknown>[];
+  assert.deepEqual(
+    parameters.map((item) => item["name"]),
+    ["primary", "model-dimension", "secondary", "label"]
+  );
+  assert.deepEqual(parameters[1], {
+    name: "model-dimension",
+    expression: "25 mm",
+    unit: "mm",
+    value: 2.5,
+    valueType: "numeric",
+    valueUnits: "Fusion internal units (cm, rad, kg, s)",
+    comment: "model comment",
+    metadata: { source: "fixture-model" },
+  });
+  assert.deepEqual(parameters[3], {
+    name: "label",
+    expression: "'alpha'",
+    unit: "Text",
+    value: "alpha",
+    valueType: "text",
+    valueUnits: null,
+    comment: "text comment",
+    metadata: { source: "fixture-text" },
+  });
+});
+
+test("param.inspect fails closed for malformed, missing, or ambiguous names", () => {
+  assert.match(
+    run({ names: "primary" }).result["error"] as string,
+    /names must be an array of parameter names/
+  );
+  assert.match(
+    run({ names: ["primary", 1] }).result["error"] as string,
+    /names must be an array of parameter names/
+  );
+  assert.match(
+    run({ includeModel: 1 }).result["error"] as string,
+    /includeModel must be boolean/
+  );
+  assert.match(
+    run({ unexpected: true }).result["error"] as string,
+    /unsupported inputs: \['unexpected'\]/
+  );
+  assert.match(
+    run({ names: ["missing"] }).result["error"] as string,
+    /Parameter missing: expected one match, found 0/
+  );
+  assert.match(
+    run({ names: ["primary"] }, "ambiguous").result["error"] as string,
+    /Parameter primary: expected one match, found 2/
+  );
+});
