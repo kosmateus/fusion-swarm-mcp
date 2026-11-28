@@ -9,10 +9,7 @@ import { createPythonAdmission } from "../src/python/index.js";
 
 const typingRoot = path.resolve("runtime/python/typing");
 
-const nativeSourceEnvelope = (
-  source: string,
-  invokeRun = false
-): string => {
+const nativeSourceEnvelope = (source: string, invokeRun = false): string => {
   const script =
     "import base64, hashlib, sys, zlib\n" +
     "sys.path.insert(0, sys.argv[1])\n" +
@@ -24,15 +21,7 @@ const nativeSourceEnvelope = (
     "sys.stdout.write(wire + ('\\nrun(\"\")\\n' if sys.argv[2] == 'true' else ''))\n";
   const result = spawnSync(
     process.env["PYTHON"] ?? "python3",
-    [
-      "-I",
-      "-S",
-      "-B",
-      "-c",
-      script,
-      typingRoot,
-      String(invokeRun),
-    ],
+    ["-I", "-S", "-B", "-c", script, typingRoot, String(invokeRun)],
     {
       input: source,
       encoding: "utf8",
@@ -174,10 +163,7 @@ test("Native execute_python envelope does not implicitly call a decoded run func
 });
 
 test("ADDIN run string argument is checked against the decoded entrypoint", async () => {
-  const source = nativeSourceEnvelope(
-    "def run() -> None:\n    pass\n",
-    true
-  );
+  const source = nativeSourceEnvelope("def run() -> None:\n    pass\n", true);
   const checker = admission();
   let dispatched = false;
 
