@@ -49,7 +49,7 @@ class ReferenceTests(unittest.TestCase):
     def setUp(self):
         self.root = self.component('Root')
         self.child = self.component('Part')
-        self.tokens = {}
+        self.tokens = {self.child.entityToken: [self.child]}
         self.doc = types.SimpleNamespace(creationId='owned-document', isValid=True)
         self.design = types.SimpleNamespace(
             rootComponent=self.root, parentDocument=self.doc,
@@ -143,6 +143,62 @@ class ReferenceTests(unittest.TestCase):
         self.design.parentDocument = object()
         with self.assertRaisesRegex(RuntimeError, 'pinned document'):
             self.ctx.assert_identity()
+
+    def test_occurrence_path_and_proxy_context_are_preserved(self):
+        native = Entity('Occurrence', 'Part', token='occurrence-token')
+        native.component = self.child
+        native.fullPathName = 'Native'
+        occurrences = []
+        for path in ('Assembly:1+Part:1', 'Assembly:2+Part:1'):
+            occurrence = Entity('Occurrence', 'Part', token=native.entityToken)
+            occurrence.component = self.child
+            occurrence.nativeObject = native
+            occurrence.fullPathName = path
+            occurrences.append(occurrence)
+        self.root.allOccurrences.values = occurrences
+        self.tokens[native.entityToken] = [native]
+        selected = self.ctx.resolve({
+            'token': native.entityToken, 'path': occurrences[1].fullPathName,
+            'kind': 'occurrence'})
+        self.assertIs(selected, occurrences[1])
+        identity = self.ctx.ref(selected)
+        self.assertEqual(identity['path'], occurrences[1].fullPathName)
+        self.assertIs(self.ctx.resolve(identity), selected)
+        body = self.body('Scoped', self.child)
+        proxy = Entity('BRepBody', body.name, self.child, body.entityToken)
+        proxy.nativeObject = body
+        proxy.assemblyContext = selected
+        body.createForAssemblyContext = lambda occurrence: (
+            proxy if occurrence is selected else None)
+        resolved = self.ctx.resolve({'token': body.entityToken, 'occurrence': identity})
+        self.assertIs(resolved, proxy)
+        self.assertEqual(self.ctx.ref(proxy)['occurrence'], identity)
+        with self.assertRaisesRegex(ValueError, 'contexts disagree'):
+            self.ctx.resolve({
+                'token': body.entityToken, 'component': 'root',
+                'occurrence': identity})
+        del body.createForAssemblyContext
+        with self.assertRaisesRegex(ValueError, 'requested occurrence context'):
+            self.ctx.resolve({'token': body.entityToken, 'occurrence': identity})
+
+    def test_profile_token_must_agree_with_explicit_selection(self):
+        sketch = Entity('Sketch', 'Section', self.root)
+        profiles = [Entity('Profile', 'p0', token='profile0'),
+                    Entity('Profile', 'p1', token='profile1')]
+        for profile in profiles:
+            profile.parentSketch = sketch
+            profile.profileLoops = Collection([object()])
+            self.tokens[profile.entityToken] = [profile]
+        sketch.profiles = Collection(profiles)
+        self.root.sketches.values.append(sketch)
+        ref = {'kind': 'profile', 'token': 'profile1', 'sketch': 'Section', 'index': 1}
+        self.assertIs(self.ctx.resolve(ref), profiles[1])
+        self.assertEqual(self.ctx.ref(profiles[1])['index'], 1)
+        with self.assertRaisesRegex(ValueError, 'disagrees'):
+            self.ctx.resolve(dict(ref, index=0))
+        del ref['sketch']
+        with self.assertRaisesRegex(ValueError, 'requires a sketch'):
+            self.ctx.resolve(ref)
 
 
 if __name__ == '__main__':
