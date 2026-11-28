@@ -1,0 +1,110 @@
+import { createRequire } from "node:module";
+import { randomUUID } from "node:crypto";
+import { readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { BrokerPort } from "../contracts";
+import { decodeExecuteRequest } from "../contracts";
+import { preparePythonArtifact } from "../python/artifact";
+import type {
+  CadExecution,
+  CadMethodModule,
+  CadOperationInput,
+  CadRuntime,
+  CadRuntimeOptions,
+  PreparedCadOperation,
+} from "./types";
+import { prepareRegisteredCadSources } from "./source-registry";
+
+const wrapperUnit = (source: string) => ({
+  id: "cad.wrapper",
+  filename: "<cad-wrapper>",
+  role: "wrapper" as const,
+  source,
+});
+
+const loadCompiledModule = createRequire(__filename);
+
+export const loadCadMethodModules = (
+  directory: string
+): readonly CadMethodModule[] => {
+  return readdirSync(directory)
+    .filter((filename) => filename.endsWith(".js") && filename !== "index.js")
+    .sort()
+    .map((filename) => {
+      const loaded: unknown = loadCompiledModule(join(directory, filename));
+      if (
+        typeof loaded !== "object" ||
+        loaded === null ||
+        !("cadMethod" in loaded)
+      )
+        throw new Error(
+          `CAD method module has no cadMethod export: ${filename}`
+        );
+      return loaded.cadMethod as CadMethodModule;
+    });
+};
+
+export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
+  const methods = new Map<string, CadMethodModule>();
+  for (const method of options.methods) {
+    if (!method.operation || methods.has(method.operation))
+      throw new Error(`Duplicate or empty CAD operation: ${method.operation}`);
+    methods.set(method.operation, method);
+  }
+
+  const prepare = (input: CadOperationInput): PreparedCadOperation => {
+    const method = methods.get(input.operation);
+    if (!method) throw new Error(`Unknown CAD operation: ${input.operation}`);
+    const wrapperSource = method.buildWrapper({
+      data: input.data,
+      document: input.document,
+    });
+    if (typeof wrapperSource !== "string" || !wrapperSource.trim())
+      throw new Error(
+        `CAD method returned an empty wrapper: ${input.operation}`
+      );
+    const sources = prepareRegisteredCadSources(
+      options.sourceRoot,
+      method,
+      wrapperSource
+    );
+    const artifact = preparePythonArtifact([
+      ...sources,
+      wrapperUnit(wrapperSource),
+    ]);
+    const request = decodeExecuteRequest({
+      requestId: input.requestId ?? randomUUID(),
+      code: artifact.script,
+      document: input.document,
+      ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+    });
+    return Object.freeze({
+      operation: input.operation,
+      request,
+      artifact,
+      sourceHash: artifact.sha256,
+    });
+  };
+
+  return Object.freeze({
+    prepare,
+    execute: async (
+      broker: BrokerPort,
+      clientId: string,
+      input: CadOperationInput
+    ): Promise<CadExecution> => {
+      const prepared = prepare(input);
+      const job = await broker.submit(clientId, prepared.request);
+      return Object.freeze({ ...prepared, job });
+    },
+  });
+};
+
+export const loadPackagedCadMethodModules = (): readonly CadMethodModule[] =>
+  loadCadMethodModules(join(__dirname, "methods"));
+
+export const createPackagedCadRuntime = (): CadRuntime =>
+  createCadRuntime({
+    sourceRoot: resolve(__dirname, "../.."),
+    methods: loadPackagedCadMethodModules(),
+  });
