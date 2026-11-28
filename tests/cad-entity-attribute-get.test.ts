@@ -3,6 +3,10 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { createCadRuntime } from "../src/cad";
+import { entityAttributeGetReferencePlan } from "../src/cad/routing/entity-attribute-get-reference-plan";
+import { cadMethod } from "../src/cad/methods/entity-attribute-get";
+import { createPythonAdmission } from "../src/python";
 
 const root = process.cwd();
 const source = fs.readFileSync(
@@ -18,7 +22,12 @@ tree = ast.parse(source, filename="runtime/python/cad/entity_attribute_get.py")
 expected_functions = {"_attr_entity", "entity_attribute_get"}
 functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
 assert functions == expected_functions, (functions, expected_functions)
-assert not any(isinstance(node, (ast.Import, ast.ImportFrom, ast.ClassDef, ast.Assign)) for node in tree.body)
+classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
+assert classes == {"_AttributeCollection"}, classes
+imports = [node for node in tree.body if isinstance(node, ast.ImportFrom)]
+assert len(imports) == 1 and imports[0].module == "typing"
+assert {alias.name for alias in imports[0].names} == {"Protocol", "cast"}
+assert not any(isinstance(node, (ast.Import, ast.Assign)) for node in tree.body)
 
 namespace = {}
 exec(compile(tree, "runtime/python/cad/entity_attribute_get.py", "exec"), namespace)
@@ -82,6 +91,124 @@ const runPython = (extra: string) =>
   spawnSync("python3", ["-I", "-S", "-B", "-c", `${pythonHarness}\n${extra}`], {
     encoding: "utf8",
   });
+
+const document = {
+  name: "SwarmMigration-attribute-get-8f449d2b4f",
+  creationId: "eed0494a-6d62-41c8-b9f1-d9d71d32b04d",
+};
+
+test("registered method compiles its pinned basic-reference payload", () => {
+  const data = {
+    ref: { kind: "component", name: "root" },
+    group: "FMCAD_COVERAGE_attribute_get_8f449d2b4f",
+    name: "source",
+  };
+  const runtime = createCadRuntime({
+    sourceRoot: root,
+    methods: [cadMethod],
+  });
+  const prepared = runtime.prepare({
+    operation: "entity.attribute.get",
+    data,
+    document,
+  });
+
+  assert.equal(entityAttributeGetReferencePlan(data.ref), "basic");
+  assert.match(prepared.request.code, /def entity_attribute_get\(/);
+  assert.match(prepared.request.code, /def _cad_document_target\(/);
+  assert.match(
+    prepared.request.code,
+    /FMCAD_COVERAGE_attribute_get_8f449d2b4f/
+  );
+  assert.match(prepared.request.code, /eed0494a-6d62-41c8-b9f1-d9d71d32b04d/);
+  assert.doesNotMatch(
+    prepared.request.code,
+    /_CadQueryContext|_entity_resolve_reference|entity_attribute_set|fmcad\.adapters/
+  );
+});
+
+test("direct and nested alias query scenarios compile the exact pinned query wire", async () => {
+  const runtime = createCadRuntime({
+    sourceRoot: root,
+    methods: [cadMethod],
+  });
+  const scenarios = [
+    {
+      name: "direct-query",
+      ref: { query: { kind: "body", filters: { name: "Body" } } },
+    },
+    {
+      name: "nested-alias-query",
+      ref: {
+        kind: "body",
+        token: "body-token",
+        name: "stale display name",
+        component: "storedScopeAlias",
+      },
+    },
+  ];
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+
+  for (const scenario of scenarios) {
+    const data = {
+      ref: scenario.ref,
+      group: "FMCAD_COVERAGE_attribute_get_8f449d2b4f",
+      name: "source",
+    };
+    assert.equal(
+      entityAttributeGetReferencePlan(data.ref),
+      "query",
+      scenario.name
+    );
+    const prepared = runtime.prepare({
+      operation: "entity.attribute.get",
+      data,
+      document,
+      requestId: `offline-${scenario.name}`,
+    });
+    const code = prepared.request.code;
+    const serializedInput = JSON.stringify({ data, document });
+
+    assert.ok(code.includes(JSON.stringify(serializedInput)), scenario.name);
+    assert.match(
+      code,
+      /ctx = _cad_entity_query_context\(doc, design, _entity_resolve_reference\)/
+    );
+    assert.match(code, /def _entity_resolve_reference\(/);
+    assert.match(code, /def _entity_query\(/);
+    assert.match(code, /class _CadQueryContext/);
+    assert.doesNotMatch(code, /def _cad_entity_context\(/);
+    assert.doesNotMatch(code, /entity_attribute_set|fmcad\.adapters/);
+    const checked = await admission.check(admission.prepare(code));
+    assert.equal(checked.report.status, "passed", scenario.name);
+    assert.deepEqual(checked.report.diagnostics, [], scenario.name);
+  }
+});
+
+test("registered method binds the exact document and read-only handler", () => {
+  const wrapper = cadMethod.buildWrapper({
+    data: { ref: { kind: "component", name: "root" }, group: "coverage" },
+    document: { name: "Pinned document", creationId: "pinned-creation" },
+  });
+
+  assert.match(
+    wrapper,
+    /document_pin = cast\('dict\[str, object\]', request\['document'\]\)/
+  );
+  assert.match(wrapper, /_cad_document_target\(app, document_pin\)/);
+  assert.match(wrapper, /_cad_document_design\(cast\('_CadDocument', doc\)\)/);
+  assert.match(wrapper, /_cad_entity_context\(doc, design\)/);
+  assert.match(wrapper, /entity_attribute_get\(ctx, request\['data'\]\)/);
+  assert.match(wrapper, /allow_nan=False/);
+  assert.doesNotMatch(
+    wrapper,
+    /entity_attribute_set|CAD_HANDLERS|fmcad\.adapters/
+  );
+  assert.match(wrapper, /Pinned document/);
+  assert.match(wrapper, /pinned-creation/);
+});
 
 test("entity.attribute.get reads one exact name and returns the real owner", () => {
   const result = runPython(`

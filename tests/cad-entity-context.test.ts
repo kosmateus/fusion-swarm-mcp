@@ -9,5 +9,5 @@ test("basic entity references retain token, name, scope, profile and identity se
     { encoding: "utf8" }
   );
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  assert.match(result.stderr, /Ran 9 tests/);
+  assert.match(result.stderr, /Ran 10 tests/);
 });

@@ -10,6 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src/cad/methods/shared/entity-query.py"
+ATTRIBUTE_SOURCE = ROOT / "runtime/python/cad/entity_attribute_get.py"
 _CAD_KINDS = {
     "Component": "component",
     "Occurrence": "occurrence",
@@ -99,6 +100,8 @@ def load_module():
 
 
 MODULE = load_module()
+ATTRIBUTE_MODULE = {}
+exec(compile(ATTRIBUTE_SOURCE.read_text(), str(ATTRIBUTE_SOURCE), "exec"), ATTRIBUTE_MODULE)
 
 
 class Point:
@@ -122,11 +125,31 @@ class Entity:
         return isinstance(other, Entity) and self.entityToken == other.entityToken
 
 
+class Attribute:
+    def __init__(self, group, name, value):
+        self.group = group
+        self.name = name
+        self.value = value
+
+
+class Attributes:
+    def __init__(self):
+        self.values = {}
+
+    def itemByName(self, group, name):
+        return self.values.get((group, name))
+
+    def itemsByGroup(self, group):
+        return [value for (namespace, _), value in self.values.items()
+                if namespace == group]
+
+
 class Context:
     def __init__(self):
         self.root = Entity("Component", "root", None)
         self.root.parentComponent = self.root
         self.root.allOccurrences = []
+        self.root.attributes = Attributes()
         self.component = self.root
         self.occurrence = None
         self._profile_selections = []
@@ -140,6 +163,9 @@ class Context:
             creationId="query-test",
             dataFile=types.SimpleNamespace(id="file-test", versionNumber=7),
         )
+        self.body.attributes = Attributes()
+        self.body.attributes.values[("coverage", "source")] = Attribute(
+            "coverage", "source", "query-readback")
 
     def edge(self, name, length, normal_z):
         edge = Entity("BRepEdge", name, self.root)
@@ -222,16 +248,27 @@ class Context:
         if isinstance(ref, dict) and "query" in ref:
             return MODULE["_entity_resolve_reference"](self, ref, kind)
         if isinstance(ref, str):
+            alias = self.root.attributes.itemByName("fmcad.aliases", ref)
+            if alias:
+                return self.resolve(json.loads(alias.value), kind)
             ref = {"name": ref}
         if not isinstance(ref, dict):
             raise TypeError("Entity reference must be a name or reference object")
+        reference_kind = ref.get("kind")
+        if kind and reference_kind and kind != reference_kind:
+            raise ValueError("Reference kind conflicts with required kind")
+        kind = kind or reference_kind
         component, occurrence = self._scope(ref)
         name = ref.get("name")
-        matches = [
-            entity
-            for entity in self._entities(kind, component, occurrence)
-            if entity.name == name
-        ]
+        if ref.get("token"):
+            matches = [entity for entity in self._entities(kind, component, occurrence)
+                       if entity.entityToken == ref["token"]]
+        else:
+            matches = [
+                entity
+                for entity in self._entities(kind, component, occurrence)
+                if entity.name == name
+            ]
         entity = unique(matches, "Reference " + str(name))
         if kind and entity_kind(entity) != kind:
             raise ValueError("Expected %s, got %s" % (kind, entity_kind(entity)))
@@ -288,7 +325,52 @@ class QueryReferenceTests(unittest.TestCase):
                         "expect": 0,
                     }
                 }
-            )
+                )
+
+    def test_attribute_readback_uses_direct_and_nested_alias_queries(self):
+        get_attribute = ATTRIBUTE_MODULE["entity_attribute_get"]
+        direct_query = {
+            "query": {
+                "kind": "body",
+                "filters": {"name": "body"},
+            }
+        }
+        direct_result = get_attribute(
+            self.context,
+            {"ref": direct_query, "group": "coverage", "name": "source"},
+        )
+        self.assertEqual(
+            direct_result["resourceIdentity"], self.context.ref(self.context.body))
+        self.assertEqual(
+            direct_result["attributes"],
+            [{"name": "source", "value": "query-readback"}],
+        )
+
+        alias_query = {
+            "query": {
+                "kind": "component",
+                "filters": {"name": "root"},
+            }
+        }
+        self.context.root.attributes.values[
+            ("fmcad.aliases", "storedScopeAlias")
+        ] = types.SimpleNamespace(value=json.dumps(alias_query))
+        nested_reference = {
+            "kind": "body",
+            "token": self.context.body.entityToken,
+            "name": "stale display name",
+            "component": "storedScopeAlias",
+        }
+        nested_result = get_attribute(
+            self.context,
+            {"ref": nested_reference, "group": "coverage", "name": "source"},
+        )
+        self.assertEqual(
+            nested_result["resourceIdentity"], self.context.ref(self.context.body))
+        self.assertEqual(
+            nested_result["attributes"],
+            [{"name": "source", "value": "query-readback"}],
+        )
 
     def test_reference_depth_is_limited_to_sixteen_and_state_is_restored(self):
         reference = {"query": {"kind": "body"}}

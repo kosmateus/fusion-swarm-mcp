@@ -43,6 +43,12 @@ sys.modules.update({'adsk': adsk, 'adsk.core': adsk.core, 'adsk.fusion': adsk.fu
 source_path = Path(__file__).resolve().parents[2] / 'src/cad/methods/shared/entity-context.py'
 namespace = {}
 exec(compile(source_path.read_text(), str(source_path), 'exec'), namespace)
+attribute_source = (
+    Path(__file__).resolve().parents[2]
+    / 'runtime/python/cad/entity_attribute_get.py'
+)
+attribute_namespace = {}
+exec(compile(attribute_source.read_text(), str(attribute_source), 'exec'), attribute_namespace)
 
 
 class ReferenceTests(unittest.TestCase):
@@ -50,7 +56,8 @@ class ReferenceTests(unittest.TestCase):
         self.root = self.component('Root')
         self.child = self.component('Part')
         self.tokens = {self.child.entityToken: [self.child]}
-        self.doc = types.SimpleNamespace(creationId='owned-document', isValid=True)
+        self.doc = types.SimpleNamespace(
+            creationId='owned-document', isValid=True, name='Pinned fixture')
         self.design = types.SimpleNamespace(
             rootComponent=self.root, parentDocument=self.doc,
             allComponents=Collection([self.root, self.child]),
@@ -231,6 +238,62 @@ class ReferenceTests(unittest.TestCase):
         for coordinates in (None, {}, [1, 2], [1, 2, 3, 4]):
             with self.assertRaisesRegex(ValueError, 'three length expressions'):
                 self.ctx.point(coordinates)
+
+    def test_attribute_readback_handles_root_direct_query_and_nested_alias_query(self):
+        body = self.body('PartBody', self.child, token='body-token')
+        body.attributes = types.SimpleNamespace(itemByName=lambda group, name:
+            types.SimpleNamespace(name=name, value='query-readback')
+            if (group, name) == ('coverage', 'source') else None)
+        self.root.attributes.values[('coverage', 'source')] = types.SimpleNamespace(
+            name='source', value='root-readback')
+
+        calls = []
+
+        def resolve_query(context, ref, kind):
+            calls.append((ref, kind))
+            query = ref['query']
+            query_kind = query['kind']
+            filters = query.get('filters', {})
+            if query_kind == 'body' and filters.get('name') == 'PartBody':
+                return body
+            if query_kind == 'component' and filters.get('name') == 'Part':
+                return self.child
+            raise AssertionError('Unexpected query reference: %r' % ref)
+
+        self.ctx = namespace['_cad_entity_query_context'](
+            self.doc, self.design, resolve_query)
+        get_attribute = attribute_namespace['entity_attribute_get']
+
+        root_result = get_attribute(self.ctx, {
+            'ref': 'root', 'group': 'coverage', 'name': 'source'})
+        self.assertEqual(root_result['resourceIdentity'], self.ctx.ref(self.root))
+        self.assertEqual(root_result['attributes'], [
+            {'name': 'source', 'value': 'root-readback'}])
+
+        direct_query = {
+            'query': {'kind': 'body', 'filters': {'name': 'PartBody'}}}
+        direct_result = get_attribute(self.ctx, {
+            'ref': direct_query, 'group': 'coverage', 'name': 'source'})
+        self.assertEqual(direct_result['resourceIdentity'], self.ctx.ref(body))
+        self.assertEqual(direct_result['attributes'], [
+            {'name': 'source', 'value': 'query-readback'}])
+        self.assertEqual(calls, [(direct_query, None)])
+
+        alias_query = {
+            'query': {'kind': 'component', 'filters': {'name': 'Part'}}}
+        self.root.attributes.values[
+            ('fmcad.aliases', 'storedScopeAlias')] = types.SimpleNamespace(
+                value=json.dumps(alias_query))
+        nested_reference = {
+            'kind': 'body', 'token': 'body-token',
+            'name': 'stale display name', 'component': 'storedScopeAlias'}
+        nested_result = get_attribute(self.ctx, {
+            'ref': nested_reference, 'group': 'coverage', 'name': 'source'})
+        self.assertEqual(nested_result['resourceIdentity'], self.ctx.ref(body))
+        self.assertEqual(nested_result['attributes'], [
+            {'name': 'source', 'value': 'query-readback'}])
+        self.assertEqual(calls, [
+            (direct_query, None), (alias_query, None)])
 
 
 if __name__ == '__main__':
