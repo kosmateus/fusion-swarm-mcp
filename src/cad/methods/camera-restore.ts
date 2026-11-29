@@ -193,16 +193,26 @@ export const cadMethod: CadMethodModule = {
   operation: "camera.restore",
   roots: (input) => [
     "camera_restore",
-    ...cadDocumentPinPlan(input.document, { narrowNameCID: true }).roots,
+    ...cadDocumentPinPlan(input.document, {
+      narrowNameCID: true,
+      knownPinDictionary: true,
+    }).roots,
   ],
   conditions: (input) =>
-    cadDocumentPinPlan(input.document, { narrowNameCID: true }).conditions,
+    cadDocumentPinPlan(input.document, {
+      narrowNameCID: true,
+      knownPinDictionary: true,
+    }).conditions,
   definitions,
   sources,
   typingSources: cadDocumentPinTypingSources,
   buildWrapper: ({ data, document }) => {
-    const input = JSON.stringify({ data, document });
-    const pinPlan = cadDocumentPinPlan(document, { narrowNameCID: true });
+    const input = JSON.stringify({ data });
+    const pinLiteral = JSON.stringify(document);
+    const pinPlan = cadDocumentPinPlan(document, {
+      narrowNameCID: true,
+      knownPinDictionary: true,
+    });
     const pinDocumentType =
       document.version !== undefined && document.version !== null
         ? "_CadPinVersionDocument"
@@ -212,6 +222,9 @@ export const cadMethod: CadMethodModule = {
     const pinApp = pinPlan.conditions.documentPinNarrowNameCID
       ? "app"
       : "pin_app";
+    const pinExpression = pinPlan.conditions.documentPinNarrowNameCID
+      ? pinLiteral
+      : "pin";
     return [
       "import json",
       `request = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
@@ -219,8 +232,10 @@ export const cadMethod: CadMethodModule = {
       ...(pinPlan.conditions.documentPinNarrowNameCID
         ? []
         : [`pin_app = cast("_CadPinApplication[${pinDocumentType}]", app)`]),
-      'pin = request["document"]',
-      ...pinPlan.selectionLines({ app: pinApp }),
+      ...(pinPlan.conditions.documentPinNarrowNameCID
+        ? []
+        : [`pin: dict[str, object] = ${pinLiteral}`]),
+      ...pinPlan.selectionLines({ app: pinApp, pin: pinExpression }),
       'print(json.dumps(camera_restore(app, cast("adsk.core.Document", doc), cast("dict[str, object]", request["data"])), allow_nan=False))',
       "",
     ].join("\n");

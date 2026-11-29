@@ -54,6 +54,18 @@ const prepare = (
     requestId: "camera-restore-offline",
   });
 
+const wrapperRequest = (code: string): Record<string, unknown> => {
+  const line = code
+    .split("\n")
+    .find((candidate) => candidate.startsWith("request = cast("));
+  assert.ok(line);
+  const start = line.indexOf("json.loads(") + "json.loads(".length;
+  return JSON.parse(JSON.parse(line.slice(start, -2))) as Record<
+    string,
+    unknown
+  >;
+};
+
 const pythonHarness = (
   code: string,
   setup = "",
@@ -288,17 +300,17 @@ test("camera.restore emits only the selector and typing closure for each pin", a
     readonly absent: RegExp;
   }[] = [
     {
-      document: pin,
+      document: { ...pin, name: 'Śruba "górna" \\ łuk' },
       required: [
         "document.name must be explicit",
         "document.creationId must be an exact identity",
         "app = adsk.core.Application.get()",
         'cast("adsk.core.Document", doc)',
-        "cad_document_name, cad_document_creation_id = _cad_document_pin_names(pin)",
+        `cad_document_name, cad_document_creation_id = _cad_document_pin_fields(${JSON.stringify({ ...pin, name: 'Śruba "górna" \\ łuk' })})`,
         "_cad_document_target_identity([app.documents.item(index) for index in range(app.documents.count)",
       ],
       absent:
-        /\b(?:fileId|version|versionNumber)\b|\bpin_app\b|\bcad_document_pin\b|_cad_document_pin_identity|_cad_document_pin_(?:validate|verify)_(?:file_id|version)|_CadPin(?:File|Version)|_CAD_(?:FUSION|GENERIC|TYPEVAR)|_CadPin(?:DocumentT|ApplicationT|Documents|Application)|adsk\.fusion/,
+        /\b(?:fileId|version|versionNumber)\b|\bpin_app\b|\bcad_document_pin\b|_cad_document_pin_names|_cad_document_pin_identity|_cad_document_pin_(?:validate|verify)_(?:file_id|version)|_cad_document_cast|isinstance\(pin, dict\)|_CadPin(?:File|Version)|_CAD_(?:FUSION|GENERIC|TYPEVAR)|_CadPin(?:DocumentT|ApplicationT|Documents|Application)|adsk\.fusion|request\["document"\]/,
     },
     {
       document: { ...pin, fileId: "camera-file" },
@@ -308,9 +320,13 @@ test("camera.restore emits only the selector and typing closure for each pin", a
         "_CadPinFileDataFile",
         "_CadPinFileIdDocument",
         'pin_app = cast("_CadPinApplication[_CadPinFileIdDocument]", app)',
+        `pin: dict[str, object] = ${JSON.stringify({ ...pin, fileId: "camera-file" })}`,
+        "_cad_document_pin_fields(pin)",
+        "_cad_document_pin_validate_file_id(pin)",
+        "_cad_document_pin_verify_file_id(doc, pin, cad_document_name)",
       ],
       absent:
-        /\b(?:document\.version|versionNumber)\b|_cad_document_pin_(?:validate|verify)_version|_CadPinVersion|_CAD_FUSION|adsk\.fusion/,
+        /\b(?:document\.version|versionNumber)\b|_cad_document_pin_names|_cad_document_pin_identity|_cad_document_pin_(?:validate|verify)_version|_cad_document_cast|isinstance\(pin, dict\)|_CadPinVersion|_CAD_FUSION|adsk\.fusion|request\["document"\]/,
     },
     {
       document: { ...pin, fileId: "camera-file", version: 7 },
@@ -322,9 +338,13 @@ test("camera.restore emits only the selector and typing closure for each pin", a
         "_CadPinVersionDataFile",
         "_CadPinVersionDocument",
         'pin_app = cast("_CadPinApplication[_CadPinVersionDocument]", app)',
+        `pin: dict[str, object] = ${JSON.stringify({ ...pin, fileId: "camera-file", version: 7 })}`,
+        "_cad_document_pin_fields(pin)",
+        "_cad_document_pin_validate_version(pin)",
+        "_cad_document_pin_verify_version(doc, pin, cad_document_name)",
       ],
       absent:
-        /_cad_document_pin_(?:validate|verify)_file_id|_CadPinFileIdDocument|_CAD_FUSION|adsk\.fusion/,
+        /_cad_document_pin_names|_cad_document_pin_identity|_cad_document_pin_(?:validate|verify)_file_id|_cad_document_cast|isinstance\(pin, dict\)|_CadPinFileIdDocument|_CAD_FUSION|adsk\.fusion|request\["document"\]/,
     },
   ];
 
@@ -340,11 +360,8 @@ test("camera.restore emits only the selector and typing closure for each pin", a
       },
       document
     ).request.code;
-    assert.ok(code.includes('pin = request["document"]'));
-    assert.doesNotMatch(
-      code,
-      /pin = cast\("dict\[str, object\]", request\["document"\]\)/
-    );
+    const request = wrapperRequest(code);
+    assert.deepEqual(Object.keys(request), ["data"]);
     for (const expected of [
       ...required,
       '"dataFileId": data_file.id if data_file else None',
