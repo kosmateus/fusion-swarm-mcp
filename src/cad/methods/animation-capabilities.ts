@@ -17,7 +17,10 @@ const acceptsNoInputs = (data: JsonValue): boolean =>
   Object.keys(data).length === 0;
 
 const documentPinPlan = (document: DocumentPin) =>
-  cadDocumentPinPlan(document, { narrowNameCID: true });
+  cadDocumentPinPlan(document, {
+    narrowNameCID: true,
+    knownPinDictionary: true,
+  });
 
 export const cadMethod: CadMethodModule = {
   operation: "animation.capabilities",
@@ -67,8 +70,9 @@ export const cadMethod: CadMethodModule = {
     if (!acceptsNoInputs(data))
       throw new Error("animation.capabilities accepts no inputs");
 
-    const request = JSON.stringify({ document });
+    const pinLiteral = JSON.stringify(document);
     const pinPlan = documentPinPlan(document);
+    const narrowNameCID = pinPlan.conditions.documentPinNarrowNameCID;
     const documentType =
       document.version !== undefined && document.version !== null
         ? "_CadPinVersionDocument"
@@ -79,12 +83,12 @@ export const cadMethod: CadMethodModule = {
       app: pinPlan.conditions.documentPinNarrowNameCID
         ? "app"
         : `_cad_document_cast("_CadPinApplication[${documentType}]", app)`,
-      pin: 'request["document"]',
+      pin: narrowNameCID ? pinLiteral : "pin",
     });
     return [
       "import adsk.core",
       "import json",
-      `request = _cad_document_cast("dict[str, object]", json.loads(${JSON.stringify(request)}))`,
+      ...(narrowNameCID ? [] : [`pin: dict[str, object] = ${pinLiteral}`]),
       "app = adsk.core.Application.get()",
       ...selectionLines,
       "design = _cad_document_design(doc)",
