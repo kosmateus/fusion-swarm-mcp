@@ -19,9 +19,11 @@ import {
 } from "./shared/entity-query";
 
 const filename = "src/cad/methods/param-inspect.py";
-const wrapperRoots = ["_cad_cast", "json"];
 const documentPinPlan = (input: CadMethodBuildInput) =>
-  cadDocumentPinPlan(input.document, { narrowNameCID: true });
+  cadDocumentPinPlan(input.document, {
+    narrowNameCID: true,
+    knownPinDictionary: true,
+  });
 const documentRoots = (input: CadMethodBuildInput): readonly string[] => [
   ...documentPinPlan(input).roots,
   "_cad_document_design",
@@ -46,13 +48,28 @@ const modelParameterNames = (
   return names;
 };
 
+const wrapperRoots = (input: CadMethodBuildInput): readonly string[] => {
+  const names = modelParameterNames(input);
+  const needsCast =
+    names === undefined ||
+    names.length > 0 ||
+    !documentPinPlan(input).conditions.documentPinNarrowNameCID;
+  return [...(needsCast ? ["_cad_cast"] : []), "json"];
+};
+
 export const cadMethod: CadMethodModule = {
   operation: "param.inspect",
   roots: (input) => {
     const names = modelParameterNames(input);
-    if (names === undefined) return ["_param_inspect", ...documentRoots(input)];
-    if (names.length === 0) return [...wrapperRoots, ...documentRoots(input)];
-    return ["_param_inspect_model_names", ...documentRoots(input)];
+    return [
+      ...(names === undefined
+        ? ["_param_inspect"]
+        : names.length === 0
+          ? []
+          : ["_param_inspect_model_names"]),
+      ...wrapperRoots(input),
+      ...documentRoots(input),
+    ];
   },
   conditions: (input) => documentPinPlan(input).conditions,
   definitions: [
@@ -135,9 +152,7 @@ export const cadMethod: CadMethodModule = {
       throw new Error("param.inspect data must be an object");
 
     const names = modelParameterNames(input);
-    const request = JSON.stringify(
-      names === undefined ? { data, document } : { document }
-    );
+    const request = names === undefined ? JSON.stringify({ data }) : undefined;
     const pinDocumentType =
       document.version !== undefined && document.version !== null
         ? "_CadPinVersionDocument"
@@ -163,11 +178,16 @@ export const cadMethod: CadMethodModule = {
       : `_cad_cast("_CadPinApplication[${pinDocumentType}]", app)`;
     return [
       "import adsk.core",
-      `request = _cad_cast("dict[str, object]", json.loads(${JSON.stringify(request)}))`,
+      `pin: dict[str, object] = ${JSON.stringify(document)}`,
+      ...(request === undefined
+        ? []
+        : [
+            `request = _cad_cast("dict[str, object]", json.loads(${JSON.stringify(request)}))`,
+          ]),
       "app = adsk.core.Application.get()",
       ...pinPlan.selectionLines({
         app,
-        pin: 'request["document"]',
+        pin: "pin",
       }),
       "design = _cad_document_design(doc)",
       ...operation,

@@ -153,7 +153,26 @@ const run = (data: JsonValue, mode = "normal") => {
   };
 };
 
-test("param.inspect NameCID caller omits generic document pin typing", () => {
+const assertKnownDictionaryPin = (source: string, pin: DocumentPin) => {
+  assert.ok(
+    source.includes(`pin: dict[str, object] = ${JSON.stringify(pin)}`),
+    "the host-validated document pin is emitted as a Python dictionary literal"
+  );
+  assert.match(
+    source,
+    /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(pin\)/
+  );
+  assert.doesNotMatch(
+    source,
+    /request\["document"\]|def _cad_document_pin_names|def _cad_document_pin_identity|if not isinstance\(pin, dict\)/
+  );
+};
+
+test("param.inspect NameCID caller uses the known dictionary pin without generic typing", () => {
+  const pin = {
+    name: "SwarmMigration-param-inspect-20261129-luna023",
+    creationId: "5c34e542-1b66-4efb-9c34-7a34a3c5c03a",
+  };
   const source = prepare(
     {
       includeModel: true,
@@ -166,12 +185,10 @@ test("param.inspect NameCID caller omits generic document pin typing", () => {
         "PI_Secondary",
       ],
     },
-    {
-      name: "SwarmMigration-param-inspect-20261129-luna023",
-      creationId: "5c34e542-1b66-4efb-9c34-7a34a3c5c03a",
-    }
+    pin
   ).request.code;
 
+  assertKnownDictionaryPin(source, pin);
   assert.match(source, /^app = adsk\.core\.Application\.get\(\)$/m);
   assert.match(source, /^_cad_cast = _cad_document_cast$/m);
   assert.equal([...source.matchAll(/from typing import cast as /g)].length, 1);
@@ -194,9 +211,10 @@ test("param.inspect NameCID caller omits generic document pin typing", () => {
 });
 
 const assertNameCreationPin = (source: string) => {
+  assertKnownDictionaryPin(source, document);
   assert.match(
     source,
-    /cad_document_name, cad_document_creation_id = _cad_document_pin_names\(request\["document"\]\)/
+    /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(pin\)/
   );
   assert.doesNotMatch(
     source,
@@ -228,7 +246,7 @@ test("param.inspect uses only its basic context and canonical snapshot closure",
     "def _param_inspect(",
     "def _cad_parameter_snapshot(",
     "def _cad_unique(",
-    "def _cad_document_pin_names(",
+    "def _cad_document_pin_fields(",
     "def _cad_document_target_identity(",
     "_ENTITY_PARAMETER_GROUP",
   ]) {
@@ -376,6 +394,7 @@ test("param.inspect emits no parameter code for an empty named model selection",
     "def _param_inspect_model_names(",
     "def _cad_parameter_snapshot(",
     "def _cad_parameter_info(",
+    "_cad_cast = _cad_document_cast",
     "design.allParameters",
     "design.userParameters",
   ]) {
@@ -405,7 +424,14 @@ test("param.inspect selects optional pin guards only for pinned file identity", 
   assert.match(versionPin.request.code, /versionNumber/);
   assert.match(versionPin.request.code, /_cad_document_pin_verify_version/);
 
-  for (const source of [filePin.request.code, versionPin.request.code]) {
+  for (const [source, pin] of [
+    [filePin.request.code, { ...document, fileId: "parameter-file" }],
+    [
+      versionPin.request.code,
+      { ...document, fileId: "parameter-file", version: 3 },
+    ],
+  ] as const) {
+    assertKnownDictionaryPin(source, pin);
     assert.match(source, /_CAD_GENERIC/);
     assert.match(source, /_CAD_TYPEVAR/);
     assert.match(source, /_CadPinApplicationT/);
@@ -422,6 +448,20 @@ test("param.inspect selects optional pin guards only for pinned file identity", 
   });
   await admission.check(admission.prepare(filePin.request.code));
   await admission.check(admission.prepare(versionPin.request.code));
+});
+
+test("param.inspect preserves escaped strings in known dictionary pin literals", async () => {
+  const pin = {
+    name: 'Parameter "fixture" \\ Δ',
+    creationId: "parameter-'fixture'-\\id",
+  };
+  const source = prepare({}, pin).request.code;
+
+  assertKnownDictionaryPin(source, pin);
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(source));
 });
 
 test("param.inspect includes model parameters only when requested and reads text values", async () => {
