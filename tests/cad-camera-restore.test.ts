@@ -7,6 +7,7 @@ import test from "node:test";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 type CameraSnapshot = Record<string, JsonValue> & {
   document: {
@@ -53,6 +54,18 @@ const prepare = (
     document,
     requestId: "camera-restore-offline",
   });
+
+const wrapperData = (code: string): Record<string, unknown> => {
+  const line = code
+    .split("\n")
+    .find((candidate) => candidate.startsWith("data = cast("));
+  assert.ok(line);
+  const start = line.indexOf("json.loads(") + "json.loads(".length;
+  return JSON.parse(JSON.parse(line.slice(start, -2))) as Record<
+    string,
+    unknown
+  >;
+};
 
 const pythonHarness = (
   code: string,
@@ -278,6 +291,78 @@ test("camera.restore compiles only its registered closure and exact document pin
   assert.deepEqual(wrongPinOutput.events, []);
 });
 
+test("camera.restore requests no caller result and keeps its Native envelope", async () => {
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve(root, "runtime/python/typing"),
+  });
+  const documents: readonly DocumentPin[] = [
+    pin,
+    { ...pin, fileId: "camera-file" },
+    { ...pin, fileId: "camera-file", version: 7 },
+  ];
+  for (const document of documents) {
+    const prepared = prepare(snapshot, document);
+    const native = preparePinnedPython(
+      prepared.request.code,
+      prepared.request.document,
+      prepared.request.resultMode
+    ).code;
+    const certificate = await admission.check(admission.prepare(native));
+
+    assert.match(native, /"returnValue": None\}\)/);
+    assert.match(native, /"swarmSourceHash": "[a-f0-9]{64}"/);
+    assert.match(native, /"pid": _swarm_os\.getpid\(\)/);
+    assert.ok(
+      native.includes(
+        `"document": {"name": ${JSON.stringify(document.name)}, "creationId": ${JSON.stringify(document.creationId)}}`
+      )
+    );
+    assert.doesNotMatch(native, /_swarm_scope(?:\.get|\[).*_mcp_result/);
+    assert.doesNotMatch(native, /str\(_swarm_scope/);
+    assert.equal(prepared.request.resultMode, "none");
+    assert.equal(certificate.report.status, "passed");
+    certificate.fence(native);
+  }
+});
+
+test("camera.restore pin literal ignores DocumentPin.toJSON additions", () => {
+  class PinWithToJSON implements DocumentPin {
+    readonly name = pin.name;
+    readonly creationId = pin.creationId;
+
+    toJSON() {
+      return {
+        name: this.name,
+        creationId: this.creationId,
+        fileId: null,
+      };
+    }
+  }
+
+  const document = new PinWithToJSON();
+  const code = prepare(snapshot, document).request.code;
+  const pinLiteral = JSON.stringify({
+    name: document.name,
+    creationId: document.creationId,
+  });
+  assert.ok(
+    code.includes(
+      `cad_document_name, cad_document_creation_id = _cad_document_pin_fields(${pinLiteral})`
+    )
+  );
+  assert.doesNotMatch(code, /"fileId":null/);
+  const result = runPython(code, "", document);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("camera.restore decodes the data object without a request envelope", () => {
+  const code = prepare().request.code;
+  assert.match(code, /^data = cast\("dict\[str, object\]", json\.loads\(/m);
+  assert.doesNotMatch(code, /request = cast\(/);
+  assert.doesNotMatch(code, /request\["data"\]/);
+  assert.deepEqual(Object.keys(wrapperData(code)), ["state"]);
+});
+
 test("camera.restore emits only the selector and typing closure for each pin", async () => {
   const admission = createPythonAdmission({
     typingRoot: path.resolve(root, "runtime/python/typing"),
@@ -288,16 +373,17 @@ test("camera.restore emits only the selector and typing closure for each pin", a
     readonly absent: RegExp;
   }[] = [
     {
-      document: pin,
+      document: { ...pin, name: 'Śruba "górna" \\ łuk' },
       required: [
         "document.name must be explicit",
         "document.creationId must be an exact identity",
-        "_CadPinApplication[_CadPinDocument]",
-        "cad_document_name, cad_document_creation_id = _cad_document_pin_names(pin)",
-        "_cad_document_target_identity([pin_app.documents.item(index) for index in range(pin_app.documents.count)",
+        "app = adsk.core.Application.get()",
+        'cast("adsk.core.Document", doc)',
+        `cad_document_name, cad_document_creation_id = _cad_document_pin_fields(${JSON.stringify({ ...pin, name: 'Śruba "górna" \\ łuk' })})`,
+        "_cad_document_target_identity([app.documents.item(index) for index in range(app.documents.count)",
       ],
       absent:
-        /\b(?:fileId|version|versionNumber)\b|\bcad_document_pin\b|_cad_document_pin_identity|_cad_document_pin_(?:validate|verify)_(?:file_id|version)|_CadPin(?:File|Version)|_CAD_FUSION|adsk\.fusion/,
+        /\b(?:fileId|version|versionNumber)\b|\bpin_app\b|\bcad_document_pin\b|_cad_document_pin_names|_cad_document_pin_identity|_cad_document_pin_(?:validate|verify)_(?:file_id|version)|_cad_document_cast|isinstance\(pin, dict\)|_CadPin(?:File|Version)|_CAD_(?:FUSION|GENERIC|TYPEVAR)|_CadPin(?:DocumentT|ApplicationT|Documents|Application)|adsk\.fusion|request\["document"\]/,
     },
     {
       document: { ...pin, fileId: "camera-file" },
@@ -306,9 +392,15 @@ test("camera.restore emits only the selector and typing closure for each pin", a
         "doc-file-id mismatch",
         "_CadPinFileDataFile",
         "_CadPinFileIdDocument",
+        "app = adsk.core.Application.get()",
+        "_cad_document_target_identity([app.documents.item(index) for index in range(app.documents.count)",
+        `pin: dict[str, object] = ${JSON.stringify({ ...pin, fileId: "camera-file" })}`,
+        "_cad_document_pin_fields(pin)",
+        "_cad_document_pin_validate_file_id(pin)",
+        "_cad_document_pin_verify_file_id(doc, pin, cad_document_name)",
       ],
       absent:
-        /\b(?:document\.version|versionNumber)\b|_cad_document_pin_(?:validate|verify)_version|_CadPinVersion|_CAD_FUSION|adsk\.fusion/,
+        /\b(?:document\.version|versionNumber)\b|pin_app = cast\("_CadPinApplication|cast\("adsk\.core\.Document", doc\)|_cad_document_pin_names|_cad_document_pin_identity|_cad_document_pin_(?:validate|verify)_version|_cad_document_cast|isinstance\(pin, dict\)|_CadPinVersion|_CAD_FUSION|adsk\.fusion|request\["document"\]/,
     },
     {
       document: { ...pin, fileId: "camera-file", version: 7 },
@@ -319,9 +411,15 @@ test("camera.restore emits only the selector and typing closure for each pin", a
         "versionNumber",
         "_CadPinVersionDataFile",
         "_CadPinVersionDocument",
+        "app = adsk.core.Application.get()",
+        "_cad_document_target_identity([app.documents.item(index) for index in range(app.documents.count)",
+        `pin: dict[str, object] = ${JSON.stringify({ ...pin, fileId: "camera-file", version: 7 })}`,
+        "_cad_document_pin_fields(pin)",
+        "_cad_document_pin_validate_version(pin)",
+        "_cad_document_pin_verify_version(doc, pin, cad_document_name)",
       ],
       absent:
-        /_cad_document_pin_(?:validate|verify)_file_id|_CadPinFileIdDocument|_CAD_FUSION|adsk\.fusion/,
+        /pin_app = cast\("_CadPinApplication|cast\("adsk\.core\.Document", doc\)|_cad_document_pin_names|_cad_document_pin_identity|_cad_document_pin_(?:validate|verify)_file_id|_cad_document_cast|isinstance\(pin, dict\)|_CadPinFileIdDocument|_CAD_FUSION|adsk\.fusion|request\["document"\]/,
     },
   ];
 
@@ -337,6 +435,8 @@ test("camera.restore emits only the selector and typing closure for each pin", a
       },
       document
     ).request.code;
+    const data = wrapperData(code);
+    assert.deepEqual(Object.keys(data), ["state"]);
     for (const expected of [
       ...required,
       '"dataFileId": data_file.id if data_file else None',
