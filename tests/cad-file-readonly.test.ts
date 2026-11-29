@@ -32,6 +32,11 @@ for (const filename of ["src/cad/payload_definitions.py", source]) {
 }
 after(() => rmSync(sourceRoot, { recursive: true, force: true }));
 
+const hasKnownSizeData = (
+  data: JsonValue
+): data is { readonly [key: string]: JsonValue } =>
+  data !== null && typeof data === "object" && !Array.isArray(data);
+
 const document: DocumentPin = {
   name: "Read-only file fixture",
   creationId: "read-only-file-creation",
@@ -110,12 +115,36 @@ const method = (
   },
 });
 
+const knownSizeMethod: CadMethodModule = {
+  operation: "file.metadata.known-size",
+  roots: ["_cad_file_metadata_size"],
+  conditions: {},
+  definitions: cadReadOnlyFileDefinitions,
+  sources: cadReadOnlyFileSources,
+  typingSources: cadReadOnlyFileTypingSources,
+  buildWrapper: ({ data }) => {
+    if (!hasKnownSizeData(data))
+      throw new Error("known-size metadata input must be an object");
+    const path = data["path"];
+    const size = data["size"];
+    if (typeof path !== "string" || typeof size !== "number")
+      throw new Error("known-size metadata requires a path and size");
+    return [
+      "import json",
+      `path = Path(${pythonLiteral(path)})`,
+      `print(json.dumps(_cad_file_metadata_size(path, ${size}), allow_nan=False))`,
+      "",
+    ].join("\n");
+  },
+};
+
 const methods = [
   method(undefined),
   method([".f3d"]),
   method([]),
   method([], true),
   method([".f3d"], true),
+  knownSizeMethod,
 ];
 const runtime = createCadRuntime({ sourceRoot, methods });
 const operation = (
@@ -141,6 +170,14 @@ const prepare = (
     data: { path },
     document,
     requestId: "cad-file-readonly-offline",
+  });
+
+const prepareKnownSize = (path: string, size: number) =>
+  runtime.prepare({
+    operation: "file.metadata.known-size",
+    data: { path, size },
+    document,
+    requestId: "cad-file-readonly-known-size-offline",
   });
 
 const pythonHarness = `
@@ -179,10 +216,17 @@ test("read-only file plans emit only the helpers selected for each input", async
   const f3dCode = prepare("/tmp/input.F3D", [".f3d"]).request.code;
   const genericEmptyCode = prepare("/tmp/input.bin", [], true).request.code;
   const genericF3DCode = prepare("/tmp/input.F3D", [".f3d"], true).request.code;
+  const knownSizeCode = prepareKnownSize("/tmp/input.bin", 17).request.code;
 
   assert.ok(pathCode.includes("def _cad_readonly_input_path("));
   assert.ok(pathCode.includes("def _cad_readonly_input_file("));
   assert.ok(pathCode.includes("def _cad_file_metadata("));
+  assert.ok(pathCode.includes("def _cad_file_metadata_size("));
+  assert.ok(
+    pathCode.includes("return _cad_file_metadata_size(path, file_stat.st_size)")
+  );
+  assert.equal(pathCode.match(/file_stat = path\.stat\(\)/g)?.length, 1);
+  assert.equal(pathCode.match(/"path": str\(path\)/g)?.length, 1);
   assert.ok(!pathCode.includes("def _cad_readonly_input_suffix("));
   assert.ok(!pathCode.includes("def _cad_readonly_input_suffix_check("));
   assert.ok(!emptyCode.includes("def _cad_readonly_input_suffix("));
@@ -248,6 +292,34 @@ test("read-only file plans emit only the helpers selected for each input", async
   assert.ok(!emptyCode.includes("path.suffix.lower()"));
   assert.ok(!pathCode.includes("Expected extension:"));
   assert.ok(!emptyCode.includes("Expected extension:"));
+
+  assert.ok(knownSizeCode.includes("def _cad_file_metadata_size("));
+  assert.ok(!knownSizeCode.includes("def _cad_file_metadata("));
+  assert.ok(!knownSizeCode.includes("path.stat()"));
+  assert.ok(!knownSizeCode.includes("file_stat"));
+  assert.ok(!knownSizeCode.includes("st_size"));
+  assert.ok(!knownSizeCode.includes("modifiedUnix"));
+  assert.equal(knownSizeCode.match(/"path": str\(path\)/g)?.length, 1);
+  const checked = await admission.check(admission.prepare(knownSizeCode));
+  assert.equal(
+    checked.report.status,
+    "passed",
+    JSON.stringify(checked.report, null, 2)
+  );
+});
+
+test("known-size metadata uses the supplied size without statting the path", () => {
+  const path = "/tmp/nonexistent-known-size.bin";
+  const size = 137;
+  const code = prepareKnownSize(path, size).request.code;
+
+  assert.deepEqual(parseExecution(code), {
+    path,
+    exists: true,
+    bytes: size,
+    pathHost: "machine running Fusion",
+    geometryVerified: false,
+  });
 });
 
 test("read-only file metadata preserves the historical metadata contract", () => {

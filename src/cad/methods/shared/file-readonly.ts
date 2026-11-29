@@ -6,6 +6,7 @@ const sourceId = (symbol: string) => `shared.file-readonly.${symbol}`;
 const helperSymbols = [
   "_cad_readonly_input_path",
   "_cad_readonly_input_file",
+  "_cad_file_metadata_size",
   "_cad_file_metadata",
 ] as const;
 
@@ -13,7 +14,10 @@ export const cadReadOnlyFileDefinitions: readonly CadSourceDefinition[] = [
   ...helperSymbols.map((symbol) => ({
     symbol,
     sourceId: sourceId(symbol),
-    dependencies: [{ symbol: "Path" }],
+    dependencies:
+      symbol === "_cad_file_metadata"
+        ? [{ symbol: "Path" }, { symbol: "_cad_file_metadata_size" }]
+        : [{ symbol: "Path" }],
   })),
   {
     symbol: "_cad_readonly_input_suffix",
