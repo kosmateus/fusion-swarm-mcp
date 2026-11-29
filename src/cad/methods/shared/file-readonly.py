@@ -31,13 +31,17 @@ def _cad_readonly_input_suffix(path: Path, suffixes: tuple[str, ...]) -> None:
         _cad_readonly_input_suffix_check(path, suffixes)
 
 
-def _cad_file_metadata(path: Path) -> dict[str, object]:
-    """Return metadata for a path already validated as a regular input file."""
-    file_stat = path.stat()
+def _cad_file_metadata_size(path: Path, size: int) -> dict[str, object]:
     return {
         "path": str(path),
         "exists": True,
-        "bytes": file_stat.st_size,
+        "bytes": size,
         "pathHost": "machine running Fusion",
         "geometryVerified": False,
     }
+
+
+def _cad_file_metadata(path: Path) -> dict[str, object]:
+    """Return metadata for a path already validated as a regular input file."""
+    file_stat = path.stat()
+    return _cad_file_metadata_size(path, file_stat.st_size)
