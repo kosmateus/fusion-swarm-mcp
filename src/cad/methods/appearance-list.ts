@@ -198,13 +198,6 @@ export const cadMethod: CadMethodModule = {
         symbol === "_CadProducts"
     ),
     {
-      id: "appearance.list.type.protocol",
-      filename,
-      symbol: "_APPEARANCE_PROTOCOL",
-      importName: "typing.Protocol",
-      typeOnly: true,
-    },
-    {
       id: "appearance.list.type.item",
       filename,
       symbol: "_AppearanceListValue",

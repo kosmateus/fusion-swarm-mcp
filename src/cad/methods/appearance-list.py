@@ -1,9 +1,8 @@
-from typing import Protocol as _APPEARANCE_PROTOCOL
 from typing import TYPE_CHECKING as _APPEARANCE_TYPE_CHECKING
 
 
 if _APPEARANCE_TYPE_CHECKING:
-    class _AppearanceListValue(_APPEARANCE_PROTOCOL):
+    class _AppearanceListValue(_CAD_PROTOCOL):
         @property
         def id(self) -> str: ...
 

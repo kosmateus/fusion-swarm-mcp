@@ -134,6 +134,11 @@ test("appearance.list compiles only the requested listing variant", () => {
     const code = prepared.request.code;
     assert.deepEqual(prepared.request.document, document);
     assert.equal(prepared.request.resultMode, "none");
+    const protocolImports =
+      code.match(/^\s*from typing import Protocol as \w+$/gm) ?? [];
+    assert.equal(protocolImports.length, 1);
+    assert.match(code, /^\s*from typing import Protocol as _CAD_PROTOCOL$/m);
+    assert.doesNotMatch(code, /_APPEARANCE_PROTOCOL/);
     assert.equal(
       prepared.sourceHash,
       createHash("sha256").update(code).digest("hex")
