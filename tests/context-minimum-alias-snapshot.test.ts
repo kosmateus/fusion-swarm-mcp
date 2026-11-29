@@ -28,12 +28,23 @@ const documentSymbols = new Set([
   "_cad_document_target_identity",
   "_cad_document_design",
 ]);
-const documentDefinitions = cadDocumentPinDefinitions.filter(({ symbol }) =>
-  documentSymbols.has(symbol)
+const documentImportSymbols = new Set([
+  "_cad_document_cast",
+  "_cad_document_fusion",
+]);
+const documentDefinitions = cadDocumentPinDefinitions.filter(
+  ({ symbol }) =>
+    documentSymbols.has(symbol) || documentImportSymbols.has(symbol)
 );
-const documentSources = cadDocumentPinSources.filter(({ symbol }) =>
-  documentSymbols.has(symbol)
+const documentSources = cadDocumentPinSources.filter(
+  ({ symbol }) =>
+    documentSymbols.has(symbol) || documentImportSymbols.has(symbol)
 );
+const expectedFusionImportCount = documentSources.some(
+  ({ symbol }) => symbol === "_cad_document_fusion"
+)
+  ? 1
+  : 2;
 const documentTypingSources = [
   ...cadDocumentPinTypingSources.filter(({ symbol }) =>
     [
@@ -237,7 +248,7 @@ test("raw alias snapshot emits only the reader, attribute cast, and SDK types", 
 
   assertNarrowNameCID(code);
   assert.equal(importCount(code, "adsk.core"), 1);
-  assert.equal(importCount(code, "adsk.fusion"), 2);
+  assert.equal(importCount(code, "adsk.fusion"), expectedFusionImportCount);
   assert.equal(
     (code.match(/^from typing import cast as _cad_cast$/gm) ?? []).length,
     1
@@ -313,7 +324,7 @@ test("raw alias assertion detects exact value and absence changes without a reso
 
   assertNarrowNameCID(code);
   assert.equal(importCount(code, "adsk.core"), 1);
-  assert.equal(importCount(code, "adsk.fusion"), 2);
+  assert.equal(importCount(code, "adsk.fusion"), expectedFusionImportCount);
   assert.equal((code.match(/def _cad_alias_snapshot\(/g) ?? []).length, 1);
   assert.equal(
     (code.match(/def _cad_alias_assert_current\(/g) ?? []).length,
