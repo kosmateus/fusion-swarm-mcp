@@ -22,6 +22,7 @@ const definitions = [
       { symbol: "_cad_readonly_input_suffix_check" },
       { symbol: "_cad_readonly_input_file" },
       { symbol: "_cad_file_metadata" },
+      { symbol: "_cad_document_cast" },
     ],
   },
   ...cadReadOnlyFileDefinitions,
@@ -39,7 +40,10 @@ const sources = [
 ] as const;
 
 const pinPlan = (input: CadMethodBuildInput) =>
-  cadDocumentPinPlan(input.document, { narrowNameCID: true });
+  cadDocumentPinPlan(input.document, {
+    narrowNameCID: true,
+    knownPinDictionary: true,
+  });
 
 export const cadMethod: CadMethodModule = {
   operation: "view.compare",
@@ -53,19 +57,23 @@ export const cadMethod: CadMethodModule = {
   ],
   buildWrapper: ({ data, document }) => {
     const encodedData = JSON.stringify(JSON.stringify(data));
-    const encodedPin = JSON.stringify(JSON.stringify(document));
+    const encodedPin = JSON.stringify(document);
     const documentPlan = pinPlan({ data, document });
     if (!encodedData || !encodedPin)
       throw new Error(
         "view.compare requires JSON-compatible inputs and a document pin"
       );
+    const isNameCID = documentPlan.conditions.documentPinNarrowNameCID;
+    const selectionLines = documentPlan.selectionLines({
+      pin: isNameCID ? encodedPin : "pin",
+    });
 
     return [
       "import adsk.core",
       "import json",
       "app = adsk.core.Application.get()",
-      `pin = _cad_document_cast("object", json.loads(${encodedPin}))`,
-      ...documentPlan.selectionLines(),
+      ...(!isNameCID ? [`pin: dict[str, object] = ${encodedPin}`] : []),
+      ...selectionLines,
       `data = _cad_document_cast("dict[str, object]", json.loads(${encodedData}))`,
       "print(json.dumps(view_compare(data), allow_nan=False))",
       "",

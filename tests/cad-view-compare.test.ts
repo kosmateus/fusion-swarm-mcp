@@ -140,11 +140,11 @@ test("view.compare emits only its file-pair and exact document-pin payload", () 
     "def _cad_readonly_input_suffix_check(",
     "def _cad_readonly_input_file(",
     "def _cad_file_metadata(",
-    "def _cad_document_pin_names(",
+    "def _cad_document_pin_fields(",
     "def _cad_document_target_identity(",
     "from typing import cast as _cad_document_cast",
-    '_cad_document_cast("object", json.loads(',
     '_cad_document_cast("dict[str, object]", json.loads(',
+    `_cad_document_pin_fields(${JSON.stringify(pin)})`,
     '"geometryVerified": False',
   ])
     assert.ok(code.includes(required), required);
@@ -155,6 +155,13 @@ test("view.compare emits only its file-pair and exact document-pin payload", () 
     "paths: list[Path]",
     "paths.append(",
     "[_cad_file_metadata(path) for path in paths]",
+    "def _cad_document_pin_names(",
+    "_cad_document_pin_names(",
+    "def _cad_document_pin_identity(",
+    "isinstance(pin, dict)",
+    '_cad_document_cast("object", json.loads(',
+    '_cad_document_cast("dict[str, object]", pin)',
+    `json.loads(${JSON.stringify(JSON.stringify(pin))})`,
   ])
     assert.ok(!code.includes(unnecessary), unnecessary);
   assert.ok(code.includes("images.append(_cad_file_metadata(path))"));
@@ -353,9 +360,12 @@ test("view.compare selects minimum exact-document helpers for each pin shape", a
   }[] = [
     {
       pin,
-      present: ["_cad_document_pin_names(", "_cad_document_target_identity("],
+      present: ["_cad_document_pin_fields(", "_cad_document_target_identity("],
       absent: [
+        "_cad_document_pin_names(",
         "_cad_document_pin_identity(",
+        "isinstance(pin, dict)",
+        '_cad_document_cast("dict[str, object]", pin)',
         "_cad_document_pin_validate_file_id(",
         "_cad_document_pin_validate_version(",
         "_cad_document_pin_verify_file_id(",
@@ -369,12 +379,16 @@ test("view.compare selects minimum exact-document helpers for each pin shape", a
     {
       pin: { ...pin, fileId: "offline-file-id" },
       present: [
-        "_cad_document_pin_identity(",
+        "_cad_document_pin_fields(",
         "_cad_document_pin_validate_file_id(",
         "_cad_document_pin_verify_file_id(",
         "_CadPinApplicationT",
       ],
       absent: [
+        "_cad_document_pin_names(",
+        "_cad_document_pin_identity(",
+        "isinstance(pin, dict)",
+        '_cad_document_cast("dict[str, object]", pin)',
         "_cad_document_pin_validate_version(",
         "_cad_document_pin_verify_version(",
       ],
@@ -382,12 +396,16 @@ test("view.compare selects minimum exact-document helpers for each pin shape", a
     {
       pin: { ...pin, fileId: "offline-file-id", version: 1 },
       present: [
-        "_cad_document_pin_identity(",
+        "_cad_document_pin_fields(",
         "_cad_document_pin_validate_version(",
         "_cad_document_pin_verify_version(",
         "_CadPinApplicationT",
       ],
       absent: [
+        "_cad_document_pin_names(",
+        "_cad_document_pin_identity(",
+        "isinstance(pin, dict)",
+        '_cad_document_cast("dict[str, object]", pin)',
         "_cad_document_pin_validate_file_id(",
         "_cad_document_pin_verify_file_id(",
       ],
@@ -399,10 +417,34 @@ test("view.compare selects minimum exact-document helpers for each pin shape", a
       { left: "/tmp/left.png", right: "/tmp/right.png" },
       document
     );
+    const literal = JSON.stringify(document);
     for (const marker of present)
       assert.ok(prepared.request.code.includes(marker), marker);
     for (const marker of absent)
       assert.ok(!prepared.request.code.includes(marker), marker);
+    assert.ok(
+      prepared.request.code.includes(
+        `json.loads(${JSON.stringify(JSON.stringify({ left: "/tmp/left.png", right: "/tmp/right.png" }))})`
+      )
+    );
+    assert.ok(
+      !prepared.request.code.includes(`json.loads(${JSON.stringify(literal)})`)
+    );
+    if (document.fileId === undefined && document.version === undefined) {
+      assert.ok(
+        prepared.request.code.includes(`_cad_document_pin_fields(${literal})`)
+      );
+      assert.ok(
+        !prepared.request.code.includes(`pin: dict[str, object] = ${literal}`)
+      );
+    } else {
+      assert.ok(
+        prepared.request.code.includes(`pin: dict[str, object] = ${literal}`)
+      );
+      assert.ok(
+        prepared.request.code.includes("_cad_document_pin_fields(pin)")
+      );
+    }
     assert.equal(
       prepared.request.code.split(
         "from typing import cast as _cad_document_cast"
