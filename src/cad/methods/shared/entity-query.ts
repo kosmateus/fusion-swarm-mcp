@@ -226,13 +226,27 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
     dependencies: [{ symbol: "_cad_parameter_snapshot" }],
   },
   {
+    symbol: "_cad_parameter_numeric_snapshot",
+    sourceId: "shared.entity-query.cad-parameter-numeric-snapshot",
+    dependencies: [
+      { symbol: "_ENTITY_PARAMETER_GROUP" },
+      { symbol: "_cad_cast" },
+      { symbol: "_cad_parameter_snapshot_record" },
+    ],
+  },
+  {
     symbol: "_cad_parameter_snapshot",
     sourceId: "shared.entity-query.cad-parameter-snapshot",
     dependencies: [
       { symbol: "_ENTITY_PARAMETER_GROUP" },
       { symbol: "_cad_cast" },
-      { symbol: "json" },
+      { symbol: "_cad_parameter_snapshot_record" },
     ],
+  },
+  {
+    symbol: "_cad_parameter_snapshot_record",
+    sourceId: "shared.entity-query.cad-parameter-snapshot-record",
+    dependencies: [{ symbol: "_cad_cast" }, { symbol: "json" }],
   },
   {
     symbol: "_ENTITY_FRAME_GROUP",
@@ -297,8 +311,21 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_entity_xyz",
     sourceId: "shared.entity-query.entity-xyz",
+    dependencies: [
+      { symbol: "_entity_point_xyz" },
+      { symbol: "_entity_vector_xyz" },
+    ],
+  },
+  {
+    symbol: "_entity_linear_row",
+    sourceId: "shared.entity-query.entity-linear-row",
     dependencies: [],
   },
+  ...["point", "vector"].map((kind) => ({
+    symbol: `_entity_${kind}_xyz`,
+    sourceId: `shared.entity-query.entity-${kind}-xyz`,
+    dependencies: [{ symbol: "_entity_linear_row" }],
+  })),
   {
     symbol: "_entity_occurrence_matrix",
     sourceId: "shared.entity-query.entity-occurrence-matrix",
@@ -624,9 +651,19 @@ export const cadEntityQuerySources: readonly CadSourceReference[] = [
     symbol: "_cad_parameter_info",
   },
   {
+    id: "shared.entity-query.cad-parameter-numeric-snapshot",
+    filename,
+    symbol: "_cad_parameter_numeric_snapshot",
+  },
+  {
     id: "shared.entity-query.cad-parameter-snapshot",
     filename,
     symbol: "_cad_parameter_snapshot",
+  },
+  {
+    id: "shared.entity-query.cad-parameter-snapshot-record",
+    filename,
+    symbol: "_cad_parameter_snapshot_record",
   },
   {
     id: "shared.entity-query.ENTITY-FRAME-GROUP",
@@ -693,6 +730,16 @@ export const cadEntityQuerySources: readonly CadSourceReference[] = [
     filename,
     symbol: "_entity_xyz",
   },
+  {
+    id: "shared.entity-query.entity-linear-row",
+    filename,
+    symbol: "_entity_linear_row",
+  },
+  ...["point", "vector"].map((kind) => ({
+    id: `shared.entity-query.entity-${kind}-xyz`,
+    filename,
+    symbol: `_entity_${kind}_xyz`,
+  })),
   {
     id: "shared.entity-query.entity-occurrence-matrix",
     filename,

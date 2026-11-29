@@ -1,5 +1,34 @@
 export const tools = [
   {
+    name: "fmcad_cad_capabilities_inspect",
+    description:
+      "Search the registered fmcad operation catalog and cad-v1 helpers offline, with prerequisites, limitations and catalog examples.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["data"],
+      properties: {
+        data: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            query: { type: "string", maxLength: 256 },
+            limit: { type: "integer", minimum: 1, maximum: 100 },
+            offset: { type: "integer", minimum: 0, maximum: 1_000_000 },
+          },
+        },
+        doc: { type: "string", minLength: 1 },
+        docId: { type: "string", minLength: 1 },
+        docFileId: { type: "string", minLength: 1 },
+        component: { type: "string", minLength: 1 },
+        projectId: { type: "string", minLength: 1 },
+        purpose: { type: "string", maxLength: 1000 },
+        preview: { type: "boolean" },
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "execute_python",
     description:
       "Submit Python code for an exact Fusion document through the shared broker.",
@@ -26,6 +55,7 @@ export const tools = [
           minimum: 1,
           maximum: 2_147_483_647,
         },
+        resultMode: { type: "string", enum: ["capture", "none"] },
       },
     },
   },

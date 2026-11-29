@@ -119,7 +119,10 @@ def _cad_document_target(
 def _cad_document_pin_names(pin: object) -> "tuple[str, str]":
     if not isinstance(pin, dict):
         raise ValueError("An exact document pin is required")
-    pin = _cad_document_cast("dict[str, object]", pin)
+    return _cad_document_pin_fields(_cad_document_cast("dict[str, object]", pin))
+
+
+def _cad_document_pin_fields(pin: "dict[str, object]") -> "tuple[str, str]":
     name = pin.get("name")
     creation_id = pin.get("creationId")
     if not isinstance(name, str) or not name.strip():

@@ -2,8 +2,10 @@ import type { CadMethodBuildInput, CadMethodModule } from "../types";
 import { entityAttributeGetReferencePlan } from "../routing/entity-attribute-get-reference-plan";
 import type { EntityAttributeGetReferencePlan } from "../routing/entity-attribute-get-reference-plan";
 import {
-  cadDocumentDefinitions,
-  cadDocumentSources,
+  cadDocumentPinDefinitions,
+  cadDocumentPinPlan,
+  cadDocumentPinSources,
+  cadDocumentPinTypingSources,
   cadDocumentTypingSources,
 } from "./shared/document";
 import {
@@ -20,14 +22,102 @@ import {
 } from "./shared/entity-query";
 
 const filename = "runtime/python/cad/entity_attribute_get.py";
+const parameterFilename = "src/cad/methods/entity-attribute-get.py";
 
-const referencePlan = (input: CadMethodBuildInput) => {
+type EntityAttributeGetPlan =
+  EntityAttributeGetReferencePlan | "parameter-name";
+
+const documentPinPlan = (input: CadMethodBuildInput) =>
+  cadDocumentPinPlan(input.document, {
+    narrowNameCID: true,
+    knownPinDictionary: true,
+  });
+const documentRoots = (input: CadMethodBuildInput): readonly string[] => [
+  ...documentPinPlan(input).roots,
+  "_cad_document_design",
+];
+
+type ParameterNameInput = {
+  parameterName: string;
+  group: string;
+  name: string;
+};
+
+const record = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const parameterNameInput = (
+  input: CadMethodBuildInput
+): ParameterNameInput | undefined => {
   const data = input.data;
-  const reference =
-    data !== null && typeof data === "object"
-      ? Reflect.get(data, "ref")
-      : undefined;
-  return entityAttributeGetReferencePlan(reference);
+  if (!record(data) || Object.keys(data).length !== 3) return undefined;
+  if (!Object.keys(data).every((key) => ["ref", "group", "name"].includes(key)))
+    return undefined;
+
+  const reference = data["ref"];
+  if (
+    !record(reference) ||
+    !Object.keys(reference).every((key) => ["kind", "query"].includes(key)) ||
+    (reference["kind"] !== undefined && reference["kind"] !== "parameter")
+  )
+    return undefined;
+  const query = reference["query"];
+  if (
+    !record(query) ||
+    !Object.keys(query).every((key) => ["kind", "filters"].includes(key)) ||
+    query["kind"] !== "parameter"
+  )
+    return undefined;
+  const filters = query["filters"];
+  if (
+    !record(filters) ||
+    Object.keys(filters).length !== 1 ||
+    typeof filters["name"] !== "string"
+  )
+    return undefined;
+  const { group, name } = data;
+  if (
+    typeof group !== "string" ||
+    !group.trim() ||
+    typeof name !== "string" ||
+    !name.trim()
+  )
+    return undefined;
+  return { parameterName: filters["name"], group, name };
+};
+
+const parameterProtocolTypingSources = cadEntityContextTypingSources.filter(
+  ({ symbol }) => symbol === "Protocol"
+);
+
+const parameterAttributeTypingSources = [
+  {
+    id: "entity.attribute.get.type.parameter-attribute-value",
+    filename: parameterFilename,
+    symbol: "_ParameterAttributeValue",
+    typeOnly: true,
+  },
+  {
+    id: "entity.attribute.get.type.parameter-attribute-collection",
+    filename: parameterFilename,
+    symbol: "_ParameterAttributeCollection",
+    typeOnly: true,
+  },
+] as const;
+
+const documentTypingSources = [
+  ...cadDocumentPinTypingSources,
+  ...cadDocumentTypingSources.filter(({ symbol }) =>
+    ["Callable", "_CadProducts"].includes(symbol)
+  ),
+];
+
+const referencePlan = (input: CadMethodBuildInput): EntityAttributeGetPlan => {
+  if (parameterNameInput(input)) return "parameter-name";
+  const data = input.data;
+  return entityAttributeGetReferencePlan(
+    record(data) ? data["ref"] : undefined
+  );
 };
 
 const attributeDefinitions = [
@@ -58,6 +148,21 @@ const attributeDefinitions = [
       },
     ],
   },
+  {
+    symbol: "entity_attribute_get_parameter",
+    sourceId: "entity.attribute.get.parameter",
+    dependencies: [{ symbol: "_cad_document_fusion" }, { symbol: "cast" }],
+  },
+  {
+    symbol: "_cad_parameter_by_name",
+    sourceId: "entity.attribute.get.parameter-by-name",
+    dependencies: [{ symbol: "_cad_document_fusion" }],
+  },
+  {
+    symbol: "_cad_document_parameter_identity",
+    sourceId: "entity.attribute.get.document-parameter-identity",
+    dependencies: [{ symbol: "_cad_document_fusion" }],
+  },
 ] as const;
 
 const attributeSources = [
@@ -77,26 +182,51 @@ const attributeSources = [
     filename,
     symbol: "entity_attribute_get",
   },
+  {
+    id: "entity.attribute.get.parameter",
+    filename: parameterFilename,
+    symbol: "entity_attribute_get_parameter",
+  },
+  {
+    id: "entity.attribute.get.parameter-by-name",
+    filename: parameterFilename,
+    symbol: "_cad_parameter_by_name",
+  },
+  {
+    id: "entity.attribute.get.document-parameter-identity",
+    filename: parameterFilename,
+    symbol: "_cad_document_parameter_identity",
+  },
 ] as const;
 
 export const buildEntityAttributeGetWrapper = (
-  { data, document }: CadMethodBuildInput,
+  input: CadMethodBuildInput,
   plan: EntityAttributeGetReferencePlan
 ): string => {
-  const input = JSON.stringify({ data, document });
+  const { data, document } = input;
+  const pinPlan = documentPinPlan(input);
+  const pinDocumentType =
+    document.version !== undefined && document.version !== null
+      ? "_CadPinVersionDocument"
+      : document.fileId !== undefined && document.fileId !== null
+        ? "_CadPinFileIdDocument"
+        : "_CadPinDocument";
+  const app = pinPlan.conditions.documentPinNarrowNameCID
+    ? "app"
+    : `cast("_CadPinApplication[${pinDocumentType}]", app)`;
   const context =
     plan === "query"
-      ? "ctx = _cad_entity_query_context(doc, design, _entity_resolve_reference)"
-      : "ctx = _cad_entity_context(doc, design)";
+      ? "ctx = _cad_entity_query_context(cast('adsk.core.Document', doc), design, _entity_resolve_reference)"
+      : "ctx = _cad_entity_context(cast('adsk.core.Document', doc), design)";
   return [
     "import adsk.core",
-    `request = cast('dict[str, object]', json.loads(${JSON.stringify(input)}))`,
-    "app = cast('_CadApplication', adsk.core.Application.get())",
-    "document_pin = cast('dict[str, object]', request['document'])",
-    "doc = cast('adsk.core.Document', _cad_document_target(app, document_pin))",
-    "design = _cad_document_design(cast('_CadDocument', doc))",
+    `data = cast('dict[str, object]', json.loads(${JSON.stringify(JSON.stringify(data))}))`,
+    "app = adsk.core.Application.get()",
+    `document_pin: dict[str, object] = ${JSON.stringify(document)}`,
+    ...pinPlan.selectionLines({ app, pin: "document_pin" }),
+    "design = _cad_document_design(doc)",
     context,
-    "result = entity_attribute_get(ctx, request['data'])",
+    "result = entity_attribute_get(ctx, data)",
     "print(json.dumps(result, allow_nan=False))",
     "",
   ].join("\n");
@@ -104,43 +234,82 @@ export const buildEntityAttributeGetWrapper = (
 
 export const cadMethod: CadMethodModule = {
   operation: "entity.attribute.get",
-  roots: [
-    "entity_attribute_get",
-    "_cad_document_target",
-    "_cad_document_design",
+  resultMode: "none",
+  roots: (input) => [
+    ...(referencePlan(input) === "parameter-name"
+      ? [
+          "json",
+          "entity_attribute_get_parameter",
+          "_cad_parameter_by_name",
+          "_cad_document_parameter_identity",
+        ]
+      : ["entity_attribute_get"]),
+    ...documentRoots(input),
   ],
   conditions: (input) => {
     const plan = referencePlan(input);
     return {
+      ...documentPinPlan(input).conditions,
       entityAttributeGetBasic: plan === "basic",
       entityAttributeGetQuery: plan === "query",
     };
   },
   definitions: [
-    ...cadDocumentDefinitions,
+    ...cadDocumentPinDefinitions,
     ...cadEntityContextDefinitions,
     ...cadEntityQueryContextDefinitions,
     ...cadEntityQueryDefinitions,
     ...attributeDefinitions,
   ],
   sources: [
-    ...cadDocumentSources,
+    ...cadDocumentPinSources,
     ...cadEntityContextSources,
     ...cadEntityQueryContextSources,
     ...cadEntityQuerySources,
     ...attributeSources,
   ],
-  typingSources: [
-    ...cadDocumentTypingSources,
-    ...cadEntityContextTypingSources,
-    ...cadEntityQueryTypingSources,
-    {
-      id: "entity.attribute.get.type.attribute-collection",
-      filename,
-      symbol: "_AttributeCollection",
-      typeOnly: true,
-    },
-  ],
-  buildWrapper: (input) =>
-    buildEntityAttributeGetWrapper(input, referencePlan(input)),
+  typingSources: (input) =>
+    referencePlan(input) === "parameter-name"
+      ? [
+          ...documentTypingSources,
+          ...parameterProtocolTypingSources,
+          ...parameterAttributeTypingSources,
+        ]
+      : [
+          ...documentTypingSources,
+          ...cadEntityContextTypingSources,
+          ...cadEntityQueryTypingSources,
+          ...parameterAttributeTypingSources,
+          {
+            id: "entity.attribute.get.type.attribute-collection",
+            filename,
+            symbol: "_AttributeCollection",
+            typeOnly: true,
+          },
+        ],
+  buildWrapper: (input) => {
+    const plan = referencePlan(input);
+    if (plan !== "parameter-name")
+      return buildEntityAttributeGetWrapper(input, plan);
+    const parameter = parameterNameInput(input)!;
+    const pinPlan = documentPinPlan(input);
+    return [
+      "import adsk.core",
+      "app = adsk.core.Application.get()",
+      `document_pin: dict[str, object] = ${JSON.stringify(input.document)}`,
+      ...pinPlan.selectionLines({
+        app: pinPlan.conditions.documentPinNarrowNameCID
+          ? "app"
+          : `cast("_CadPinApplication[${input.document.version !== undefined && input.document.version !== null ? "_CadPinVersionDocument" : input.document.fileId !== undefined && input.document.fileId !== null ? "_CadPinFileIdDocument" : "_CadPinDocument"}]", app)`,
+        pin: "document_pin",
+      }),
+      "design = _cad_document_design(doc)",
+      `_cad_document_parameter_identity(doc, design, ${JSON.stringify(input.document.creationId)})`,
+      `parameter = _cad_parameter_by_name(design, ${JSON.stringify(parameter.parameterName)})`,
+      `result = entity_attribute_get_parameter(doc, parameter, ${JSON.stringify(parameter.group)}, ${JSON.stringify(parameter.name)})`,
+      `_cad_document_parameter_identity(doc, design, ${JSON.stringify(input.document.creationId)})`,
+      "print(json.dumps(result, allow_nan=False))",
+      "",
+    ].join("\n");
+  },
 };

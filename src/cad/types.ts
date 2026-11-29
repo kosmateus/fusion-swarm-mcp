@@ -4,6 +4,7 @@ import type {
   ExecuteRequest,
   JobView,
   JsonValue,
+  ResultMode,
 } from "../contracts";
 import type { PreparedPythonArtifact } from "../python/types";
 
@@ -45,6 +46,7 @@ export interface CadMethodBuildInput {
 /** One independently-owned CAD operation module and its exact Python source plan. */
 export interface CadMethodModule {
   readonly operation: string;
+  readonly resultMode?: ResultMode;
   readonly roots:
     readonly string[] | ((input: CadMethodBuildInput) => readonly string[]);
   readonly conditions:
@@ -52,14 +54,20 @@ export interface CadMethodModule {
     | ((input: CadMethodBuildInput) => Readonly<Record<string, boolean>>);
   readonly definitions: readonly CadSourceDefinition[];
   readonly sources: readonly CadSourceReference[];
-  readonly typingSources?: readonly CadSourceReference[];
+  readonly typingSources?:
+    | readonly CadSourceReference[]
+    | ((input: CadMethodBuildInput) => readonly CadSourceReference[]);
   readonly buildWrapper: (input: CadMethodBuildInput) => string;
 }
 
 /** A method whose request-dependent roots and conditions are already resolved. */
-export type CadSourcePlan = Omit<CadMethodModule, "conditions" | "roots"> & {
+export type CadSourcePlan = Omit<
+  CadMethodModule,
+  "conditions" | "roots" | "typingSources"
+> & {
   readonly roots: readonly string[];
   readonly conditions: Readonly<Record<string, boolean>>;
+  readonly typingSources?: readonly CadSourceReference[];
 };
 
 export interface CadOperationInput {

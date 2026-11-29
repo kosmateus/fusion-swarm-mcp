@@ -102,7 +102,7 @@ const messages = (frames: Buffer[]): Record<string, unknown>[] => {
     .map((line) => object(JSON.parse(line) as unknown));
 };
 
-test("stdio exposes only broker tools and assigns one owner per transport", async () => {
+test("stdio exposes broker and local catalog tools and assigns one owner per transport", async () => {
   const broker = new FakeBroker();
   const transport = start(broker);
   const requests = [
@@ -128,6 +128,7 @@ test("stdio exposes only broker tools and assigns one owner per transport", asyn
         arguments: {
           requestId: "request-owned-by-this-client",
           code: "print('hello')",
+          resultMode: "none",
           document: {
             name: "Target",
             creationId: "creation-1",
@@ -222,6 +223,7 @@ test("stdio exposes only broker tools and assigns one owner per transport", asyn
       ) as unknown[]
     ).map((tool) => field(tool, "name")),
     [
+      "fmcad_cad_capabilities_inspect",
       "execute_python",
       "get_request",
       "cancel_request",
@@ -229,6 +231,17 @@ test("stdio exposes only broker tools and assigns one owner per transport", asyn
       "pause_queue",
       "resume_queue",
     ]
+  );
+  const executeTool = (
+    field(
+      replies.find((reply) => reply["id"] === 3),
+      "result",
+      "tools"
+    ) as unknown[]
+  ).find((tool) => field(tool, "name") === "execute_python");
+  assert.deepEqual(
+    field(executeTool, "inputSchema", "properties", "resultMode", "enum"),
+    ["capture", "none"]
   );
 
   const executeResult = replies.find((reply) => reply["id"] === 4);
@@ -292,6 +305,12 @@ test("stdio exposes only broker tools and assigns one owner per transport", asyn
     brokerCalls.every((call) => call.clientId === brokerCalls[0]?.clientId)
   );
   assert.notEqual(brokerCalls[0]?.clientId, "caller-claimed-owner");
+  assert.equal(
+    brokerCalls[0]?.method === "submit"
+      ? Reflect.get(brokerCalls[0].request, "resultMode")
+      : undefined,
+    "none"
+  );
   const controls = broker.calls.filter(
     (call): call is Extract<BrokerCall, { method: "control" }> =>
       call.method === "control"
