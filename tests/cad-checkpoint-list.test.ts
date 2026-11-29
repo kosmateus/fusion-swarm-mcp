@@ -88,7 +88,7 @@ source = ${JSON.stringify(code)}
 tree = ast.parse(source, filename="checkpoint.list payload")
 functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
 assert functions == {
-    "checkpoint_list", "_cad_file_metadata", "_cad_file_metadata_size"
+    "checkpoint_list", "_cad_file_metadata_size"
 }, functions
 assert not any(isinstance(node, ast.ClassDef) for node in tree.body)
 imports = [
@@ -115,7 +115,7 @@ for required in (
     "sorted(path.iterdir())",
     "entry.is_file()",
     "entry.suffix.lower() == '.f3d'",
-    "_cad_file_metadata(candidate)",
+    "_cad_file_metadata_size(candidate, candidate.stat().st_size)",
 ):
     assert required in handler_source, (required, handler_source)
 assert "directory.strip()" not in handler_source
@@ -144,6 +144,7 @@ test("checkpoint.list prepares a minimal public payload and passes strict admiss
   assert.deepEqual(prepared.request.document, document);
   assert.equal(prepared.request.requestId, "checkpoint-list-offline");
   assert.equal(prepared.request.resultMode, "none");
+  assert.doesNotMatch(code, /def _cad_file_metadata\(/);
   assert.equal(
     prepared.sourceHash,
     createHash("sha256").update(code).digest("hex")

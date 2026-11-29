@@ -20,7 +20,7 @@ export const cadMethod: CadMethodModule = {
       dependencies: [
         { symbol: "Path" },
         { symbol: "cast" },
-        { symbol: "_cad_file_metadata" },
+        { symbol: "_cad_file_metadata_size" },
       ],
     },
     {
