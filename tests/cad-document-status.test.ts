@@ -186,9 +186,12 @@ test("public compilation selects only pin guards while retaining status metadata
   assert.match(nameCode, /dataFileError/);
   assert.doesNotMatch(
     nameCode,
-    /pin = _cad_cast\(dict\[str, object\], json\.loads\(/
+    /pin = _cad_document_cast\(object, json\.loads\(/
   );
-  assert.match(nameCode, /pin = _cad_document_cast\(object, json\.loads\(/);
+  assert.match(
+    nameCode,
+    /_cad_document_pin_names\(\{"name":"Exact target","creationId":"target-creation"\}\)/
+  );
   assert.match(
     nameCode,
     /doc = _cad_document_cast\(adsk\.core\.Document, doc\)/
@@ -203,6 +206,7 @@ test("public compilation selects only pin guards while retaining status metadata
   assert.match(fileIdCode, /document\.fileId must be an exact identity/);
   assert.match(fileIdCode, /_cad_document_pin_verify_file_id\(/);
   assert.match(fileIdCode, /_CadPinFileIdDocument/);
+  assert.match(fileIdCode, /pin = _cad_document_cast\(object, json\.loads\(/);
   assert.match(
     fileIdCode,
     /app = _cad_document_cast\(_CadPinApplication\[_CadPinFileIdDocument\], app\)/
@@ -216,6 +220,7 @@ test("public compilation selects only pin guards while retaining status metadata
   assert.match(versionCode, /_cad_document_pin_verify_version\(/);
   assert.match(versionCode, /_CadPinVersionDocument/);
   assert.match(versionCode, /document\.version mismatch/);
+  assert.match(versionCode, /pin = _cad_document_cast\(object, json\.loads\(/);
   assert.match(
     versionCode,
     /app = _cad_document_cast\(_CadPinApplication\[_CadPinVersionDocument\], app\)/
