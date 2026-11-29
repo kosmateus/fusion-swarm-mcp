@@ -229,7 +229,9 @@ def bind_function_imports(source, plan, global_sources):
     replacements = {}
     removed = set()
     globals_tree = ast.parse('\n'.join(global_sources))
-    if any(isinstance(n, ast.Name) and n.id in ('exec', 'eval', 'locals', 'globals', 'vars')
+    if any(isinstance(n, ast.Name) and n.id in ('exec', 'eval', 'locals', 'globals', 'vars', '__builtins__', '__import__')
+           or isinstance(n, ast.alias) and n.name in ('builtins', 'exec', 'eval', 'locals', 'globals', 'vars')
+           or isinstance(n, ast.Attribute) and n.attr in ('exec', 'eval', 'locals', 'globals', 'vars')
            for n in ast.walk(globals_tree)):
         raise ValueError('Import bindings require static global name access')
     for binding in plan:
