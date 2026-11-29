@@ -153,7 +153,26 @@ const run = (data: JsonValue, mode = "normal") => {
   };
 };
 
-test("param.inspect NameCID caller omits generic document pin typing", () => {
+const assertKnownDictionaryPin = (source: string, pin: DocumentPin) => {
+  assert.ok(
+    source.includes(`pin: dict[str, object] = ${JSON.stringify(pin)}`),
+    "the host-validated document pin is emitted as a Python dictionary literal"
+  );
+  assert.match(
+    source,
+    /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(pin\)/
+  );
+  assert.doesNotMatch(
+    source,
+    /request\["document"\]|def _cad_document_pin_names|def _cad_document_pin_identity|if not isinstance\(pin, dict\)/
+  );
+};
+
+test("param.inspect NameCID caller uses the known dictionary pin without generic typing", () => {
+  const pin = {
+    name: "SwarmMigration-param-inspect-20261129-luna023",
+    creationId: "5c34e542-1b66-4efb-9c34-7a34a3c5c03a",
+  };
   const source = prepare(
     {
       includeModel: true,
@@ -166,12 +185,10 @@ test("param.inspect NameCID caller omits generic document pin typing", () => {
         "PI_Secondary",
       ],
     },
-    {
-      name: "SwarmMigration-param-inspect-20261129-luna023",
-      creationId: "5c34e542-1b66-4efb-9c34-7a34a3c5c03a",
-    }
+    pin
   ).request.code;
 
+  assertKnownDictionaryPin(source, pin);
   assert.match(source, /^app = adsk\.core\.Application\.get\(\)$/m);
   assert.match(source, /^_cad_cast = _cad_document_cast$/m);
   assert.equal([...source.matchAll(/from typing import cast as /g)].length, 1);
@@ -194,9 +211,10 @@ test("param.inspect NameCID caller omits generic document pin typing", () => {
 });
 
 const assertNameCreationPin = (source: string) => {
+  assertKnownDictionaryPin(source, document);
   assert.match(
     source,
-    /cad_document_name, cad_document_creation_id = _cad_document_pin_names\(request\["document"\]\)/
+    /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(pin\)/
   );
   assert.doesNotMatch(
     source,
@@ -214,7 +232,7 @@ const assertNameCreationPin = (source: string) => {
   );
 };
 
-test("param.inspect uses only its basic context and canonical snapshot closure", async () => {
+test("param.inspect selects only the default user-parameter snapshot closure", async () => {
   const prepared = prepare({});
   const source = prepared.request.code;
 
@@ -225,16 +243,25 @@ test("param.inspect uses only its basic context and canonical snapshot closure",
     createHash("sha256").update(source).digest("hex")
   );
   for (const required of [
-    "def _param_inspect(",
     "def _cad_parameter_snapshot(",
-    "def _cad_unique(",
-    "def _cad_document_pin_names(",
+    "def _cad_document_pin_fields(",
     "def _cad_document_target_identity(",
     "_ENTITY_PARAMETER_GROUP",
+    "design.userParameters.item(index)",
+    "for index in range(design.userParameters.count)",
   ]) {
     assert.ok(source.includes(required), required);
   }
   for (const excluded of [
+    "def _param_inspect(",
+    "def _param_inspect_names(",
+    "def _cad_unique(",
+    "design.allParameters",
+    "unknown = data.keys()",
+    "names = data.get(",
+    "request = _cad_cast(",
+    "isinstance(pin, dict)",
+    "_cad_document_pin_identity",
     "def _cad_entity_context(",
     "def _cad_items(",
     "class CadContext:",
@@ -284,7 +311,16 @@ test("param.inspect preserves default order, caller name order, and metadata", (
   const { prepared: namesPrepared, result } = run({
     names: ["secondary", "primary", "secondary"],
   });
-  assertNameCreationPin(namesPrepared.request.code);
+  const namesSource = namesPrepared.request.code;
+  assertNameCreationPin(namesSource);
+  assert.match(
+    namesSource,
+    /result = _param_inspect_names\(\[design\.userParameters\.item\(index\) for index in range\(design\.userParameters\.count\)\], \["secondary","primary","secondary"\]\)/
+  );
+  assert.doesNotMatch(
+    namesSource,
+    /def _param_inspect\(|design\.allParameters/
+  );
   assert.deepEqual(
     (result["parameters"] as Record<string, unknown>[]).map(
       (item) => item["name"]
@@ -348,8 +384,10 @@ test("param.inspect compiles only the named model-parameter path", async () => {
     comment: "model comment",
     metadata: { source: "fixture-model" },
   });
-  assert.ok(source.includes("def _param_inspect_model_names("));
-  assert.ok(source.includes("design.allParameters"));
+  assert.match(
+    source,
+    /result = _param_inspect_names\(\[design\.allParameters\.item\(index\) for index in range\(design\.allParameters\.count\)\], \["model-dimension","primary","model-dimension"\]\)/
+  );
   for (const excluded of [
     "def _param_inspect(",
     "def _cad_parameter_info(",
@@ -376,6 +414,7 @@ test("param.inspect emits no parameter code for an empty named model selection",
     "def _param_inspect_model_names(",
     "def _cad_parameter_snapshot(",
     "def _cad_parameter_info(",
+    "_cad_cast = _cad_document_cast",
     "design.allParameters",
     "design.userParameters",
   ]) {
@@ -405,7 +444,14 @@ test("param.inspect selects optional pin guards only for pinned file identity", 
   assert.match(versionPin.request.code, /versionNumber/);
   assert.match(versionPin.request.code, /_cad_document_pin_verify_version/);
 
-  for (const source of [filePin.request.code, versionPin.request.code]) {
+  for (const [source, pin] of [
+    [filePin.request.code, { ...document, fileId: "parameter-file" }],
+    [
+      versionPin.request.code,
+      { ...document, fileId: "parameter-file", version: 3 },
+    ],
+  ] as const) {
+    assertKnownDictionaryPin(source, pin);
     assert.match(source, /_CAD_GENERIC/);
     assert.match(source, /_CAD_TYPEVAR/);
     assert.match(source, /_CadPinApplicationT/);
@@ -424,9 +470,32 @@ test("param.inspect selects optional pin guards only for pinned file identity", 
   await admission.check(admission.prepare(versionPin.request.code));
 });
 
+test("param.inspect preserves escaped strings in known dictionary pin literals", async () => {
+  const pin = {
+    name: 'Parameter "fixture" \\ Δ',
+    creationId: "parameter-'fixture'-\\id",
+  };
+  const source = prepare({}, pin).request.code;
+
+  assertKnownDictionaryPin(source, pin);
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(source));
+});
+
 test("param.inspect includes model parameters only when requested and reads text values", async () => {
   const { prepared, result } = run({ includeModel: true });
-  assertNameCreationPin(prepared.request.code);
+  const source = prepared.request.code;
+  assertNameCreationPin(source);
+  assert.match(
+    source,
+    /_cad_parameter_snapshot\(design\.allParameters\.item\(index\)\)/
+  );
+  assert.doesNotMatch(
+    source,
+    /def _param_inspect\(|def _param_inspect_names\(|def _cad_unique\(|design\.userParameters|names = data\.get\(/
+  );
   const parameters = result["parameters"] as Record<string, unknown>[];
   assert.deepEqual(
     parameters.map((item) => item["name"]),
