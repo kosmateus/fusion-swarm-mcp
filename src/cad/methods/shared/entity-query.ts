@@ -226,13 +226,27 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
     dependencies: [{ symbol: "_cad_parameter_snapshot" }],
   },
   {
+    symbol: "_cad_parameter_numeric_snapshot",
+    sourceId: "shared.entity-query.cad-parameter-numeric-snapshot",
+    dependencies: [
+      { symbol: "_ENTITY_PARAMETER_GROUP" },
+      { symbol: "_cad_cast" },
+      { symbol: "_cad_parameter_snapshot_record" },
+    ],
+  },
+  {
     symbol: "_cad_parameter_snapshot",
     sourceId: "shared.entity-query.cad-parameter-snapshot",
     dependencies: [
       { symbol: "_ENTITY_PARAMETER_GROUP" },
       { symbol: "_cad_cast" },
-      { symbol: "json" },
+      { symbol: "_cad_parameter_snapshot_record" },
     ],
+  },
+  {
+    symbol: "_cad_parameter_snapshot_record",
+    sourceId: "shared.entity-query.cad-parameter-snapshot-record",
+    dependencies: [{ symbol: "_cad_cast" }, { symbol: "json" }],
   },
   {
     symbol: "_ENTITY_FRAME_GROUP",
@@ -637,9 +651,19 @@ export const cadEntityQuerySources: readonly CadSourceReference[] = [
     symbol: "_cad_parameter_info",
   },
   {
+    id: "shared.entity-query.cad-parameter-numeric-snapshot",
+    filename,
+    symbol: "_cad_parameter_numeric_snapshot",
+  },
+  {
     id: "shared.entity-query.cad-parameter-snapshot",
     filename,
     symbol: "_cad_parameter_snapshot",
+  },
+  {
+    id: "shared.entity-query.cad-parameter-snapshot-record",
+    filename,
+    symbol: "_cad_parameter_snapshot_record",
   },
   {
     id: "shared.entity-query.ENTITY-FRAME-GROUP",

@@ -67,6 +67,7 @@ test("canonical snapshot compiles without query or context-handler payload", asy
     prepared.request.code,
     /def _cad_parameter_snapshot\(parameter:/
   );
+  assert.match(prepared.request.code, /def _cad_parameter_snapshot_record\(/);
   assert.match(prepared.request.code, /import adsk\.core as _EntityCoreTypes/);
   assert.match(
     prepared.request.code,
@@ -98,4 +99,68 @@ test("canonical snapshot compiles without query or context-handler payload", asy
     typingRoot: path.resolve("runtime/python/typing"),
   });
   await admission.check(admission.prepare(prepared.request.code));
+});
+
+test("numeric snapshot prepares only numeric code and its required SDK types", async () => {
+  const runtime = createCadRuntime({
+    sourceRoot: process.cwd(),
+    methods: [
+      {
+        operation: "fixture.parameter-numeric-snapshot",
+        roots: ["_cad_parameter_numeric_snapshot"],
+        conditions: {},
+        definitions: [
+          ...cadEntityContextDefinitions,
+          ...cadEntityQueryDefinitions,
+        ],
+        sources: [...cadEntityContextSources, ...cadEntityQuerySources],
+        typingSources: [
+          ...cadEntityContextTypingSources.filter(({ symbol }) =>
+            [
+              "JsonValue",
+              "JsonRecord",
+              "Mapping",
+              "Sequence",
+              "TypeAlias",
+            ].includes(symbol)
+          ),
+          ...cadEntityParameterSnapshotTypingSources,
+        ],
+        buildWrapper: () => 'print("PARAMETER_NUMERIC_SNAPSHOT_COMPILED")\n',
+      },
+    ],
+  });
+  const prepared = runtime.prepare({
+    operation: "fixture.parameter-numeric-snapshot",
+    data: {},
+    document: { name: "Owned", creationId: "offline-owned" },
+  });
+  const code = prepared.request.code;
+  assert.match(code, /def _cad_parameter_numeric_snapshot\(parameter:/);
+  assert.match(code, /def _cad_parameter_snapshot_record\(/);
+  assert.match(code, /import adsk\.core as _EntityCoreTypes/);
+  assert.match(code, /import adsk\.fusion as _EntityFusionTypes/);
+  for (const unused of [
+    "_cad_parameter_snapshot(",
+    "_cad_parameter_info",
+    "textValue",
+    "is_text",
+    "'text'",
+    '"text"',
+    "CadContext",
+    "_cad_entity_context",
+    "_entity_query",
+    "_entity_candidates",
+    "_EntityGeometry",
+    "_EntityAdjacency",
+    "import enum",
+    "import math",
+    "import re",
+  ]) {
+    assert.equal(code.includes(unused), false, unused);
+  }
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(code));
 });
