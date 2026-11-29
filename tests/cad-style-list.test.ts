@@ -90,12 +90,6 @@ const liveFixturePin = {
   creationId: "style-list-live-fixture",
 };
 
-const projectedDocumentTypingSources = cadDocumentTypingSources.map((source) =>
-  source.symbol === "_CadDocument"
-    ? { ...source, members: ["name", "products"] }
-    : source
-);
-
 const liveFixtureMethod = (
   kind: "appearance" | "material",
   scope: "design" | "library",
@@ -123,7 +117,7 @@ const liveFixtureMethod = (
     sources: [...cadDocumentPinSources, ...cadStyleListSources],
     typingSources: [
       ...(scope === "design"
-        ? projectedDocumentTypingSources
+        ? cadDocumentTypingSources
         : cadDocumentPinTypingSources),
       ...cadStyleListTypingSources,
     ],
@@ -133,11 +127,11 @@ const liveFixtureMethod = (
         scope === "library"
           ? [
               `selected_library = _cad_style_library_source(libraries, "library-exact")`,
-              `collection = cast("_CadStyleCollection", getattr(selected_library, ${JSON.stringify(property)}))`,
+              `collection = _cad_document_cast("_CadStyleCollection", getattr(selected_library, ${JSON.stringify(property)}))`,
             ]
           : [
-              `design = _cad_document_design(cast("_CadDocument", doc))`,
-              `collection = cast("_CadStyleCollection", getattr(design, ${JSON.stringify(property)}))`,
+              `design = _cad_document_design(doc)`,
+              `collection = _cad_document_cast("_CadStyleCollection", getattr(design, ${JSON.stringify(property)}))`,
             ];
       const items =
         typeof data.search === "string"
@@ -150,12 +144,13 @@ const liveFixtureMethod = (
       return [
         "import adsk.core",
         "import json",
-        "from typing import cast",
-        `request = cast("dict[str, object]", json.loads(${encoded}))`,
+        `request = _cad_document_cast("dict[str, object]", json.loads(${encoded}))`,
         "application = adsk.core.Application.get()",
-        `pin = cast("dict[str, object]", request["document"])`,
-        ...pinPlan.selectionLines({ app: "application" }),
-        'libraries = cast("_CadStyleCollection", application.materialLibraries)',
+        ...pinPlan.selectionLines({
+          app: "application",
+          pin: 'request["document"]',
+        }),
+        'libraries = _cad_document_cast("_CadStyleCollection", application.materialLibraries)',
         ...collection,
         `items = ${items}`,
         "loaded_libraries = _cad_style_items(libraries)",
@@ -481,6 +476,17 @@ test("all six prepared style-list variants are minimal and executable", async ()
     assert.match(code, /application = adsk\.core\.Application\.get\(\)/);
     assert.doesNotMatch(code, /app = cast\(['"]_CadPinApplication/);
     assert.equal(
+      [...code.matchAll(/^from typing import cast as _cad_document_cast$/gm)]
+        .length,
+      1
+    );
+    assert.doesNotMatch(code, /^from typing import cast$/m);
+    assert.doesNotMatch(
+      code,
+      /pin = cast\("dict\[str, object\]", request\["document"\]\)/
+    );
+    assert.match(code, /_cad_document_pin_names\(request\["document"\]\)/);
+    assert.equal(
       [...code.matchAll(/from typing import Protocol(?: as \w+)?/g)].length,
       1
     );
@@ -490,7 +496,8 @@ test("all six prepared style-list variants are minimal and executable", async ()
         /_cad_document_design|DesignProductType|_CadDocument/
       );
     } else {
-      assert.match(code, /_cad_document_design\(cast\("_CadDocument", doc\)\)/);
+      assert.match(code, /_cad_document_design\(doc\)/);
+      assert.doesNotMatch(code, /_CadDocument/);
     }
 
     const result = runLivePayload(code, variant.scope, styles, libraries);
