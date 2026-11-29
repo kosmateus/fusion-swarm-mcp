@@ -25,11 +25,16 @@ const documentPinPlan = (document: DocumentPin) =>
 export const cadMethod: CadMethodModule = {
   operation: "animation.capabilities",
   resultMode: "none",
-  roots: ({ document }) => [
-    ...documentPinPlan(document).roots,
-    "_cad_document_design",
-    "_animation_capabilities",
-  ],
+  roots: ({ document }) => {
+    const pinPlan = documentPinPlan(document);
+    return [
+      ...(pinPlan.conditions.documentPinNarrowNameCID
+        ? ["_cad_document_target_identity"]
+        : pinPlan.roots),
+      "_cad_document_design",
+      "_animation_capabilities",
+    ];
+  },
   conditions: ({ document }) => documentPinPlan(document).conditions,
   definitions: [
     ...cadDocumentPinDefinitions,
@@ -80,12 +85,14 @@ export const cadMethod: CadMethodModule = {
         : document.fileId !== undefined && document.fileId !== null
           ? "_CadPinFileIdDocument"
           : "_CadPinDocument";
-    const selectionLines = pinPlan.selectionLines({
-      app: pinPlan.conditions.documentPinNarrowNameCID
-        ? "app"
-        : `_cad_document_cast("_CadPinApplication[${documentType}]", app)`,
-      pin: narrowNameCID ? pinLiteral : "pin",
-    });
+    const selectionLines = narrowNameCID
+      ? [
+          `doc = _cad_document_target_identity([app.documents.item(index) for index in range(app.documents.count)], ${JSON.stringify(document.name)}, ${JSON.stringify(document.creationId)})`,
+        ]
+      : pinPlan.selectionLines({
+          app: `_cad_document_cast("_CadPinApplication[${documentType}]", app)`,
+          pin: "pin",
+        });
     return [
       "import adsk.core",
       "import json",
