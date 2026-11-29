@@ -45,7 +45,9 @@ import ast
 source = ${JSON.stringify(code)}
 tree = ast.parse(source, filename="checkpoint.list payload")
 functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
-assert functions == {"checkpoint_list", "_cad_file_metadata"}, functions
+assert functions == {
+    "checkpoint_list", "_cad_file_metadata", "_cad_file_metadata_size"
+}, functions
 assert not any(isinstance(node, ast.ClassDef) for node in tree.body)
 imports = [
     ast.unparse(node)
