@@ -138,6 +138,63 @@ test("bound imports retain real behavior and preserve unrelated imports", () => 
   assert.equal(execution.status, 0, execution.stderr);
 });
 
+test("projected canonical helpers preserve historical pin and Design guard results", () => {
+  const references = cadDocumentSources.filter(({ symbol }) =>
+    ["_cad_document_pin_names", "_cad_document_design"].includes(symbol)
+  );
+  const globals = "import adsk.fusion\nfrom typing import cast\n";
+  const original = loadCadSourceDefinitions(sourceRoot, references);
+  const projected = loadCadSourceDefinitions(
+    sourceRoot,
+    references.map((reference) => ({
+      ...reference,
+      importBindings:
+        reference.symbol === "_cad_document_design"
+          ? [fusionBinding, castBinding]
+          : [castBinding],
+    })),
+    globals
+  );
+  const execution = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      `import sys, types
+fusion = types.ModuleType("adsk.fusion")
+fusion.Design = types.SimpleNamespace(cast=lambda value: value)
+adsk = types.ModuleType("adsk")
+adsk.fusion = fusion
+sys.modules.update({"adsk": adsk, "adsk.fusion": fusion})
+results = []
+for source in ${JSON.stringify([original, projected].map((units) => globals + units.map(({ source }) => source).join("\n")))}:
+    namespace = {}
+    exec(source, namespace)
+    outcomes = []
+    for pin in (None, [], {}, {"name": "", "creationId": "x"}, {"name": "ok", "creationId": "-bad"},
+                {"name": "ok", "creationId": "bad id"}, {"name": "ok", "creationId": "valid"}):
+        try:
+            outcomes.append(namespace["_cad_document_pin_names"](pin))
+        except ValueError as error:
+            outcomes.append(str(error))
+    for product in (object(), None):
+        doc = types.SimpleNamespace(name="owned", products=types.SimpleNamespace(itemByProductType=lambda kind: product))
+        try:
+            assert namespace["_cad_document_design"](doc) is product
+            outcomes.append("same Design object")
+        except ValueError as error:
+            outcomes.append(str(error))
+    results.append(outcomes)
+assert results[0] == results[1], results
+`,
+    ],
+    { encoding: "utf8" }
+  );
+  assert.equal(execution.status, 0, execution.stderr);
+});
+
 test("import binding rejects missing, conditional and conflicting global providers", () => {
   const source = `def helper(value):
     from typing import cast as _cad_document_cast
