@@ -140,6 +140,14 @@ test("appearance.list compiles only the requested listing variant", () => {
     assert.equal(code.includes("def _appearance_list_items("), !search);
     assert.equal(code.includes("def _appearance_library_source("), usesLibrary);
     assert.equal(code.includes("design.appearances"), !usesLibrary);
+    assert.equal(
+      code.includes("design = _cad_document_design(doc)"),
+      !usesLibrary
+    );
+    assert.equal(
+      /^[ \t]*_cad_document_design\(doc\)$/m.test(code),
+      usesLibrary
+    );
     assert.match(
       code,
       /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(\{"name":"Appearance fixture","creationId":"appearance-owned"\}\)/

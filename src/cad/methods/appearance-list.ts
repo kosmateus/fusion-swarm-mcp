@@ -109,7 +109,9 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
     "app = adsk.core.Application.get()",
     ...(narrowNameCID ? [] : [`pin: dict[str, object] = ${pinLiteral}`]),
     ...selectionLines,
-    "design = _cad_document_design(doc)",
+    options.hasLibrary
+      ? "_cad_document_design(doc)"
+      : "design = _cad_document_design(doc)",
     `collection = ${collection}`,
     `print(json.dumps(_appearance_list_result(${items}, ${library}, _appearance_loaded_libraries(app)), allow_nan=False))`,
     "",
