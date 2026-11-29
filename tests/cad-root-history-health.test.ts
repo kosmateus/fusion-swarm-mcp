@@ -6,6 +6,10 @@ import test from "node:test";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import type { CadMethodModule } from "../src/cad/types";
+import {
+  cadDocumentPinDefinitions,
+  cadDocumentPinSources,
+} from "../src/cad/methods/shared/document";
 import { cadRootHistoryHealthPlan } from "../src/cad/methods/shared/root-history-health";
 import { createPythonAdmission } from "../src/python";
 
@@ -23,8 +27,11 @@ const harnessMethod: CadMethodModule = {
   operation: "test.root-history-health",
   roots: cadRootHistoryHealthPlan.roots,
   conditions: {},
-  definitions: cadRootHistoryHealthPlan.definitions,
-  sources: cadRootHistoryHealthPlan.sources,
+  definitions: [
+    ...cadDocumentPinDefinitions,
+    ...cadRootHistoryHealthPlan.definitions,
+  ],
+  sources: [...cadDocumentPinSources, ...cadRootHistoryHealthPlan.sources],
   typingSources: cadRootHistoryHealthPlan.typingSources,
   buildWrapper: ({ data }) => {
     if (typeof data !== "boolean")
@@ -249,6 +256,21 @@ test("the root health source plan compiles only its reporter closure and is not 
       "_cad_root_history_health_report",
     ].sort()
   );
+  assert.equal(
+    (code.match(/^from typing import cast as _cad_document_cast$/gm) ?? [])
+      .length,
+    1
+  );
+  assert.equal(
+    (code.match(/^import adsk\.fusion as _cad_document_fusion$/gm) ?? [])
+      .length,
+    1
+  );
+  assert.equal(
+    (code.match(/^from collections\.abc import Callable$/gm) ?? []).length,
+    1
+  );
+  assert.doesNotMatch(code, /_cad_root_history_health_(?:cast|fusion)/);
   assert.match(code, /def walk\(item: object, path: str\) -> bool:/);
   assert.doesNotMatch(
     code,

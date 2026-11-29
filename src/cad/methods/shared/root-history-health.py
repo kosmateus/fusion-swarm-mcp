@@ -1,7 +1,4 @@
 from collections.abc import Callable
-from typing import cast as _cad_root_history_health_cast
-
-import adsk.fusion as _cad_root_history_health_fusion
 
 
 _CAD_ROOT_HISTORY_HEALTH_KINDS = {
@@ -23,7 +20,7 @@ _CAD_ROOT_HISTORY_HEALTH_KINDS = {
 
 
 def _cad_root_history_health_kind(entity: object) -> str:
-    name = _cad_root_history_health_cast(
+    name = _cad_document_cast(
         str, getattr(entity, "objectType")
     ).split("::")[-1]
     return _CAD_ROOT_HISTORY_HEALTH_KINDS.get(
@@ -32,30 +29,30 @@ def _cad_root_history_health_kind(entity: object) -> str:
 
 
 def _cad_root_history_health_owner(entity: object) -> object | None:
-    native = _cad_root_history_health_cast(
+    native = _cad_document_cast(
         object, getattr(entity, "nativeObject", None) or entity
     )
     kind = _cad_root_history_health_kind(native)
     if kind == "component":
         return native
     if kind == "occurrence":
-        return _cad_root_history_health_cast(object, getattr(native, "component"))
+        return _cad_document_cast(object, getattr(native, "component"))
     if kind in ("plane", "axis", "point") and hasattr(native, "component"):
-        return _cad_root_history_health_cast(
+        return _cad_document_cast(
             object, getattr(native, "component")
         )
     if hasattr(native, "parentComponent"):
-        return _cad_root_history_health_cast(
+        return _cad_document_cast(
             object, getattr(native, "parentComponent")
         )
     if hasattr(native, "body"):
-        body = _cad_root_history_health_cast(object, getattr(native, "body"))
-        return _cad_root_history_health_cast(object, getattr(body, "parentComponent"))
-    parent_sketch = _cad_root_history_health_cast(
+        body = _cad_document_cast(object, getattr(native, "body"))
+        return _cad_document_cast(object, getattr(body, "parentComponent"))
+    parent_sketch = _cad_document_cast(
         object | None, getattr(native, "parentSketch", None)
     )
     if parent_sketch is not None:
-        return _cad_root_history_health_cast(
+        return _cad_document_cast(
             object, getattr(parent_sketch, "parentComponent")
         )
     return None
@@ -68,28 +65,28 @@ def _cad_root_history_health_ref(
         return {"kind": "component", "name": "root"}
     kind = _cad_root_history_health_kind(entity)
     result: dict[str, object] = {
-        "token": _cad_root_history_health_cast(
+        "token": _cad_document_cast(
             str | None, getattr(entity, "entityToken", None)
         ),
         "kind": kind,
-        "name": _cad_root_history_health_cast(
+        "name": _cad_document_cast(
             str | None, getattr(entity, "name", None)
         ),
     }
     owner = _cad_root_history_health_owner(entity)
     if owner is not None and owner != entity:
         result["component"] = _cad_root_history_health_ref(root, owner)
-    occurrence = _cad_root_history_health_cast(
+    occurrence = _cad_document_cast(
         object | None, getattr(entity, "assemblyContext", None)
     )
     if occurrence is not None and kind != "occurrence":
         result["occurrence"] = _cad_root_history_health_ref(root, occurrence)
     if kind == "occurrence":
-        result["path"] = _cad_root_history_health_cast(
+        result["path"] = _cad_document_cast(
             str, getattr(entity, "fullPathName")
         )
     if kind == "profile":
-        sketch = _cad_root_history_health_cast(object, getattr(entity, "parentSketch"))
+        sketch = _cad_document_cast(object, getattr(entity, "parentSketch"))
         result["sketch"] = _cad_root_history_health_ref(root, sketch)
     return result
 
@@ -105,7 +102,7 @@ def _cad_root_history_health_key(root: object, entity: object) -> str:
             return "parameter:" + name
     try:
         reference = _cad_root_history_health_ref(root, entity)
-        token = _cad_root_history_health_cast(
+        token = _cad_document_cast(
             str | None, reference.get("token")
         )
         if token:
@@ -127,7 +124,7 @@ def _cad_root_history_health_state_name(states: object, state: object) -> str:
             name
             for name in names
             if hasattr(states, name)
-            and _cad_root_history_health_cast(
+            and _cad_document_cast(
                 int, getattr(states, name)
             )
             == state
@@ -137,10 +134,10 @@ def _cad_root_history_health_state_name(states: object, state: object) -> str:
 
 
 def _cad_root_history_health_items(collection: object) -> list[object]:
-    count = _cad_root_history_health_cast(
+    count = _cad_document_cast(
         int, getattr(collection, "count")
     )
-    item_at = _cad_root_history_health_cast(
+    item_at = _cad_document_cast(
         Callable[[int], object], getattr(collection, "item")
     )
     return [item_at(index) for index in range(count)]
@@ -153,10 +150,10 @@ def _cad_root_history_health_measure(
     rows: list[dict[str, object]] = []
 
     def walk(item: object, path: str) -> bool:
-        if _cad_root_history_health_cast(
+        if _cad_document_cast(
             object, getattr(item, "isGroup", False)
         ) is True:
-            group_state = _cad_root_history_health_cast(
+            group_state = _cad_document_cast(
                 int | None, getattr(item, "healthState", None)
             )
             group_row: dict[str, object] = {
@@ -172,10 +169,10 @@ def _cad_root_history_health_measure(
             }
             child_start = len(rows)
             children: list[str] = []
-            count = _cad_root_history_health_cast(
+            count = _cad_document_cast(
                 int, getattr(item, "count")
             )
-            item_at = _cad_root_history_health_cast(
+            item_at = _cad_document_cast(
                 Callable[[int], object], getattr(item, "item")
             )
             for child_index in range(count):
@@ -183,14 +180,14 @@ def _cad_root_history_health_measure(
                 if walk(item_at(child_index), child_path):
                     children.append(child_path)
             group_row["visitedChildren"] = children
-            group_row["childCount"] = _cad_root_history_health_cast(
+            group_row["childCount"] = _cad_document_cast(
                 int, getattr(item, "count")
             )
             has_children = bool(group_row.get("visitedChildren"))
             rows.insert(child_start, group_row)
             return has_children
 
-        entity = _cad_root_history_health_cast(
+        entity = _cad_document_cast(
             object, getattr(item, "entity", None) or item
         )
         try:
@@ -210,7 +207,7 @@ def _cad_root_history_health_measure(
             )
             return True
         seen[key] = path
-        state = _cad_root_history_health_cast(
+        state = _cad_document_cast(
             int | None, getattr(item, "healthState", None)
         )
         suppressed = bool(getattr(item, "isSuppressed", False))
@@ -264,15 +261,15 @@ def _cad_root_history_health_passed(rows: list[dict[str, object]]) -> bool:
 def _cad_root_history_health_report(
     design: object, recomputed: bool
 ) -> dict[str, object]:
-    root = _cad_root_history_health_cast(
+    root = _cad_document_cast(
         object, getattr(design, "rootComponent")
     )
-    timeline = _cad_root_history_health_cast(
+    timeline = _cad_document_cast(
         object, getattr(design, "timeline")
     )
     items = _cad_root_history_health_items(timeline)
     rows = _cad_root_history_health_measure(
-        root, items, _cad_root_history_health_fusion.FeatureHealthStates
+        root, items, _cad_document_fusion.FeatureHealthStates
     )
     leaves = [
         row
@@ -295,7 +292,7 @@ def _cad_root_history_health_report(
     )
     return {
         "timeline": rows,
-        "markerPosition": _cad_root_history_health_cast(
+        "markerPosition": _cad_document_cast(
             int, getattr(timeline, "markerPosition")
         ),
         "recomputed": recomputed,

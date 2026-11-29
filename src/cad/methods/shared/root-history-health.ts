@@ -4,33 +4,31 @@ const filename = "src/cad/methods/shared/root-history-health.py";
 const sourceId = (symbol: string) => `shared.root-history-health.${symbol}`;
 
 const dependencies: Readonly<Record<string, readonly string[]>> = {
-  _cad_root_history_health_cast: [],
-  _cad_root_history_health_fusion: [],
   Callable: [],
   _CAD_ROOT_HISTORY_HEALTH_KINDS: [],
   _cad_root_history_health_kind: [
-    "_cad_root_history_health_cast",
+    "_cad_document_cast",
     "_CAD_ROOT_HISTORY_HEALTH_KINDS",
   ],
   _cad_root_history_health_owner: [
-    "_cad_root_history_health_cast",
+    "_cad_document_cast",
     "_cad_root_history_health_kind",
   ],
   _cad_root_history_health_ref: [
-    "_cad_root_history_health_cast",
+    "_cad_document_cast",
     "_cad_root_history_health_kind",
     "_cad_root_history_health_owner",
     "_cad_root_history_health_ref",
   ],
   _cad_root_history_health_key: [
-    "_cad_root_history_health_cast",
+    "_cad_document_cast",
     "_cad_root_history_health_kind",
     "_cad_root_history_health_ref",
   ],
-  _cad_root_history_health_state_name: ["_cad_root_history_health_cast"],
-  _cad_root_history_health_items: ["_cad_root_history_health_cast", "Callable"],
+  _cad_root_history_health_state_name: ["_cad_document_cast"],
+  _cad_root_history_health_items: ["_cad_document_cast", "Callable"],
   _cad_root_history_health_measure: [
-    "_cad_root_history_health_cast",
+    "_cad_document_cast",
     "_cad_root_history_health_items",
     "_cad_root_history_health_key",
     "_cad_root_history_health_owner",
@@ -39,8 +37,8 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
   ],
   _cad_root_history_health_passed: [],
   _cad_root_history_health_report: [
-    "_cad_root_history_health_cast",
-    "_cad_root_history_health_fusion",
+    "_cad_document_cast",
+    "_cad_document_fusion",
     "_cad_root_history_health_items",
     "_cad_root_history_health_measure",
     "_cad_root_history_health_passed",
@@ -61,24 +59,6 @@ export const cadRootHistoryHealthSources: readonly CadSourceReference[] = [
     filename,
     symbol,
   })),
-  {
-    id: sourceId("import.cast"),
-    filename,
-    symbol: "_cad_root_history_health_cast",
-    importName: "typing.cast",
-  },
-  {
-    id: sourceId("import.fusion"),
-    filename,
-    symbol: "_cad_root_history_health_fusion",
-    importName: "adsk.fusion",
-  },
-  {
-    id: sourceId("import.callable"),
-    filename,
-    symbol: "Callable",
-    importName: "collections.abc.Callable",
-  },
 ];
 
 /** Minimal recursive root report shared by read-only and recompute adapters. */
