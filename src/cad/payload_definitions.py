@@ -205,6 +205,72 @@ def extract_definition(source, symbol, import_name=None, guard=None, members=Non
     return selected
 
 
+def specialize_annotations(source, plan, canonical_source):
+    """Bind declared type variables in one canonical function's annotations only."""
+    tree = ast.parse(source)
+    if not plan or len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
+        raise ValueError('Annotation bindings require one runtime function')
+    function = tree.body[0]
+    if function.decorator_list or any(
+            n is not function and isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))
+            for n in ast.walk(function)):
+        raise ValueError('Annotation bindings cannot cross decorated or nested scopes')
+    replacements = {}
+    canonical = ast.parse(canonical_source)
+    typevars = {alias.asname or alias.name for n in ast.walk(canonical)
+                if isinstance(n, ast.ImportFrom) and n.module == 'typing' and n.level == 0
+                for alias in n.names if alias.name == 'TypeVar'}
+    for binding in plan:
+        symbol, replacement = binding['symbol'], binding['replacement']
+        if (set(binding) != {'symbol', 'replacement'} or not symbol.isidentifier()
+                or not replacement.isidentifier() or symbol == replacement or symbol in replacements):
+            raise ValueError('Invalid annotation binding')
+        declarations = [n for n in ast.walk(canonical) if isinstance(n, ast.Assign)
+                        and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+                        and n.targets[0].id == symbol]
+        if len(declarations) != 1:
+            raise ValueError('Expected one canonical bound TypeVar declaration')
+        value = declarations[0].value
+        if (not isinstance(value, ast.Call) or not isinstance(value.func, ast.Name)
+                or value.func.id not in typevars or len(value.args) != 1
+                or not isinstance(value.args[0], ast.Constant) or value.args[0].value != symbol
+                or len([kw for kw in value.keywords if kw.arg == 'bound'
+                        and isinstance(kw.value, ast.Name) and kw.value.id == replacement]) != 1):
+            raise ValueError('Annotation binding must use the canonical TypeVar bound')
+        replacements[symbol] = replacement
+    if set(replacements) & set(replacements.values()):
+        raise ValueError('Overlapping annotation bindings')
+    annotations = [(node, 'annotation') for node in ast.walk(function)
+                   if isinstance(node, (ast.arg, ast.AnnAssign)) and node.annotation is not None]
+    if function.returns is not None:
+        annotations.append((function, 'returns'))
+    annotation_nodes = {node for owner, field in annotations for node in ast.walk(getattr(owner, field))}
+    if any(isinstance(n, ast.Name) and n.id in replacements and n not in annotation_nodes
+           for n in ast.walk(function)):
+        raise ValueError('Annotation type variable is used by runtime statements')
+    seen = set()
+
+    class Bind(ast.NodeTransformer):
+        def visit_Name(self, node):
+            if node.id in replacements:
+                seen.add(node.id)
+                node.id = replacements[node.id]
+            return node
+
+    for owner, field in annotations:
+        annotation = getattr(owner, field)
+        if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+            expression = ast.parse(annotation.value, mode='eval')
+            transformed = Bind().visit(expression)
+            if ast.dump(expression) != ast.dump(ast.parse(annotation.value, mode='eval')):
+                annotation.value = ast.unparse(transformed.body)
+        else:
+            setattr(owner, field, Bind().visit(annotation))
+    if seen != set(replacements):
+        raise ValueError('Annotation binding did not match a declared type variable')
+    return ast.unparse(tree) + '\n'
+
+
 def main():
     request = json.load(sys.stdin)
     if request.get('typingClosure') is True:
@@ -243,11 +309,19 @@ def main():
                 active.add(i)
         json.dump(sorted(active), sys.stdout)
         return
-    json.dump([{'id': item['id'],
-                'source': extract_definition(item['source'], item['symbol'],
-                                             item.get('importName'), item.get('guard'),
-                                             item.get('members'), item.get('bindings'), item.get('typeOnly', False), item.get('nullArguments'), item.get('typingMembers', []))}
-               for item in request['definitions']], sys.stdout)
+    units = []
+    for item in request['definitions']:
+        source = extract_definition(item['source'], item['symbol'],
+                                    item.get('importName'), item.get('guard'),
+                                    item.get('members'), item.get('bindings'), item.get('typeOnly', False),
+                                    item.get('nullArguments'), item.get('typingMembers', []))
+        if 'annotationBindings' in item:
+            if any(item.get(key) for key in ('typeOnly', 'importName', 'guard', 'members', 'bindings',
+                                             'nullArguments', 'typingMembers', 'importBindings')):
+                raise ValueError('Annotation bindings require an unprojected runtime function')
+            source = specialize_annotations(source, item['annotationBindings'], item['source'])
+        units.append({'id': item['id'], 'source': source})
+    json.dump(units, sys.stdout)
 
 
 if __name__ == '__main__':
