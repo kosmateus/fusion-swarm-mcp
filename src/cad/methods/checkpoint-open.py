@@ -4,20 +4,9 @@ from typing import cast
 def checkpoint_open(
     app: "adsk.core.Application",
     source_document: "adsk.core.Document",
-    data: object,
+    source_path: str,
 ) -> dict[str, object]:
-    if not isinstance(data, dict):
-        raise ValueError("checkpoint.open data must be an object")
-    inputs = cast("dict[str, object]", data)
-    missing = {"path"} - inputs.keys()
-    unsupported = inputs.keys() - {"path"}
-    if missing or unsupported:
-        raise ValueError(
-            "Missing inputs: %s; unsupported inputs: %s"
-            % (sorted(missing), sorted(unsupported))
-        )
-
-    path = _cad_readonly_input_path(inputs["path"], "path")
+    path = _cad_readonly_input_path(source_path, "path")
     _cad_readonly_input_suffix_check(path, (".f3d",))
     _cad_readonly_input_file(path)
 

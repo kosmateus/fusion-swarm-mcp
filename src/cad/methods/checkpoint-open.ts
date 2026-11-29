@@ -66,7 +66,23 @@ export const cadMethod: CadMethodModule = {
     ...cadReadOnlyFileTypingSources,
   ],
   buildWrapper: ({ data, document }) => {
-    const serializedData = JSON.stringify(data);
+    if (data === null || typeof data !== "object" || Array.isArray(data)) {
+      throw new Error("checkpoint.open data must be an object");
+    }
+    const entries = Object.entries(data);
+    const keys = entries.map(([key]) => key);
+    const missing = keys.includes("path") ? [] : ["path"];
+    const unsupported = keys.filter((key) => key !== "path").sort();
+    if (missing.length > 0 || unsupported.length > 0) {
+      throw new Error(
+        `Missing inputs: ${JSON.stringify(missing)}; unsupported inputs: ${JSON.stringify(unsupported)}`
+      );
+    }
+    const path = entries.find(([key]) => key === "path")?.[1];
+    if (typeof path !== "string") {
+      throw new Error("path must be a nonempty absolute Fusion-machine path");
+    }
+
     const pinLiteral = JSON.stringify(document);
     const pinPlan = documentPinPlan(document);
     const sourceDocumentLine = pinPlan.conditions.documentPinNarrowNameCID
@@ -75,7 +91,7 @@ export const cadMethod: CadMethodModule = {
     return [
       "import adsk.core",
       "import json",
-      `data = cast("object", json.loads(${JSON.stringify(serializedData)}))`,
+      `path = ${JSON.stringify(path)}`,
       `document_pin = cast("dict[str, object]", ${pinLiteral})`,
       "app = adsk.core.Application.get()",
       ...pinPlan.selectionLines({
@@ -83,7 +99,7 @@ export const cadMethod: CadMethodModule = {
         pin: "document_pin",
       }),
       sourceDocumentLine,
-      "print(json.dumps(checkpoint_open(app, source_document, data), allow_nan=False))",
+      "print(json.dumps(checkpoint_open(app, source_document, path), allow_nan=False))",
       "",
     ].join("\n");
   },

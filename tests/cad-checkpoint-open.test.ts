@@ -193,6 +193,53 @@ const admission = createPythonAdmission({
   typingRoot: resolve(sourceRoot, "runtime/python/typing"),
 });
 
+test("checkpoint.open validates known input shape before Python admission", async () => {
+  const invalid: {
+    readonly data: JsonValue;
+    readonly message: string;
+  }[] = [
+    { data: null, message: "must be an object" },
+    { data: [], message: "must be an object" },
+    { data: {}, message: "Missing inputs" },
+    {
+      data: { path: "/tmp/checkpoint.f3d", extra: true },
+      message: "unsupported inputs",
+    },
+    { data: { path: 42 }, message: "path must be" },
+  ];
+
+  for (const { data, message } of invalid) {
+    let admissionStarted = false;
+    await assert.rejects(
+      async () => {
+        const prepared = prepare(data);
+        admissionStarted = true;
+        await admission.check(admission.prepare(prepared.request.code));
+      },
+      (error: unknown) =>
+        error instanceof Error && error.message.includes(message)
+    );
+    assert.equal(admissionStarted, false);
+  }
+});
+
+test("checkpoint.open embeds an escaped path literal without a dynamic data bag", () => {
+  const path = '/tmp/checkpoint "quoted" \\\\ name.f3d';
+  const code = prepare({ path }).request.code;
+  const payload = inspectPayload(code);
+  const serializedData = JSON.stringify({ path });
+
+  assert.ok(code.includes(`path = ${JSON.stringify(path)}`));
+  assert.ok(
+    !code.includes(
+      `data = cast("object", json.loads(${JSON.stringify(serializedData)}))`
+    )
+  );
+  assert.ok(!/\bdata\b/.test(payload.handler));
+  assert.ok(!payload.handler.includes("isinstance"));
+  assert.ok(!payload.handler.includes("inputs"));
+});
+
 test("checkpoint.open prepares an absolute-minimum F3D import and passes strict admission", async () => {
   const prepared = prepare({ path: "/tmp/checkpoint.f3d" });
   const code = prepared.request.code;
@@ -239,6 +286,16 @@ test("checkpoint.open prepares an absolute-minimum F3D import and passes strict 
     assert.ok(handler.includes(required), `${required}\n${handler}`);
   }
   for (const forbidden of [
+    "data: object",
+    "isinstance(data",
+    "inputs",
+    "missing =",
+    "unsupported =",
+    "json.loads(",
+  ]) {
+    assert.ok(!handler.includes(forbidden), `${forbidden}\n${handler}`);
+  }
+  for (const forbidden of [
     "_cad_file_metadata",
     "_cad_readonly_input_suffix(",
     "_cad_document_design",
@@ -263,6 +320,8 @@ test("checkpoint.open prepares an absolute-minimum F3D import and passes strict 
   assert.ok(
     !code.includes("json.loads(" + JSON.stringify(JSON.stringify(document)))
   );
+  assert.ok(code.includes(`path = ${JSON.stringify("/tmp/checkpoint.f3d")}`));
+  assert.ok(!code.includes('data = cast("object"'));
   assert.ok(!payload.imports.some((value) => value.includes("adsk.fusion")));
   assert.ok(
     payload.imports.some((value) => value === "from pathlib import Path")
@@ -430,7 +489,7 @@ test("checkpoint.open imports a separate unsaved F3D document and preserves the 
   }
 });
 
-test("checkpoint.open rejects invalid inputs before accessing Fusion import APIs", () => {
+test("checkpoint.open reuses canonical runtime file guards before Fusion import APIs", () => {
   const directory = mkdtempSync(join(tmpdir(), "checkpoint-open-"));
   const wrongSuffix = join(directory, "checkpoint.step");
   writeFileSync(wrongSuffix, "not an F3D archive");
@@ -439,11 +498,6 @@ test("checkpoint.open rejects invalid inputs before accessing Fusion import APIs
       readonly data: JsonValue;
       readonly error: string;
     }[] = [
-      { data: {}, error: "Missing inputs: ['path']" },
-      {
-        data: { path: "/tmp/checkpoint.f3d", extra: true },
-        error: "unsupported inputs: ['extra']",
-      },
       { data: { path: "" }, error: "nonempty absolute" },
       { data: { path: "relative.f3d" }, error: "absolute" },
       { data: { path: wrongSuffix }, error: "Expected extension: .f3d" },
