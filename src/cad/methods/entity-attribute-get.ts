@@ -2,8 +2,10 @@ import type { CadMethodBuildInput, CadMethodModule } from "../types";
 import { entityAttributeGetReferencePlan } from "../routing/entity-attribute-get-reference-plan";
 import type { EntityAttributeGetReferencePlan } from "../routing/entity-attribute-get-reference-plan";
 import {
-  cadDocumentDefinitions,
-  cadDocumentSources,
+  cadDocumentPinDefinitions,
+  cadDocumentPinPlan,
+  cadDocumentPinSources,
+  cadDocumentPinTypingSources,
   cadDocumentTypingSources,
 } from "./shared/document";
 import {
@@ -20,6 +22,16 @@ import {
 } from "./shared/entity-query";
 
 const filename = "runtime/python/cad/entity_attribute_get.py";
+
+const documentPinPlan = (input: CadMethodBuildInput) =>
+  cadDocumentPinPlan(input.document, {
+    narrowNameCID: true,
+    knownPinDictionary: true,
+  });
+const documentRoots = (input: CadMethodBuildInput): readonly string[] => [
+  ...documentPinPlan(input).roots,
+  "_cad_document_design",
+];
 
 const referencePlan = (input: CadMethodBuildInput) => {
   const data = input.data;
@@ -80,23 +92,33 @@ const attributeSources = [
 ] as const;
 
 export const buildEntityAttributeGetWrapper = (
-  { data, document }: CadMethodBuildInput,
+  input: CadMethodBuildInput,
   plan: EntityAttributeGetReferencePlan
 ): string => {
-  const input = JSON.stringify({ data, document });
+  const { data, document } = input;
+  const pinPlan = documentPinPlan(input);
+  const pinDocumentType =
+    document.version !== undefined && document.version !== null
+      ? "_CadPinVersionDocument"
+      : document.fileId !== undefined && document.fileId !== null
+        ? "_CadPinFileIdDocument"
+        : "_CadPinDocument";
+  const app = pinPlan.conditions.documentPinNarrowNameCID
+    ? "app"
+    : `cast("_CadPinApplication[${pinDocumentType}]", app)`;
   const context =
     plan === "query"
-      ? "ctx = _cad_entity_query_context(doc, design, _entity_resolve_reference)"
-      : "ctx = _cad_entity_context(doc, design)";
+      ? "ctx = _cad_entity_query_context(cast('adsk.core.Document', doc), design, _entity_resolve_reference)"
+      : "ctx = _cad_entity_context(cast('adsk.core.Document', doc), design)";
   return [
     "import adsk.core",
-    `request = cast('dict[str, object]', json.loads(${JSON.stringify(input)}))`,
-    "app = cast('_CadApplication', adsk.core.Application.get())",
-    "document_pin = cast('dict[str, object]', request['document'])",
-    "doc = cast('adsk.core.Document', _cad_document_target(app, document_pin))",
-    "design = _cad_document_design(cast('_CadDocument', doc))",
+    `data = cast('dict[str, object]', json.loads(${JSON.stringify(JSON.stringify(data))}))`,
+    "app = adsk.core.Application.get()",
+    `document_pin: dict[str, object] = ${JSON.stringify(document)}`,
+    ...pinPlan.selectionLines({ app, pin: "document_pin" }),
+    "design = _cad_document_design(doc)",
     context,
-    "result = entity_attribute_get(ctx, request['data'])",
+    "result = entity_attribute_get(ctx, data)",
     "print(json.dumps(result, allow_nan=False))",
     "",
   ].join("\n");
@@ -104,34 +126,34 @@ export const buildEntityAttributeGetWrapper = (
 
 export const cadMethod: CadMethodModule = {
   operation: "entity.attribute.get",
-  roots: [
-    "entity_attribute_get",
-    "_cad_document_target",
-    "_cad_document_design",
-  ],
+  roots: (input) => ["entity_attribute_get", ...documentRoots(input)],
   conditions: (input) => {
     const plan = referencePlan(input);
     return {
+      ...documentPinPlan(input).conditions,
       entityAttributeGetBasic: plan === "basic",
       entityAttributeGetQuery: plan === "query",
     };
   },
   definitions: [
-    ...cadDocumentDefinitions,
+    ...cadDocumentPinDefinitions,
     ...cadEntityContextDefinitions,
     ...cadEntityQueryContextDefinitions,
     ...cadEntityQueryDefinitions,
     ...attributeDefinitions,
   ],
   sources: [
-    ...cadDocumentSources,
+    ...cadDocumentPinSources,
     ...cadEntityContextSources,
     ...cadEntityQueryContextSources,
     ...cadEntityQuerySources,
     ...attributeSources,
   ],
   typingSources: [
-    ...cadDocumentTypingSources,
+    ...cadDocumentPinTypingSources,
+    ...cadDocumentTypingSources.filter(({ symbol }) =>
+      ["Callable", "_CadProducts"].includes(symbol)
+    ),
     ...cadEntityContextTypingSources,
     ...cadEntityQueryTypingSources,
     {

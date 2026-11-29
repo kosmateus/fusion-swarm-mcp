@@ -115,7 +115,9 @@ test("registered method compiles its pinned basic-reference payload", () => {
 
   assert.equal(entityAttributeGetReferencePlan(data.ref), "basic");
   assert.match(prepared.request.code, /def entity_attribute_get\(/);
-  assert.match(prepared.request.code, /def _cad_document_target\(/);
+  assert.match(prepared.request.code, /def _cad_document_pin_fields\(/);
+  assert.match(prepared.request.code, /def _cad_document_target_identity\(/);
+  assert.doesNotMatch(prepared.request.code, /def _cad_document_target\(/);
   assert.match(
     prepared.request.code,
     /FMCAD_COVERAGE_attribute_get_8f449d2b4f/
@@ -169,12 +171,25 @@ test("direct and nested alias query scenarios compile the exact pinned query wir
       requestId: `offline-${scenario.name}`,
     });
     const code = prepared.request.code;
-    const serializedInput = JSON.stringify({ data, document });
 
-    assert.ok(code.includes(JSON.stringify(serializedInput)), scenario.name);
+    assert.ok(
+      code.includes(
+        `document_pin: dict[str, object] = ${JSON.stringify(document)}`
+      ),
+      scenario.name
+    );
+    assert.ok(
+      code.includes(JSON.stringify(JSON.stringify(data))),
+      scenario.name
+    );
+    assert.doesNotMatch(
+      code,
+      /request\[['"]document['"]\]|_cad_document_pin_names\(|_cad_document_pin_identity\(/,
+      scenario.name
+    );
     assert.match(
       code,
-      /ctx = _cad_entity_query_context\(doc, design, _entity_resolve_reference\)/
+      /ctx = _cad_entity_query_context\(cast\('adsk\.core\.Document', doc\), design, _entity_resolve_reference\)/
     );
     assert.match(code, /def _entity_resolve_reference\(/);
     assert.match(code, /def _entity_query\(/);
@@ -195,19 +210,81 @@ test("registered method binds the exact document and read-only handler", () => {
 
   assert.match(
     wrapper,
-    /document_pin = cast\('dict\[str, object\]', request\['document'\]\)/
+    /document_pin: dict\[str, object\] = \{"name":"Pinned document","creationId":"pinned-creation"\}/
   );
-  assert.match(wrapper, /_cad_document_target\(app, document_pin\)/);
-  assert.match(wrapper, /_cad_document_design\(cast\('_CadDocument', doc\)\)/);
-  assert.match(wrapper, /_cad_entity_context\(doc, design\)/);
-  assert.match(wrapper, /entity_attribute_get\(ctx, request\['data'\]\)/);
+  assert.match(
+    wrapper,
+    /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(document_pin\)/
+  );
+  assert.match(
+    wrapper,
+    /doc = _cad_document_target_identity\(\[app\.documents\.item\(index\) for index in range\(app\.documents\.count\)\], cad_document_name, cad_document_creation_id\)/
+  );
+  assert.match(wrapper, /_cad_document_design\(doc\)/);
+  assert.match(
+    wrapper,
+    /_cad_entity_context\(cast\('adsk\.core\.Document', doc\), design\)/
+  );
+  assert.match(wrapper, /data = cast\('dict\[str, object\]', json\.loads\(/);
+  assert.match(wrapper, /entity_attribute_get\(ctx, data\)/);
   assert.match(wrapper, /allow_nan=False/);
   assert.doesNotMatch(
     wrapper,
-    /entity_attribute_set|CAD_HANDLERS|fmcad\.adapters/
+    /request\[['"]document['"]\]|entity_attribute_set|CAD_HANDLERS|fmcad\.adapters/
   );
   assert.match(wrapper, /Pinned document/);
   assert.match(wrapper, /pinned-creation/);
+});
+
+test("known document literals keep optional file and version guards", async () => {
+  const runtime = createCadRuntime({
+    sourceRoot: root,
+    methods: [cadMethod],
+  });
+  const pins = [
+    {
+      document: { ...document, fileId: "attribute-file" },
+      expected: [
+        "_cad_document_pin_validate_file_id",
+        "_cad_document_pin_verify_file_id",
+      ],
+      excluded: ["_cad_document_pin_verify_version", "versionNumber"],
+    },
+    {
+      document: { ...document, fileId: "attribute-file", version: 4 },
+      expected: [
+        "_cad_document_pin_validate_version",
+        "_cad_document_pin_verify_version",
+        "versionNumber",
+      ],
+      excluded: ["_cad_document_pin_verify_file_id"],
+    },
+  ];
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+
+  for (const { document: pin, expected, excluded } of pins) {
+    const prepared = runtime.prepare({
+      operation: "entity.attribute.get",
+      data: { ref: { kind: "component", name: "root" }, group: "coverage" },
+      document: pin,
+    });
+    const code = prepared.request.code;
+    assert.ok(
+      code.includes(`document_pin: dict[str, object] = ${JSON.stringify(pin)}`)
+    );
+    assert.doesNotMatch(
+      code,
+      /_cad_document_pin_names\(|_cad_document_pin_identity\(|request\[['"]document['"]\]/
+    );
+    for (const required of expected)
+      assert.ok(code.includes(required), required);
+    for (const unused of excluded) assert.ok(!code.includes(unused), unused);
+    const checked = await admission.check(admission.prepare(code));
+    assert.equal(checked.report.status, "passed", JSON.stringify(pin));
+    assert.deepEqual(checked.report.diagnostics, [], JSON.stringify(pin));
+  }
 });
 
 test("entity.attribute.get reads one exact name and returns the real owner", () => {
