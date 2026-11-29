@@ -68,6 +68,9 @@ export const cadMethod: CadMethodModule = {
   operation: "param.apply",
   roots: ({ data, document }) => {
     const mode = applyMode(data);
+    const documentPinPlan = cadDocumentPinPlan(document, {
+      narrowNameCID: true,
+    });
     return [
       "_cad_document_design",
       "_param_apply_plan",
@@ -76,10 +79,11 @@ export const cadMethod: CadMethodModule = {
       "_param_apply_write",
       ...(mode.guard ? [mode.guard] : []),
       mode.writer,
-      ...cadDocumentPinPlan(document).roots,
+      ...documentPinPlan.roots,
     ];
   },
-  conditions: ({ document }) => cadDocumentPinPlan(document).conditions,
+  conditions: ({ document }) =>
+    cadDocumentPinPlan(document, { narrowNameCID: true }).conditions,
   definitions: [
     ...cadDocumentPinDefinitions,
     ...cadEntityContextDefinitions,
@@ -261,6 +265,9 @@ export const cadMethod: CadMethodModule = {
         "param.apply accepts parameters, overwrite, confirm only"
       );
     const mode = applyMode(data);
+    const documentPinPlan = cadDocumentPinPlan(document, {
+      narrowNameCID: true,
+    });
     const serializedData = JSON.stringify({
       parameters: data["parameters"],
     });
@@ -275,7 +282,7 @@ export const cadMethod: CadMethodModule = {
       "import adsk.fusion",
       "app = adsk.core.Application.get()",
       `pin = cast("dict[str, object]", json.loads(${JSON.stringify(serializedPin)}))`,
-      ...cadDocumentPinPlan(document).selectionLines({
+      ...documentPinPlan.selectionLines({
         app: "app",
         pin: "pin",
         document: "doc",

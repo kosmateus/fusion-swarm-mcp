@@ -255,12 +255,51 @@ test("param.apply selects only the document-pin branches required by the pin", (
   assert.ok(!byFile.includes("versionNumber"));
   assert.ok(byFile.includes("def _cad_document_pin_validate_file_id("));
   assert.ok(byFile.includes("def _cad_document_pin_verify_file_id("));
+  assert.ok(byFile.includes("_CAD_TYPEVAR"));
+  assert.ok(byFile.includes("_CadPinApplicationT"));
 
   assert.ok(!byVersion.includes("def _cad_document_pin_validate_file_id("));
   assert.ok(!byVersion.includes("def _cad_document_pin_verify_file_id("));
   assert.ok(byVersion.includes("def _cad_document_pin_validate_version("));
   assert.ok(byVersion.includes("def _cad_document_pin_verify_version("));
   assert.ok(byVersion.includes("versionNumber"));
+  assert.ok(byVersion.includes("_CAD_TYPEVAR"));
+  assert.ok(byVersion.includes("_CadPinApplicationT"));
+});
+
+test("param.apply NameCID payloads omit generic selector typing in every mode", async () => {
+  const parameters = [{ name: "size", expression: "1 mm", unit: "mm" }];
+  const inputs: Array<[string, JsonValue]> = [
+    ["default", { parameters }],
+    ["overwrite", { parameters, overwrite: true }],
+    ["confirm", { parameters, overwrite: true, confirm: true }],
+  ];
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+
+  for (const [mode, data] of inputs) {
+    const code = prepare(data).request.code;
+    for (const absent of [
+      "_CAD_GENERIC",
+      "_CAD_TYPEVAR",
+      "_CadPinDocumentT",
+      "_CadPinApplicationT",
+      "class _CadPinDocuments",
+      "class _CadPinApplication",
+      "_CadPinFileIdDocument",
+      "_CadPinVersionDocument",
+      'cast("_CadPinApplication',
+    ])
+      assert.ok(!code.includes(absent), `${mode}: ${absent}`);
+    assert.ok(code.includes("app = adsk.core.Application.get()"), mode);
+    assert.match(
+      code,
+      /def _cad_document_target_identity\(documents: '?list\[_CadPinDocument\]'?/
+    );
+    assert.ok(code.includes("allDocumentReferences"), mode);
+    await admission.check(admission.prepare(code));
+  }
 });
 
 test("param.apply validates the full batch before its first mutation", () => {
