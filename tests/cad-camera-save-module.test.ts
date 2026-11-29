@@ -107,7 +107,8 @@ const runPython = (
   code: string,
   invalidDesign = false,
   dataFileId: string | null = null,
-  dataFileVersionNumber = 7
+  dataFileVersionNumber = 7,
+  documentPin: DocumentPin = pin
 ) =>
   spawnSync(
     "python3",
@@ -145,8 +146,8 @@ camera = types.SimpleNamespace(
 )
 save_calls = []
 document = types.SimpleNamespace(
-    name=${JSON.stringify(pin.name)},
-    creationId=${JSON.stringify(pin.creationId)},
+    name=${JSON.stringify(documentPin.name)},
+    creationId=${JSON.stringify(documentPin.creationId)},
     dataFile=${
       dataFileId === null
         ? "None"
@@ -197,12 +198,12 @@ test("camera.save compiles a minimal name and creationId pin", async () => {
     "def camera_save(",
     "def _camera_active_viewport(",
     "def _camera_snapshot(",
-    "def _cad_document_pin_names(",
+    "def _cad_document_pin_fields(",
     "def _cad_document_target_identity(",
     "def _cad_document_design(",
     'itemByProductType("DesignProductType")',
     '"units": "cm"',
-    "cad_document_name, cad_document_creation_id = _cad_document_pin_names(pin)",
+    `cad_document_name, cad_document_creation_id = _cad_document_pin_fields(${JSON.stringify(pin)})`,
     "doc = _cad_document_target_identity([app.documents.item(index) for index in range(app.documents.count)], cad_document_name, cad_document_creation_id)",
   ])
     assert.ok(code.includes(source), source);
@@ -210,9 +211,14 @@ test("camera.save compiles a minimal name and creationId pin", async () => {
     "camera_restore",
     "camera_set",
     "_camera_apply",
+    "_cad_document_pin_names",
+    "_cad_document_pin_identity",
+    "request = ",
+    "json.loads(",
+    'cast("dict[str, object]"',
+    "isinstance(pin, dict)",
     "DataFileFolderProject",
     "_cad_document_target(",
-    "_cad_document_pin_identity(",
     "cad_document_pin, cad_document_name, cad_document_creation_id",
     "_CadApplication",
     "_CadPinFileIdDocument",
@@ -236,18 +242,14 @@ test("camera.save compiles a minimal name and creationId pin", async () => {
     "class _CadPinApplication",
     "_CadPinDocuments[",
     "_CadPinApplication[",
-    'cast("dict[str, object]", request["document"])',
   ])
     assert.ok(!code.includes(unrelated), unrelated);
   assert.doesNotMatch(code, /^from typing import cast$/m);
   assert.match(code, /^from typing import cast as _cad_document_cast$/m);
   assert.doesNotMatch(code, /\bcast\(/);
   assert.ok(code.includes("app = adsk.core.Application.get()"));
-  assert.ok(
-    code.includes('_cad_document_cast("dict[str, object]", json.loads(')
-  );
+  assert.ok(code.includes(JSON.stringify(pin)));
   assert.ok(code.includes('_cad_document_cast("adsk.core.Document", doc)'));
-  assert.ok(code.includes("if not isinstance(pin, dict):"));
   assert.ok(code.includes("camera_save(app, _cad_document_cast("));
   await admission.check(admission.prepare(code));
 
@@ -270,6 +272,31 @@ test("camera.save compiles a minimal name and creationId pin", async () => {
   });
 });
 
+test("camera.save embeds an escaped host pin as an executable Python literal", async () => {
+  const escapedPin: DocumentPin = {
+    name: 'Camera "Ω" \\\nline',
+    creationId: 'camera-Ω-\\-quote"',
+  };
+  const code = prepare(escapedPin, "camera-compiler-escaped-pin").request.code;
+
+  assert.ok(
+    code.includes(`_cad_document_pin_fields(${JSON.stringify(escapedPin)})`)
+  );
+  assert.doesNotMatch(
+    code,
+    /json\.loads\(|request\s*=|cast\("dict\[str, object\]"/
+  );
+  await admission.check(admission.prepare(code));
+
+  const execution = runPython(code, false, null, 7, escapedPin);
+  assert.equal(execution.status, 0, execution.stderr);
+  assert.deepEqual(JSON.parse(execution.stdout).state.document, {
+    creationId: escapedPin.creationId,
+    name: escapedPin.name,
+    dataFileId: null,
+  });
+});
+
 test("camera.save fileId pin emits only file identity guards", async () => {
   const filePin = { ...pin, fileId: "camera-file" };
   const code = prepare(filePin, "camera-compiler-file-pin").request.code;
@@ -285,16 +312,22 @@ test("camera.save fileId pin emits only file identity guards", async () => {
     code,
     /camera_save\(_cad_document_cast\("adsk\.core\.Application", app\)/
   );
-  assert.ok(!code.includes('cast("dict[str, object]", request["document"])'));
   assert.doesNotMatch(code, /^from typing import cast$/m);
   assert.match(code, /^from typing import cast as _cad_document_cast$/m);
   assert.doesNotMatch(code, /\bcast\(/);
-  assert.match(
+  assert.match(code, /pin: dict\[str, object\] = \{/);
+  assert.ok(code.includes(JSON.stringify(filePin)));
+  assert.doesNotMatch(
     code,
-    /request = _cad_document_cast\("dict\[str, object\]", json\.loads\(/
+    /json\.loads\(|request\s*=|cast\("dict\[str, object\]"/
   );
   assert.match(code, /_cad_document_cast\("adsk\.core\.Document", doc\)/);
-  assert.ok(code.includes("if not isinstance(pin, dict):"));
+  assert.match(code, /_cad_document_pin_fields\(pin\)/);
+  assert.doesNotMatch(
+    code,
+    /_cad_document_pin_names|_cad_document_pin_identity/
+  );
+  assert.doesNotMatch(code, /isinstance\(pin, dict\)/);
   for (const unrelated of [
     "_cad_document_target(",
     "_CadApplication",
@@ -363,16 +396,22 @@ test("camera.save version pin retains exact file and version guards", async () =
     code,
     /camera_save\(_cad_document_cast\("adsk\.core\.Application", app\)/
   );
-  assert.ok(!code.includes('cast("dict[str, object]", request["document"])'));
   assert.doesNotMatch(code, /^from typing import cast$/m);
   assert.match(code, /^from typing import cast as _cad_document_cast$/m);
   assert.doesNotMatch(code, /\bcast\(/);
-  assert.match(
+  assert.match(code, /pin: dict\[str, object\] = \{/);
+  assert.ok(code.includes(JSON.stringify(versionPin)));
+  assert.doesNotMatch(
     code,
-    /request = _cad_document_cast\("dict\[str, object\]", json\.loads\(/
+    /json\.loads\(|request\s*=|cast\("dict\[str, object\]"/
   );
   assert.match(code, /_cad_document_cast\("adsk\.core\.Document", doc\)/);
-  assert.ok(code.includes("if not isinstance(pin, dict):"));
+  assert.match(code, /_cad_document_pin_fields\(pin\)/);
+  assert.doesNotMatch(
+    code,
+    /_cad_document_pin_names|_cad_document_pin_identity/
+  );
+  assert.doesNotMatch(code, /isinstance\(pin, dict\)/);
   assert.doesNotMatch(code, /_CadApplication/);
   assert.doesNotMatch(code, /_cad_document_target\(/);
   await admission.check(admission.prepare(code));
