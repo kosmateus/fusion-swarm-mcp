@@ -7,6 +7,7 @@ import { createCadRuntime } from "../src/cad";
 import { cadMethod } from "../src/cad/methods/document-status";
 import type { DocumentPin } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const sourceRoot = resolve(__dirname, "../..");
 const admission = createPythonAdmission({
@@ -147,6 +148,145 @@ app = types.SimpleNamespace(
     folderId: "folder-1",
     projectId: "project-1",
   });
+});
+
+test("document.status prepares a no-result Native payload with the same status output", async () => {
+  const runtime = createCadRuntime({ sourceRoot, methods: [cadMethod] });
+  const document: DocumentPin = {
+    name: "Exact target",
+    creationId: "target-creation",
+  };
+  const prepared = runtime.prepare({
+    operation: "document.status",
+    data: {},
+    document,
+    requestId: "document-status-no-result",
+  });
+
+  assert.equal(prepared.request.resultMode, "none");
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode
+  );
+  assert.equal(
+    native.sourceHash,
+    createHash("sha256").update(prepared.request.code).digest("hex")
+  );
+  assert.equal(
+    native.wireHash,
+    createHash("sha256").update(native.code).digest("hex")
+  );
+  assert.doesNotMatch(
+    native.code,
+    /_swarm_scope(?:\.get|\["_mcp_result"\])|str\(_swarm_scope/
+  );
+  assert.match(native.code, /"returnValue": None/);
+  assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
+  assert.match(native.code, /_swarm_assert_target\(\)/);
+  await admission.check(admission.prepare(native.code));
+
+  const harness = String.raw`
+import contextlib, io, json, sys, types
+adsk = types.ModuleType("adsk")
+adsk.__path__ = []
+core = types.ModuleType("adsk.core")
+class Application:
+    @staticmethod
+    def get():
+        return app
+core.Application = Application
+adsk.core = core
+sys.modules.update({"adsk": adsk, "adsk.core": core})
+
+project = types.SimpleNamespace(id="project-1")
+folder = types.SimpleNamespace(id="folder-1", parentProject=project)
+file = types.SimpleNamespace(
+    id="file-1", name="Exact target", versionNumber=7,
+    versionId="file-1?version=7", isComplete=True, isReadOnly=False,
+    parentFolder=folder,
+)
+class Document:
+    def __init__(self, name, creation_id):
+        self.name, self.creationId = name, creation_id
+        self.isSaved, self.isModified, self.isValid = True, False, True
+        self.allDocumentReferences = types.SimpleNamespace(count=0)
+        self.dataFileReads = self.activateCalls = 0
+    @property
+    def dataFile(self):
+        self.dataFileReads += 1
+        return file
+    def activate(self):
+        self.activateCalls += 1
+        app.activeDocument = self
+        return True
+class Documents:
+    def __init__(self, values):
+        self.values, self.count = values, len(values)
+    def item(self, index):
+        return self.values[index]
+
+peer = Document("Peer", "peer-creation")
+target = Document("Exact target", "target-creation")
+app = types.SimpleNamespace(
+    documents=Documents([peer, target]),
+    activeDocument=peer,
+)
+caller_stdout = io.StringIO()
+namespace = {}
+with contextlib.redirect_stdout(caller_stdout):
+    exec(compile(${JSON.stringify(native.code)}, "<native-document-status>", "exec"), namespace)
+print(json.dumps({
+    "callerStdout": caller_stdout.getvalue(),
+    "nativeResult": json.loads(namespace["_mcp_result"]),
+    "targetDataFileReads": target.dataFileReads,
+    "targetActivateCalls": target.activateCalls,
+    "peerDataFileReads": peer.dataFileReads,
+}))
+`;
+  const execution = spawnSync(
+    process.env["PYTHON"] ?? "python3",
+    ["-I", "-S", "-B", "-c", harness],
+    { encoding: "utf8", timeout: 15_000, maxBuffer: 1024 * 1024 }
+  );
+  assert.equal(execution.error, undefined, execution.error?.message);
+  assert.equal(execution.status, 0, execution.stdout + execution.stderr);
+  const result = JSON.parse(execution.stdout) as {
+    callerStdout: string;
+    nativeResult: {
+      swarmSourceHash: string;
+      document: { name: string; creationId: string };
+      returnValue: unknown;
+    };
+    targetDataFileReads: number;
+    targetActivateCalls: number;
+    peerDataFileReads: number;
+  };
+  assert.deepEqual(JSON.parse(result.callerStdout), {
+    name: "Exact target",
+    creationId: "target-creation",
+    saved: true,
+    modified: false,
+    fileId: "file-1",
+    fileName: "Exact target",
+    version: 7,
+    versionId: "file-1?version=7",
+    isComplete: true,
+    isReadOnly: false,
+    folderId: "folder-1",
+    projectId: "project-1",
+  });
+  assert.equal(result.nativeResult.swarmSourceHash, prepared.sourceHash);
+  assert.deepEqual(result.nativeResult.document, document);
+  assert.equal(result.nativeResult.returnValue, null);
+  assert.deepEqual(
+    {
+      targetDataFileReads: result.targetDataFileReads,
+      targetActivateCalls: result.targetActivateCalls,
+      peerDataFileReads: result.peerDataFileReads,
+    },
+    { targetDataFileReads: 1, targetActivateCalls: 1, peerDataFileReads: 0 }
+  );
 });
 
 test("public compilation selects only pin guards while retaining status metadata", async () => {
