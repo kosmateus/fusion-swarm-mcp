@@ -755,6 +755,51 @@ test(
 );
 
 test(
+  "IPC transports the generic result mode through its typed request boundary",
+  { skip: process.platform === "win32", timeout: 10_000 },
+  async (t) => {
+    const dir = directory(t);
+    const lifetime = claimBrokerLifetime({ dir, store: lifecycleStore });
+    const endpoint = path.join(dir, "broker.sock");
+    const received: unknown[] = [];
+    const ipc = await listenBrokerIpc(
+      endpoint,
+      async (message) => {
+        received.push(message);
+        return {
+          id: "job-mode",
+          requestId: "mode",
+          state: "queued",
+          sourceHash: "a".repeat(64),
+        };
+      },
+      { assertOwner: lifetime.assertOwned }
+    );
+    t.after(async () => {
+      await ipc.close();
+      lifetime.release();
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const request = {
+      requestId: "mode",
+      code: "pass",
+      document: { name: "Target", creationId: "creation" },
+      resultMode: "none" as const,
+    };
+    await createBrokerIpcClient(endpoint).submit("trusted-client", request);
+    assert.deepEqual(received, [
+      {
+        version: 1,
+        method: "submit",
+        clientId: "trusted-client",
+        input: request,
+      },
+    ]);
+  }
+);
+
+test(
   "client exposes only the typed broker operations and receives host client identity from its port call",
   { skip: process.platform === "win32", timeout: 10_000 },
   async (t) => {

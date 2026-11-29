@@ -218,6 +218,50 @@ test("request IDs are owner-scoped, immutable, and public views omit source code
   );
 });
 
+test("result mode is immutable request identity across queue persistence and restore", async (t) => {
+  const dir = directory(t);
+  const preparedRequests: ExecuteRequest[] = [];
+  const executor = fakeExecutor({
+    prepare: async (input) => {
+      preparedRequests.push(input.request);
+      return new TextEncoder().encode(input.request.code);
+    },
+  });
+  const broker = await fileBackedBroker(dir, executor);
+  const original = {
+    ...request("mode-bound"),
+    resultMode: "none" as "capture" | "none",
+  };
+  const acceptedPromise = broker.submit("owner", original);
+  original.resultMode = "capture";
+  const accepted = await acceptedPromise;
+  await waitState(broker, "owner", "mode-bound", "succeeded");
+
+  const admittedRequest = preparedRequests[0];
+  assert.ok(admittedRequest);
+  assert.equal(Reflect.get(admittedRequest, "resultMode"), "none");
+  assert.ok(Object.isFrozen(admittedRequest));
+  const stored = JSON.parse(
+    fs.readFileSync(path.join(dir, "jobs", accepted.id, "request.json"), "utf8")
+  ) as { request: ExecuteRequest };
+  assert.equal(Reflect.get(stored.request, "resultMode"), "none");
+
+  const changed = { ...request("mode-bound"), resultMode: "capture" as const };
+  await assert.rejects(broker.submit("owner", changed), {
+    code: "REQUEST_CONFLICT",
+  });
+  await broker.internal.shutdown();
+
+  const restored = await fileBackedBroker(dir, fakeExecutor());
+  assert.equal((await restored.get("owner", "mode-bound")).state, "succeeded");
+  const unchanged = { ...request("mode-bound"), resultMode: "none" as const };
+  assert.equal((await restored.submit("owner", unchanged)).id, accepted.id);
+  await assert.rejects(restored.submit("owner", changed), {
+    code: "REQUEST_CONFLICT",
+  });
+  await restored.internal.shutdown();
+});
+
 test("preparation is bounded at ten while physical execution remains single-turn", async (t) => {
   let preparing = 0;
   let maximumPreparing = 0;
