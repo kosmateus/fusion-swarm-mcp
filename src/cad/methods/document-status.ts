@@ -14,6 +14,7 @@ const cadDocumentStatusPinPlan = (document: CadMethodBuildInput["document"]) =>
 
 export const cadMethod: CadMethodModule = {
   operation: "document.status",
+  resultMode: "none",
   roots: (input) => [
     "_document_status",
     ...(cadDocumentStatusPinPlan(input.document).conditions
