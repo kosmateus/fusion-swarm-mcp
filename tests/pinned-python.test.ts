@@ -37,6 +37,100 @@ sys.modules["adsk"] = adsk
 sys.modules["adsk.core"] = core
 `;
 
+test("explicit handoff passes the checked handle without another document lookup", async () => {
+  const admission = createPythonAdmission({
+    typingRoot: resolve(__dirname, "../../runtime/python/typing"),
+  });
+  const caller = [
+    "from typing import TYPE_CHECKING, cast",
+    "if TYPE_CHECKING:",
+    "    import adsk.core",
+    'doc = cast("adsk.core.Document", globals()["__swarm_document__"])',
+    'assert doc.name == "target"',
+    'assert doc.creationId == "target"',
+    'globals()["_" + "mcp_result"] = doc.creationId',
+    "",
+  ].join("\n");
+  for (const extra of [
+    {},
+    { fileId: "file" },
+    { fileId: "file", version: 7 },
+  ]) {
+    for (const mode of ["capture", "none"] as const) {
+      const prepared = preparePinnedPython(
+        caller,
+        { name: "target", creationId: "target", ...extra },
+        mode,
+        false,
+        "__swarm_document__"
+      );
+      await admission.check(admission.prepare(prepared.code));
+      const child = spawnSync(
+        "python3",
+        [
+          "-I",
+          "-c",
+          sdk +
+            `
+calls = []
+def fetch(index):
+    calls.append(index)
+    return app.documents.items[index]
+app.documents.item = fetch
+app.activeDocument = app.documents.items[0]
+app.documents.items[1].dataFile = types.SimpleNamespace(id="file", versionNumber=7)
+` +
+            prepared.code +
+            `
+assert calls == [0, 1], calls
+assert app.activeDocument is app.documents.items[0]
+print(_mcp_result)
+`,
+        ],
+        { encoding: "utf8" }
+      );
+      assert.equal(child.status, 0, child.stderr);
+      assert.equal(
+        JSON.parse(child.stdout).returnValue,
+        mode === "capture" ? "target" : null
+      );
+      assert.match(prepared.code, /"__swarm_document__": _swarm_document/);
+      assert.doesNotMatch(
+        prepared.code,
+        /activeDocument|\.activate\(|_swarm_app/
+      );
+      if (mode === "none") assert.doesNotMatch(prepared.code, /_swarm_scope/);
+    }
+  }
+  const closesBoundTarget = preparePinnedPython(
+    caller + "doc.close(False)\n",
+    { name: "target", creationId: "target" },
+    "none",
+    false,
+    "__swarm_document__"
+  );
+  await admission.check(admission.prepare(closesBoundTarget.code));
+  const closed = spawnSync(
+    "python3",
+    ["-I", "-c", sdk + closesBoundTarget.code],
+    { encoding: "utf8" }
+  );
+  assert.notEqual(closed.status, 0);
+  assert.match(closed.stderr, /DOCUMENT_IDENTITY_MISMATCH/);
+  assert.equal(closed.stdout, "");
+  assert.throws(
+    () =>
+      preparePinnedPython(
+        caller,
+        { name: "target", creationId: "target" },
+        "none",
+        true,
+        "__swarm_document__"
+      ),
+    /documentBinding requires activateDocument: false/
+  );
+});
+
 test("each pinned document candidate is fetched once for both identities and the match", () => {
   for (const optional of [
     {},

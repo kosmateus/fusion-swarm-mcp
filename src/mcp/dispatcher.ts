@@ -147,6 +147,7 @@ export const createMcpDispatcher = (
                   "timeoutMs",
                   "resultMode",
                   "activateDocument",
+                  "documentBinding",
                 ],
                 "execute_python arguments"
               );

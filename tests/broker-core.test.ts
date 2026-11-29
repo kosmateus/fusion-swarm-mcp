@@ -274,12 +274,17 @@ test("background activation policy is immutable and survives queue restore", asy
       },
     })
   );
-  const original = { ...request("background"), activateDocument: false };
+  const original = {
+    ...request("background"),
+    activateDocument: false,
+    documentBinding: "__swarm_document__" as const,
+  };
   const pending = broker.submit("owner", original);
   original.activateDocument = true;
   const accepted = await pending;
   await waitState(broker, "owner", "background", "succeeded");
   assert.equal(seen[0]?.activateDocument, false);
+  assert.equal(seen[0]?.documentBinding, "__swarm_document__");
   assert.ok(Object.isFrozen(seen[0]));
   const stored: unknown = JSON.parse(
     fs.readFileSync(path.join(dir, "jobs", accepted.id, "request.json"), "utf8")
@@ -288,10 +293,12 @@ test("background activation policy is immutable and survives queue restore", asy
   assert.deepEqual(stored.request, {
     ...request("background"),
     activateDocument: false,
+    documentBinding: "__swarm_document__",
   });
   for (const changed of [
     request("background"),
     { ...request("background"), activateDocument: true },
+    { ...request("background"), activateDocument: false },
   ]) {
     await assert.rejects(broker.submit("owner", changed), {
       code: "REQUEST_CONFLICT",
@@ -304,13 +311,20 @@ test("background activation policy is immutable and survives queue restore", asy
       await restored.submit("owner", {
         ...request("background"),
         activateDocument: false,
+        documentBinding: "__swarm_document__",
       })
     ).id,
     accepted.id
   );
-  await assert.rejects(restored.submit("owner", original), {
-    code: "REQUEST_CONFLICT",
-  });
+  await assert.rejects(
+    restored.submit("owner", {
+      ...request("background"),
+      activateDocument: false,
+    }),
+    {
+      code: "REQUEST_CONFLICT",
+    }
+  );
   await restored.internal.shutdown();
 });
 

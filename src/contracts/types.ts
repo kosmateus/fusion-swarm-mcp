@@ -25,6 +25,8 @@ export interface ExecuteRequest {
   /** False avoids implicit activation and requires a valid, unchanged target afterwards.
    * Omitted/true preserves the legacy active-document execution lifecycle. */
   readonly activateDocument?: boolean;
+  /** Explicit globals key for the checked target handle; requires background execution. */
+  readonly documentBinding?: "__swarm_document__";
 }
 
 export type JobState =

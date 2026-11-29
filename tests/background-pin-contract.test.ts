@@ -26,3 +26,24 @@ test("background pin accepts only explicit boolean values", () => {
     );
   }
 });
+
+test("document handle binding requires the explicit nonactivating policy", () => {
+  const input = {
+    ...request,
+    activateDocument: false,
+    documentBinding: "__swarm_document__",
+  };
+  assert.deepEqual(decodeExecuteRequest(input), input);
+  for (const documentBinding of [null, false, "doc", {}, []]) {
+    assert.throws(
+      () => decodeExecuteRequest({ ...input, documentBinding }),
+      /documentBinding/
+    );
+  }
+  for (const activateDocument of [undefined, true]) {
+    assert.throws(
+      () => decodeExecuteRequest({ ...input, activateDocument }),
+      /documentBinding requires activateDocument: false/
+    );
+  }
+});

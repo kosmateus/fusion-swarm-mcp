@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { DocumentPin, ResultMode } from "../contracts";
+import type { DocumentPin, ExecuteRequest, ResultMode } from "../contracts";
 
 /** Literal caller unit stays intact, including future imports and its own globals.
  * The admission checker analyzes both the wrapper and the literal compile unit. */
@@ -7,19 +7,25 @@ export const preparePinnedPython = (
   code: string,
   document: DocumentPin,
   resultMode: ResultMode = "capture",
-  activateDocument = true
+  activateDocument = true,
+  documentBinding?: ExecuteRequest["documentBinding"]
 ) => {
+  if (documentBinding !== undefined && activateDocument)
+    throw new TypeError("documentBinding requires activateDocument: false");
   const sourceHash = createHash("sha256").update(code, "utf8").digest("hex");
   const returnValue =
     resultMode === "none"
       ? "None"
       : 'str(_swarm_scope["_mcp_result"]) if _swarm_scope.get("_mcp_result") is not None else None';
+  const initialScope =
+    documentBinding === undefined
+      ? '{"__name__": "__main__"}'
+      : '{"__name__": "__main__", "__swarm_document__": _swarm_document}';
   const scopeDeclaration =
     resultMode === "none"
       ? ""
-      : '_swarm_scope: dict[str, object] = {"__name__": "__main__"}\n';
-  const scope =
-    resultMode === "none" ? '{"__name__": "__main__"}' : "_swarm_scope";
+      : `_swarm_scope: dict[str, object] = ${initialScope}\n`;
+  const scope = resultMode === "none" ? initialScope : "_swarm_scope";
   const activation = activateDocument
     ? `if _swarm_app.activeDocument != _swarm_document:
     if not _swarm_document.activate():
@@ -36,12 +42,14 @@ if _swarm_app.activeDocument != _swarm_document:
   const validityCheck = activateDocument
     ? ""
     : '    if not _swarm_document.isValid:\n        raise ValueError("DOCUMENT_IDENTITY_MISMATCH")\n';
+  const documents = activateDocument
+    ? "_swarm_app = adsk.core.Application.get()\n_swarm_documents = _swarm_app.documents"
+    : "_swarm_documents = adsk.core.Application.get().documents";
   const source = `import adsk.core
 import os as _swarm_os
 import json as _swarm_json
 
-_swarm_app = adsk.core.Application.get()
-_swarm_documents = _swarm_app.documents
+${documents}
 _swarm_matches = [
     _swarm_candidate
     for i in range(_swarm_documents.count)
