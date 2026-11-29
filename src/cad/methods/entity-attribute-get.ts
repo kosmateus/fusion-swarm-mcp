@@ -234,6 +234,7 @@ export const buildEntityAttributeGetWrapper = (
 
 export const cadMethod: CadMethodModule = {
   operation: "entity.attribute.get",
+  resultMode: "none",
   roots: (input) => [
     ...(referencePlan(input) === "parameter-name"
       ? [

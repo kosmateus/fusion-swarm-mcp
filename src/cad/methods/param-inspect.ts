@@ -72,6 +72,7 @@ const parameterSelection = (input: CadMethodBuildInput): ParameterSelection => {
 
 export const cadMethod: CadMethodModule = {
   operation: "param.inspect",
+  resultMode: "none",
   roots: (input) => {
     const selection = parameterSelection(input);
     if (selection.names === undefined)

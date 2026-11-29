@@ -7,6 +7,7 @@ import { createCadRuntime } from "../src/cad";
 import { entityAttributeGetReferencePlan } from "../src/cad/routing/entity-attribute-get-reference-plan";
 import { cadMethod } from "../src/cad/methods/entity-attribute-get";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const root = process.cwd();
 const source = fs.readFileSync(
@@ -414,6 +415,36 @@ assert null_attributes.attributes_reads == 1, null_attributes.attributes_reads
     space: "component",
     component: { kind: "component", name: "root" },
   });
+});
+
+test("parameter-name print-only input omits Native caller-result capture", () => {
+  const runtime = createCadRuntime({
+    sourceRoot: root,
+    methods: [cadMethod],
+  });
+  const prepared = runtime.prepare({
+    operation: "entity.attribute.get",
+    data: {
+      ref: {
+        kind: "parameter",
+        query: { kind: "parameter", filters: { name: "model-dimension" } },
+      },
+      group: "fmcad.parameter",
+      name: "metadata",
+    },
+    document,
+  });
+  assert.equal(prepared.request.resultMode, "none");
+
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode
+  );
+  assert.match(native.code, /"returnValue": None/);
+  assert.equal(native.code.includes('_swarm_scope["_mcp_result"]'), false);
+  assert.equal(native.code.includes('_swarm_scope.get("_mcp_result")'), false);
+  assert.equal(native.code.includes("str(_swarm_scope"), false);
 });
 
 test("registered method binds the exact document and read-only handler", () => {

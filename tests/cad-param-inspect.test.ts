@@ -6,6 +6,7 @@ import test from "node:test";
 import { createCadRuntime } from "../src/cad";
 import { cadMethod } from "../src/cad/methods/param-inspect";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 
 const sourceRoot = resolve(__dirname, "../..");
@@ -132,6 +133,29 @@ const prepare = (data: JsonValue, pin: DocumentPin = document) =>
     document: pin,
     requestId: "param-inspect-offline",
   });
+
+test("param.inspect print-only inputs omit Native caller-result capture", () => {
+  for (const data of [
+    { includeModel: true, names: ["d1"] },
+    { includeModel: true },
+  ]) {
+    const prepared = prepare(data);
+    assert.equal(prepared.request.resultMode, "none");
+
+    const native = preparePinnedPython(
+      prepared.request.code,
+      prepared.request.document,
+      prepared.request.resultMode
+    );
+    assert.match(native.code, /"returnValue": None/);
+    assert.equal(native.code.includes('_swarm_scope["_mcp_result"]'), false);
+    assert.equal(
+      native.code.includes('_swarm_scope.get("_mcp_result")'),
+      false
+    );
+    assert.equal(native.code.includes("str(_swarm_scope"), false);
+  }
+});
 
 const run = (data: JsonValue, mode = "normal") => {
   const prepared = prepare(data);
