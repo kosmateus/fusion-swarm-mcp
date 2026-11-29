@@ -25,6 +25,20 @@ export const entityGeometrySourceSymbol = (kind: unknown): string => {
   return geometrySymbol(kind);
 };
 
+/** The caller supplies the concrete interval, not a whole-query fallback flag. */
+export const entityCountIntervalSourceSymbol = (value: unknown): string => {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    return "_entity_count_interval_exact";
+  const keys = Object.keys(value);
+  if (keys.length === 0 || keys.some((key) => key !== "min" && key !== "max"))
+    throw new Error("Count interval requires only min and/or max bounds.");
+  return Object.hasOwn(value, "min")
+    ? Object.hasOwn(value, "max")
+      ? "_entity_count_interval_bounds"
+      : "_entity_count_interval_min"
+    : "_entity_count_interval_max";
+};
+
 const geometryDefinitions: readonly CadSourceDefinition[] = geometryKinds.map(
   (kind) => ({
     symbol: geometrySymbol(kind),
@@ -63,10 +77,35 @@ export const cadEntityQueryFacetDefinitions: readonly CadSourceDefinition[] = [
     symbol: "_entity_count_interval",
     sourceId: "shared.entity-query.count-interval",
     dependencies: [
-      { symbol: "_entity_count" },
-      { symbol: "_entity_interval_limits" },
+      { symbol: "_entity_count_interval_exact" },
+      { symbol: "_entity_count_interval_min" },
+      { symbol: "_entity_count_interval_max" },
+      { symbol: "_entity_count_interval_bounds" },
+      { symbol: "_entity_object" },
+      { symbol: "_entity_input_keys" },
     ],
   },
+  {
+    symbol: "_entity_count_interval_exact",
+    sourceId: "shared.entity-query.count-interval-exact",
+    dependencies: [{ symbol: "_entity_count" }],
+  },
+  {
+    symbol: "_entity_count_interval_entries",
+    sourceId: "shared.entity-query.count-interval-entries",
+    dependencies: [
+      { symbol: "_entity_object" },
+      { symbol: "_entity_input_keys" },
+    ],
+  },
+  ...["min", "max", "bounds"].map((shape) => ({
+    symbol: `_entity_count_interval_${shape}`,
+    sourceId: `shared.entity-query.count-interval-${shape}`,
+    dependencies: [
+      { symbol: "_entity_count" },
+      { symbol: "_entity_count_interval_entries" },
+    ],
+  })),
   {
     symbol: "_entity_metric_stats",
     sourceId: "shared.entity-query.metric-stats",
@@ -97,6 +136,29 @@ export const cadEntityQueryFacetDefinitions: readonly CadSourceDefinition[] = [
     sourceId: "shared.entity-query.geometry-type-reasons",
     dependencies: [],
   },
+  ...[
+    "_cad_direction_values",
+    "_entity_position_delta",
+    "_entity_plane_position_distance",
+    "_entity_axis_position_distance",
+    "_entity_point_position_distance",
+    "_entity_bbox_inside",
+    "_entity_bbox_intersects",
+    "_entity_level_center",
+    "_entity_level_endpoint",
+  ].map((symbol) => ({
+    symbol,
+    sourceId: `shared.entity-query.${symbol}`,
+    dependencies: (symbol === "_entity_plane_position_distance"
+      ? ["_cad_direction_values"]
+      : symbol === "_entity_axis_position_distance"
+        ? ["_cad_direction_values", "math"]
+        : symbol === "_entity_point_position_distance" ||
+            symbol === "_cad_direction_values"
+          ? ["math"]
+          : []
+    ).map((dependency) => ({ symbol: dependency })),
+  })),
 ];
 
 export const cadEntityQueryFacetSources: readonly CadSourceReference[] =
@@ -152,7 +214,11 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_cad_direction",
     sourceId: "shared.entity-query.cad-direction",
-    dependencies: [{ symbol: "math" }],
+    dependencies: [
+      { symbol: "math" },
+      { symbol: "_cad_cast" },
+      { symbol: "_cad_direction_values" },
+    ],
   },
   {
     symbol: "_cad_parameter_info",
@@ -439,6 +505,14 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
     sourceId: "shared.entity-query.entity-reasons",
     dependencies: [
       { symbol: "_entity_name_reasons" },
+      { symbol: "_entity_position_delta" },
+      { symbol: "_entity_plane_position_distance" },
+      { symbol: "_entity_axis_position_distance" },
+      { symbol: "_entity_point_position_distance" },
+      { symbol: "_entity_bbox_inside" },
+      { symbol: "_entity_bbox_intersects" },
+      { symbol: "_entity_level_center" },
+      { symbol: "_entity_level_endpoint" },
       { symbol: "_entity_geometry_type_reasons" },
       { symbol: "_ENTITY_TYPES" },
       { symbol: "_cad_cast" },

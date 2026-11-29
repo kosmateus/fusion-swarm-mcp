@@ -61,6 +61,10 @@ def _cad_direction(value: object) -> list[float]:
         if isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item):
             raise ValueError('Direction must be three finite unitless numbers')
         values.append(item)
+    return _cad_direction_values(values)
+
+
+def _cad_direction_values(values: "Sequence[int | float]") -> list[float]:
     norm = math.hypot(*values)
     if norm == 0 or not math.isfinite(norm):
         raise ValueError('Direction cannot be zero or have non-finite magnitude')
@@ -459,8 +463,50 @@ def _entity_count(value: object, label: str) -> int:
     return value
 
 
-def _entity_count_interval(value: object, label: str) -> tuple[int | float | None, int | float | None]:
-    return _entity_interval_limits(value, label, lambda item: _entity_count(item, label))
+def _entity_count_interval_exact(value: object, label: str) -> tuple[int, int]:
+    number = _entity_count(value, label)
+    return number, number
+
+
+def _entity_count_interval_entries(value: object, label: str,
+                                   keys: tuple[str, ...]) -> dict[str, object]:
+    entries = _entity_object(value, label + ' interval')
+    _entity_input_keys(entries, required=keys)
+    return entries
+
+
+def _entity_count_interval_min(value: object, label: str) -> tuple[int, None]:
+    entries = _entity_count_interval_entries(value, label, ('min',))
+    return _entity_count(entries['min'], label), None
+
+
+def _entity_count_interval_max(value: object, label: str) -> tuple[None, int]:
+    entries = _entity_count_interval_entries(value, label, ('max',))
+    return None, _entity_count(entries['max'], label)
+
+
+def _entity_count_interval_bounds(value: object, label: str) -> tuple[int, int]:
+    entries = _entity_count_interval_entries(value, label, ('min', 'max'))
+    low = _entity_count(entries['min'], label)
+    high = _entity_count(entries['max'], label)
+    if low > high:
+        raise ValueError(label + ' interval min exceeds max')
+    return low, high
+
+
+def _entity_count_interval(value: object, label: str) -> tuple[int | None, int | None]:
+    if not isinstance(value, dict):
+        return _entity_count_interval_exact(value, label)
+    mapping = _cad_cast("dict[object, object]", value)
+    if 'min' in mapping:
+        if 'max' in mapping:
+            return _entity_count_interval_bounds(mapping, label)
+        return _entity_count_interval_min(mapping, label)
+    if 'max' in mapping:
+        return _entity_count_interval_max(mapping, label)
+    entries = _entity_object(mapping, label + ' interval')
+    _entity_input_keys(entries, optional=('min', 'max'))
+    raise ValueError(label + ' interval cannot be empty')
 
 
 def _entity_interval(ctx: "CadContext", value: "JsonValue", label: str,
@@ -907,6 +953,50 @@ def _entity_neighbors(entity: "adsk.core.Base", kind: str) -> list["adsk.core.Ba
     return result
 
 
+def _entity_position_delta(position: "Sequence[int | float]", actual: "Sequence[int | float]") -> list[int | float]:
+    return [a - b for a, b in zip(position, actual)]
+
+
+def _entity_plane_position_distance(delta: "Sequence[int | float]", normal: "Sequence[int | float] | None") -> float:
+    if normal is None:
+        raise ValueError('Plane geometry is missing its normal')
+    return abs(sum(a * b for a, b in zip(delta, _cad_direction_values(normal))))
+
+
+def _entity_axis_position_distance(delta: "Sequence[int | float]", direction: "Sequence[int | float] | None") -> float:
+    if direction is None:
+        raise ValueError('Linear geometry is missing its direction')
+    normalized = _cad_direction_values(direction)
+    dot = sum(a * b for a, b in zip(delta, normalized))
+    return math.hypot(*[a - dot * b for a, b in zip(delta, normalized)])
+
+
+def _entity_point_position_distance(delta: "Sequence[int | float]") -> float:
+    return math.hypot(*delta)
+
+
+def _entity_bbox_inside(actual_min: "Sequence[int | float]", actual_max: "Sequence[int | float]",
+                        wanted_min: "Sequence[int | float]", wanted_max: "Sequence[int | float]",
+                        tolerance: float) -> bool:
+    return not (any(a < b - tolerance for a, b in zip(actual_min, wanted_min)) or
+                any(a > b + tolerance for a, b in zip(actual_max, wanted_max)))
+
+
+def _entity_bbox_intersects(actual_min: "Sequence[int | float]", actual_max: "Sequence[int | float]",
+                            wanted_min: "Sequence[int | float]", wanted_max: "Sequence[int | float]",
+                            tolerance: float) -> bool:
+    return not (any(a > b + tolerance for a, b in zip(actual_min, wanted_max)) or
+                any(a < b - tolerance for a, b in zip(actual_max, wanted_min)))
+
+
+def _entity_level_center(minimum: "Sequence[int | float]", maximum: "Sequence[int | float]", index: int) -> int | float:
+    return (minimum[index] + maximum[index]) / 2
+
+
+def _entity_level_endpoint(values: "Sequence[int | float]", index: int) -> int | float:
+    return values[index]
+
+
 def _entity_reasons(ctx: "CadContext", entity: "adsk.core.Base", row: "JsonRecord",
                     filters: "_EntityNormalizedFilters", frame: "str | JsonObject") -> list[str]:
     geometry_value = row.get('geometry')
@@ -945,22 +1035,16 @@ def _entity_reasons(ctx: "CadContext", entity: "adsk.core.Base", row: "JsonRecor
         if actual is None:
             reasons.append('position unavailable')
         else:
-            delta = [a - b for a, b in zip(position_filter, actual)]
+            delta = _entity_position_delta(position_filter, actual)
             direction = geometry.get('axis', geometry.get('direction'))
             geometry_type = geometry.get('type')
             if geometry_type == 'Plane':
                 normal = geometry.get('normal')
-                if normal is None:
-                    raise ValueError('Plane geometry is missing its normal')
-                distance = abs(sum(a * b for a, b in zip(delta, _cad_direction(normal))))
+                distance = _entity_plane_position_distance(delta, normal)
             elif geometry.get('type') in ('Cylinder', 'InfiniteLine3D'):
-                if direction is None:
-                    raise ValueError('Linear geometry is missing its direction')
-                direction = _cad_direction(direction)
-                dot = sum(a * b for a, b in zip(delta, direction))
-                distance = math.hypot(*[a - dot * b for a, b in zip(delta, direction)])
+                distance = _entity_axis_position_distance(delta, direction)
             else:
-                distance = math.hypot(*delta)
+                distance = _entity_point_position_distance(delta)
             if distance > tolerance:
                 reasons.append('position')
     wanted = filters.get('bbox')
@@ -968,9 +1052,9 @@ def _entity_reasons(ctx: "CadContext", entity: "adsk.core.Base", row: "JsonRecor
         if box is None:
             reasons.append('bbox unavailable')
         elif wanted.get('mode', 'inside') == 'inside':
-            if any(a < b - tolerance for a, b in zip(box['min'], wanted['min'])) or any(a > b + tolerance for a, b in zip(box['max'], wanted['max'])):
+            if not _entity_bbox_inside(box['min'], box['max'], wanted['min'], wanted['max'], tolerance):
                 reasons.append('bbox')
-        elif any(a > b + tolerance for a, b in zip(box['min'], wanted['max'])) or any(a < b - tolerance for a, b in zip(box['max'], wanted['min'])):
+        elif not _entity_bbox_intersects(box['min'], box['max'], wanted['min'], wanted['max'], tolerance):
             reasons.append('bbox')
     level = filters.get('level')
     if level is not None:
@@ -979,11 +1063,11 @@ def _entity_reasons(ctx: "CadContext", entity: "adsk.core.Base", row: "JsonRecor
         if box is None:
             value = None
         elif at == 'center':
-            value = (box['min'][index] + box['max'][index]) / 2
+            value = _entity_level_center(box['min'], box['max'], index)
         elif at == 'min':
-            value = box['min'][index]
+            value = _entity_level_endpoint(box['min'], index)
         else:
-            value = box['max'][index]
+            value = _entity_level_endpoint(box['max'], index)
         if not _entity_in(value, level['value'], tolerance):
             reasons.append('level')
     if 'adjacency' in filters:

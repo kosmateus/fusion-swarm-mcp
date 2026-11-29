@@ -48,11 +48,29 @@ const pythonLiteral = (value: JsonValue): string => {
     .join(", ")}}`;
 };
 
-const method = (suffixes?: readonly string[]): CadMethodModule => ({
-  operation: suffixes ? "file.metadata.suffixed" : "file.metadata",
+const method = (
+  suffixes: readonly string[] | undefined,
+  genericSuffix = false
+): CadMethodModule => ({
+  operation:
+    suffixes === undefined
+      ? "file.metadata"
+      : genericSuffix
+        ? suffixes.length
+          ? "file.metadata.generic-suffix-nonempty"
+          : "file.metadata.generic-suffix-empty"
+        : suffixes.length
+          ? "file.metadata.suffixed"
+          : "file.metadata.empty",
   roots: [
     "_cad_readonly_input_path",
-    ...(suffixes ? ["_cad_readonly_input_suffix"] : []),
+    ...(suffixes === undefined || (!genericSuffix && suffixes.length === 0)
+      ? []
+      : [
+          genericSuffix
+            ? "_cad_readonly_input_suffix"
+            : "_cad_readonly_input_suffix_check",
+        ]),
     "_cad_readonly_input_file",
     "_cad_file_metadata",
   ],
@@ -69,17 +87,21 @@ const method = (suffixes?: readonly string[]): CadMethodModule => ({
       "path" in data
     )
       value = data["path"];
+    const suffixTuple =
+      suffixes === undefined
+        ? undefined
+        : `(${suffixes
+            .map((suffix) => JSON.stringify(suffix))
+            .join(", ")}${suffixes.length === 1 ? "," : ""})`;
     const lines = [
       "import json",
       `path_value: object = ${pythonLiteral(value)}`,
       'path = _cad_readonly_input_path(path_value, "path")',
-      ...(suffixes
-        ? [
-            `_cad_readonly_input_suffix(path, (${suffixes
-              .map((suffix) => JSON.stringify(suffix))
-              .join(", ")}${suffixes.length === 1 ? "," : ""}))`,
-          ]
-        : []),
+      ...(suffixes === undefined || (!genericSuffix && suffixes.length === 0)
+        ? []
+        : [
+            `${genericSuffix ? "_cad_readonly_input_suffix" : "_cad_readonly_input_suffix_check"}(path, ${suffixTuple})`,
+          ]),
       "_cad_readonly_input_file(path)",
       "print(json.dumps(_cad_file_metadata(path), allow_nan=False))",
       "",
@@ -88,11 +110,34 @@ const method = (suffixes?: readonly string[]): CadMethodModule => ({
   },
 });
 
-const methods = [method(), method([".f3d"])];
+const methods = [
+  method(undefined),
+  method([".f3d"]),
+  method([]),
+  method([], true),
+  method([".f3d"], true),
+];
 const runtime = createCadRuntime({ sourceRoot, methods });
-const prepare = (path: JsonValue, suffixed = false) =>
+const operation = (
+  suffixes: readonly string[] | undefined,
+  genericSuffix = false
+) =>
+  suffixes === undefined
+    ? "file.metadata"
+    : genericSuffix
+      ? suffixes.length
+        ? "file.metadata.generic-suffix-nonempty"
+        : "file.metadata.generic-suffix-empty"
+      : suffixes.length
+        ? "file.metadata.suffixed"
+        : "file.metadata.empty";
+const prepare = (
+  path: JsonValue,
+  suffixes?: readonly string[],
+  genericSuffix = false
+) =>
   runtime.prepare({
-    operation: suffixed ? "file.metadata.suffixed" : "file.metadata",
+    operation: operation(suffixes, genericSuffix),
     data: { path },
     document,
     requestId: "cad-file-readonly-offline",
@@ -130,14 +175,35 @@ const admission = createPythonAdmission({
 
 test("read-only file plans emit only the helpers selected for each input", async () => {
   const pathCode = prepare("/tmp/input.bin").request.code;
-  const f3dCode = prepare("/tmp/input.F3D", true).request.code;
+  const emptyCode = prepare("/tmp/input.bin", []).request.code;
+  const f3dCode = prepare("/tmp/input.F3D", [".f3d"]).request.code;
+  const genericEmptyCode = prepare("/tmp/input.bin", [], true).request.code;
+  const genericF3DCode = prepare("/tmp/input.F3D", [".f3d"], true).request.code;
 
   assert.ok(pathCode.includes("def _cad_readonly_input_path("));
   assert.ok(pathCode.includes("def _cad_readonly_input_file("));
   assert.ok(pathCode.includes("def _cad_file_metadata("));
   assert.ok(!pathCode.includes("def _cad_readonly_input_suffix("));
-  assert.ok(f3dCode.includes("def _cad_readonly_input_suffix("));
-  for (const code of [pathCode, f3dCode]) {
+  assert.ok(!pathCode.includes("def _cad_readonly_input_suffix_check("));
+  assert.ok(!emptyCode.includes("def _cad_readonly_input_suffix("));
+  assert.ok(!emptyCode.includes("def _cad_readonly_input_suffix_check("));
+  assert.ok(f3dCode.includes("def _cad_readonly_input_suffix_check("));
+  assert.ok(!f3dCode.includes("def _cad_readonly_input_suffix("));
+  assert.ok(!f3dCode.includes("if suffixes"));
+  for (const code of [genericEmptyCode, genericF3DCode]) {
+    assert.ok(code.includes("def _cad_readonly_input_suffix("));
+    assert.ok(code.includes("def _cad_readonly_input_suffix_check("));
+    assert.ok(
+      code.includes("_cad_readonly_input_suffix_check(path, suffixes)")
+    );
+  }
+  for (const code of [
+    pathCode,
+    emptyCode,
+    f3dCode,
+    genericEmptyCode,
+    genericF3DCode,
+  ]) {
     assert.ok(code.includes("from pathlib import Path"));
     assert.ok(code.includes("path.is_absolute()"));
     assert.ok(code.includes("path.is_file()"));
@@ -179,7 +245,9 @@ test("read-only file plans emit only the helpers selected for each input", async
   }
   assert.ok(f3dCode.includes("path.suffix.lower()"));
   assert.ok(!pathCode.includes("path.suffix.lower()"));
+  assert.ok(!emptyCode.includes("path.suffix.lower()"));
   assert.ok(!pathCode.includes("Expected extension:"));
+  assert.ok(!emptyCode.includes("Expected extension:"));
 });
 
 test("read-only file metadata preserves the historical metadata contract", () => {
@@ -188,21 +256,44 @@ test("read-only file metadata preserves the historical metadata contract", () =>
     const file = join(folder, "not-an-archive.bin");
     const contents = Buffer.from("not a CAD archive");
     writeFileSync(file, contents);
-    const result = parseExecution(prepare(file).request.code);
-    assert.deepEqual(result, {
+    const expected = {
       path: file,
       exists: true,
       bytes: contents.byteLength,
       pathHost: "machine running Fusion",
       geometryVerified: false,
-    });
+    };
+    assert.deepEqual(parseExecution(prepare(file).request.code), expected);
+    assert.deepEqual(parseExecution(prepare(file, []).request.code), expected);
 
     const f3d = join(folder, "uppercase.F3D");
     writeFileSync(f3d, contents);
     assert.equal(
-      parseExecution(prepare(f3d, true).request.code)["bytes"],
+      parseExecution(prepare(f3d, [".f3d"]).request.code)["bytes"],
       contents.byteLength
     );
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("generic suffix plans delegate nonempty checks and preserve empty tuples", () => {
+  const folder = mkdtempSync(
+    join(tmpdir(), "cad-file-readonly-generic-suffix-")
+  );
+  try {
+    const file = join(folder, "input.step");
+    writeFileSync(file, "read-only");
+    assert.equal(
+      parseExecution(prepare(file, [], true).request.code)["bytes"],
+      Buffer.byteLength("read-only")
+    );
+
+    const wrongSuffix = parseExecution(
+      prepare(file, [".f3d"], true).request.code
+    );
+    assert.equal(wrongSuffix["errorType"], "ValueError");
+    assert.match(String(wrongSuffix["error"]), /Expected extension: \.f3d/);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -213,20 +304,21 @@ test("read-only file input preserves path, regular-file, and suffix errors", () 
   try {
     const directory = join(folder, "directory.f3d");
     mkdirSync(directory);
-    const cases: readonly [JsonValue, boolean, RegExp][] = [
-      [null, false, /path must be a nonempty absolute/],
-      [" ", false, /path must be a nonempty absolute/],
-      [42, false, /path must be a nonempty absolute/],
-      ["relative.f3d", false, /Use an absolute path/],
-      [join(folder, "missing.f3d"), false, /Input file does not exist/],
-      [directory, false, /Input file does not exist/],
-      [join(folder, "wrong.step"), true, /Expected extension: \.f3d/],
-      [join(folder, "missing.step"), true, /Expected extension: \.f3d/],
-      [join(folder, "missing.f3d"), true, /Input file does not exist/],
-    ];
+    const cases: readonly [JsonValue, readonly string[] | undefined, RegExp][] =
+      [
+        [null, undefined, /path must be a nonempty absolute/],
+        [" ", undefined, /path must be a nonempty absolute/],
+        [42, undefined, /path must be a nonempty absolute/],
+        ["relative.f3d", undefined, /Use an absolute path/],
+        [join(folder, "missing.f3d"), undefined, /Input file does not exist/],
+        [directory, undefined, /Input file does not exist/],
+        [join(folder, "wrong.step"), [".f3d"], /Expected extension: \.f3d/],
+        [join(folder, "missing.step"), [".f3d"], /Expected extension: \.f3d/],
+        [join(folder, "missing.f3d"), [".f3d"], /Input file does not exist/],
+      ];
 
-    for (const [path, suffixed, expected] of cases) {
-      const result = parseExecution(prepare(path, suffixed).request.code);
+    for (const [path, suffixes, expected] of cases) {
+      const result = parseExecution(prepare(path, suffixes).request.code);
       assert.equal(result["errorType"], "ValueError", String(path));
       assert.match(String(result["error"]), expected, String(path));
     }
