@@ -55,7 +55,8 @@ const resolveSourcePath = (sourceRoot: string, filename: string): string => {
 
 export const loadCadSourceDefinitions = (
   sourceRoot: string,
-  references: readonly CadSourceReference[]
+  references: readonly CadSourceReference[],
+  wrapperSource = ""
 ): readonly SourceInput[] => {
   if (!references.length) return [];
   const canonicalRoot = realpathSync(sourceRoot);
@@ -77,7 +78,7 @@ export const loadCadSourceDefinitions = (
     }
     return { ...reference, source };
   });
-  const encoded = JSON.stringify({ definitions: input });
+  const encoded = JSON.stringify({ definitions: input, wrapperSource });
   const parsed = spawnSync("python3", ["-I", "-S", "-B", extractor], {
     input: encoded,
     encoding: "utf8",
@@ -114,7 +115,8 @@ export const loadCadSourceDefinitions = (
 
 export const resolveCadSourceClosure = (
   sourceRoot: string,
-  method: CadSourcePlan
+  method: CadSourcePlan,
+  wrapperSource = ""
 ): readonly SourceInput[] => {
   const symbols = planPayloadDependencies(
     method.definitions,
@@ -148,10 +150,9 @@ export const resolveCadSourceClosure = (
     return [reference];
   });
   const loaded = new Map(
-    loadCadSourceDefinitions(sourceRoot, selected).map((unit) => [
-      unit.id,
-      unit,
-    ])
+    loadCadSourceDefinitions(sourceRoot, selected, wrapperSource).map(
+      (unit) => [unit.id, unit]
+    )
   );
   return [...sourceIds].map((id) => {
     const unit = loaded.get(id);
@@ -170,7 +171,9 @@ export const prepareRegisteredCadSources = (
     canonicalRoot,
     "src/cad/payload_definitions.py"
   );
-  const units = [...resolveCadSourceClosure(canonicalRoot, method)];
+  const units = [
+    ...resolveCadSourceClosure(canonicalRoot, method, wrapperSource),
+  ];
   const typingReferences = method.typingSources ?? [];
   if (!typingReferences.length) return units;
 
