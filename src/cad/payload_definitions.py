@@ -217,7 +217,7 @@ def bind_function_imports(source, plan, global_sources):
                 or isinstance(child, (ast.Global, ast.Nonlocal))):
             raise ValueError('Import bindings cannot cross nested or dynamic scopes')
         if (isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
-                and child.func.id in ('exec', 'eval', 'locals', 'globals')):
+                and child.func.id in ('exec', 'eval', 'locals', 'globals', 'vars')):
             raise ValueError('Import bindings cannot project dynamic name access')
     initial = []
     for statement in function.body:
@@ -229,7 +229,7 @@ def bind_function_imports(source, plan, global_sources):
     replacements = {}
     removed = set()
     globals_tree = ast.parse('\n'.join(global_sources))
-    if any(isinstance(n, ast.Name) and n.id in ('exec', 'eval', 'locals', 'globals')
+    if any(isinstance(n, ast.Name) and n.id in ('exec', 'eval', 'locals', 'globals', 'vars')
            for n in ast.walk(globals_tree)):
         raise ValueError('Import bindings require static global name access')
     for binding in plan:

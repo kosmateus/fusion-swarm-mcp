@@ -244,6 +244,10 @@ test("import binding rejects rebinding, nested scopes and dynamic name access", 
 `,
     `def helper():
     from typing import cast as _cad_document_cast
+    return vars()
+`,
+    `def helper():
+    from typing import cast as _cad_document_cast
     return [_cad_document_cast for _cad_document_cast in [1]]
 `,
   ];
