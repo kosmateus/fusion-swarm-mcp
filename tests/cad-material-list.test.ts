@@ -141,14 +141,21 @@ test("material.list compiles the absolute minimum for each listing input", () =>
     assert.equal(code.includes("def _cad_style_items("), true);
     assert.equal(code.includes("def _cad_style_library_source("), usesLibrary);
     assert.equal(code.includes("class _MaterialListLibrary("), usesLibrary);
+    assert.ok(
+      code.includes(`pin: dict[str, object] = ${JSON.stringify(document)}`)
+    );
+    assert.doesNotMatch(code, /json\.loads\(|\bpin_app\b/);
+    assert.match(code, /application = adsk\.core\.Application\.get\(\)/);
     assert.match(
       code,
-      /cad_document_name, cad_document_creation_id = _cad_document_pin_names\(pin\)/
+      /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(pin\)/
     );
     assert.match(
       code,
-      /pin_app = cast\("_CadPinApplication\[_CadPinDocument\]", app\)[\s\S]*?doc = _cad_document_target_identity\(\[pin_app\.documents\.item\(index\) for index in range\(pin_app\.documents\.count\)\], cad_document_name, cad_document_creation_id\)/
+      /doc = _cad_document_target_identity\(\[application\.documents\.item\(index\) for index in range\(application\.documents\.count\)\], cad_document_name, cad_document_creation_id\)/
     );
+    assert.match(code, /loaded_libraries = _cad_style_items\(libraries\)/);
+    assert.doesNotMatch(code, /_cad_style_loaded_libraries/);
     assert.equal(
       [...code.matchAll(/\.allDocumentReferences\.count/g)].length,
       1
@@ -160,7 +167,7 @@ test("material.list compiles the absolute minimum for each listing input", () =>
     );
     assert.doesNotMatch(
       code,
-      /class CadContext|_cad_entity_context|_cad_entity_query|_cad_owner|AppearanceSourceTypes|adsk\.core\.Appearance|adsk\.core\.Material\b|def _io_style|_cad_document_target\(|\.activate\(|\.save\(|\.add(?:ByCopy)?\(|\.delete\(/
+      /_CAD_GENERIC|_CAD_TYPEVAR|_CadPinApplication|_CadPinDocuments|_cad_document_pin_names|_cad_document_pin_identity|class CadContext|_cad_entity_context|_cad_entity_query|_cad_owner|AppearanceSourceTypes|adsk\.core\.Appearance|adsk\.core\.Materials|def _io_style|_cad_document_target\(|\.activate\(|\.save\(|\.add(?:ByCopy)?\(|\.delete\(/
     );
     if (!search) assert.doesNotMatch(code, /casefold\(|\.lower\(/);
     if (!usesLibrary)
@@ -168,7 +175,19 @@ test("material.list compiles the absolute minimum for each listing input", () =>
         code,
         /def _cad_style_library_source\(|Loaded library ID|_MaterialListLibrary/
       );
-    if (usesLibrary) assert.doesNotMatch(code, /design\.materials/);
+    if (usesLibrary) {
+      assert.doesNotMatch(code, /_cad_document_design|design\.materials/);
+      assert.match(
+        code,
+        /_cad_document_cast\("_MaterialListLibrary", _cad_style_library_source\(libraries, "Loaded:\/Exact\?ID=AbC"\)\)\.materials/
+      );
+    } else {
+      assert.match(code, /_cad_document_design\(doc\)/);
+      assert.match(
+        code,
+        /_cad_document_cast\("_CadStyleCollection", design\.materials\)/
+      );
+    }
   }
   assert.equal(local.request.code, emptySearch.request.code);
   assert.notEqual(local.request.code, localSearch.request.code);
