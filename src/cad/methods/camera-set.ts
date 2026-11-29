@@ -184,6 +184,36 @@ const cameraSetDefinitions = [
     ],
   },
   {
+    symbol: "_camera_set_commit_without_finish",
+    sourceId: "camera.set.commit-without-finish",
+    dependencies: [
+      { symbol: "_restore_camera_apply", when: "cameraSetCanApply" },
+      { symbol: "_restore_camera_validate", when: "cameraSetCanApply" },
+      {
+        symbol: "_camera_set_apply_orthographic",
+        when: "cameraSetOrthographic",
+      },
+      {
+        symbol: "_camera_set_apply_perspective",
+        when: "cameraSetPerspective",
+      },
+      {
+        symbol: "_camera_set_apply_orthographic",
+        when: "cameraSetDynamicProjection",
+      },
+      {
+        symbol: "_camera_set_apply_perspective",
+        when: "cameraSetDynamicProjection",
+      },
+      { symbol: "_restore_camera_viewport", when: "cameraSetCanApply" },
+      { symbol: "_restore_camera_state", when: "cameraSetCanApply" },
+      { symbol: "_cad_document_design", when: "cameraSetUsesUnits" },
+      { symbol: "_camera_set_point", when: "cameraSetUsesPoint" },
+      { symbol: "_camera_set_length", when: "cameraSetUsesLength" },
+      { symbol: "_camera_set_angle", when: "cameraSetUsesAngle" },
+    ],
+  },
+  {
     symbol: "_camera_set_re",
     sourceId: "camera.set.re",
     dependencies: [],
@@ -245,6 +275,11 @@ const cameraSetSources = [
     id: "camera.set.commit",
     filename: cameraSetSource,
     symbol: "_camera_set_commit",
+  },
+  {
+    id: "camera.set.commit-without-finish",
+    filename: cameraSetSource,
+    symbol: "_camera_set_commit_without_finish",
   },
   {
     id: "camera.set.re",
@@ -345,6 +380,10 @@ const buildCameraSetWrapper = (
   }
   lines.push("prepared = _restore_camera_validate(doc, state)");
 
+  const usesFinish = plan.hasOrientation || plan.has("fit");
+  const commitName = usesFinish
+    ? "_camera_set_commit"
+    : "_camera_set_commit_without_finish";
   const finishName = plan.hasOrientation
     ? "_camera_set_finish_orientation"
     : "_camera_set_finish_fit";
@@ -358,13 +397,13 @@ const buildCameraSetWrapper = (
   if (plan.dynamicProjection) {
     lines.push(
       'if state["cameraType"] == "OrthographicCameraType":',
-      `    _camera_set_commit(viewport, doc, before, prepared, _camera_set_apply_orthographic, ${finishName}, ${view}, ${fit})`,
+      `    ${commitName}(viewport, doc, before, prepared, _camera_set_apply_orthographic${usesFinish ? `, ${finishName}, ${view}, ${fit}` : ""})`,
       "else:",
-      `    _camera_set_commit(viewport, doc, before, prepared, _camera_set_apply_perspective, ${finishName}, ${view}, ${fit})`
+      `    ${commitName}(viewport, doc, before, prepared, _camera_set_apply_perspective${usesFinish ? `, ${finishName}, ${view}, ${fit}` : ""})`
     );
   } else {
     lines.push(
-      `_camera_set_commit(viewport, doc, before, prepared, ${targetName}, ${finishName}, ${view}, ${fit})`
+      `${commitName}(viewport, doc, before, prepared, ${targetName}${usesFinish ? `, ${finishName}, ${view}, ${fit}` : ""})`
     );
   }
   lines.push(
@@ -377,12 +416,17 @@ const buildCameraSetWrapper = (
 export const cadMethod: CadMethodModule = {
   operation: "camera.set",
   resultMode: "none",
-  roots: ({ document }) => [
-    "_camera_set_commit",
-    "_cad_document_cast",
-    "adsk",
-    ...cameraSetPinPlan(document).roots,
-  ],
+  roots: ({ data, document }) => {
+    const plan = dataPlan(data);
+    return [
+      plan.hasOrientation || plan.has("fit")
+        ? "_camera_set_commit"
+        : "_camera_set_commit_without_finish",
+      "_cad_document_cast",
+      "adsk",
+      ...cameraSetPinPlan(document).roots,
+    ];
+  },
   conditions: ({ data, document }) => {
     const pinPlan = cameraSetPinPlan(document);
     const plan = dataPlan(data);
@@ -395,7 +439,8 @@ export const cadMethod: CadMethodModule = {
         plan.canApply && !plan.dynamicProjection && !plan.orthographic,
       cameraSetDynamicProjection: plan.canApply && plan.dynamicProjection,
       cameraSetOrientation: plan.canApply && plan.hasOrientation,
-      cameraSetFitOnly: plan.canApply && !plan.hasOrientation,
+      cameraSetFitOnly:
+        plan.canApply && !plan.hasOrientation && plan.has("fit"),
       cameraSetUsesUnits: plan.usesUnits,
       cameraSetUsesPoint: plan.usesPoint,
       cameraSetUsesLength: plan.usesLength,
