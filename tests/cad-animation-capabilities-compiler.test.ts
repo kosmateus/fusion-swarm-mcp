@@ -56,6 +56,11 @@ class Document:
         self.name = name
         self.creationId = creation_id
         self.top_level = top_level
+        pin = request["document"]
+        self.dataFile = types.SimpleNamespace(
+            id=pin.get("fileId"),
+            versionNumber=pin.get("version"),
+        )
         self.products = types.SimpleNamespace(
             itemByProductType=lambda product_type: design
         )
@@ -138,7 +143,7 @@ test("compiled animation.capabilities pins one document and emits only its minim
   assert.deepEqual(prepared.request.document, document);
   for (const required of [
     "def _animation_capabilities(",
-    "def _cad_document_pin_names(",
+    "def _cad_document_pin_fields(",
     "def _cad_document_target_identity(",
     "def _cad_document_design(",
     "type(manager)",
@@ -146,7 +151,7 @@ test("compiled animation.capabilities pins one document and emits only its minim
     'getattr(manager_type, "storyboards", None)',
     'getattr(_cad_document_fusion, "Storyboards", None)',
     "_cad_document_cast",
-    "_cad_document_pin_names(",
+    "_cad_document_pin_fields(",
     ".documents.item(index)",
     "animationManager",
     "activateAnimationWorkspace",
@@ -173,6 +178,12 @@ test("compiled animation.capabilities pins one document and emits only its minim
     "class _CadApplication(",
     "list[_CadPinApplicationT] |",
     "tuple[_CadPinApplicationT",
+    "def _cad_document_pin_names(",
+    "def _cad_document_pin_identity(",
+    "isinstance(pin, dict)",
+    '_cad_document_cast("dict[str, object]", pin)',
+    "json.loads(",
+    'request["document"]',
     "isinstance(collection, (list, tuple))",
     "collection = app.documents",
     "cad_document_pin, cad_document_name",
@@ -249,7 +260,7 @@ for node in module.body:
 local_imports = []
 for node in module.body:
     if isinstance(node, ast.FunctionDef) and node.name in {
-        "_cad_document_pin_names",
+        "_cad_document_pin_fields",
         "_cad_document_design",
     }:
         for child in node.body:
@@ -288,18 +299,50 @@ json.dump({"moduleImports": module_imports, "localImports": local_imports}, sys.
   });
 });
 
-test("prepared document-pin variants narrow NameCID and preserve file/version guards", async () => {
-  const nameCID = prepare().request.code;
-  const fileId = prepare(
-    {},
-    { ...document, fileId: "animation-capabilities-file" }
-  ).request.code;
-  const version = prepare(
-    {},
-    { ...document, fileId: "animation-capabilities-file", version: 3 }
-  ).request.code;
+test("prepared document-pin variants use host literals and preserve optional guards", async () => {
+  const pins: readonly DocumentPin[] = [
+    document,
+    { ...document, fileId: "animation-capabilities-file" },
+    {
+      name: 'Śruba "A"\nB',
+      creationId: document.creationId,
+      fileId: "animation-capabilities-file",
+      version: 3,
+    },
+  ];
+  const nameCID = prepare({}, pins[0]!).request.code;
+  const fileId = prepare({}, pins[1]!).request.code;
+  const version = prepare({}, pins[2]!).request.code;
 
-  assert.match(nameCID, /_cad_document_pin_names\(request\["document"\]\)/);
+  for (const [index, pin] of pins.entries()) {
+    const code = prepare({}, pin).request.code;
+    const pinLiteral = JSON.stringify(pin);
+    const expectedLiteralUse =
+      index === 0
+        ? `_cad_document_pin_fields(${pinLiteral})`
+        : `pin: dict[str, object] = ${pinLiteral}`;
+    assert.ok(code.includes(expectedLiteralUse), expectedLiteralUse);
+    assert.doesNotMatch(
+      code,
+      /json\.loads\(|\brequest\b|_cad_document_pin_names|_cad_document_pin_identity|isinstance\(pin, dict\)|_cad_document_cast\("dict\[str, object\]", pin\)/
+    );
+    assert.match(
+      code,
+      index === 0
+        ? /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(/
+        : /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(pin\)/
+    );
+    const execution = spawnSync(
+      "python3",
+      ["-I", "-S", "-B", "-c", pythonHarness],
+      {
+        input: JSON.stringify({ code, document: pin }),
+        encoding: "utf8",
+      }
+    );
+    assert.equal(execution.status, 0, execution.stderr);
+  }
+
   assert.ok(nameCID.includes("list[_CadPinDocument]"));
   assert.match(
     nameCID,
@@ -318,29 +361,22 @@ test("prepared document-pin variants narrow NameCID and preserve file/version gu
       "_cad_document_pin_verify_version",
     ].some((unnecessary) => nameCID.includes(unnecessary))
   );
-  const dictionaryGuard = nameCID.indexOf("if not isinstance(pin, dict):");
-  const dictionaryCast = nameCID.indexOf(
-    '_cad_document_cast("dict[str, object]", pin)',
-    dictionaryGuard
+  assert.match(fileId, /^_cad_document_pin_validate_file_id\(pin\)$/m);
+  assert.match(
+    fileId,
+    /^_cad_document_pin_verify_file_id\(doc, pin, cad_document_name\)$/m
   );
-  assert.ok(dictionaryGuard >= 0 && dictionaryCast > dictionaryGuard);
-
-  for (const code of [nameCID, fileId, version]) {
-    assert.doesNotMatch(
-      code,
-      /_cad_document_pin_(?:names|identity)\(_cad_document_cast\("dict\[str, object\]", request\["document"\]\)/
-    );
-  }
-  assert.ok(fileId.includes("_cad_document_pin_validate_file_id"));
-  assert.ok(fileId.includes("_cad_document_pin_verify_file_id"));
   assert.ok(
     fileId.includes(
       '_cad_document_cast("_CadPinApplication[_CadPinFileIdDocument]", app)'
     )
   );
   assert.ok(!fileId.includes("_cad_document_pin_verify_version"));
-  assert.ok(version.includes("_cad_document_pin_validate_version"));
-  assert.ok(version.includes("_cad_document_pin_verify_version"));
+  assert.match(version, /^_cad_document_pin_validate_version\(pin\)$/m);
+  assert.match(
+    version,
+    /^_cad_document_pin_verify_version\(doc, pin, cad_document_name\)$/m
+  );
   assert.ok(
     version.includes(
       '_cad_document_cast("_CadPinApplication[_CadPinVersionDocument]", app)'
