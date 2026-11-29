@@ -15,6 +15,7 @@ import test, { after } from "node:test";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import type { DocumentPin } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const methods = loadCadMethodModules(resolve(__dirname, "../src/cad/methods"));
 const checkpointMethods = methods.filter(
@@ -162,6 +163,7 @@ test("checkpoint.inspect emits only its metadata handler and the exact pin closu
   const code = prepared.request.code;
 
   assert.deepEqual(prepared.request.document, document);
+  assert.equal(prepared.request.resultMode, "none");
   assert.equal(
     prepared.artifact.sha256,
     createHash("sha256").update(code).digest("hex")
@@ -252,6 +254,20 @@ test("checkpoint.inspect emits only its metadata handler and the exact pin closu
     { encoding: "utf8", input: JSON.stringify(code) }
   );
   assert.equal(astCheck.status, 0, astCheck.stderr);
+});
+
+test("checkpoint.inspect uses the minimal Native no-result envelope", async () => {
+  const { request } = prepare("/tmp/checkpoint-inspect.f3d");
+  const native = preparePinnedPython(
+    request.code,
+    request.document,
+    request.resultMode
+  );
+
+  assert.match(native.code, /"returnValue": None/);
+  assert.doesNotMatch(native.code, /_swarm_scope/);
+  const admitted = await admission.check(admission.prepare(native.code));
+  assert.equal(admitted.report.status, "passed");
 });
 
 test("name+creationId selection does not bind the unused raw pin", () => {

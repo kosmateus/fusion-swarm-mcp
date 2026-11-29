@@ -39,6 +39,7 @@ const checkpointPath = (data: JsonValue): string => {
 
 export const cadMethod: CadMethodModule = {
   operation: "checkpoint.inspect",
+  resultMode: "none",
   roots: ({ document }) => [
     "checkpoint_inspect",
     "_cad_readonly_input_path",
