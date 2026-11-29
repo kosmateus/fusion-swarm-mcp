@@ -11,11 +11,19 @@ import {
 
 const cameraSetSource = "src/cad/methods/camera-set.py";
 const cameraSetDesignTypingSymbols = new Set(["Callable", "_CadProducts"]);
-const cameraSetRestoreDefinitions = cameraRestoreMethod.definitions.filter(
-  ({ symbol }) => !symbol.startsWith("_cad_document_")
-);
+const cameraSetRestoreDefinitions = cameraRestoreMethod.definitions
+  .filter(({ symbol }) => !symbol.startsWith("_cad_document_"))
+  .map((definition) =>
+    definition.symbol === "cast"
+      ? {
+          ...definition,
+          sourceId: "camera.set.cast",
+          dependencies: [{ symbol: "_cad_document_cast" }],
+        }
+      : definition
+  );
 const cameraSetRestoreSources = cameraRestoreMethod.sources.filter(
-  ({ symbol }) => !symbol.startsWith("_cad_document_")
+  ({ symbol }) => !symbol.startsWith("_cad_document_") && symbol !== "cast"
 );
 const cameraSetTypingSources = [
   ...cadDocumentPinTypingSources,
@@ -192,6 +200,11 @@ const cameraSetDefinitions = [
 
 const cameraSetSources = [
   {
+    id: "camera.set.cast",
+    filename: cameraSetSource,
+    symbol: "cast",
+  },
+  {
     id: "camera.set.expression",
     filename: cameraSetSource,
     symbol: "_camera_set_expression",
@@ -268,17 +281,19 @@ const buildCameraSetWrapper = (
   const narrowNameCID = pinPlan.conditions.documentPinNarrowNameCID;
   const lines = [
     "import json",
-    `request = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
+    `request = _cad_document_cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
     "app = adsk.core.Application.get()",
     ...pinPlan.selectionLines({
       app: "app",
       pin: 'request["document"]',
       document: narrowNameCID ? "pinned_doc" : "doc",
     }),
-    ...(narrowNameCID ? ['doc = cast("adsk.core.Document", pinned_doc)'] : []),
+    ...(narrowNameCID
+      ? ['doc = _cad_document_cast("adsk.core.Document", pinned_doc)']
+      : []),
     "viewport = _restore_camera_viewport(app, doc)",
     "before = _restore_camera_state(doc, viewport.camera)",
-    'data = cast("dict[str, object]", request["data"])',
+    'data = _cad_document_cast("dict[str, object]", request["data"])',
     "state = dict(before)",
   ];
   if (plan.usesUnits) lines.push("design = _cad_document_design(doc)");
@@ -297,7 +312,7 @@ const buildCameraSetWrapper = (
   }
   if (plan.has("extents"))
     lines.push(
-      'state["extents"] = [_camera_set_length(design, value) for value in cast("list[object]", data["extents"])]'
+      'state["extents"] = [_camera_set_length(design, value) for value in _cad_document_cast("list[object]", data["extents"])]'
     );
   if (plan.has("perspectiveAngle"))
     lines.push(

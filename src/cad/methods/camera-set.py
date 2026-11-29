@@ -4,6 +4,9 @@ import math as _camera_set_math
 import re as _camera_set_re
 
 
+cast = _cad_document_cast
+
+
 def _camera_set_expression(
     design: "_cad_document_fusion.Design", expression: "object", units: "str"
 ) -> "float":
@@ -12,7 +15,7 @@ def _camera_set_expression(
             "Dimension expressions must be nonempty strings with units or parameter references"
         )
     expression = expression.strip()
-    words = cast(
+    words = _cad_document_cast(
         "list[str]",
         _camera_set_re.findall(
             r"[A-Za-z_][A-Za-z_0-9]*",
@@ -77,7 +80,9 @@ def _camera_set_point(
 ) -> "list[float]":
     if not isinstance(coordinates, (list, tuple)):
         raise ValueError("Point requires three length expressions")
-    coordinates = cast("list[object] | tuple[object, ...]", coordinates)
+    coordinates = _cad_document_cast(
+        "list[object] | tuple[object, ...]", coordinates
+    )
     if len(coordinates) != 3:
         raise ValueError("Point requires three length expressions")
     point = adsk.core.Point3D.create(
@@ -91,10 +96,10 @@ def _camera_set_point(
 def _camera_set_pose(
     camera: "adsk.core.Camera", prepared: "dict[str, object]"
 ) -> "adsk.core.Camera":
-    camera.target = cast("adsk.core.Point3D", prepared["target"])
-    camera.eye = cast("adsk.core.Point3D", prepared["eye"])
+    camera.target = _cad_document_cast("adsk.core.Point3D", prepared["target"])
+    camera.eye = _cad_document_cast("adsk.core.Point3D", prepared["eye"])
     camera.upVector = adsk.core.Vector3D.create(
-        *cast("list[float]", prepared["up"])
+        *_cad_document_cast("list[float]", prepared["up"])
     )
     camera.isFitView = False
     camera.isSmoothTransition = False
@@ -104,9 +109,11 @@ def _camera_set_pose(
 def _camera_set_apply_orthographic(
     viewport: "adsk.core.Viewport", prepared: "dict[str, object]"
 ) -> "adsk.core.Camera":
-    state = cast("dict[str, object]", prepared["state"])
+    state = _cad_document_cast("dict[str, object]", prepared["state"])
     camera = viewport.camera
-    camera_type = cast("adsk.core.CameraTypes", prepared["cameraType"])
+    camera_type = _cad_document_cast(
+        "adsk.core.CameraTypes", prepared["cameraType"]
+    )
     camera.isFitView = False
     camera.isSmoothTransition = False
     if camera.cameraType != camera_type:
@@ -114,7 +121,9 @@ def _camera_set_apply_orthographic(
         viewport.camera = camera
     camera = viewport.camera
     _restore_require_result(
-        camera.setExtents(*cast("list[float]", state["extents"])),
+        camera.setExtents(
+            *_cad_document_cast("list[float]", state["extents"])
+        ),
         "Set camera extents",
     )
     return _camera_set_pose(camera, prepared)
@@ -123,10 +132,14 @@ def _camera_set_apply_orthographic(
 def _camera_set_apply_perspective(
     viewport: "adsk.core.Viewport", prepared: "dict[str, object]"
 ) -> "adsk.core.Camera":
-    state = cast("dict[str, object]", prepared["state"])
+    state = _cad_document_cast("dict[str, object]", prepared["state"])
     camera = viewport.camera
-    camera_type = cast("adsk.core.CameraTypes", prepared["cameraType"])
-    perspective_angle = cast(float, state["perspectiveAngle"])
+    camera_type = _cad_document_cast(
+        "adsk.core.CameraTypes", prepared["cameraType"]
+    )
+    perspective_angle = _cad_document_cast(
+        float, state["perspectiveAngle"]
+    )
     camera.isFitView = False
     camera.isSmoothTransition = False
     if camera.cameraType != camera_type:
@@ -149,7 +162,9 @@ def _camera_set_finish_fit(
 def _camera_set_finish_orientation(
     camera: "adsk.core.Camera", view: "object", fit: "bool"
 ) -> "adsk.core.Camera":
-    camera.viewOrientation = cast("adsk.core.ViewOrientations", view)
+    camera.viewOrientation = _cad_document_cast(
+        "adsk.core.ViewOrientations", view
+    )
     camera.isFitView = fit
     return camera
 

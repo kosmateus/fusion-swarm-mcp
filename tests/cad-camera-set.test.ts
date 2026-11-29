@@ -405,6 +405,15 @@ test("camera.set specializes its source closure to the concrete request", () => 
   assert.ok(!extentsOnly.includes("ViewOrientations"));
 });
 
+test("camera.set reuses the canonical typing.cast import", () => {
+  const code = prepare(fixture.perspective).request.code;
+  assert.deepEqual(
+    code.match(/^from typing import cast(?: as [A-Za-z_]\w*)?$/gm) ?? [],
+    ["from typing import cast as _cad_document_cast"]
+  );
+  assert.ok(code.includes("cast = _cad_document_cast"));
+});
+
 test("camera.set Name/CID uses the narrow selector annotation contract", () => {
   const code = prepare(fixture.perspective).request.code;
   assert.match(code, /app = adsk\.core\.Application\.get\(\)/);
