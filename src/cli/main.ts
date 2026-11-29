@@ -1,16 +1,19 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { inspectFromCli, isCapabilityInspectionRoute } from "./capabilities";
 import { decodeExecuteRequest } from "../contracts";
 import { serveStdio } from "../mcp";
 import { startBrokerRuntime } from "../runtime/broker";
 import { defaultQueueDirectory } from "../runtime/paths";
 import { connectBroker } from "./client";
+import { createLazyBrokerPort } from "./lazy-broker";
 import type { SourceFence } from "../runtime/source";
 
 const help = `Usage: fs-cli <command> [--directory PATH]
 
   serve                   Start the shared broker
   mcp                     Serve public MCP over stdin/stdout
+  capabilities inspect    Search catalog metadata offline [--data JSON] [--json]
   execute REQUEST.json    Submit pinned Python (code, requestId, document)
   get REQUEST_ID          Read this CLI client's request
   cancel REQUEST_ID       Cancel without replaying execution
@@ -18,15 +21,28 @@ const help = `Usage: fs-cli <command> [--directory PATH]
   pause REQUEST_ID        Pause dispatch, idempotently
   resume REQUEST_ID       Resume dispatch, idempotently
 
-Commands connect to the shared broker, starting it when needed.
+Broker commands connect to the shared broker, starting it when needed.
+Capability inspection stays local without connecting to the broker.
 Execution request JSON requires document.name and document.creationId.
 `;
+
+const writeCapabilityInspection = (args: readonly string[]): void => {
+  const result = inspectFromCli(args);
+  process.stdout.write(
+    result === undefined ? help : JSON.stringify(result, null, 2) + "\n"
+  );
+};
 
 export const main = async (source: SourceFence) => {
   source.assert();
   const args = process.argv.slice(2);
-  if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
+  if (args.length === 0 || args[0] === "--help" || args[0] === "-h") {
     process.stdout.write(help);
+    return;
+  }
+  // Parse local option values before interpreting global-looking tokens.
+  if (isCapabilityInspectionRoute(args)) {
+    writeCapabilityInspection(args);
     return;
   }
   let directory = defaultQueueDirectory();
@@ -37,6 +53,14 @@ export const main = async (source: SourceFence) => {
       throw new Error("--directory requires a path");
     directory = path.resolve(value);
     args.splice(flag, 2);
+  }
+  if (isCapabilityInspectionRoute(args)) {
+    writeCapabilityInspection(args);
+    return;
+  }
+  if (args.includes("--help") || args.includes("-h")) {
+    process.stdout.write(help);
+    return;
   }
   const [command, argument] = args;
   if (args.length > 2) throw new Error("Unexpected command arguments");
@@ -92,7 +116,7 @@ export const main = async (source: SourceFence) => {
           JSON.parse(await fs.readFile(argument!, "utf8")) as unknown
         )
       : undefined;
-  const broker = await connectBroker(directory);
+  const broker = createLazyBrokerPort(() => connectBroker(directory));
   if (command === "mcp") {
     await serveStdio(broker).closed;
     return;
