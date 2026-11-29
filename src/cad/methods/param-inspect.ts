@@ -61,7 +61,11 @@ export const cadMethod: CadMethodModule = {
       ["_cad_unique", "json"].includes(symbol)
     ),
     ...cadEntityQueryDefinitions.filter(({ symbol }) =>
-      ["_cad_parameter_snapshot", "_ENTITY_PARAMETER_GROUP"].includes(symbol)
+      [
+        "_cad_parameter_snapshot",
+        "_cad_parameter_snapshot_record",
+        "_ENTITY_PARAMETER_GROUP",
+      ].includes(symbol)
     ),
     {
       symbol: "_cad_cast",
@@ -107,7 +111,11 @@ export const cadMethod: CadMethodModule = {
       ["_cad_unique", "json"].includes(symbol)
     ),
     ...cadEntityQuerySources.filter(({ symbol }) =>
-      ["_cad_parameter_snapshot", "_ENTITY_PARAMETER_GROUP"].includes(symbol)
+      [
+        "_cad_parameter_snapshot",
+        "_cad_parameter_snapshot_record",
+        "_ENTITY_PARAMETER_GROUP",
+      ].includes(symbol)
     ),
   ],
   typingSources: [
