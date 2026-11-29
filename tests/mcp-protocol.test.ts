@@ -102,7 +102,7 @@ const messages = (frames: Buffer[]): Record<string, unknown>[] => {
     .map((line) => object(JSON.parse(line) as unknown));
 };
 
-test("stdio exposes only broker tools and assigns one owner per transport", async () => {
+test("stdio exposes broker and local catalog tools and assigns one owner per transport", async () => {
   const broker = new FakeBroker();
   const transport = start(broker);
   const requests = [
@@ -222,6 +222,7 @@ test("stdio exposes only broker tools and assigns one owner per transport", asyn
       ) as unknown[]
     ).map((tool) => field(tool, "name")),
     [
+      "fmcad_cad_capabilities_inspect",
       "execute_python",
       "get_request",
       "cancel_request",

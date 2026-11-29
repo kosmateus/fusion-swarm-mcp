@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { inspectFromCli } from "./capabilities";
 import { decodeExecuteRequest } from "../contracts";
 import { serveStdio } from "../mcp";
 import { startBrokerRuntime } from "../runtime/broker";
@@ -11,6 +12,7 @@ const help = `Usage: fs-cli <command> [--directory PATH]
 
   serve                   Start the shared broker
   mcp                     Serve public MCP over stdin/stdout
+  capabilities inspect    Search catalog metadata offline [--data JSON] [--json]
   execute REQUEST.json    Submit pinned Python (code, requestId, document)
   get REQUEST_ID          Read this CLI client's request
   cancel REQUEST_ID       Cancel without replaying execution
@@ -37,6 +39,11 @@ export const main = async (source: SourceFence) => {
       throw new Error("--directory requires a path");
     directory = path.resolve(value);
     args.splice(flag, 2);
+  }
+  const route = args[0] === "cad" ? args.slice(1) : args;
+  if (route[0] === "capabilities" && route[1] === "inspect") {
+    process.stdout.write(JSON.stringify(inspectFromCli(args), null, 2) + "\n");
+    return;
   }
   const [command, argument] = args;
   if (args.length > 2) throw new Error("Unexpected command arguments");
