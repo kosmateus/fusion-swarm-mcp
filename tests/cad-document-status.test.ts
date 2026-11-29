@@ -163,8 +163,11 @@ test("public compilation selects only pin guards while retaining status metadata
   const fileIdCode = prepare({ ...namePin, fileId: "file-1" });
   const versionCode = prepare({ ...namePin, fileId: "file-1", version: 7 });
 
-  assert.match(nameCode, /def _cad_document_pin_names\(/);
-  assert.doesNotMatch(nameCode, /_cad_document_pin_identity/);
+  assert.match(nameCode, /def _cad_document_pin_fields\(/);
+  assert.doesNotMatch(
+    nameCode,
+    /_cad_document_pin_names|_cad_document_pin_identity/
+  );
   assert.doesNotMatch(
     nameCode,
     /_CAD_GENERIC|_CAD_TYPEVAR|_CadPinDocumentT|_CadPinApplicationT|class _CadPinDocuments|class _CadPinApplication/
@@ -188,10 +191,19 @@ test("public compilation selects only pin guards while retaining status metadata
     nameCode,
     /pin = _cad_document_cast\(object, json\.loads\(/
   );
+  assert.doesNotMatch(
+    nameCode,
+    /def _cad_document_pin_names\(|if not isinstance\(pin, dict\)|pin = _cad_document_cast\("dict\[str, object\]", pin\)/
+  );
   assert.match(
     nameCode,
-    /_cad_document_pin_names\(\{"name":"Exact target","creationId":"target-creation"\}\)/
+    /def _cad_document_pin_fields\(pin: "dict\[str, object\]"\)/
   );
+  assert.match(
+    nameCode,
+    /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(\{"name":"Exact target","creationId":"target-creation"\}\)/
+  );
+  assert.doesNotMatch(nameCode, /^pin: dict\[str, object\]/m);
   assert.match(
     nameCode,
     /doc = _cad_document_cast\(adsk\.core\.Document, doc\)/
@@ -206,10 +218,18 @@ test("public compilation selects only pin guards while retaining status metadata
   assert.match(fileIdCode, /document\.fileId must be an exact identity/);
   assert.match(fileIdCode, /_cad_document_pin_verify_file_id\(/);
   assert.match(fileIdCode, /_CadPinFileIdDocument/);
-  assert.match(fileIdCode, /pin = _cad_document_cast\(object, json\.loads\(/);
+  assert.match(
+    fileIdCode,
+    /pin: dict\[str, object\] = \{"name":"Exact target","creationId":"target-creation","fileId":"file-1"\}/
+  );
+  assert.doesNotMatch(fileIdCode, /json\.loads\(|_cad_document_cast\(object,/);
   assert.match(
     fileIdCode,
     /app = _cad_document_cast\(_CadPinApplication\[_CadPinFileIdDocument\], app\)/
+  );
+  assert.match(
+    fileIdCode,
+    /doc = _cad_document_cast\(adsk\.core\.Document, doc\)/
   );
   assert.doesNotMatch(
     fileIdCode,
@@ -220,10 +240,18 @@ test("public compilation selects only pin guards while retaining status metadata
   assert.match(versionCode, /_cad_document_pin_verify_version\(/);
   assert.match(versionCode, /_CadPinVersionDocument/);
   assert.match(versionCode, /document\.version mismatch/);
-  assert.match(versionCode, /pin = _cad_document_cast\(object, json\.loads\(/);
+  assert.match(
+    versionCode,
+    /pin: dict\[str, object\] = \{"name":"Exact target","creationId":"target-creation","fileId":"file-1","version":7\}/
+  );
+  assert.doesNotMatch(versionCode, /json\.loads\(|_cad_document_cast\(object,/);
   assert.match(
     versionCode,
     /app = _cad_document_cast\(_CadPinApplication\[_CadPinVersionDocument\], app\)/
+  );
+  assert.match(
+    versionCode,
+    /doc = _cad_document_cast\(adsk\.core\.Document, doc\)/
   );
   assert.doesNotMatch(
     versionCode,
@@ -232,4 +260,29 @@ test("public compilation selects only pin guards while retaining status metadata
 
   for (const code of [nameCode, fileIdCode, versionCode])
     await admission.check(admission.prepare(code));
+
+  const literalPin = {
+    name: 'Target "quoted"\\\n',
+    creationId: "exact-id",
+  };
+  const literalCode = prepare(literalPin);
+  assert.ok(
+    literalCode.includes(
+      `_cad_document_pin_fields(${JSON.stringify(literalPin)})`
+    )
+  );
+  assert.doesNotMatch(literalCode, /json\.loads\(/);
+  const syntaxCheck = spawnSync(
+    process.env["PYTHON"] ?? "python3",
+    ["-I", "-S", "-B", "-c", "import ast, sys; ast.parse(sys.stdin.read())"],
+    {
+      encoding: "utf8",
+      input: literalCode,
+      timeout: 15_000,
+      maxBuffer: 1024 * 1024,
+    }
+  );
+  assert.equal(syntaxCheck.error, undefined, syntaxCheck.error?.message);
+  assert.equal(syntaxCheck.status, 0, syntaxCheck.stdout + syntaxCheck.stderr);
+  await admission.check(admission.prepare(literalCode));
 });

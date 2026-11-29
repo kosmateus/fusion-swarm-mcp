@@ -1,4 +1,4 @@
-import type { CadMethodModule } from "../types";
+import type { CadMethodBuildInput, CadMethodModule } from "../types";
 import {
   cadDocumentPinDefinitions,
   cadDocumentPinPlan,
@@ -6,14 +6,20 @@ import {
   cadDocumentPinTypingSources,
 } from "./shared/document";
 
+const cadDocumentStatusPinPlan = (document: CadMethodBuildInput["document"]) =>
+  cadDocumentPinPlan(document, {
+    narrowNameCID: true,
+    knownPinDictionary: true,
+  });
+
 export const cadMethod: CadMethodModule = {
   operation: "document.status",
   roots: (input) => [
     "_document_status",
-    ...cadDocumentPinPlan(input.document, { narrowNameCID: true }).roots,
+    "_cad_document_cast",
+    ...cadDocumentStatusPinPlan(input.document).roots,
   ],
-  conditions: (input) =>
-    cadDocumentPinPlan(input.document, { narrowNameCID: true }).conditions,
+  conditions: (input) => cadDocumentStatusPinPlan(input.document).conditions,
   definitions: [
     ...cadDocumentPinDefinitions,
     {
@@ -73,11 +79,7 @@ export const cadMethod: CadMethodModule = {
     const narrowNameCID =
       (document.fileId === undefined || document.fileId === null) &&
       (document.version === undefined || document.version === null);
-    const pin = JSON.stringify(
-      narrowNameCID
-        ? { name: document.name, creationId: document.creationId }
-        : document
-    );
+    const pin = JSON.stringify(document);
     if (!pin) throw new Error("document.status requires an exact document pin");
 
     const pinDocumentType =
@@ -96,13 +98,9 @@ export const cadMethod: CadMethodModule = {
         : [
             "if TYPE_CHECKING:",
             `    app = _cad_document_cast(_CadPinApplication[${pinDocumentType}], app)`,
+            `pin: dict[str, object] = ${pin}`,
           ]),
-      ...(narrowNameCID
-        ? []
-        : [
-            `pin = _cad_document_cast(object, json.loads(${JSON.stringify(pin)}))`,
-          ]),
-      ...cadDocumentPinPlan(document, { narrowNameCID: true }).selectionLines({
+      ...cadDocumentStatusPinPlan(document).selectionLines({
         pin: narrowNameCID ? pin : "pin",
       }),
       "if TYPE_CHECKING:",
