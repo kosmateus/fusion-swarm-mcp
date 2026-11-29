@@ -36,7 +36,10 @@ def checkpoint_open(
     try:
         data_file = cast("adsk.core.DataFile | None", source_document.dataFile)
     except RuntimeError as error:
-        if "Failed to get temporary file" not in str(error):
+        if (
+            type(error) is not RuntimeError
+            or str(error) != "3 : Failed to get temporary file"
+        ):
             raise
         data_file = None
     return {

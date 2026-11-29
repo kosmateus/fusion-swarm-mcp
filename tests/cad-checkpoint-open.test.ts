@@ -39,6 +39,9 @@ import contextlib, io, json, sys, types
 payload = json.load(sys.stdin)
 calls = []
 
+class TemporaryFileRuntimeError(RuntimeError):
+    pass
+
 class Collection:
     def __init__(self, values):
         self.values = list(values)
@@ -69,6 +72,8 @@ class Document:
     @property
     def dataFile(self):
         if self.dataFileError is not None:
+            if payload.get("dataFileErrorSubclass"):
+                raise TemporaryFileRuntimeError(self.dataFileError)
             raise RuntimeError(self.dataFileError)
         return self._dataFile
     def save(self, *args):
@@ -577,7 +582,7 @@ test("checkpoint.open imports a separate unsaved F3D document and preserves the 
   }
 });
 
-test("checkpoint.open treats a temporary-file lookup error as unavailable after import", () => {
+test("checkpoint.open treats only the exact full temporary-file lookup error as unavailable after import", () => {
   const directory = mkdtempSync(join(tmpdir(), "checkpoint-open-data-file-"));
   const path = join(directory, "checkpoint.f3d");
   writeFileSync(path, "fixture archive bytes");
@@ -589,7 +594,7 @@ test("checkpoint.open treats a temporary-file lookup error as unavailable after 
         creationId: document.creationId,
         fileId: "checkpoint-open-source-file",
         isModified: true,
-        dataFileError: "Failed to get temporary file",
+        dataFileError: "3 : Failed to get temporary file",
       },
     });
     assert.equal(execution.error, undefined, execution.error?.message);
@@ -624,34 +629,70 @@ test("checkpoint.open treats a temporary-file lookup error as unavailable after 
     assert.equal(observed.documentCount, 2);
     assert.equal(observed.importedIsSaved, false);
 
-    const unrelatedError = runPython(code, {
-      source: {
-        name: document.name,
-        creationId: document.creationId,
-        fileId: "checkpoint-open-source-file",
-        isModified: true,
-        dataFileError: "Some other Fusion error",
+    const propagatedErrors: {
+      readonly message: string;
+      readonly subclass?: boolean;
+      readonly type: string;
+    }[] = [
+      {
+        message: "Some other Fusion error",
+        type: "RuntimeError",
       },
-    });
-    assert.equal(
-      unrelatedError.error,
-      undefined,
-      unrelatedError.error?.message
+      {
+        message: "Failed to get temporary file",
+        type: "RuntimeError",
+      },
+      {
+        message: "3 : Failed to get temporary file; retrying",
+        type: "RuntimeError",
+      },
+      {
+        message: "3 : Failed to get temporary file",
+        subclass: true,
+        type: "TemporaryFileRuntimeError",
+      },
+    ];
+    const observedErrors: { error: string; errorType: string }[] = [];
+    for (const { message, subclass } of propagatedErrors) {
+      const failedExecution = runPython(code, {
+        dataFileErrorSubclass: subclass,
+        source: {
+          name: document.name,
+          creationId: document.creationId,
+          fileId: "checkpoint-open-source-file",
+          isModified: true,
+          dataFileError: message,
+        },
+      });
+      assert.equal(
+        failedExecution.error,
+        undefined,
+        failedExecution.error?.message
+      );
+      assert.equal(failedExecution.status, 0, failedExecution.stderr);
+      const failed = JSON.parse(failedExecution.stdout) as {
+        errorType: string;
+        error: string;
+        source: Record<string, unknown>;
+        activeIsImported: boolean;
+        documentCount: number;
+      };
+      observedErrors.push({
+        errorType: failed.errorType,
+        error: failed.error,
+      });
+      assert.equal(failed.source["saveCalls"], 0);
+      assert.equal(failed.source["closeCalls"], 0);
+      assert.equal(failed.activeIsImported, true);
+      assert.equal(failed.documentCount, 2);
+    }
+    assert.deepEqual(
+      observedErrors,
+      propagatedErrors.map(({ message, type }) => ({
+        errorType: type,
+        error: message,
+      }))
     );
-    assert.equal(unrelatedError.status, 0, unrelatedError.stderr);
-    const failed = JSON.parse(unrelatedError.stdout) as {
-      errorType: string;
-      error: string;
-      source: Record<string, unknown>;
-      activeIsImported: boolean;
-      documentCount: number;
-    };
-    assert.equal(failed.errorType, "RuntimeError");
-    assert.equal(failed.error, "Some other Fusion error");
-    assert.equal(failed.source["saveCalls"], 0);
-    assert.equal(failed.source["closeCalls"], 0);
-    assert.equal(failed.activeIsImported, true);
-    assert.equal(failed.documentCount, 2);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
