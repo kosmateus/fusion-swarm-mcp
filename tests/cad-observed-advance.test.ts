@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import type { BrokerPort, JobView } from "../src/contracts";
 import {
   advanceObservedCad,
+  createCadObservedBuildFence,
   type CadObservedPlanner,
   type CadObservedRoot,
 } from "../src/cad";
@@ -25,8 +26,10 @@ const root: CadObservedRoot = {
   },
 };
 
+const build = createCadObservedBuildFence(root.buildId);
 const planner: CadObservedPlanner = {
   currentBuildId: () => root.buildId,
+  withBuild: build.withBuild,
   next: (bound, observations) => {
     const code = observations.length ? "print('final')" : "print('observe')";
     return {
@@ -84,6 +87,100 @@ const fixture = () => {
     cleanup: () => fs.rmSync(directory, { recursive: true }),
   };
 };
+
+test("queued stale admission is refused and failed admission releases the build fence", async () => {
+  const fence = createCadObservedBuildFence(root.buildId);
+  let enter!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  const paused = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const first = fence.withBuild(root.buildId, async () => {
+    enter();
+    await paused;
+    throw new Error("Lost submit reply");
+  });
+  await entered;
+  const replaced = fence.replaceBuild("new-build");
+  let submitted = false;
+  const stale = fence.withBuild(root.buildId, async () => {
+    submitted = true;
+  });
+  const rejected = assert.rejects(first, /Lost submit reply/);
+  const staleRejected = assert.rejects(stale, /current host compiler build/);
+  release();
+  await rejected;
+  await replaced;
+  await staleRejected;
+  assert.equal(submitted, false);
+  assert.equal(
+    await fence.withBuild("new-build", async () => "accepted"),
+    "accepted"
+  );
+});
+
+test("build replacement cannot cross an in-flight child admission", async () => {
+  const f = fixture();
+  const fence = createCadObservedBuildFence(root.buildId);
+  let enter!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  const paused = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const advancing = advanceObservedCad(
+    f.journal(),
+    {
+      ...f.broker,
+      submit: async (client, request) => {
+        enter();
+        await paused;
+        assert.equal(fence.currentBuildId(), root.buildId);
+        return f.broker.submit(client, request);
+      },
+    },
+    {
+      ...planner,
+      currentBuildId: fence.currentBuildId,
+      withBuild: fence.withBuild,
+    },
+    root
+  );
+  try {
+    await entered;
+    const replacing = fence.replaceBuild("replacement-build");
+    await Promise.resolve();
+    assert.equal(fence.currentBuildId(), root.buildId);
+    assert.equal(f.submits(), 0);
+    release();
+    assert.equal((await advancing).state, "pending");
+    await replacing;
+    assert.equal(fence.currentBuildId(), "replacement-build");
+    assert.equal(f.submits(), 1);
+    await assert.rejects(
+      advanceObservedCad(
+        f.journal(),
+        f.broker,
+        {
+          ...planner,
+          currentBuildId: fence.currentBuildId,
+          withBuild: fence.withBuild,
+        },
+        root
+      ),
+      /current host compiler build/
+    );
+  } finally {
+    release();
+    await advancing.catch(() => undefined);
+    f.cleanup();
+  }
+});
 
 test("explicit advances durably observe before submitting one final child", async () => {
   const f = fixture();
@@ -237,6 +334,7 @@ test("accepted observations and deterministic child sources cannot change", asyn
     f.jobs.set(job.requestId, job);
     const changed: CadObservedPlanner = {
       currentBuildId: planner.currentBuildId,
+      withBuild: planner.withBuild,
       next: (bound, observations) => {
         const step = planner.next(bound, observations);
         return {
@@ -260,6 +358,7 @@ test("a mismatched prepared hash is refused before any SDK child submission", as
   try {
     const changed: CadObservedPlanner = {
       currentBuildId: planner.currentBuildId,
+      withBuild: planner.withBuild,
       next: (bound, observations) => {
         const step = planner.next(bound, observations);
         return {
@@ -388,6 +487,7 @@ test("planner-held request mutation during journal I/O cannot change admitted by
       guardedBroker,
       {
         currentBuildId: planner.currentBuildId,
+        withBuild: planner.withBuild,
         next: (bound, observations) => {
           assert.ok(Object.isFrozen(bound.input.document));
           assert.ok(Object.isFrozen(observations));
@@ -428,9 +528,11 @@ test("a fresh host process sees an interrupted intent without resubmitting", asy
         `
 const { advanceObservedCad, cadObservedChildRequestId } = require('./.test-build/src/cad/observed-advance');
 const { createCadObservationJournal } = require('./.test-build/src/cad/observed-journal');
+const { createCadObservedBuildFence } = require('./.test-build/src/cad/observed-build');
 const { createHash } = require('node:crypto');
 const root = JSON.parse(process.argv[2]);
 const planner = {
+  withBuild: createCadObservedBuildFence(root.buildId).withBuild,
   currentBuildId: () => root.buildId,
   next: (bound) => ({
     kind: 'observe',

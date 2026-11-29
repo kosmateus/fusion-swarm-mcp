@@ -1,6 +1,7 @@
 import type { BrokerPort, JobView, JsonValue } from "../contracts";
 import { createHash } from "node:crypto";
 import type { CadOperationInput, PreparedCadOperation } from "./types";
+import type { CadObservedBuildFence } from "./observed-build";
 
 /** Immutable records: an interrupted claim is deliberately not a retry permit. */
 export interface CadObservationJournal {
@@ -26,7 +27,10 @@ export type CadObservedAdvance =
   | { readonly state: "finished"; readonly job: JobView }
   | { readonly state: "needs_reconciliation"; readonly requestId: string };
 
-export interface CadObservedPlanner {
+export interface CadObservedPlanner extends Pick<
+  CadObservedBuildFence,
+  "currentBuildId" | "withBuild"
+> {
   /** Host-owned compiler/catalog identity, never a client-supplied assertion. */
   currentBuildId(): string;
   /** Must be deterministic for a bound build, input and accepted observations. */
@@ -183,7 +187,9 @@ export const advanceObservedCad = async (
       let job: JobView;
       assertBuild();
       try {
-        job = await broker.submit(root.clientId, prepared.request);
+        job = await planner.withBuild(root.buildId, () =>
+          broker.submit(root.clientId, prepared.request)
+        );
       } catch {
         return { state: "needs_reconciliation", requestId: childId };
       }

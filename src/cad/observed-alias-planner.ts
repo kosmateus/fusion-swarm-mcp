@@ -1,4 +1,5 @@
 import type { JsonValue } from "../contracts";
+import type { CadObservedBuildFence } from "./observed-build";
 import type {
   CadObservedPlanner,
   CadObservedRoot,
@@ -11,7 +12,7 @@ import {
 } from "./routing/alias-observations";
 
 export interface CadObservedAliasPreparation {
-  currentBuildId(): string;
+  readonly build: CadObservedBuildFence;
   /** Method-owned extraction; arbitrary metadata is not a reference root. */
   reference(root: CadObservedRoot): JsonValue;
   /** Resolver kind imposed by the method, not necessarily present in the input. */
@@ -36,7 +37,8 @@ export interface CadObservedAliasPreparation {
 export const createCadObservedAliasPlanner = (
   preparation: CadObservedAliasPreparation
 ): CadObservedPlanner => ({
-  currentBuildId: () => preparation.currentBuildId(),
+  currentBuildId: () => preparation.build.currentBuildId(),
+  withBuild: (expected, admit) => preparation.build.withBuild(expected, admit),
   next: (root, observations) => {
     const reference = preparation.reference(root);
     const expectedKind = preparation.expectedKind?.(root);

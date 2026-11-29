@@ -5,7 +5,10 @@ import {
   cadObservedChildRequestId,
   type CadObservedRoot,
 } from "../src/cad/observed-advance";
-import { createCadObservedAliasPlanner } from "../src/cad";
+import {
+  createCadObservedAliasPlanner,
+  createCadObservedBuildFence,
+} from "../src/cad";
 
 const root: CadObservedRoot = {
   clientId: "host",
@@ -39,7 +42,7 @@ test("each alias round carries previous raw guards before a query-specific final
     sourceHash: "hash",
   });
   const planner = createCadObservedAliasPlanner({
-    currentBuildId: () => root.buildId,
+    build: createCadObservedBuildFence(root.buildId),
     reference: () => "first",
     observation: (_bound, names, previous, index) => {
       calls.push({ names, previous, index });
@@ -73,7 +76,7 @@ test("each alias round carries previous raw guards before a query-specific final
 test("absence suppresses hidden queries but unexpected observations never authorize execution", () => {
   let final = 0;
   const planner = createCadObservedAliasPlanner({
-    currentBuildId: () => root.buildId,
+    build: createCadObservedBuildFence(root.buildId),
     reference: () => "first",
     observation: () => {
       throw new Error("Unexpected collector");
@@ -110,7 +113,7 @@ test("explicit alias-target profile kind retains sketch aliases across raw alias
   const profile = '{"kind":"profile","sketch":"profile-sketch","index":0}';
   const planner = createCadObservedAliasPlanner({
     expectedKind: () => "profile",
-    currentBuildId: () => root.buildId,
+    build: createCadObservedBuildFence(root.buildId),
     reference: () => "profile-alias",
     observation: (_bound, names, previous, index) => {
       collected.push({ names, previous });

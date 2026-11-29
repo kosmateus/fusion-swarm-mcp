@@ -10,6 +10,8 @@ export {
 } from "./compiler";
 export { planPayloadDependencies } from "./source-registry";
 export { advanceObservedCad } from "./observed-advance";
+export { createCadObservedBuildFence } from "./observed-build";
+export type { CadObservedBuildFence } from "./observed-build";
 export type {
   CadObservationJournal,
   CadObservedAdvance,
