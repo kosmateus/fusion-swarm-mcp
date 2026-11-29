@@ -6,6 +6,7 @@ import {
   cadDocumentPinPlan,
   cadDocumentPinSources,
   cadDocumentPinTypingSources,
+  cadDocumentTypingSources,
 } from "./shared/document";
 
 const cameraSetSource = "src/cad/methods/camera-set.py";
@@ -22,7 +23,7 @@ const cameraSetRestoreSources = cameraRestoreMethod.sources.filter(
 );
 const cameraSetTypingSources = [
   ...cadDocumentPinTypingSources,
-  ...(cameraRestoreMethod.typingSources ?? []).filter(({ symbol }) =>
+  ...cadDocumentTypingSources.filter(({ symbol }) =>
     cameraSetDesignTypingSymbols.has(symbol)
   ),
 ];
