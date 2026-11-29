@@ -23,7 +23,13 @@ const text = (value: unknown, name: string, max: number): string => {
 };
 
 export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
-  const value = record(input, ["requestId", "code", "document", "timeoutMs"]);
+  const value = record(input, [
+    "requestId",
+    "code",
+    "document",
+    "timeoutMs",
+    "resultMode",
+  ]);
   const document = record(value["document"], [
     "name",
     "creationId",
@@ -37,6 +43,7 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
   const fileId = document["fileId"];
   const version = document["version"];
   const timeoutMs = value["timeoutMs"];
+  const resultMode = value["resultMode"];
   if (/\s/.test(creationId) || creationId.startsWith("-"))
     throw new TypeError("document.creationId must be an exact identity");
   if (fileId !== undefined) {
@@ -64,6 +71,12 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
       Number(timeoutMs) > 2_147_483_647)
   )
     throw new TypeError("timeoutMs must be a bounded positive integer");
+  if (
+    resultMode !== undefined &&
+    resultMode !== "capture" &&
+    resultMode !== "none"
+  )
+    throw new TypeError("resultMode must be capture or none");
   return Object.freeze({
     requestId,
     code,
@@ -74,5 +87,8 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
       ...(typeof version === "number" ? { version } : {}),
     }),
     ...(typeof timeoutMs === "number" ? { timeoutMs } : {}),
+    ...(resultMode === "capture" || resultMode === "none"
+      ? { resultMode }
+      : {}),
   });
 };
