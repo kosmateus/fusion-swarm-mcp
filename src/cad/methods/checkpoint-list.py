@@ -14,7 +14,7 @@ def checkpoint_list(data: object) -> dict[str, object]:
         )
 
     directory = inputs["directory"]
-    if not isinstance(directory, str) or not directory.strip():
+    if not isinstance(directory, str):
         raise ValueError(
             "directory must exist on the Fusion machine and be absolute"
         )

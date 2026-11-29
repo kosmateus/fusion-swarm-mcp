@@ -74,6 +74,7 @@ for required in (
     "_cad_file_metadata(candidate)",
 ):
     assert required in handler_source, (required, handler_source)
+assert "directory.strip()" not in handler_source
 
 for forbidden in (
     "_cad_readonly_input_path",
@@ -169,7 +170,7 @@ test("checkpoint.list emits sorted nonrecursive candidate file metadata", () => 
   }
 });
 
-test("checkpoint.list rejects missing, extra, relative, or nonexistent directory input", () => {
+test("checkpoint.list rejects missing, extra, invalid, or nonexistent directory input", () => {
   const directory = mkdtempSync(join(tmpdir(), "checkpoint-list-"));
   const file = join(directory, "not-a-directory");
   writeFileSync(file, "");
@@ -183,6 +184,9 @@ test("checkpoint.list rejects missing, extra, relative, or nonexistent directory
         data: { directory, recursive: true },
         message: "unsupported inputs: ['recursive']",
       },
+      { data: { directory: null }, message: "absolute" },
+      { data: { directory: "" }, message: "absolute" },
+      { data: { directory: "   " }, message: "absolute" },
       { data: { directory: "relative" }, message: "absolute" },
       {
         data: { directory: join(directory, "missing") },
