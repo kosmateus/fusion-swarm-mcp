@@ -8,7 +8,6 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
   _cad_style_values: [],
   _cad_style_items: ["_cad_style_value", "_cad_style_values"],
   _cad_style_search_items: ["_cad_style_value", "_cad_style_values"],
-  _cad_style_loaded_libraries: ["_cad_style_items"],
   _cad_style_library_source: ["_cad_style_values"],
   _cad_style_list_result: [],
 };
@@ -29,26 +28,10 @@ export const cadStyleListSources: readonly CadSourceReference[] = Object.keys(
 }));
 
 export const cadStyleListTypingSources: readonly CadSourceReference[] = [
-  {
-    id: sourceId("typing.protocol"),
+  ...["_CadStyleValue", "_CadStyleCollection"].map((symbol) => ({
+    id: sourceId(`typing.${symbol}`),
     filename,
-    symbol: "_CAD_STYLE_PROTOCOL",
-    importName: "typing.Protocol",
+    symbol,
     guard: "_CAD_STYLE_TYPE_CHECKING",
-  },
-  {
-    id: sourceId("typing.typevar"),
-    filename,
-    symbol: "_CAD_STYLE_TYPEVAR",
-    importName: "typing.TypeVar",
-    guard: "_CAD_STYLE_TYPE_CHECKING",
-  },
-  ...["_CadStyleValue", "_CadStyleItem", "_CadStyleCollection"].map(
-    (symbol) => ({
-      id: sourceId(`typing.${symbol}`),
-      filename,
-      symbol,
-      guard: "_CAD_STYLE_TYPE_CHECKING",
-    })
-  ),
+  })),
 ];

@@ -2,25 +2,18 @@ from typing import TYPE_CHECKING as _CAD_STYLE_TYPE_CHECKING
 
 
 if _CAD_STYLE_TYPE_CHECKING:
-    from typing import Protocol as _CAD_STYLE_PROTOCOL
-    from typing import TypeVar as _CAD_STYLE_TYPEVAR
-
-    class _CadStyleValue(_CAD_STYLE_PROTOCOL):
+    class _CadStyleValue(_CAD_PROTOCOL):
         @property
         def id(self) -> str: ...
 
         @property
         def name(self) -> str: ...
 
-    _CadStyleItem = _CAD_STYLE_TYPEVAR(
-        "_CadStyleItem", bound=_CadStyleValue, covariant=True
-    )
-
-    class _CadStyleCollection(_CAD_STYLE_PROTOCOL[_CadStyleItem]):
+    class _CadStyleCollection(_CAD_PROTOCOL):
         @property
         def count(self) -> int: ...
 
-        def item(self, index: int, /) -> _CadStyleItem: ...
+        def item(self, index: int, /) -> _CadStyleValue: ...
 
 
 def _cad_style_value(value: "_CadStyleValue") -> dict[str, str]:
@@ -28,8 +21,8 @@ def _cad_style_value(value: "_CadStyleValue") -> dict[str, str]:
 
 
 def _cad_style_values(
-    collection: "_CadStyleCollection[_CadStyleItem]",
-) -> "list[_CadStyleItem]":
+    collection: "_CadStyleCollection",
+) -> "list[_CadStyleValue]":
     return [
         collection.item(index)
         for index in range(collection.count)
@@ -37,13 +30,13 @@ def _cad_style_values(
 
 
 def _cad_style_items(
-    collection: "_CadStyleCollection[_CadStyleItem]",
+    collection: "_CadStyleCollection",
 ) -> list[dict[str, str]]:
     return [_cad_style_value(item) for item in _cad_style_values(collection)]
 
 
 def _cad_style_search_items(
-    collection: "_CadStyleCollection[_CadStyleItem]", search: str
+    collection: "_CadStyleCollection", search: str
 ) -> list[dict[str, str]]:
     folded_search = search.casefold()
     return [
@@ -53,15 +46,9 @@ def _cad_style_search_items(
     ]
 
 
-def _cad_style_loaded_libraries(
-    collection: "_CadStyleCollection[_CadStyleItem]",
-) -> list[dict[str, str]]:
-    return _cad_style_items(collection)
-
-
 def _cad_style_library_source(
-    collection: "_CadStyleCollection[_CadStyleItem]", library_id: str
-) -> "_CadStyleItem":
+    collection: "_CadStyleCollection", library_id: str
+) -> "_CadStyleValue":
     matches = [
         library
         for library in _cad_style_values(collection)
