@@ -131,8 +131,7 @@ def _param_apply_plan(
         if name in all_by_name and name not in user_by_name:
             raise ValueError("Cannot overwrite a model parameter: " + name)
         old = user_by_name.get(name)
-        previous = _cad_parameter_snapshot(old) if old else {}
-        unit = specification.get("unit", previous.get("unit"))
+        unit = specification.get("unit", old.unit if old else None)
         if not isinstance(unit, str):
             raise ValueError(
                 "New parameters require unit; use an empty string for unitless counts"
@@ -143,6 +142,7 @@ def _param_apply_plan(
             )
         if old and unit != old.unit:
             raise ValueError("Changing parameter unit is unsupported: " + name)
+        previous = _cad_parameter_numeric_snapshot(old) if old else {}
         expression = specification.get("expression")
         if unit == "" and type(expression) in (int, float):
             if not math.isfinite(cast("int | float", expression)):
@@ -350,7 +350,7 @@ def _param_apply_parameter_result(
                 "Store parameter metadata",
             )
     return dict(
-        _cad_parameter_snapshot(parameter),
+        _cad_parameter_numeric_snapshot(parameter),
         changed=specification["changed"],
     )
 

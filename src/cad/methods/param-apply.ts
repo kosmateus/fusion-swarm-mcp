@@ -93,8 +93,7 @@ export const cadMethod: CadMethodModule = {
       sourceId: "param.apply.plan",
       dependencies: [
         { symbol: "_param_apply_items" },
-        { symbol: "_cad_parameter_snapshot" },
-        { symbol: "_ENTITY_PARAMETER_GROUP" },
+        { symbol: "_cad_parameter_numeric_snapshot" },
         { symbol: "cast" },
         { symbol: "math" },
         { symbol: "re" },
@@ -145,7 +144,7 @@ export const cadMethod: CadMethodModule = {
       symbol: "_param_apply_parameter_result",
       sourceId: "param.apply.parameter-result",
       dependencies: [
-        { symbol: "_cad_parameter_snapshot" },
+        { symbol: "_cad_parameter_numeric_snapshot" },
         { symbol: "_ENTITY_PARAMETER_GROUP" },
         { symbol: "_param_apply_require_result" },
         { symbol: "cast" },

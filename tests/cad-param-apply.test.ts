@@ -61,7 +61,7 @@ test("param.apply executes a forward dependency batch in dependency order", () =
     "def _param_apply_reject_existing(",
     "def _param_apply_create(",
     "def _param_apply_expression(",
-    "def _cad_parameter_snapshot(",
+    "def _cad_parameter_numeric_snapshot(",
     "class _CadPinDocument(_CAD_PROTOCOL)",
     "class _CadProducts(_CAD_PROTOCOL)",
     "def itemByProductType(self, product_type: str, /) -> object | None",
@@ -172,6 +172,45 @@ user_parameters.add_existing(existing)
     error: "Updating size requires overwrite: true",
     writes: [],
     parameterNames: ["size"],
+    activeIsTarget: true,
+    activateCalls: 0,
+  });
+});
+
+test("param.apply rejects existing text parameters before numeric snapshot access", () => {
+  const setup = `
+existing = Parameter("label", "original", "text", "existing")
+user_parameters.add_existing(existing)
+`;
+  const unsupported = runPython(
+    prepare({
+      parameters: [{ name: "label", expression: "updated" }],
+    }).request.code,
+    setup
+  );
+  assert.equal(unsupported.status, 0, unsupported.stdout + unsupported.stderr);
+  assert.deepEqual(JSON.parse(unsupported.stdout), {
+    errorType: "ValueError",
+    error:
+      "Text parameters are unsupported; param.apply handles numeric parameters only",
+    writes: [],
+    parameterNames: ["label"],
+    activeIsTarget: true,
+    activateCalls: 0,
+  });
+
+  const unitChange = runPython(
+    prepare({
+      parameters: [{ name: "label", expression: "2 mm", unit: "mm" }],
+    }).request.code,
+    setup
+  );
+  assert.equal(unitChange.status, 0, unitChange.stdout + unitChange.stderr);
+  assert.deepEqual(JSON.parse(unitChange.stdout), {
+    errorType: "ValueError",
+    error: "Changing parameter unit is unsupported: label",
+    writes: [],
+    parameterNames: ["label"],
     activeIsTarget: true,
     activateCalls: 0,
   });
@@ -298,6 +337,37 @@ test("param.apply NameCID payloads omit generic selector typing in every mode", 
       /def _cad_document_target_identity\(documents: '?list\[_CadPinDocument\]'?/
     );
     assert.ok(code.includes("allDocumentReferences"), mode);
+    await admission.check(admission.prepare(code));
+  }
+});
+
+test("param.apply actual numeric callers omit the text snapshot branch", async () => {
+  const parameters = [{ name: "size", expression: "1 mm", unit: "mm" }];
+  const inputs: Array<[string, JsonValue]> = [
+    ["default", { parameters }],
+    ["overwrite", { parameters, overwrite: true }],
+    ["confirm", { parameters, overwrite: true, confirm: true }],
+  ];
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+
+  for (const [mode, data] of inputs) {
+    const code = prepare(data).request.code;
+    for (const unused of [
+      "textValue",
+      "is_text",
+      "'text' if",
+      '"text" if',
+      "None if is_text",
+      "def _cad_parameter_snapshot(",
+    ])
+      assert.equal(code.includes(unused), false, `${mode}: ${unused}`);
+    assert.ok(
+      code.includes("def _cad_parameter_numeric_snapshot("),
+      `${mode}: numeric snapshot helper`
+    );
+    assert.ok(code.includes("parameter.value"), `${mode}: numeric value`);
     await admission.check(admission.prepare(code));
   }
 });
