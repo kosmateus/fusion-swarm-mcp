@@ -202,7 +202,6 @@ test("camera.save compiles a minimal name and creationId pin", async () => {
     "def _cad_document_design(",
     'itemByProductType("DesignProductType")',
     '"units": "cm"',
-    "_CadPinApplication[_CadPinDocument]",
     "cad_document_name, cad_document_creation_id = _cad_document_pin_names(pin)",
     "doc = _cad_document_target_identity([app.documents.item(index) for index in range(app.documents.count)], cad_document_name, cad_document_creation_id)",
   ])
@@ -227,8 +226,23 @@ test("camera.save compiles a minimal name and creationId pin", async () => {
     "_cad_document_pin_verify_version",
     "versionNumber",
     "document.version",
+    "Generic",
+    "TypeVar",
+    "_CAD_GENERIC",
+    "_CAD_TYPEVAR",
+    "_CadPinDocumentT",
+    "_CadPinApplicationT",
+    "class _CadPinDocuments",
+    "class _CadPinApplication",
+    "_CadPinDocuments[",
+    "_CadPinApplication[",
+    'cast("adsk.core.Application", app)',
   ])
     assert.ok(!code.includes(unrelated), unrelated);
+  assert.ok(code.includes("app = adsk.core.Application.get()"));
+  assert.ok(code.includes('request = cast("dict[str, object]"'));
+  assert.ok(code.includes('cast("adsk.core.Document", doc)'));
+  assert.ok(code.includes("camera_save(app, cast("));
   await admission.check(admission.prepare(code));
 
   const execution = runPython(code);
@@ -257,6 +271,11 @@ test("camera.save fileId pin emits only file identity guards", async () => {
   assert.match(code, /document\.fileId must be an exact identity/);
   assert.match(code, /doc-file-id mismatch/);
   assert.match(code, /_CadPinFileDataFile/);
+  assert.match(
+    code,
+    /app = cast\("_CadPinApplication\[_CadPinFileIdDocument\]", adsk\.core\.Application\.get\(\)\)/
+  );
+  assert.match(code, /camera_save\(cast\("adsk\.core\.Application", app\)/);
   for (const unrelated of [
     "_cad_document_target(",
     "_CadApplication",
@@ -317,6 +336,11 @@ test("camera.save version pin retains exact file and version guards", async () =
   assert.match(code, /_CadPinVersionDocument/);
   assert.match(code, /_CadPinVersionDataFile/);
   assert.match(code, /versionNumber/);
+  assert.match(
+    code,
+    /app = cast\("_CadPinApplication\[_CadPinVersionDocument\]", adsk\.core\.Application\.get\(\)\)/
+  );
+  assert.match(code, /camera_save\(cast\("adsk\.core\.Application", app\)/);
   assert.doesNotMatch(code, /_CadApplication/);
   assert.doesNotMatch(code, /_cad_document_target\(/);
   await admission.check(admission.prepare(code));

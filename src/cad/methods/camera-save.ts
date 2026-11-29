@@ -6,8 +6,11 @@ import {
   cadDocumentPinTypingSources,
   cadDocumentTypingSources,
 } from "./shared/document";
+import type { DocumentPin } from "../../contracts";
 
 const cameraSource = "src/cad/methods/camera-save.py";
+const cameraSavePinPlan = (document: DocumentPin) =>
+  cadDocumentPinPlan(document, { narrowNameCID: true });
 const cameraSaveTypingSources = [
   ...cadDocumentPinTypingSources,
   ...cadDocumentTypingSources.filter(
@@ -23,9 +26,9 @@ export const cadMethod: CadMethodModule = {
   roots: (input) => [
     "camera_save",
     "_cad_document_design",
-    ...cadDocumentPinPlan(input.document).roots,
+    ...cameraSavePinPlan(input.document).roots,
   ],
-  conditions: (input) => cadDocumentPinPlan(input.document).conditions,
+  conditions: (input) => cameraSavePinPlan(input.document).conditions,
   definitions: [
     {
       symbol: "camera_save",
@@ -107,21 +110,29 @@ export const cadMethod: CadMethodModule = {
   typingSources: cameraSaveTypingSources,
   buildWrapper: ({ data, document }) => {
     const input = JSON.stringify({ data, document });
+    const pinPlan = cameraSavePinPlan(document);
     const pinDocumentType =
       document.version !== undefined && document.version !== null
         ? "_CadPinVersionDocument"
         : document.fileId !== undefined && document.fileId !== null
           ? "_CadPinFileIdDocument"
           : "_CadPinDocument";
+    const narrowNameCID = pinPlan.conditions.documentPinNarrowNameCID;
+    const app = narrowNameCID
+      ? "app = adsk.core.Application.get()"
+      : `app = cast("_CadPinApplication[${pinDocumentType}]", adsk.core.Application.get())`;
+    const appArgument = narrowNameCID
+      ? "app"
+      : 'cast("adsk.core.Application", app)';
     return [
       "from typing import cast",
       "import json",
       `request = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
-      `app = cast("_CadPinApplication[${pinDocumentType}]", adsk.core.Application.get())`,
+      app,
       'pin = cast("dict[str, object]", request["document"])',
-      ...cadDocumentPinPlan(document).selectionLines(),
+      ...pinPlan.selectionLines(),
       "_cad_document_design(doc)",
-      'print(json.dumps(camera_save(cast("adsk.core.Application", app), cast("adsk.core.Document", doc)), allow_nan=False))',
+      `print(json.dumps(camera_save(${appArgument}, cast("adsk.core.Document", doc)), allow_nan=False))`,
       "",
     ].join("\n");
   },
