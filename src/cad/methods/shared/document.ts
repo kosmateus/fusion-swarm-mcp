@@ -3,7 +3,36 @@ import type { DocumentPin } from "../../../contracts";
 
 const filename = "src/cad/methods/shared/document.py";
 
+const cadDocumentImportDefinitions: readonly CadSourceDefinition[] = [
+  {
+    symbol: "_cad_document_cast",
+    sourceId: "shared.document.cast",
+    dependencies: [],
+  },
+  {
+    symbol: "_cad_document_fusion",
+    sourceId: "shared.document.fusion",
+    dependencies: [],
+  },
+];
+
+const cadDocumentImportSources: readonly CadSourceReference[] = [
+  {
+    id: "shared.document.cast",
+    filename,
+    symbol: "_cad_document_cast",
+    importName: "typing.cast",
+  },
+  {
+    id: "shared.document.fusion",
+    filename,
+    symbol: "_cad_document_fusion",
+    importName: "adsk.fusion",
+  },
+];
+
 export const cadDocumentDefinitions: readonly CadSourceDefinition[] = [
+  ...cadDocumentImportDefinitions,
   {
     symbol: "_cad_document_target",
     sourceId: "shared.document.target",
@@ -19,12 +48,15 @@ export const cadDocumentDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_cad_document_pin_identity",
     sourceId: "shared.document.pin.identity",
-    dependencies: [{ symbol: "_cad_document_pin_names" }],
+    dependencies: [
+      { symbol: "_cad_document_pin_names" },
+      { symbol: "_cad_document_cast" },
+    ],
   },
   {
     symbol: "_cad_document_pin_names",
     sourceId: "shared.document.pin.names",
-    dependencies: [],
+    dependencies: [{ symbol: "_cad_document_cast" }],
   },
   {
     symbol: "_cad_document_target_identity",
@@ -64,11 +96,15 @@ export const cadDocumentDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_cad_document_design",
     sourceId: "shared.document.design",
-    dependencies: [],
+    dependencies: [
+      { symbol: "_cad_document_cast" },
+      { symbol: "_cad_document_fusion" },
+    ],
   },
 ];
 
 export const cadDocumentSources: readonly CadSourceReference[] = [
+  ...cadDocumentImportSources,
   {
     id: "shared.document.target",
     filename,
@@ -128,13 +164,6 @@ export const cadDocumentSources: readonly CadSourceReference[] = [
 
 export const cadDocumentTypingSources: readonly CadSourceReference[] = [
   {
-    id: "shared.document.type.design",
-    filename,
-    symbol: "_CAD_FUSION",
-    importName: "adsk.fusion",
-    guard: "_CAD_TYPE_CHECKING",
-  },
-  {
     id: "shared.document.type.callable",
     filename,
     symbol: "Callable",
@@ -187,15 +216,19 @@ export const cadDocumentTypingSources: readonly CadSourceReference[] = [
 const pinSourceId = (symbol: string) => `shared.document.pin.${symbol}`;
 
 export const cadDocumentPinDefinitions: readonly CadSourceDefinition[] = [
+  ...cadDocumentImportDefinitions,
   {
     symbol: "_cad_document_pin_names",
     sourceId: pinSourceId("names"),
-    dependencies: [],
+    dependencies: [{ symbol: "_cad_document_cast" }],
   },
   {
     symbol: "_cad_document_pin_identity",
     sourceId: pinSourceId("identity"),
-    dependencies: [{ symbol: "_cad_document_pin_names" }],
+    dependencies: [
+      { symbol: "_cad_document_pin_names" },
+      { symbol: "_cad_document_cast" },
+    ],
   },
   {
     symbol: "_cad_document_target_identity",
@@ -252,11 +285,15 @@ export const cadDocumentPinDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_cad_document_design",
     sourceId: "shared.document.design",
-    dependencies: [],
+    dependencies: [
+      { symbol: "_cad_document_cast" },
+      { symbol: "_cad_document_fusion" },
+    ],
   },
 ];
 
 export const cadDocumentPinSources: readonly CadSourceReference[] = [
+  ...cadDocumentImportSources,
   {
     id: pinSourceId("names"),
     filename,

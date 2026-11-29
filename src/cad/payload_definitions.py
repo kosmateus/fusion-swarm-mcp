@@ -205,127 +205,6 @@ def extract_definition(source, symbol, import_name=None, guard=None, members=Non
     return selected
 
 
-def bind_function_imports(source, plan, global_sources):
-    """Project only declared, equivalent imports; never infer a minimization plan."""
-    tree = ast.parse(source)
-    if (not plan or len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef)
-            or tree.body[0].decorator_list):
-        raise ValueError('Import bindings require one undecorated function')
-    function = tree.body[0]
-    for child in ast.walk(function):
-        if (child is not function and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))
-                or isinstance(child, (ast.Global, ast.Nonlocal))):
-            raise ValueError('Import bindings cannot cross nested or dynamic scopes')
-        if (isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
-                and child.func.id in ('exec', 'eval', 'locals', 'globals', 'vars')):
-            raise ValueError('Import bindings cannot project dynamic name access')
-    initial = []
-    for statement in function.body:
-        if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant) and isinstance(statement.value.value, str):
-            continue
-        if not isinstance(statement, (ast.Import, ast.ImportFrom)):
-            break
-        initial.append(statement)
-    replacements = {}
-    removed = set()
-    globals_tree = ast.parse('\n'.join(global_sources))
-    if any(isinstance(n, ast.Name) and n.id in ('exec', 'eval', 'locals', 'globals', 'vars', '__builtins__', '__import__')
-           or isinstance(n, ast.alias) and n.name in ('builtins', 'exec', 'eval', 'locals', 'globals', 'vars')
-           or isinstance(n, ast.Attribute) and n.attr in ('exec', 'eval', 'locals', 'globals', 'vars')
-           for n in ast.walk(globals_tree)):
-        raise ValueError('Import bindings require static global name access')
-    for binding in plan:
-        module = binding['module']
-        member = binding.get('member')
-        local = binding['localName']
-        target = binding['globalName']
-        if (not all(part.isidentifier() for part in module.split('.'))
-                or member is not None and not member.isidentifier()
-                or not local.isidentifier() or not target.isidentifier() or local in replacements):
-            raise ValueError('Invalid or duplicate import binding')
-
-        def equivalent(statement, alias, name):
-            if member is not None:
-                return (isinstance(statement, ast.ImportFrom) and statement.level == 0
-                        and statement.module == module and alias.name == member
-                        and (alias.asname or alias.name) == name)
-            return (isinstance(statement, ast.Import) and alias.name == module
-                    and (alias.asname or alias.name.split('.')[0]) == name
-                    # An aliased dotted import binds the submodule, not its root.
-                    and ('.' not in module or bool(alias.asname) == (name != module.split('.')[0])))
-
-        matches = [(statement, alias) for statement in initial for alias in statement.names
-                   if equivalent(statement, alias, local)]
-        if len(matches) != 1 or len(matches[0][0].names) != 1:
-            raise ValueError('Expected one initial single-name local import')
-        statement, _ = matches[0]
-        parameters = function.args.posonlyargs + function.args.args + function.args.kwonlyargs
-        if function.args.vararg:
-            parameters.append(function.args.vararg)
-        if function.args.kwarg:
-            parameters.append(function.args.kwarg)
-        if any(arg.arg in (local, target) for arg in parameters):
-            raise ValueError('Import binding collides with a parameter')
-        for child in ast.walk(function):
-            if (isinstance(child, ast.Name) and child.id in (local, target) and not isinstance(child.ctx, ast.Load)
-                    or isinstance(child, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and child.name in (local, target)
-                    or isinstance(child, ast.MatchMapping) and child.rest in (local, target)
-                    or isinstance(child, ast.alias) and child is not statement.names[0]
-                    and (child.asname or child.name.split('.')[0]) in (local, target)):
-                raise ValueError('Import binding is rebound in the function')
-        supplied = False
-        for top in globals_tree.body:
-            if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                evaluated = top.decorator_list + top.args.defaults + [v for v in top.args.kw_defaults if v is not None]
-                evaluated += [arg.annotation for arg in top.args.posonlyargs + top.args.args + top.args.kwonlyargs if arg.annotation]
-                if top.returns:
-                    evaluated.append(top.returns)
-                if any(isinstance(n, ast.Name) and n.id == target and not isinstance(n.ctx, ast.Load)
-                       or not supplied and isinstance(n, ast.Call) for expr in evaluated for n in ast.walk(expr)):
-                    raise ValueError('Global import provider follows evaluated definition code')
-            if (not supplied and not isinstance(top, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef))
-                    and any(isinstance(n, ast.Call) for n in ast.walk(top))):
-                raise ValueError('Global import provider follows executable code')
-            if isinstance(top, (ast.Import, ast.ImportFrom)):
-                for alias in top.names:
-                    if (alias.asname or (alias.name.split('.')[0] if isinstance(top, ast.Import) else alias.name)) != target:
-                        continue
-                    if equivalent(top, alias, target):
-                        supplied = True
-                    elif not (member is None and isinstance(top, ast.Import) and not alias.asname
-                              and target == module.split('.')[0] == alias.name.split('.')[0]):
-                        raise ValueError('Conflicting global import binding')
-            elif target in bindings(top):
-                raise ValueError('Global import binding is reassigned')
-            elif not isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                for child in ast.walk(top):
-                    if target in bindings(child):
-                        raise ValueError('Global import binding is conditional or reassigned')
-                    if (isinstance(child, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and child.name == target
-                            or isinstance(child, ast.MatchMapping) and child.rest == target):
-                        raise ValueError('Global import binding is conditionally rebound')
-                    if isinstance(child, ast.Name) and child.id == target:
-                        if not isinstance(child.ctx, ast.Load) or not supplied:
-                            raise ValueError('Global import binding is conditional or used before import')
-        if not supplied:
-            raise ValueError('Missing equivalent unconditional global import')
-        if any(isinstance(n, ast.Global) and target in n.names for n in ast.walk(globals_tree)):
-            raise ValueError('Global import binding can be mutated by a function')
-        replacements[local] = target
-        removed.add(statement)
-
-    class Rename(ast.NodeTransformer):
-        def visit_Name(self, node):
-            if node.id in replacements:
-                node.id = replacements[node.id]
-            return node
-
-    function.body = [Rename().visit(statement) for statement in function.body if statement not in removed]
-    if not function.body:
-        raise ValueError('Import projection left an empty function')
-    return ast.unparse(tree) + '\n'
-
-
 def main():
     request = json.load(sys.stdin)
     if request.get('typingClosure') is True:
@@ -364,19 +243,11 @@ def main():
                 active.add(i)
         json.dump(sorted(active), sys.stdout)
         return
-    definitions = request['definitions']
-    units = [{'id': item['id'],
-              'source': extract_definition(item['source'], item['symbol'],
-                                           item.get('importName'), item.get('guard'),
-                                           item.get('members'), item.get('bindings'), item.get('typeOnly', False), item.get('nullArguments'), item.get('typingMembers', []))}
-             for item in definitions]
-    global_sources = [unit['source'] for unit in units] + [request.get('wrapperSource', '')]
-    for item, unit in zip(definitions, units):
-        if 'importBindings' in item:
-            if any(item.get(key) for key in ('typeOnly', 'importName', 'guard', 'members', 'bindings', 'nullArguments', 'typingMembers')):
-                raise ValueError('Import bindings require an unprojected runtime function')
-            unit['source'] = bind_function_imports(unit['source'], item['importBindings'], global_sources)
-    json.dump(units, sys.stdout)
+    json.dump([{'id': item['id'],
+                'source': extract_definition(item['source'], item['symbol'],
+                                             item.get('importName'), item.get('guard'),
+                                             item.get('members'), item.get('bindings'), item.get('typeOnly', False), item.get('nullArguments'), item.get('typingMembers', []))}
+               for item in request['definitions']], sys.stdout)
 
 
 if __name__ == '__main__':

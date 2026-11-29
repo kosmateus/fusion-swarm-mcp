@@ -29,13 +29,6 @@ export interface CadSourceReference {
   readonly members?: readonly string[];
   readonly typingMembers?: readonly string[];
   readonly bindings?: Readonly<Record<string, Readonly<Record<string, null>>>>;
-  /** Reuse an identical unconditional payload import in a selected function. */
-  readonly importBindings?: readonly {
-    readonly module: string;
-    readonly member?: string;
-    readonly localName: string;
-    readonly globalName: string;
-  }[];
 }
 
 export interface CadMethodBuildInput {
