@@ -10,6 +10,10 @@ const MAX_RECORD_BYTES = 16 * 1024 * 1024;
 export const createCadObservationJournal = (
   directory: string
 ): CadObservationJournal => {
+  if (typeof process.getuid !== "function")
+    throw new Error(
+      "CAD observation journal requires a POSIX runtime with private ownership support."
+    );
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const checkDirectory = (): void => {
     const stat = fs.lstatSync(directory);
