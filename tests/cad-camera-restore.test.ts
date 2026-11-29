@@ -7,6 +7,7 @@ import test from "node:test";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 type CameraSnapshot = Record<string, JsonValue> & {
   document: {
@@ -288,6 +289,40 @@ test("camera.restore compiles only its registered closure and exact document pin
   assert.match(wrongPinOutput.error, /doc-id mismatch/);
   assert.equal(wrongPinOutput.writes, 0);
   assert.deepEqual(wrongPinOutput.events, []);
+});
+
+test("camera.restore requests no caller result and keeps its Native envelope", async () => {
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve(root, "runtime/python/typing"),
+  });
+  const documents: readonly DocumentPin[] = [
+    pin,
+    { ...pin, fileId: "camera-file" },
+    { ...pin, fileId: "camera-file", version: 7 },
+  ];
+  for (const document of documents) {
+    const prepared = prepare(snapshot, document);
+    const native = preparePinnedPython(
+      prepared.request.code,
+      prepared.request.document,
+      prepared.request.resultMode
+    ).code;
+    const certificate = await admission.check(admission.prepare(native));
+
+    assert.match(native, /"returnValue": None\}\)/);
+    assert.match(native, /"swarmSourceHash": "[a-f0-9]{64}"/);
+    assert.match(native, /"pid": _swarm_os\.getpid\(\)/);
+    assert.ok(
+      native.includes(
+        `"document": {"name": ${JSON.stringify(document.name)}, "creationId": ${JSON.stringify(document.creationId)}}`
+      )
+    );
+    assert.doesNotMatch(native, /_swarm_scope(?:\.get|\[).*_mcp_result/);
+    assert.doesNotMatch(native, /str\(_swarm_scope/);
+    assert.equal(prepared.request.resultMode, "none");
+    assert.equal(certificate.report.status, "passed");
+    certificate.fence(native);
+  }
 });
 
 test("camera.restore pin literal ignores DocumentPin.toJSON additions", () => {

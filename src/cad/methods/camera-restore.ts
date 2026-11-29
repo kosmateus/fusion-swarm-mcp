@@ -191,6 +191,7 @@ const sources = [
 
 export const cadMethod: CadMethodModule = {
   operation: "camera.restore",
+  resultMode: "none",
   roots: (input) => [
     "camera_restore",
     ...cadDocumentPinPlan(input.document, {
