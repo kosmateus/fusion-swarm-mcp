@@ -290,11 +290,11 @@ test("camera.set specializes its source closure to the concrete request", () => 
   );
   assert.ok(code.includes("def _camera_set_apply_perspective("));
   assert.ok(code.includes("def _camera_set_point("));
-  assert.ok(code.includes("def _cad_document_pin_names("));
+  assert.ok(code.includes("def _cad_document_pin_fields("));
   assert.ok(code.includes("def _cad_document_target_identity("));
   assert.ok(
     code.includes(
-      'cad_document_name, cad_document_creation_id = _cad_document_pin_names(request["document"])'
+      `cad_document_name, cad_document_creation_id = _cad_document_pin_fields(${JSON.stringify(fixture.document)})`
     )
   );
   assert.ok(
@@ -309,13 +309,14 @@ test("camera.set specializes its source closure to the concrete request", () => 
   assert.ok(!code.includes("def _camera_set_apply_orthographic("));
   for (const unused of [
     "def _cad_document_target(",
+    "def _cad_document_pin_names(",
     "def _cad_document_pin_identity(",
     "_cad_document_pin_validate_file_id",
     "_cad_document_pin_validate_version",
     "_cad_document_pin_verify_file_id",
     "_cad_document_pin_verify_version",
     "cad_document_pin,",
-    'pin = cast("dict[str, object]", request["document"])',
+    'request["document"]',
     "_CadApplication",
     "_CadDataFile",
     "_CadPinFile",
@@ -414,9 +415,55 @@ test("camera.set reuses the canonical typing.cast import", () => {
   assert.ok(code.includes("cast = _cad_document_cast"));
 });
 
+test("camera.set emits its known Name/CID pin as a Python literal for every input shape", () => {
+  const shapes: JsonValue[] = [
+    fixture.orthographic,
+    { ...fixture.orthographic, projection: "orthographic" },
+    fixture.perspective,
+    { perspectiveAngle: "50 deg" },
+    { fit: true },
+    { extents: ["30 cm", "20 cm"] },
+  ];
+  const literal = JSON.stringify(fixture.document);
+  if (typeof method.roots !== "function")
+    throw new Error("camera.set roots must be request-dependent");
+  for (const data of shapes) {
+    const code = prepare(data).request.code;
+    assert.deepEqual(
+      code.match(/^from typing import cast(?: as [A-Za-z_]\w*)?$/gm) ?? [],
+      ["from typing import cast as _cad_document_cast"]
+    );
+    assert.ok(code.includes("cast = _cad_document_cast"));
+    assert.ok(
+      code.includes(`_cad_document_pin_fields(${literal})`),
+      JSON.stringify(data)
+    );
+    assert.ok(
+      !code.includes(
+        JSON.stringify(JSON.stringify({ data, document: fixture.document }))
+      ),
+      JSON.stringify(data)
+    );
+    assert.ok(!code.includes('request["document"]'), JSON.stringify(data));
+    assert.ok(!code.includes("_cad_document_pin_names"), JSON.stringify(data));
+    assert.ok(
+      !code.includes("_cad_document_pin_identity"),
+      JSON.stringify(data)
+    );
+    const roots = method.roots({ data, document: fixture.document });
+    assert.ok(roots.includes("_cad_document_cast"));
+    assert.ok(roots.includes("adsk"));
+    assert.ok(!roots.includes("_cad_document_pin_names"));
+  }
+});
+
 test("camera.set Name/CID uses the narrow selector annotation contract", () => {
   const code = prepare(fixture.perspective).request.code;
   assert.match(code, /app = adsk\.core\.Application\.get\(\)/);
+  assert.match(
+    code,
+    /doc = _cad_document_cast\("adsk\.core\.Document", pinned_doc\)/
+  );
   assert.doesNotMatch(code, /cast\("_CadPinApplication/);
   assert.doesNotMatch(
     code,
@@ -433,12 +480,42 @@ test("camera.set fileId and version pins retain selector typing and strict admis
     { ...fixture.document, fileId: "camera-set-file-id", version: 7 },
   ]) {
     const code = prepare(fixture.perspective, document).request.code;
+    const validation = document.version === undefined ? "file_id" : "version";
+    const versionOnlyType =
+      document.version === undefined
+        ? "versionNumber"
+        : "_CadPinVersionDataFile";
+    assert.ok(
+      code.includes(
+        `cad_document_pin: dict[str, object] = ${JSON.stringify(document)}`
+      )
+    );
+    assert.ok(
+      code.includes(
+        "cad_document_name, cad_document_creation_id = _cad_document_pin_fields(cad_document_pin)"
+      )
+    );
+    assert.ok(!code.includes('request["document"]'));
+    assert.ok(!code.includes("_cad_document_pin_names"));
     assert.match(code, /_CAD_TYPEVAR/);
     assert.match(code, /_CadPinApplicationT/);
     assert.doesNotMatch(
       code,
       /class _CadPinDocuments|class _CadPinApplication/
     );
+    assert.ok(
+      code.includes(
+        `_cad_document_pin_validate_${validation}(cad_document_pin)`
+      )
+    );
+    assert.ok(
+      code.includes(
+        `_cad_document_pin_verify_${validation}(doc, cad_document_pin, cad_document_name)`
+      )
+    );
+    if (document.version === undefined)
+      assert.ok(!code.includes(versionOnlyType));
+    else assert.ok(code.includes(versionOnlyType));
     await admission.check(admission.prepare(code));
   }
 });

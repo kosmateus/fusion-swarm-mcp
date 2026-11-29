@@ -271,21 +271,36 @@ const cameraSetSources = [
 const raisePython = (message: string) =>
   `raise ValueError(${JSON.stringify(message)})`;
 
+const cameraSetPinPlan = (document: CadMethodBuildInput["document"]) =>
+  cadDocumentPinPlan(document, {
+    knownPinDictionary: true,
+    narrowNameCID: true,
+  });
+
 const buildCameraSetWrapper = (
   data: CameraSetData,
   document: CadMethodBuildInput["document"],
   plan: ReturnType<typeof dataPlan>
 ): string => {
-  const input = JSON.stringify({ data, document });
-  const pinPlan = cadDocumentPinPlan(document, { narrowNameCID: true });
+  const input = JSON.stringify({ data });
+  const pinLiteral = JSON.stringify(document);
+  const hasOptionalPinIdentity =
+    document.fileId !== undefined || document.version !== undefined;
+  const pinExpression = hasOptionalPinIdentity
+    ? "cad_document_pin"
+    : pinLiteral;
+  const pinPlan = cameraSetPinPlan(document);
   const narrowNameCID = pinPlan.conditions.documentPinNarrowNameCID;
   const lines = [
     "import json",
     `request = _cad_document_cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
+    ...(hasOptionalPinIdentity
+      ? [`cad_document_pin: dict[str, object] = ${pinLiteral}`]
+      : []),
     "app = adsk.core.Application.get()",
     ...pinPlan.selectionLines({
       app: "app",
-      pin: 'request["document"]',
+      pin: pinExpression,
       document: narrowNameCID ? "pinned_doc" : "doc",
     }),
     ...(narrowNameCID
@@ -377,10 +392,12 @@ export const cadMethod: CadMethodModule = {
   operation: "camera.set",
   roots: ({ document }) => [
     "_camera_set_commit",
-    ...cadDocumentPinPlan(document, { narrowNameCID: true }).roots,
+    "_cad_document_cast",
+    "adsk",
+    ...cameraSetPinPlan(document).roots,
   ],
   conditions: ({ data, document }) => {
-    const pinPlan = cadDocumentPinPlan(document, { narrowNameCID: true });
+    const pinPlan = cameraSetPinPlan(document);
     const plan = dataPlan(data);
     return {
       ...pinPlan.conditions,
