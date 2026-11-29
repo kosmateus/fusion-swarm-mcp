@@ -3,7 +3,36 @@ import type { DocumentPin } from "../../../contracts";
 
 const filename = "src/cad/methods/shared/document.py";
 
+const cadDocumentImportDefinitions: readonly CadSourceDefinition[] = [
+  {
+    symbol: "_cad_document_cast",
+    sourceId: "shared.document.cast",
+    dependencies: [],
+  },
+  {
+    symbol: "_cad_document_fusion",
+    sourceId: "shared.document.fusion",
+    dependencies: [],
+  },
+];
+
+const cadDocumentImportSources: readonly CadSourceReference[] = [
+  {
+    id: "shared.document.cast",
+    filename,
+    symbol: "_cad_document_cast",
+    importName: "typing.cast",
+  },
+  {
+    id: "shared.document.fusion",
+    filename,
+    symbol: "_cad_document_fusion",
+    importName: "adsk.fusion",
+  },
+];
+
 export const cadDocumentDefinitions: readonly CadSourceDefinition[] = [
+  ...cadDocumentImportDefinitions,
   {
     symbol: "_cad_document_target",
     sourceId: "shared.document.target",
@@ -19,11 +48,22 @@ export const cadDocumentDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_cad_document_pin_identity",
     sourceId: "shared.document.pin.identity",
-    dependencies: [{ symbol: "_cad_document_pin_names" }],
+    dependencies: [
+      { symbol: "_cad_document_pin_names" },
+      { symbol: "_cad_document_cast" },
+    ],
   },
   {
     symbol: "_cad_document_pin_names",
     sourceId: "shared.document.pin.names",
+    dependencies: [
+      { symbol: "_cad_document_cast" },
+      { symbol: "_cad_document_pin_fields" },
+    ],
+  },
+  {
+    symbol: "_cad_document_pin_fields",
+    sourceId: "shared.document.pin.fields",
     dependencies: [],
   },
   {
@@ -64,11 +104,15 @@ export const cadDocumentDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_cad_document_design",
     sourceId: "shared.document.design",
-    dependencies: [],
+    dependencies: [
+      { symbol: "_cad_document_cast" },
+      { symbol: "_cad_document_fusion" },
+    ],
   },
 ];
 
 export const cadDocumentSources: readonly CadSourceReference[] = [
+  ...cadDocumentImportSources,
   {
     id: "shared.document.target",
     filename,
@@ -83,6 +127,11 @@ export const cadDocumentSources: readonly CadSourceReference[] = [
     id: "shared.document.pin.names",
     filename,
     symbol: "_cad_document_pin_names",
+  },
+  {
+    id: "shared.document.pin.fields",
+    filename,
+    symbol: "_cad_document_pin_fields",
   },
   {
     id: "shared.document.target.identity",
@@ -127,13 +176,6 @@ export const cadDocumentSources: readonly CadSourceReference[] = [
 ];
 
 export const cadDocumentTypingSources: readonly CadSourceReference[] = [
-  {
-    id: "shared.document.type.design",
-    filename,
-    symbol: "_CAD_FUSION",
-    importName: "adsk.fusion",
-    guard: "_CAD_TYPE_CHECKING",
-  },
   {
     id: "shared.document.type.callable",
     filename,
@@ -187,15 +229,27 @@ export const cadDocumentTypingSources: readonly CadSourceReference[] = [
 const pinSourceId = (symbol: string) => `shared.document.pin.${symbol}`;
 
 export const cadDocumentPinDefinitions: readonly CadSourceDefinition[] = [
+  ...cadDocumentImportDefinitions,
   {
     symbol: "_cad_document_pin_names",
     sourceId: pinSourceId("names"),
+    dependencies: [
+      { symbol: "_cad_document_cast" },
+      { symbol: "_cad_document_pin_fields" },
+    ],
+  },
+  {
+    symbol: "_cad_document_pin_fields",
+    sourceId: pinSourceId("fields"),
     dependencies: [],
   },
   {
     symbol: "_cad_document_pin_identity",
     sourceId: pinSourceId("identity"),
-    dependencies: [{ symbol: "_cad_document_pin_names" }],
+    dependencies: [
+      { symbol: "_cad_document_pin_names" },
+      { symbol: "_cad_document_cast" },
+    ],
   },
   {
     symbol: "_cad_document_target_identity",
@@ -252,15 +306,24 @@ export const cadDocumentPinDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_cad_document_design",
     sourceId: "shared.document.design",
-    dependencies: [],
+    dependencies: [
+      { symbol: "_cad_document_cast" },
+      { symbol: "_cad_document_fusion" },
+    ],
   },
 ];
 
 export const cadDocumentPinSources: readonly CadSourceReference[] = [
+  ...cadDocumentImportSources,
   {
     id: pinSourceId("names"),
     filename,
     symbol: "_cad_document_pin_names",
+  },
+  {
+    id: pinSourceId("fields"),
+    filename,
+    symbol: "_cad_document_pin_fields",
   },
   {
     id: pinSourceId("identity"),
@@ -364,17 +427,24 @@ export interface CadDocumentPinSelectionExpressions {
 
 export const cadDocumentPinPlan = (
   pin: DocumentPin,
-  options: { readonly narrowNameCID?: boolean } = {}
+  options: {
+    readonly narrowNameCID?: boolean;
+    /** Internal wrapper guarantees a stable dictionary expression from DocumentPin. */
+    readonly knownPinDictionary?: boolean;
+  } = {}
 ) => {
   const hasVersion = pin.version !== undefined && pin.version !== null;
   const hasFileId = pin.fileId !== undefined && pin.fileId !== null;
   const fileIdOnly = hasFileId && !hasVersion;
+  const nameValidator = options.knownPinDictionary
+    ? "_cad_document_pin_fields"
+    : "_cad_document_pin_names";
 
   return {
     roots: [
-      ...(hasFileId || hasVersion
+      ...((hasFileId || hasVersion) && !options.knownPinDictionary
         ? ["_cad_document_pin_identity"]
-        : ["_cad_document_pin_names"]),
+        : [nameValidator]),
       "_cad_document_target_identity",
     ],
     conditions: {
@@ -387,29 +457,34 @@ export const cadDocumentPinPlan = (
       app = "app",
       pin: pinExpression = "pin",
       document = "doc",
-    }: CadDocumentPinSelectionExpressions = {}) => [
-      ...(hasFileId || hasVersion
-        ? [
-            `cad_document_pin, cad_document_name, cad_document_creation_id = _cad_document_pin_identity(${pinExpression})`,
-          ]
-        : [
-            `cad_document_name, cad_document_creation_id = _cad_document_pin_names(${pinExpression})`,
-          ]),
-      ...(fileIdOnly
-        ? ["_cad_document_pin_validate_file_id(cad_document_pin)"]
-        : hasVersion
-          ? ["_cad_document_pin_validate_version(cad_document_pin)"]
-          : []),
-      `${document} = _cad_document_target_identity([${app}.documents.item(index) for index in range(${app}.documents.count)], cad_document_name, cad_document_creation_id)`,
-      ...(fileIdOnly
-        ? [
-            `_cad_document_pin_verify_file_id(${document}, cad_document_pin, cad_document_name)`,
-          ]
-        : hasVersion
+    }: CadDocumentPinSelectionExpressions = {}) => {
+      const guardedPin = options.knownPinDictionary
+        ? pinExpression
+        : "cad_document_pin";
+      return [
+        ...((hasFileId || hasVersion) && !options.knownPinDictionary
           ? [
-              `_cad_document_pin_verify_version(${document}, cad_document_pin, cad_document_name)`,
+              `cad_document_pin, cad_document_name, cad_document_creation_id = _cad_document_pin_identity(${pinExpression})`,
             ]
-          : []),
-    ],
+          : [
+              `cad_document_name, cad_document_creation_id = ${nameValidator}(${pinExpression})`,
+            ]),
+        ...(fileIdOnly
+          ? [`_cad_document_pin_validate_file_id(${guardedPin})`]
+          : hasVersion
+            ? [`_cad_document_pin_validate_version(${guardedPin})`]
+            : []),
+        `${document} = _cad_document_target_identity([${app}.documents.item(index) for index in range(${app}.documents.count)], cad_document_name, cad_document_creation_id)`,
+        ...(fileIdOnly
+          ? [
+              `_cad_document_pin_verify_file_id(${document}, ${guardedPin}, cad_document_name)`,
+            ]
+          : hasVersion
+            ? [
+                `_cad_document_pin_verify_version(${document}, ${guardedPin}, cad_document_name)`,
+              ]
+            : []),
+      ];
+    },
   };
 };
