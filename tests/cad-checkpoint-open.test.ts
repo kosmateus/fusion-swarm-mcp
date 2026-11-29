@@ -52,19 +52,25 @@ class Document:
     def __init__(self, value):
         self.name = value["name"]
         self.creationId = value["creationId"]
-        self.dataFile = (
+        self._dataFile = (
             types.SimpleNamespace(
                 id=value["fileId"],
                 versionNumber=value.get("versionNumber", 4),
             )
             if value.get("fileId") else None
         )
+        self.dataFileError = value.get("dataFileError")
         self.allDocumentReferences = types.SimpleNamespace(count=0)
         self.isModified = value.get("isModified", True)
         self.isSaved = value.get("isSaved", False)
         self.isValid = value.get("isValid", True)
         self.saveCalls = 0
         self.closeCalls = 0
+    @property
+    def dataFile(self):
+        if self.dataFileError is not None:
+            raise RuntimeError(self.dataFileError)
+        return self._dataFile
     def save(self, *args):
         self.saveCalls += 1
         raise AssertionError("checkpoint.open must not save the source document")
@@ -566,6 +572,86 @@ test("checkpoint.open imports a separate unsaved F3D document and preserves the 
     assert.equal(observed.activeIsImported, true);
     assert.equal(observed.documentCount, 2);
     assert.equal(observed.importedIsSaved, false);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("checkpoint.open treats a temporary-file lookup error as unavailable after import", () => {
+  const directory = mkdtempSync(join(tmpdir(), "checkpoint-open-data-file-"));
+  const path = join(directory, "checkpoint.f3d");
+  writeFileSync(path, "fixture archive bytes");
+  try {
+    const code = prepare({ path }).request.code;
+    const execution = runPython(code, {
+      source: {
+        name: document.name,
+        creationId: document.creationId,
+        fileId: "checkpoint-open-source-file",
+        isModified: true,
+        dataFileError: "Failed to get temporary file",
+      },
+    });
+    assert.equal(execution.error, undefined, execution.error?.message);
+    assert.equal(execution.status, 0, execution.stderr);
+    const observed = JSON.parse(execution.stdout) as {
+      error?: string;
+      output?: Record<string, unknown>;
+      source: Record<string, unknown>;
+      activeIsImported: boolean;
+      documentCount: number;
+      importedIsSaved: boolean;
+    };
+
+    assert.equal(observed.error, undefined, JSON.stringify(observed));
+    assert.deepEqual(observed.output, {
+      document: {
+        name: "Imported checkpoint",
+        creationId: "imported-checkpoint",
+      },
+      sourceDocument: {
+        creationId: document.creationId,
+        name: document.name,
+        dataFileId: null,
+      },
+      newUnsavedDocument: true,
+      pathHost: "machine running Fusion",
+      historyReconstructed: false,
+    });
+    assert.equal(observed.source["saveCalls"], 0);
+    assert.equal(observed.source["closeCalls"], 0);
+    assert.equal(observed.activeIsImported, true);
+    assert.equal(observed.documentCount, 2);
+    assert.equal(observed.importedIsSaved, false);
+
+    const unrelatedError = runPython(code, {
+      source: {
+        name: document.name,
+        creationId: document.creationId,
+        fileId: "checkpoint-open-source-file",
+        isModified: true,
+        dataFileError: "Some other Fusion error",
+      },
+    });
+    assert.equal(
+      unrelatedError.error,
+      undefined,
+      unrelatedError.error?.message
+    );
+    assert.equal(unrelatedError.status, 0, unrelatedError.stderr);
+    const failed = JSON.parse(unrelatedError.stdout) as {
+      errorType: string;
+      error: string;
+      source: Record<string, unknown>;
+      activeIsImported: boolean;
+      documentCount: number;
+    };
+    assert.equal(failed.errorType, "RuntimeError");
+    assert.equal(failed.error, "Some other Fusion error");
+    assert.equal(failed.source["saveCalls"], 0);
+    assert.equal(failed.source["closeCalls"], 0);
+    assert.equal(failed.activeIsImported, true);
+    assert.equal(failed.documentCount, 2);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

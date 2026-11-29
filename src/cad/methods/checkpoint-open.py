@@ -33,7 +33,12 @@ def checkpoint_open(
         )
 
     imported_document = cast("adsk.core.Document", imported_result)
-    data_file = cast("adsk.core.DataFile | None", source_document.dataFile)
+    try:
+        data_file = cast("adsk.core.DataFile | None", source_document.dataFile)
+    except RuntimeError as error:
+        if "Failed to get temporary file" not in str(error):
+            raise
+        data_file = None
     return {
         "document": {
             "name": imported_document.name,
