@@ -9,6 +9,7 @@ import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import { cadDocumentPinPlan } from "../src/cad/methods/shared/document";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const sourceRoot = resolve(__dirname, "../..");
 const document: DocumentPin = {
@@ -61,6 +62,7 @@ class Document:
         self.allDocumentReferences = types.SimpleNamespace(count=0)
         self.isModified = value.get("isModified", True)
         self.isSaved = value.get("isSaved", False)
+        self.isValid = value.get("isValid", True)
         self.saveCalls = 0
         self.closeCalls = 0
     def save(self, *args):
@@ -97,13 +99,17 @@ adsk.core = core
 sys.modules.update({"adsk": adsk, "adsk.core": core})
 
 captured = io.StringIO()
+scope = {}
 try:
     with contextlib.redirect_stdout(captured):
-        exec(compile(payload["code"], "<checkpoint.open>", "exec"), {})
+        exec(compile(payload["code"], "<checkpoint.open>", "exec"), scope)
 except Exception as error:
     result = {"errorType": type(error).__name__, "error": str(error)}
 else:
     result = {"output": json.loads(captured.getvalue())}
+
+if payload.get("includeNativeResult") and "_mcp_result" in scope:
+    result["nativeResult"] = json.loads(scope["_mcp_result"])
 
 print(json.dumps({
     **result,
@@ -338,6 +344,82 @@ test("checkpoint.open prepares an absolute-minimum F3D import and passes strict 
     [],
     JSON.stringify(checked.report.diagnostics, null, 2)
   );
+});
+
+test("checkpoint.open selects Native resultMode none and keeps the receipt envelope", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "checkpoint-open-none-"));
+  const path = join(directory, "checkpoint.f3d");
+  writeFileSync(path, "offline Fusion archive fixture");
+  try {
+    const prepared = prepare({ path });
+    assert.equal(prepared.request.resultMode, "none");
+
+    const native = preparePinnedPython(
+      prepared.request.code,
+      prepared.request.document,
+      prepared.request.resultMode
+    );
+    assert.doesNotMatch(
+      native.code,
+      /_swarm_scope(?:\.get\("_mcp_result"\)|\["_mcp_result"\])/
+    );
+    assert.doesNotMatch(native.code, /str\(_swarm_scope/);
+    assert.match(native.code, /"returnValue": None/);
+    assert.match(native.code, /_mcp_result = _swarm_json\.dumps/);
+    assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
+    assert.match(native.code, /DOCUMENT_ACTIVATION_MISMATCH/);
+    assert.match(native.code, /exec\(compile\(/);
+
+    const checked = await admission.check(admission.prepare(native.code));
+    assert.equal(
+      checked.report.status,
+      "passed",
+      JSON.stringify(checked.report, null, 2)
+    );
+    assert.deepEqual(checked.report.diagnostics, []);
+
+    const execution = runPython(native.code, { includeNativeResult: true });
+    assert.equal(execution.status, 0, execution.stderr);
+    const captured = JSON.parse(execution.stdout) as {
+      output: {
+        document: { name: string; creationId: string };
+        sourceDocument: {
+          name: string;
+          creationId: string;
+          dataFileId: string | null;
+        };
+        newUnsavedDocument: boolean;
+        pathHost: string;
+        historyReconstructed: boolean;
+      };
+      nativeResult: {
+        swarmSourceHash: string;
+        pid: number;
+        document: { name: string; creationId: string };
+        returnValue: string | null;
+      };
+    };
+    assert.deepEqual(captured.output, {
+      document: {
+        name: "Imported checkpoint",
+        creationId: "imported-checkpoint",
+      },
+      sourceDocument: {
+        name: document.name,
+        creationId: document.creationId,
+        dataFileId: "checkpoint-open-source-file",
+      },
+      newUnsavedDocument: true,
+      pathHost: "machine running Fusion",
+      historyReconstructed: false,
+    });
+    assert.equal(captured.nativeResult.swarmSourceHash, prepared.sourceHash);
+    assert.ok(Number.isInteger(captured.nativeResult.pid));
+    assert.deepEqual(captured.nativeResult.document, document);
+    assert.equal(captured.nativeResult.returnValue, null);
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
 });
 
 test("checkpoint.open selects only the guards required by each concrete document pin", async () => {

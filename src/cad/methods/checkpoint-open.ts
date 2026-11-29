@@ -22,6 +22,7 @@ const documentPinPlan = (document: DocumentPin) =>
 
 export const cadMethod: CadMethodModule = {
   operation: "checkpoint.open",
+  resultMode: "none",
   roots: ({ document }) => [
     ...documentPinPlan(document).roots,
     "checkpoint_open",
