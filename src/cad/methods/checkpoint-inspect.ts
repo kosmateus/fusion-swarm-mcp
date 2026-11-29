@@ -11,6 +11,7 @@ import {
   cadReadOnlyFileSources,
   cadReadOnlyFileTypingSources,
 } from "./shared/file-readonly";
+import { cadFileStatDefinitions, cadFileStatSources } from "./shared/file-stat";
 
 const filename = "src/cad/methods/checkpoint-inspect.py";
 const knownDocumentPinPlan = (document: DocumentPin) =>
@@ -42,7 +43,7 @@ export const cadMethod: CadMethodModule = {
     "checkpoint_inspect",
     "_cad_readonly_input_path",
     "_cad_readonly_input_suffix_check",
-    "_cad_readonly_input_file",
+    "_cad_readonly_input_stat",
     "_cad_file_metadata_size",
     ...knownDocumentPinPlan(document).roots,
   ],
@@ -50,13 +51,14 @@ export const cadMethod: CadMethodModule = {
   definitions: [
     ...cadDocumentPinDefinitions,
     ...cadReadOnlyFileDefinitions,
+    ...cadFileStatDefinitions,
     {
       symbol: "checkpoint_inspect",
       sourceId: "checkpoint.inspect.handler",
       dependencies: [
         { symbol: "_cad_readonly_input_path" },
         { symbol: "_cad_readonly_input_suffix_check" },
-        { symbol: "_cad_readonly_input_file" },
+        { symbol: "_cad_readonly_input_stat" },
         { symbol: "_cad_file_metadata_size" },
       ],
     },
@@ -64,6 +66,7 @@ export const cadMethod: CadMethodModule = {
   sources: [
     ...cadDocumentPinSources,
     ...cadReadOnlyFileSources,
+    ...cadFileStatSources,
     {
       id: "checkpoint.inspect.handler",
       filename,

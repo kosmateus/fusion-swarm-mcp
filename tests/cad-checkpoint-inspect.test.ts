@@ -28,6 +28,7 @@ for (const filename of [
   "src/cad/methods/checkpoint-inspect.py",
   "src/cad/methods/shared/document.py",
   "src/cad/methods/shared/file-readonly.py",
+  "src/cad/methods/shared/file-stat.py",
 ]) {
   const path = join(sourceRoot, filename);
   mkdirSync(dirname(path), { recursive: true });
@@ -60,11 +61,15 @@ payload = json.load(sys.stdin)
 stat_calls = []
 if payload.get("statProbe"):
     from pathlib import Path
-    Path.is_file = lambda self: True
-    def counted_stat(self):
+    import stat
+    def counted_stat(self, *args, **kwargs):
         stat_calls.append(str(self))
         call = len(stat_calls)
-        return types.SimpleNamespace(st_size=38 + call, st_mtime=100.0 + call)
+        return types.SimpleNamespace(
+            st_mode=stat.S_IFREG | 0o644,
+            st_size=38 + call,
+            st_mtime=100.0 + call,
+        )
     Path.stat = counted_stat
 
 class Document:
@@ -137,13 +142,16 @@ const minimumCheck = [
   "import ast, json, sys",
   "tree = ast.parse(json.load(sys.stdin))",
   "functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}",
-  "expected = {'checkpoint_inspect', '_cad_document_pin_fields', '_cad_document_target_identity', '_cad_readonly_input_path', '_cad_readonly_input_suffix_check', '_cad_readonly_input_file', '_cad_file_metadata_size'}",
+  "expected = {'checkpoint_inspect', '_cad_document_pin_fields', '_cad_document_target_identity', '_cad_readonly_input_path', '_cad_readonly_input_suffix_check', '_cad_regular_file_stat', '_cad_readonly_input_stat', '_cad_file_metadata_size'}",
   "assert functions == expected, functions",
   "handler = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'checkpoint_inspect')",
   "calls = [node for node in ast.walk(handler) if isinstance(node, ast.Call)]",
-  "assert {node.func.id for node in calls if isinstance(node.func, ast.Name)} >= {'_cad_readonly_input_path', '_cad_readonly_input_suffix_check', '_cad_readonly_input_file', '_cad_file_metadata_size'}",
-  "direct_stats = [node for node in calls if isinstance(node.func, ast.Attribute) and node.func.attr == 'stat' and isinstance(node.func.value, ast.Name) and node.func.value.id == 'path']",
-  "assert len(direct_stats) == 1, direct_stats",
+  "assert {node.func.id for node in calls if isinstance(node.func, ast.Name)} >= {'_cad_readonly_input_path', '_cad_readonly_input_suffix_check', '_cad_readonly_input_stat', '_cad_file_metadata_size'}",
+  "regular_file_stat = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == '_cad_regular_file_stat')",
+  "stat_calls = [node for node in ast.walk(regular_file_stat) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'stat']",
+  "assert len(stat_calls) == 1, stat_calls",
+  "handler_stat_calls = [node for node in calls if isinstance(node.func, ast.Attribute) and node.func.attr == 'stat']",
+  "assert not handler_stat_calls, handler_stat_calls",
   "assert not any(isinstance(node.func, ast.Attribute) and node.func.attr in {'is_file', 'is_absolute'} for node in calls)",
   "assert not any(isinstance(node, ast.Attribute) and node.attr == 'suffix' for node in ast.walk(handler))",
   "assert not any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {'open', 'exec', 'eval'} for node in calls)",
@@ -164,14 +172,14 @@ test("checkpoint.inspect emits only its metadata handler and the exact pin closu
     "def _cad_document_target_identity(",
     "def _cad_readonly_input_path(",
     "def _cad_readonly_input_suffix_check(",
-    "def _cad_readonly_input_file(",
+    "def _cad_regular_file_stat(",
+    "def _cad_readonly_input_stat(",
     "def _cad_file_metadata_size(",
     "from pathlib import Path",
     "path.is_absolute()",
     "path.suffix.lower() not in suffixes",
     '_cad_readonly_input_suffix_check(path, (".f3d",))',
-    "path.is_file()",
-    "file_stat = path.stat()",
+    "file_stat = _cad_readonly_input_stat(path)",
     "_cad_file_metadata_size(path, file_stat.st_size)",
     'metadata["modifiedUnix"] = file_stat.st_mtime',
     "geometryVerified",
@@ -182,10 +190,12 @@ test("checkpoint.inspect emits only its metadata handler and the exact pin closu
   for (const unnecessary of [
     "def _cad_document_pin_names(",
     "def _cad_document_pin_identity(",
+    "def _cad_readonly_input_file(",
     "def _cad_file_metadata(",
     "_cad_document_cast",
     "json.loads(",
     "path.stat().st_mtime",
+    "path.is_file()",
     "def _cad_readonly_input_suffix(",
     "if suffixes",
     "_CAD_GENERIC",
@@ -266,7 +276,11 @@ test("checkpoint.inspect derives bytes and modifiedUnix from one stat snapshot",
     document,
     true
   );
-  assert.equal(execution.statCalls, 1);
+  assert.equal(
+    execution.statCalls,
+    1,
+    "regular-file validation and metadata must share one Path.stat snapshot"
+  );
   assert.equal(execution.result["bytes"], 39);
   assert.equal(execution.result["modifiedUnix"], 101);
 });
