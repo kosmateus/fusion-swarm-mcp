@@ -10,6 +10,7 @@ import {
 } from "../src/cad/methods/shared/entity-context";
 import {
   cadDocumentPinDefinitions,
+  cadDocumentPinPlan,
   cadDocumentPinSources,
   cadDocumentPinTypingSources,
   cadDocumentTypingSources,
@@ -19,6 +20,10 @@ import { createPythonAdmission } from "../src/python";
 
 const documentName = "Alias context";
 const documentCreationId = "minimum-alias";
+const nameCIDPinPlan = cadDocumentPinPlan(
+  { name: documentName, creationId: documentCreationId },
+  { narrowNameCID: true }
+);
 const documentSymbols = new Set([
   "_cad_document_target_identity",
   "_cad_document_design",
@@ -163,7 +168,7 @@ const preparePlan = (
         ],
         sources: [...documentSources, ...plan.sources, ...wrapperSources],
         typingSources: [...documentTypingSources, ...plan.typingSources],
-        conditions: { documentPinFileId: false, documentPinVersion: false },
+        conditions: nameCIDPinPlan.conditions,
         buildWrapper: ({ data }) =>
           [
             "import adsk.core",
@@ -207,6 +212,17 @@ const importCount = (code: string, module: string) =>
     ) ?? []
   ).length;
 
+const assertNarrowNameCID = (code: string) => {
+  for (const unused of [
+    "_CAD_GENERIC",
+    "_CAD_TYPEVAR",
+    "_CadPinApplicationT",
+    "_CadPinDocumentT",
+  ])
+    assert.equal(code.includes(unused), false, unused);
+  assert.match(code, /documents: 'list\[_CadPinDocument\]'/);
+};
+
 test("raw alias snapshot emits only the reader, attribute cast, and SDK types", async () => {
   const code = preparePlan(
     "fixture.entity-context.alias-snapshot",
@@ -219,6 +235,7 @@ test("raw alias snapshot emits only the reader, attribute cast, and SDK types", 
       ].join("\n")
   );
 
+  assertNarrowNameCID(code);
   assert.equal(importCount(code, "adsk.core"), 1);
   assert.equal(importCount(code, "adsk.fusion"), 2);
   assert.equal(
@@ -294,6 +311,7 @@ test("raw alias assertion detects exact value and absence changes without a reso
       ].join("\n")
   );
 
+  assertNarrowNameCID(code);
   assert.equal(importCount(code, "adsk.core"), 1);
   assert.equal(importCount(code, "adsk.fusion"), 2);
   assert.equal((code.match(/def _cad_alias_snapshot\(/g) ?? []).length, 1);
@@ -377,6 +395,7 @@ test("raw alias absence assertion emits only a presence check", async () => {
       ].join("\n")
   );
 
+  assertNarrowNameCID(code);
   assert.equal(importCount(code, "adsk.core"), 1);
   assert.equal(code.includes("adsk.core.Attribute"), false);
   assert.equal(code.includes("_cad_alias_snapshot"), false);
