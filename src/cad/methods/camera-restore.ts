@@ -1,8 +1,9 @@
 import type { CadMethodModule } from "../types";
 import {
-  cadDocumentDefinitions,
-  cadDocumentSources,
-  cadDocumentTypingSources,
+  cadDocumentPinDefinitions,
+  cadDocumentPinPlan,
+  cadDocumentPinSources,
+  cadDocumentPinTypingSources,
 } from "./shared/document";
 
 const restoreSource = "src/cad/methods/camera-restore.py";
@@ -103,7 +104,7 @@ const definitions = [
   { symbol: "cast", sourceId: "restore.cast", dependencies: [] },
   { symbol: "_restore_math", sourceId: "restore.math", dependencies: [] },
   { symbol: "adsk", sourceId: "restore.adsk", dependencies: [] },
-  ...cadDocumentDefinitions,
+  ...cadDocumentPinDefinitions,
 ] as const;
 
 const sources = [
@@ -185,23 +186,35 @@ const sources = [
     symbol: "adsk",
     importName: "adsk.core",
   },
-  ...cadDocumentSources,
+  ...cadDocumentPinSources,
 ] as const;
 
 export const cadMethod: CadMethodModule = {
   operation: "camera.restore",
-  roots: ["camera_restore", "_cad_document_target"],
-  conditions: {},
+  roots: (input) => [
+    "camera_restore",
+    ...cadDocumentPinPlan(input.document).roots,
+  ],
+  conditions: (input) => cadDocumentPinPlan(input.document).conditions,
   definitions,
   sources,
-  typingSources: cadDocumentTypingSources,
+  typingSources: cadDocumentPinTypingSources,
   buildWrapper: ({ data, document }) => {
     const input = JSON.stringify({ data, document });
+    const pinDocumentType =
+      document.version !== undefined && document.version !== null
+        ? "_CadPinVersionDocument"
+        : document.fileId !== undefined && document.fileId !== null
+          ? "_CadPinFileIdDocument"
+          : "_CadPinDocument";
+    const pinPlan = cadDocumentPinPlan(document);
     return [
       "import json",
       `request = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
       "app = adsk.core.Application.get()",
-      'doc = _cad_document_target(cast("_CadApplication", app), request["document"])',
+      `pin_app = cast("_CadPinApplication[${pinDocumentType}]", app)`,
+      'pin = cast("dict[str, object]", request["document"])',
+      ...pinPlan.selectionLines({ app: "pin_app" }),
       'print(json.dumps(camera_restore(app, cast("adsk.core.Document", doc), cast("dict[str, object]", request["data"])), allow_nan=False))',
       "",
     ].join("\n");

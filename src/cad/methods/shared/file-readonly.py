@@ -19,9 +19,16 @@ def _cad_readonly_input_file(path: Path) -> None:
         )
 
 
-def _cad_readonly_input_suffix(path: Path, suffixes: tuple[str, ...]) -> None:
-    if suffixes and path.suffix.lower() not in suffixes:
+def _cad_readonly_input_suffix_check(
+    path: Path, suffixes: tuple[str, ...]
+) -> None:
+    if path.suffix.lower() not in suffixes:
         raise ValueError("Expected extension: " + ", ".join(suffixes))
+
+
+def _cad_readonly_input_suffix(path: Path, suffixes: tuple[str, ...]) -> None:
+    if suffixes:
+        _cad_readonly_input_suffix_check(path, suffixes)
 
 
 def _cad_file_metadata(path: Path) -> dict[str, object]:

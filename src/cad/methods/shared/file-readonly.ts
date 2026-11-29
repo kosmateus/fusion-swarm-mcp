@@ -7,7 +7,6 @@ const helperSymbols = [
   "_cad_readonly_input_path",
   "_cad_readonly_input_file",
   "_cad_file_metadata",
-  "_cad_readonly_input_suffix",
 ] as const;
 
 export const cadReadOnlyFileDefinitions: readonly CadSourceDefinition[] = [
@@ -16,6 +15,19 @@ export const cadReadOnlyFileDefinitions: readonly CadSourceDefinition[] = [
     sourceId: sourceId(symbol),
     dependencies: [{ symbol: "Path" }],
   })),
+  {
+    symbol: "_cad_readonly_input_suffix",
+    sourceId: sourceId("_cad_readonly_input_suffix"),
+    dependencies: [
+      { symbol: "Path" },
+      { symbol: "_cad_readonly_input_suffix_check" },
+    ],
+  },
+  {
+    symbol: "_cad_readonly_input_suffix_check",
+    sourceId: sourceId("_cad_readonly_input_suffix_check"),
+    dependencies: [{ symbol: "Path" }],
+  },
   {
     symbol: "Path",
     sourceId: sourceId("pathlib-path"),
@@ -29,6 +41,16 @@ export const cadReadOnlyFileSources: readonly CadSourceReference[] = [
     filename,
     symbol,
   })),
+  {
+    id: sourceId("_cad_readonly_input_suffix"),
+    filename,
+    symbol: "_cad_readonly_input_suffix",
+  },
+  {
+    id: sourceId("_cad_readonly_input_suffix_check"),
+    filename,
+    symbol: "_cad_readonly_input_suffix_check",
+  },
   {
     id: sourceId("pathlib-path"),
     filename,

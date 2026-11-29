@@ -19,6 +19,11 @@ export const cadDocumentDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_cad_document_pin_identity",
     sourceId: "shared.document.pin.identity",
+    dependencies: [{ symbol: "_cad_document_pin_names" }],
+  },
+  {
+    symbol: "_cad_document_pin_names",
+    sourceId: "shared.document.pin.names",
     dependencies: [],
   },
   {
@@ -73,6 +78,11 @@ export const cadDocumentSources: readonly CadSourceReference[] = [
     id: "shared.document.pin.identity",
     filename,
     symbol: "_cad_document_pin_identity",
+  },
+  {
+    id: "shared.document.pin.names",
+    filename,
+    symbol: "_cad_document_pin_names",
   },
   {
     id: "shared.document.target.identity",
@@ -178,15 +188,19 @@ const pinSourceId = (symbol: string) => `shared.document.pin.${symbol}`;
 
 export const cadDocumentPinDefinitions: readonly CadSourceDefinition[] = [
   {
+    symbol: "_cad_document_pin_names",
+    sourceId: pinSourceId("names"),
+    dependencies: [],
+  },
+  {
     symbol: "_cad_document_pin_identity",
     sourceId: pinSourceId("identity"),
-    dependencies: [],
+    dependencies: [{ symbol: "_cad_document_pin_names" }],
   },
   {
     symbol: "_cad_document_target_identity",
     sourceId: pinSourceId("target-identity"),
     dependencies: [
-      { symbol: "_cad_document_pin_identity" },
       {
         symbol: "_cad_document_pin_validate_file_id",
         when: "documentPinFileId",
@@ -244,6 +258,11 @@ export const cadDocumentPinDefinitions: readonly CadSourceDefinition[] = [
 
 export const cadDocumentPinSources: readonly CadSourceReference[] = [
   {
+    id: pinSourceId("names"),
+    filename,
+    symbol: "_cad_document_pin_names",
+  },
+  {
     id: pinSourceId("identity"),
     filename,
     symbol: "_cad_document_pin_identity",
@@ -252,6 +271,13 @@ export const cadDocumentPinSources: readonly CadSourceReference[] = [
     id: pinSourceId("target-identity"),
     filename,
     symbol: "_cad_document_target_identity",
+    annotationBindings: [
+      {
+        symbol: "_CadPinApplicationT",
+        replacement: "_CadPinDocument",
+        when: "documentPinNarrowNameCID",
+      },
+    ],
   },
   {
     id: pinSourceId("validate-file-id"),
@@ -336,29 +362,45 @@ export interface CadDocumentPinSelectionExpressions {
   readonly document?: string;
 }
 
-export const cadDocumentPinPlan = (pin: DocumentPin) => {
+export const cadDocumentPinPlan = (
+  pin: DocumentPin,
+  options: { readonly narrowNameCID?: boolean } = {}
+) => {
   const hasVersion = pin.version !== undefined && pin.version !== null;
   const hasFileId = pin.fileId !== undefined && pin.fileId !== null;
   const fileIdOnly = hasFileId && !hasVersion;
 
   return {
-    roots: ["_cad_document_target_identity"],
+    roots: [
+      ...(hasFileId || hasVersion
+        ? ["_cad_document_pin_identity"]
+        : ["_cad_document_pin_names"]),
+      "_cad_document_target_identity",
+    ],
     conditions: {
       documentPinFileId: fileIdOnly,
       documentPinVersion: hasVersion,
+      documentPinNarrowNameCID:
+        options.narrowNameCID === true && !hasFileId && !hasVersion,
     },
     selectionLines: ({
       app = "app",
       pin: pinExpression = "pin",
       document = "doc",
     }: CadDocumentPinSelectionExpressions = {}) => [
-      `cad_document_pin, cad_document_name, cad_document_creation_id = _cad_document_pin_identity(${pinExpression})`,
+      ...(hasFileId || hasVersion
+        ? [
+            `cad_document_pin, cad_document_name, cad_document_creation_id = _cad_document_pin_identity(${pinExpression})`,
+          ]
+        : [
+            `cad_document_name, cad_document_creation_id = _cad_document_pin_names(${pinExpression})`,
+          ]),
       ...(fileIdOnly
         ? ["_cad_document_pin_validate_file_id(cad_document_pin)"]
         : hasVersion
           ? ["_cad_document_pin_validate_version(cad_document_pin)"]
           : []),
-      `${document} = _cad_document_target_identity(${app}, cad_document_name, cad_document_creation_id)`,
+      `${document} = _cad_document_target_identity([${app}.documents.item(index) for index in range(${app}.documents.count)], cad_document_name, cad_document_creation_id)`,
       ...(fileIdOnly
         ? [
             `_cad_document_pin_verify_file_id(${document}, cad_document_pin, cad_document_name)`,
