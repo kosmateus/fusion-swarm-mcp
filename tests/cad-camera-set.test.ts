@@ -26,11 +26,11 @@ const fixture = JSON.parse(
   readFileSync(path.join(root, "tests/fixtures/cad-camera-set.json"), "utf8")
 ) as CameraSetFixture;
 const runtime = createCadRuntime({ sourceRoot: root, methods: [method] });
-const prepare = (data: JsonValue) =>
+const prepare = (data: JsonValue, document: DocumentPin = fixture.document) =>
   runtime.prepare({
     operation: "camera.set",
     data,
-    document: fixture.document,
+    document,
     requestId: "camera-set-offline",
   });
 
@@ -379,6 +379,35 @@ test("camera.set specializes its source closure to the concrete request", () => 
   assert.ok(!extentsOnly.includes("def _camera_set_point("));
   assert.ok(!extentsOnly.includes("def _camera_set_angle("));
   assert.ok(!extentsOnly.includes("ViewOrientations"));
+});
+
+test("camera.set Name/CID uses the narrow selector annotation contract", () => {
+  const code = prepare(fixture.perspective).request.code;
+  assert.match(code, /app = adsk\.core\.Application\.get\(\)/);
+  assert.doesNotMatch(code, /cast\("_CadPinApplication/);
+  assert.doesNotMatch(
+    code,
+    /_CAD_GENERIC|_CAD_TYPEVAR|_CadPinApplicationT|_CadPinDocuments|_CadPinApplication/
+  );
+});
+
+test("camera.set fileId and version pins retain selector typing and strict admission", async () => {
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  for (const document of [
+    { ...fixture.document, fileId: "camera-set-file-id" },
+    { ...fixture.document, fileId: "camera-set-file-id", version: 7 },
+  ]) {
+    const code = prepare(fixture.perspective, document).request.code;
+    assert.match(code, /_CAD_TYPEVAR/);
+    assert.match(code, /_CadPinApplicationT/);
+    assert.doesNotMatch(
+      code,
+      /class _CadPinDocuments|class _CadPinApplication/
+    );
+    await admission.check(admission.prepare(code));
+  }
 });
 
 test("camera.set passes strict Python admission for each selected projection", async () => {

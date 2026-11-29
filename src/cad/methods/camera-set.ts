@@ -268,7 +268,8 @@ const buildCameraSetWrapper = (
   plan: ReturnType<typeof dataPlan>
 ): string => {
   const input = JSON.stringify({ data, document });
-  const pinPlan = cadDocumentPinPlan(document);
+  const pinPlan = cadDocumentPinPlan(document, { narrowNameCID: true });
+  const narrowNameCID = pinPlan.conditions.documentPinNarrowNameCID;
   const lines = [
     "import json",
     `request = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
@@ -276,7 +277,9 @@ const buildCameraSetWrapper = (
     ...pinPlan.selectionLines({
       app: "app",
       pin: 'request["document"]',
+      document: narrowNameCID ? "pinned_doc" : "doc",
     }),
+    ...(narrowNameCID ? ['doc = cast("adsk.core.Document", pinned_doc)'] : []),
     "viewport = _restore_camera_viewport(app, doc)",
     "before = _restore_camera_state(doc, viewport.camera)",
     'data = cast("dict[str, object]", request["data"])',
@@ -390,10 +393,10 @@ export const cadMethod: CadMethodModule = {
   operation: "camera.set",
   roots: ({ document }) => [
     "_camera_set_commit",
-    ...cadDocumentPinPlan(document).roots,
+    ...cadDocumentPinPlan(document, { narrowNameCID: true }).roots,
   ],
   conditions: ({ data, document }) => {
-    const pinPlan = cadDocumentPinPlan(document);
+    const pinPlan = cadDocumentPinPlan(document, { narrowNameCID: true });
     const plan = dataPlan(data);
     return {
       ...pinPlan.conditions,
