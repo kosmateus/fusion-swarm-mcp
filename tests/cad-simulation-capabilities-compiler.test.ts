@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { createCadRuntime } from "../src/cad";
 import { cadMethod } from "../src/cad/methods/simulation-capabilities";
 import type { DocumentPin } from "../src/contracts";
+import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const runtime = createCadRuntime({
   sourceRoot: process.cwd(),
@@ -56,6 +59,32 @@ importlib.import_module = import_module
 exec(compile(request["code"], "<simulation-capabilities-payload>", "exec"), {"__name__": "__main__"})
 assert import_calls == ["adsk.sim"], import_calls
 `;
+
+test("compiled operation selects no caller result capture", () => {
+  const prepared = runtime.prepare(input);
+
+  assert.equal(Reflect.get(prepared.request, "resultMode"), "none");
+});
+
+test("Native wrapper skips caller result lookup, retains its transport envelope, and passes strict admission", async () => {
+  const prepared = runtime.prepare(input);
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode
+  );
+
+  assert.doesNotMatch(native.code, /_swarm_scope\.(?:get)|_swarm_scope\[/);
+  assert.match(native.code, /"returnValue": None/);
+  assert.match(native.code, /"swarmSourceHash":/);
+  assert.match(native.code, /"pid": _swarm_os\.getpid\(\)/);
+  assert.match(native.code, /"document": \{"name":/);
+
+  const admission = createPythonAdmission({
+    typingRoot: resolve(process.cwd(), "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(native.code));
+});
 
 test("compiled operation sends only its exact source closure and returns live-shaped metadata", () => {
   const first = runtime.prepare(input);

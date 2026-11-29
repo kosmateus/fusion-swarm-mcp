@@ -191,31 +191,53 @@ const sources = [
 
 export const cadMethod: CadMethodModule = {
   operation: "camera.restore",
+  resultMode: "none",
   roots: (input) => [
     "camera_restore",
-    ...cadDocumentPinPlan(input.document).roots,
+    ...cadDocumentPinPlan(input.document, {
+      narrowNameCID: true,
+      knownPinDictionary: true,
+    }).roots,
   ],
-  conditions: (input) => cadDocumentPinPlan(input.document).conditions,
+  conditions: (input) =>
+    cadDocumentPinPlan(input.document, {
+      narrowNameCID: true,
+      knownPinDictionary: true,
+    }).conditions,
   definitions,
   sources,
   typingSources: cadDocumentPinTypingSources,
   buildWrapper: ({ data, document }) => {
-    const input = JSON.stringify({ data, document });
-    const pinDocumentType =
-      document.version !== undefined && document.version !== null
-        ? "_CadPinVersionDocument"
-        : document.fileId !== undefined && document.fileId !== null
-          ? "_CadPinFileIdDocument"
-          : "_CadPinDocument";
-    const pinPlan = cadDocumentPinPlan(document);
+    const input = JSON.stringify(data);
+    const pinLiteral = JSON.stringify({
+      name: document.name,
+      creationId: document.creationId,
+      ...(document.fileId === undefined || document.fileId === null
+        ? {}
+        : { fileId: document.fileId }),
+      ...(document.version === undefined || document.version === null
+        ? {}
+        : { version: document.version }),
+    });
+    const pinPlan = cadDocumentPinPlan(document, {
+      narrowNameCID: true,
+      knownPinDictionary: true,
+    });
+    const pinExpression = pinPlan.conditions.documentPinNarrowNameCID
+      ? pinLiteral
+      : "pin";
+    const documentExpression = pinPlan.conditions.documentPinNarrowNameCID
+      ? 'cast("adsk.core.Document", doc)'
+      : "doc";
     return [
       "import json",
-      `request = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
+      `data = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
       "app = adsk.core.Application.get()",
-      `pin_app = cast("_CadPinApplication[${pinDocumentType}]", app)`,
-      'pin = cast("dict[str, object]", request["document"])',
-      ...pinPlan.selectionLines({ app: "pin_app" }),
-      'print(json.dumps(camera_restore(app, cast("adsk.core.Document", doc), cast("dict[str, object]", request["data"])), allow_nan=False))',
+      ...(pinPlan.conditions.documentPinNarrowNameCID
+        ? []
+        : [`pin: dict[str, object] = ${pinLiteral}`]),
+      ...pinPlan.selectionLines({ app: "app", pin: pinExpression }),
+      `print(json.dumps(camera_restore(app, ${documentExpression}, data), allow_nan=False))`,
       "",
     ].join("\n");
   },
