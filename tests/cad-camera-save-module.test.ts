@@ -14,6 +14,7 @@ import test, { after } from "node:test";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import type { DocumentPin } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const methods = loadCadMethodModules(resolve(__dirname, "../src/cad/methods"));
 assert.equal(
@@ -101,6 +102,23 @@ const prepare = (document: DocumentPin, requestId = "camera-compiler-read") =>
 const prepared = prepare(pin);
 const admission = createPythonAdmission({
   typingRoot: resolve("runtime/python/typing"),
+});
+
+test("camera.save selects Native no-result mode without changing its envelope or guards", async () => {
+  assert.equal(prepared.request.resultMode, "none");
+
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode
+  );
+  assert.doesNotMatch(native.code, /_swarm_scope\.(?:get)|_swarm_scope\[/);
+  assert.doesNotMatch(native.code, /str\(_swarm_scope/);
+  assert.match(native.code, /"returnValue": None/);
+  assert.match(native.code, /_mcp_result = _swarm_json\.dumps/);
+  assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
+  assert.match(native.code, /DOCUMENT_ACTIVATION_MISMATCH/);
+  await admission.check(admission.prepare(native.code));
 });
 
 const runPython = (
