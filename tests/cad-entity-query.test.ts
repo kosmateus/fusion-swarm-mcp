@@ -260,6 +260,8 @@ test("statistics source plans include only metrics supported by known kinds", as
     assert.match(prepared.request.code, /def _entity_stats/);
     assert.match(prepared.request.code, /def _entity_statistics/);
     for (const unrelated of [
+      "import adsk",
+      "def _cad_entity_context",
       "class _CadQueryContext",
       "def _cad_entity_query_context",
       "def _entity_query",
