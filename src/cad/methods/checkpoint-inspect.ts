@@ -1,5 +1,5 @@
 import type { CadMethodModule } from "../types";
-import type { JsonValue } from "../../contracts";
+import type { DocumentPin, JsonValue } from "../../contracts";
 import {
   cadDocumentPinDefinitions,
   cadDocumentPinPlan,
@@ -13,6 +13,11 @@ import {
 } from "./shared/file-readonly";
 
 const filename = "src/cad/methods/checkpoint-inspect.py";
+const knownDocumentPinPlan = (document: DocumentPin) =>
+  cadDocumentPinPlan(document, {
+    narrowNameCID: true,
+    knownPinDictionary: true,
+  });
 
 const hasPath = (
   data: JsonValue
@@ -38,11 +43,10 @@ export const cadMethod: CadMethodModule = {
     "_cad_readonly_input_path",
     "_cad_readonly_input_suffix_check",
     "_cad_readonly_input_file",
-    "_cad_file_metadata",
-    ...cadDocumentPinPlan(document, { narrowNameCID: true }).roots,
+    "_cad_file_metadata_size",
+    ...knownDocumentPinPlan(document).roots,
   ],
-  conditions: ({ document }) =>
-    cadDocumentPinPlan(document, { narrowNameCID: true }).conditions,
+  conditions: ({ document }) => knownDocumentPinPlan(document).conditions,
   definitions: [
     ...cadDocumentPinDefinitions,
     ...cadReadOnlyFileDefinitions,
@@ -53,7 +57,7 @@ export const cadMethod: CadMethodModule = {
         { symbol: "_cad_readonly_input_path" },
         { symbol: "_cad_readonly_input_suffix_check" },
         { symbol: "_cad_readonly_input_file" },
-        { symbol: "_cad_file_metadata" },
+        { symbol: "_cad_file_metadata_size" },
       ],
     },
   ],
@@ -72,7 +76,7 @@ export const cadMethod: CadMethodModule = {
   ],
   buildWrapper: ({ data, document }) => {
     const path = checkpointPath(data);
-    const pinPlan = cadDocumentPinPlan(document, { narrowNameCID: true });
+    const pinPlan = knownDocumentPinPlan(document);
     const narrowNameCID = pinPlan.conditions.documentPinNarrowNameCID === true;
     const hasVersion =
       document.version !== undefined && document.version !== null;
@@ -82,13 +86,6 @@ export const cadMethod: CadMethodModule = {
       : hasFileId
         ? "_CadPinFileIdDocument"
         : "_CadPinDocument";
-    const pinFields = [
-      `"name": ${JSON.stringify(document.name)}`,
-      `"creationId": ${JSON.stringify(document.creationId)}`,
-      ...(hasFileId ? [`"fileId": ${JSON.stringify(document.fileId)}`] : []),
-      ...(hasVersion ? [`"version": ${JSON.stringify(document.version)}`] : []),
-    ];
-
     return [
       "import adsk.core",
       "import json",
@@ -96,7 +93,7 @@ export const cadMethod: CadMethodModule = {
       narrowNameCID
         ? "app = adsk.core.Application.get()"
         : `app = cast("_CadPinApplication[${pinDocumentType}]", adsk.core.Application.get())`,
-      `pin: dict[str, object] = {${pinFields.join(", ")}}`,
+      `pin: dict[str, object] = ${JSON.stringify(document)}`,
       ...pinPlan.selectionLines(),
       `print(json.dumps(checkpoint_inspect(${JSON.stringify(path)}), allow_nan=False))`,
       "",

@@ -57,6 +57,15 @@ const prepare = (path: string, pin: DocumentPin = document) =>
 const pythonHarness = `
 import contextlib, io, json, sys, types
 payload = json.load(sys.stdin)
+stat_calls = []
+if payload.get("statProbe"):
+    from pathlib import Path
+    Path.is_file = lambda self: True
+    def counted_stat(self):
+        stat_calls.append(str(self))
+        call = len(stat_calls)
+        return types.SimpleNamespace(st_size=38 + call, st_mtime=100.0 + call)
+    Path.stat = counted_stat
 
 class Document:
     def __init__(self, values):
@@ -89,21 +98,34 @@ except Exception as error:
     result = {"errorType": type(error).__name__, "error": str(error)}
 else:
     result = json.loads(captured.getvalue())
-print(json.dumps({"result": result, "dataFileReads": doc.dataFileReads}))
+print(json.dumps({
+    "result": result,
+    "dataFileReads": doc.dataFileReads,
+    "statCalls": len(stat_calls) if payload.get("statProbe") else None,
+}))
 `;
 
-const runPython = (code: string, pin: DocumentPin = document) =>
+const runPython = (
+  code: string,
+  pin: DocumentPin = document,
+  statProbe = false
+) =>
   spawnSync("python3", ["-I", "-S", "-B", "-c", pythonHarness], {
     encoding: "utf8",
-    input: JSON.stringify({ code, document: pin }),
+    input: JSON.stringify({ code, document: pin, statProbe }),
   });
 
-const parseExecution = (code: string, pin: DocumentPin = document) => {
-  const execution = runPython(code, pin);
+const parseExecution = (
+  code: string,
+  pin: DocumentPin = document,
+  statProbe = false
+) => {
+  const execution = runPython(code, pin, statProbe);
   assert.equal(execution.status, 0, execution.stderr);
   return JSON.parse(execution.stdout) as {
     result: Record<string, unknown>;
     dataFileReads: number;
+    statCalls: number | null;
   };
 };
 
@@ -115,11 +137,13 @@ const minimumCheck = [
   "import ast, json, sys",
   "tree = ast.parse(json.load(sys.stdin))",
   "functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}",
-  "expected = {'checkpoint_inspect', '_cad_document_pin_names', '_cad_document_target_identity', '_cad_readonly_input_path', '_cad_readonly_input_suffix_check', '_cad_readonly_input_file', '_cad_file_metadata'}",
+  "expected = {'checkpoint_inspect', '_cad_document_pin_fields', '_cad_document_target_identity', '_cad_readonly_input_path', '_cad_readonly_input_suffix_check', '_cad_readonly_input_file', '_cad_file_metadata_size'}",
   "assert functions == expected, functions",
   "handler = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'checkpoint_inspect')",
   "calls = [node for node in ast.walk(handler) if isinstance(node, ast.Call)]",
-  "assert {node.func.id for node in calls if isinstance(node.func, ast.Name)} >= {'_cad_readonly_input_path', '_cad_readonly_input_suffix_check', '_cad_readonly_input_file', '_cad_file_metadata'}",
+  "assert {node.func.id for node in calls if isinstance(node.func, ast.Name)} >= {'_cad_readonly_input_path', '_cad_readonly_input_suffix_check', '_cad_readonly_input_file', '_cad_file_metadata_size'}",
+  "direct_stats = [node for node in calls if isinstance(node.func, ast.Attribute) and node.func.attr == 'stat' and isinstance(node.func.value, ast.Name) and node.func.value.id == 'path']",
+  "assert len(direct_stats) == 1, direct_stats",
   "assert not any(isinstance(node.func, ast.Attribute) and node.func.attr in {'is_file', 'is_absolute'} for node in calls)",
   "assert not any(isinstance(node, ast.Attribute) and node.attr == 'suffix' for node in ast.walk(handler))",
   "assert not any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {'open', 'exec', 'eval'} for node in calls)",
@@ -136,26 +160,32 @@ test("checkpoint.inspect emits only its metadata handler and the exact pin closu
   );
   for (const required of [
     "def checkpoint_inspect(",
-    "def _cad_document_pin_names(",
+    "def _cad_document_pin_fields(",
     "def _cad_document_target_identity(",
     "def _cad_readonly_input_path(",
     "def _cad_readonly_input_suffix_check(",
     "def _cad_readonly_input_file(",
-    "def _cad_file_metadata(",
+    "def _cad_file_metadata_size(",
     "from pathlib import Path",
     "path.is_absolute()",
     "path.suffix.lower() not in suffixes",
     '_cad_readonly_input_suffix_check(path, (".f3d",))',
     "path.is_file()",
-    "file_stat.st_size",
-    "path.stat().st_mtime",
+    "file_stat = path.stat()",
+    "_cad_file_metadata_size(path, file_stat.st_size)",
+    'metadata["modifiedUnix"] = file_stat.st_mtime',
     "geometryVerified",
     "archive contents and geometry are not inspected",
   ])
     assert.ok(code.includes(required), required);
 
   for (const unnecessary of [
+    "def _cad_document_pin_names(",
     "def _cad_document_pin_identity(",
+    "def _cad_file_metadata(",
+    "_cad_document_cast",
+    "json.loads(",
+    "path.stat().st_mtime",
     "def _cad_readonly_input_suffix(",
     "if suffixes",
     "_CAD_GENERIC",
@@ -186,13 +216,12 @@ test("checkpoint.inspect emits only its metadata handler and the exact pin closu
   ])
     assert.ok(!code.includes(unnecessary), unnecessary);
   assert.match(code, /^app = adsk\.core\.Application\.get\(\)$/m);
-  assert.match(code, /^pin: dict\[str, object\] = \{/m);
-  assert.doesNotMatch(code, /^from typing import cast$/m);
-  assert.equal(
-    (code.match(/^from typing import cast as _cad_document_cast$/gm) ?? [])
-      .length,
-    1
+  assert.match(
+    code,
+    /^pin: dict\[str, object\] = \{"name":"Checkpoint inspect fixture","creationId":"checkpoint-inspect-creation"\}$/m
   );
+  assert.doesNotMatch(code, /^from typing import cast$/m);
+  assert.doesNotMatch(code, /^from typing import cast as _cad_document_cast$/m);
   assert.doesNotMatch(
     code,
     /^ {4}from typing import cast as _cad_document_cast$/m
@@ -224,10 +253,22 @@ test("name+creationId selection does not bind the unused raw pin", () => {
   );
   assert.match(
     code,
-    /cad_document_name, cad_document_creation_id = _cad_document_pin_names\(pin\)/
+    /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(pin\)/
   );
+  assert.doesNotMatch(code, /def _cad_document_pin_names|_cad_document_cast/);
   assert.doesNotMatch(code, /^from typing import cast$/m);
   assert.doesNotMatch(code, /cast\("_CadPinApplication/);
+});
+
+test("checkpoint.inspect derives bytes and modifiedUnix from one stat snapshot", () => {
+  const execution = parseExecution(
+    prepare("/tmp/checkpoint-inspect-stat-probe.f3d").request.code,
+    document,
+    true
+  );
+  assert.equal(execution.statCalls, 1);
+  assert.equal(execution.result["bytes"], 39);
+  assert.equal(execution.result["modifiedUnix"], 101);
 });
 
 test("checkpoint.inspect reports metadata for an existing absolute F3D path only", () => {
