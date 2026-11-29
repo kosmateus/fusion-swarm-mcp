@@ -11,6 +11,7 @@ import {
   type CadObservedRoot,
 } from "../src/cad/observed-advance";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const root: CadObservedRoot = {
   clientId: "host",
@@ -32,6 +33,7 @@ const admission = createPythonAdmission({
 
 test("first raw observation has only snapshot reads and pinned identity", async () => {
   const prepared = prepare(root, ["owned-alias"], {}, 0);
+  assert.equal(prepared.request.resultMode, "none");
   assert.equal(prepared.request.requestId, cadObservedChildRequestId(root, 0));
   assert.deepEqual(prepared.request.document, root.input.document);
   for (const absent of [
@@ -54,6 +56,22 @@ test("first raw observation has only snapshot reads and pinned identity", async 
     )
   );
   await admission.check(admission.prepare(prepared.request.code));
+});
+
+test("actual observation Native payload omits caller-result capture but keeps its envelope", async () => {
+  const { request } = prepare(root, ["owned-alias"], {}, 0);
+  const native = preparePinnedPython(
+    request.code,
+    request.document,
+    request.resultMode
+  );
+  assert.doesNotMatch(
+    native.code,
+    /_swarm_scope\.get|_swarm_scope\["_mcp_result"\]/
+  );
+  assert.match(native.code, /"returnValue": None/);
+  assert.match(native.code, /^_mcp_result = /m);
+  await admission.check(admission.prepare(native.code));
 });
 
 test("collector owns its SDK document cast independently of the alias snapshot helper", async () => {

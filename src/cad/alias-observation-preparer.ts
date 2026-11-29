@@ -108,6 +108,7 @@ export const createCadAliasObservationPreparer =
       methods: [
         {
           operation: "cad.alias.observe",
+          resultMode: "none",
           roots: [
             ...pin.roots,
             "_cad_document_design",
