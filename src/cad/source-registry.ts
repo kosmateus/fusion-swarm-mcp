@@ -145,7 +145,24 @@ export const resolveCadSourceClosure = (
       );
     if (sourceIds.has(definition.sourceId)) return [];
     sourceIds.add(definition.sourceId);
-    return [reference];
+    const { annotationBindings: declaredBindings, ...baseReference } =
+      reference;
+    const annotationBindings = declaredBindings
+      ?.filter((binding) => {
+        if (!binding.when) return true;
+        const enabled = method.conditions[binding.when];
+        if (enabled !== undefined && typeof enabled !== "boolean")
+          throw new Error(`Invalid annotation condition: ${binding.when}`);
+        // A specialization is opt-in; legacy static plans have no such flag.
+        return enabled === true;
+      })
+      .map(({ symbol, replacement }) => ({ symbol, replacement }));
+    return [
+      {
+        ...baseReference,
+        ...(annotationBindings?.length ? { annotationBindings } : {}),
+      },
+    ];
   });
   const loaded = new Map(
     loadCadSourceDefinitions(sourceRoot, selected).map((unit) => [
