@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
+import { createPythonAdmission } from "../src/python";
 
 type CameraSnapshot = Record<string, JsonValue> & {
   document: {
@@ -42,15 +43,27 @@ const snapshot = JSON.parse(
 ) as CameraSnapshot;
 const runtime = createCadRuntime({ sourceRoot: root, methods: [method] });
 
-const prepare = (state: CameraSnapshot = snapshot) =>
+const prepare = (
+  state: CameraSnapshot = snapshot,
+  document: DocumentPin = pin
+) =>
   runtime.prepare({
     operation: "camera.restore",
     data: { state },
-    document: pin,
+    document,
     requestId: "camera-restore-offline",
   });
 
-const pythonHarness = (code: string, setup = "") => `
+const pythonHarness = (
+  code: string,
+  setup = "",
+  document: DocumentPin = pin
+) => {
+  const dataFile =
+    document.fileId === undefined
+      ? "None"
+      : `types.SimpleNamespace(id=${JSON.stringify(document.fileId)}, versionNumber=${document.version ?? 7})`;
+  return `
 import contextlib, copy, io, json, math, sys, types
 adsk = types.ModuleType("adsk")
 adsk.__path__ = []
@@ -152,9 +165,9 @@ class Camera:
         return True
 
 class Document:
-    name = ${JSON.stringify(pin.name)}
-    creationId = ${JSON.stringify(pin.creationId)}
-    dataFile = None
+    name = ${JSON.stringify(document.name)}
+    creationId = ${JSON.stringify(document.creationId)}
+    dataFile = ${dataFile}
     allDocumentReferences = types.SimpleNamespace(count=0)
 class Documents:
     count = 1
@@ -211,11 +224,16 @@ else:
     outcome["camera"]["perspectiveAngle"] = camera.perspectiveAngle
 print(json.dumps(outcome, allow_nan=False))
 `;
+};
 
-const runPython = (code: string, setup = "") =>
-  spawnSync("python3", ["-I", "-S", "-B", "-c", pythonHarness(code, setup)], {
-    encoding: "utf8",
-  });
+const runPython = (code: string, setup = "", document: DocumentPin = pin) =>
+  spawnSync(
+    "python3",
+    ["-I", "-S", "-B", "-c", pythonHarness(code, setup, document)],
+    {
+      encoding: "utf8",
+    }
+  );
 
 test("camera.restore compiles only its registered closure and exact document pin", () => {
   const prepared = prepare();
@@ -229,10 +247,12 @@ test("camera.restore compiles only its registered closure and exact document pin
     "def camera_restore(",
     "def _restore_camera_apply(",
     "def _restore_camera_validate(",
-    "def _cad_document_target(",
+    "def _cad_document_target_identity(",
     "camera rollback also failed",
+    '"dataFileId": data_file.id if data_file else None',
   ])
     assert.ok(code.includes(expected), expected);
+  assert.doesNotMatch(code, /def _cad_document_target\(/);
   for (const unrelated of [
     "camera_set",
     "camera_save",
@@ -256,6 +276,93 @@ test("camera.restore compiles only its registered closure and exact document pin
   assert.match(wrongPinOutput.error, /doc-id mismatch/);
   assert.equal(wrongPinOutput.writes, 0);
   assert.deepEqual(wrongPinOutput.events, []);
+});
+
+test("camera.restore emits only the selector and typing closure for each pin", async () => {
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve(root, "runtime/python/typing"),
+  });
+  const pins: readonly {
+    readonly document: DocumentPin;
+    readonly required: readonly string[];
+    readonly absent: RegExp;
+  }[] = [
+    {
+      document: pin,
+      required: [
+        "document.name must be explicit",
+        "document.creationId must be an exact identity",
+        "_CadPinApplication[_CadPinDocument]",
+        "cad_document_name, cad_document_creation_id = _cad_document_pin_names(pin)",
+        "_cad_document_target_identity([pin_app.documents.item(index) for index in range(pin_app.documents.count)",
+      ],
+      absent:
+        /\b(?:fileId|version|versionNumber)\b|\bcad_document_pin\b|_cad_document_pin_identity|_cad_document_pin_(?:validate|verify)_(?:file_id|version)|_CadPin(?:File|Version)|_CAD_FUSION|adsk\.fusion/,
+    },
+    {
+      document: { ...pin, fileId: "camera-file" },
+      required: [
+        "document.fileId must be an exact identity",
+        "doc-file-id mismatch",
+        "_CadPinFileDataFile",
+        "_CadPinFileIdDocument",
+      ],
+      absent:
+        /\b(?:document\.version|versionNumber)\b|_cad_document_pin_(?:validate|verify)_version|_CadPinVersion|_CAD_FUSION|adsk\.fusion/,
+    },
+    {
+      document: { ...pin, fileId: "camera-file", version: 7 },
+      required: [
+        "document.version requires a file pin and positive integer",
+        "doc-file-id mismatch",
+        "document.version mismatch",
+        "versionNumber",
+        "_CadPinVersionDataFile",
+        "_CadPinVersionDocument",
+      ],
+      absent:
+        /_cad_document_pin_(?:validate|verify)_file_id|_CadPinFileIdDocument|_CAD_FUSION|adsk\.fusion/,
+    },
+  ];
+
+  for (const { document, required, absent } of pins) {
+    const code = prepare(
+      {
+        ...snapshot,
+        document: {
+          creationId: document.creationId,
+          name: document.name,
+          dataFileId: document.fileId ?? null,
+        },
+      },
+      document
+    ).request.code;
+    for (const expected of [
+      ...required,
+      '"dataFileId": data_file.id if data_file else None',
+    ])
+      assert.ok(code.includes(expected), expected);
+    assert.doesNotMatch(code, absent);
+    assert.doesNotMatch(code, /def _cad_document_target\(/);
+    await admission.check(admission.prepare(code));
+
+    const execution = runPython(code, "", document);
+    assert.equal(execution.status, 0, execution.stderr);
+    const output = JSON.parse(execution.stdout) as {
+      result: {
+        restoreState: { document: Record<string, unknown> };
+        state: { document: Record<string, unknown> };
+      };
+    };
+    assert.equal(
+      output.result.restoreState.document["dataFileId"],
+      document.fileId ?? null
+    );
+    assert.equal(
+      output.result.state.document["dataFileId"],
+      document.fileId ?? null
+    );
+  }
 });
 
 test("camera.restore reads back framing and commits projection before explicit pose", () => {
