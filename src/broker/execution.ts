@@ -209,7 +209,7 @@ export const createBrokerExecution = (
           ? {}
           : { timeoutMs: request.timeoutMs }),
       });
-      const outcome = validateOutcome(raw);
+      const outcome = validateOutcome(raw, original.document);
       services.persistResponse(dispatchJob, sequence, attemptId, outcome);
       if (outcome.kind === "unknown") {
         const error = safeError(
@@ -218,9 +218,12 @@ export const createBrokerExecution = (
         );
         const next = services.updateJob(jobId, {
           state: "needs_reconciliation",
+          ...(outcome.resolvedCreationId === undefined
+            ? {}
+            : { resolvedCreationId: outcome.resolvedCreationId }),
           error,
         });
-        services.quarantine(original);
+        services.quarantine(next.jobs[jobId]!);
         if (outcome.turn.kind === "released")
           services.releasePhysical(grant, next);
         else
@@ -230,11 +233,14 @@ export const createBrokerExecution = (
             next
           );
       } else {
-        const terminal = validateTerminal(outcome);
+        const terminal = validateTerminal(outcome, original.document);
         const next =
           terminal.kind === "completed"
             ? services.updateJob(jobId, {
                 state: "succeeded",
+                ...(terminal.resolvedCreationId === undefined
+                  ? {}
+                  : { resolvedCreationId: terminal.resolvedCreationId }),
                 ...(terminal.result === undefined
                   ? {}
                   : { result: terminal.result }),

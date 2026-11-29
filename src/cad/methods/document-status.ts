@@ -80,9 +80,7 @@ export const cadMethod: CadMethodModule = {
     )
       throw new Error("document.status accepts no inputs");
 
-    const narrowNameCID =
-      (document.fileId === undefined || document.fileId === null) &&
-      (document.version === undefined || document.version === null);
+    const narrowNameCID = document.fileId === undefined;
     const pin = JSON.stringify(document);
     if (!pin) throw new Error("document.status requires an exact document pin");
 

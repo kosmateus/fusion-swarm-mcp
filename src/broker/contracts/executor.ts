@@ -28,7 +28,11 @@ export type PhysicalTurn =
   | { readonly kind: "unknown"; readonly reason?: string };
 
 export type TerminalExecution =
-  | { readonly kind: "completed"; readonly result?: JsonValue }
+  | {
+      readonly kind: "completed";
+      readonly result?: JsonValue;
+      readonly resolvedCreationId?: string;
+    }
   | {
       readonly kind: "failed";
       readonly error: { readonly code: string; readonly message: string };
@@ -40,6 +44,7 @@ export type ExecutionOutcome =
       readonly kind: "unknown";
       readonly reason: string;
       readonly turn: PhysicalTurn;
+      readonly resolvedCreationId?: string;
     };
 
 export interface RecoveryRequest {
@@ -82,6 +87,7 @@ export type Reconciliation =
       readonly document: DocumentPin;
       readonly hashes: BrokerHashes;
       readonly turn: PhysicalTurn;
+      readonly resolvedCreationId?: string;
     };
 
 /** Host-owned operations for preparation, dispatch, and physical-turn evidence. */

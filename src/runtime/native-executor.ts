@@ -363,6 +363,10 @@ export const createNativeExecutor = (options: {
           reason:
             "Native execution lacks a bound terminal result or SDK release",
           turn,
+          ...(outcome?.kind === "completed" &&
+          outcome.resolvedCreationId !== undefined
+            ? { resolvedCreationId: outcome.resolvedCreationId }
+            : {}),
         };
       } finally {
         dispatching = false;
@@ -394,7 +398,15 @@ export const createNativeExecutor = (options: {
           outcome: record.outcome,
           turn,
         };
-      return { ...input, kind: "unresolved", turn };
+      return {
+        ...input,
+        kind: "unresolved",
+        turn,
+        ...(record.outcome?.kind === "completed" &&
+        record.outcome.resolvedCreationId !== undefined
+          ? { resolvedCreationId: record.outcome.resolvedCreationId }
+          : {}),
+      };
     },
   };
 };

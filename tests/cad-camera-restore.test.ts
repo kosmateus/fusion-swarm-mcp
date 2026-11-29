@@ -424,6 +424,7 @@ test("camera.restore emits only the selector and typing closure for each pin", a
   ];
 
   for (const { document, required, absent } of pins) {
+    assert.ok(document.creationId);
     const code = prepare(
       {
         ...snapshot,

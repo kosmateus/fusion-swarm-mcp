@@ -9,12 +9,23 @@ export type JsonValue =
 export type ResultMode = "capture" | "none";
 
 /** A target pin, not permission to select another document after admission. */
-export interface DocumentPin {
-  readonly name: string;
-  readonly creationId: string;
-  readonly fileId?: string;
-  readonly version?: number;
-}
+export type DocumentPin = { readonly name: string } & (
+  | {
+      readonly creationId: string;
+      readonly fileId?: never;
+      readonly version?: never;
+    }
+  | {
+      readonly creationId: string;
+      readonly fileId: string;
+      readonly version?: number;
+    }
+  | {
+      readonly creationId?: never;
+      readonly fileId: string;
+      readonly version?: number;
+    }
+);
 
 export interface ExecuteRequest {
   readonly requestId: string;

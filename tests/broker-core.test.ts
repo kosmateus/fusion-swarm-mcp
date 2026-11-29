@@ -374,6 +374,97 @@ test("released UNKNOWN quarantines only its document; verified evidence clears i
   assert.equal(executor.dispatches.length, 3);
 });
 
+test("file-ID UNKNOWN binds its resolved creation ID for quarantine and clearing", async (t) => {
+  const executor = fakeExecutor({
+    execute: async (input) =>
+      input.requestId === "uncertain-file"
+        ? {
+            kind: "unknown",
+            reason: "Reply was lost",
+            turn: { kind: "released" },
+            resolvedCreationId: "actual-creation",
+          }
+        : completed({ requestId: input.requestId }),
+    reconcile: async (input) => ({
+      kind: "verified-settled",
+      jobId: input.jobId,
+      requestId: input.requestId,
+      attempt: input.attempt,
+      attemptId: input.attemptId,
+      document: input.document,
+      hashes: input.hashes,
+      outcome: {
+        kind: "completed",
+        result: { reconciled: true },
+        resolvedCreationId: "actual-creation",
+      },
+      turn: { kind: "released" },
+    }),
+  });
+  const broker = await fileBackedBroker(directory(t), executor);
+  const uncertain = await broker.submit("owner-a", {
+    requestId: "uncertain-file",
+    code: "print('uncertain')",
+    document: { name: "Cloud target", fileId: "cloud-file" },
+  });
+  await waitState(broker, "owner-a", "uncertain-file", "needs_reconciliation");
+
+  const alias = await broker.submit(
+    "owner-b",
+    request("alias-conflict", "actual-creation")
+  );
+  assert.equal(alias.state, "failed");
+  assert.equal(alias.error?.code, "DOCUMENT_REQUIRES_UNLOCK");
+  await broker.submit("owner-b", request("unrelated", "other-creation"));
+  await waitState(broker, "owner-b", "unrelated", "succeeded");
+  assert.equal(executor.dispatches.length, 2);
+
+  assert.equal(
+    (await broker.internal.reconcile(uncertain.id)).state,
+    "succeeded"
+  );
+  await broker.submit(
+    "owner-c",
+    request("alias-after-reconcile", "actual-creation")
+  );
+  await waitState(broker, "owner-c", "alias-after-reconcile", "succeeded");
+  assert.equal(executor.dispatches.length, 3);
+});
+
+test("file-ID UNKNOWN retains its creation-ID alias across broker restart", async (t) => {
+  const dir = directory(t);
+  const executor = fakeExecutor({
+    execute: async (input) =>
+      input.requestId === "uncertain-file"
+        ? {
+            kind: "unknown",
+            reason: "Reply was lost",
+            turn: { kind: "released" },
+            resolvedCreationId: "actual-creation",
+          }
+        : completed({ requestId: input.requestId }),
+  });
+  const first = await fileBackedBroker(dir, executor);
+  await first.submit("owner-a", {
+    requestId: "uncertain-file",
+    code: "print('uncertain')",
+    document: { name: "Cloud target", fileId: "cloud-file" },
+  });
+  await waitState(first, "owner-a", "uncertain-file", "needs_reconciliation");
+  await first.internal.shutdown();
+
+  const restored = await fileBackedBroker(dir, executor);
+  await restored.submit("owner-b", request("unrelated", "other-creation"));
+  await waitState(restored, "owner-b", "unrelated", "succeeded");
+  const alias = await restored.submit(
+    "owner-c",
+    request("same-target", "actual-creation")
+  );
+  assert.equal(alias.state, "failed");
+  assert.equal(alias.error?.code, "DOCUMENT_REQUIRES_UNLOCK");
+  assert.equal(executor.dispatches.length, 2);
+});
+
 test("only verified not-dispatched evidence can re-admit an unresolved request", async (t) => {
   let attempts = 0;
   const executor = fakeExecutor({
