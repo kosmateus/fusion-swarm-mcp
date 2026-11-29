@@ -120,19 +120,18 @@ export const cadMethod: CadMethodModule = {
     const narrowNameCID = pinPlan.conditions.documentPinNarrowNameCID;
     const app = narrowNameCID
       ? "app = adsk.core.Application.get()"
-      : `app = cast("_CadPinApplication[${pinDocumentType}]", adsk.core.Application.get())`;
+      : `app = _cad_document_cast("_CadPinApplication[${pinDocumentType}]", adsk.core.Application.get())`;
     const appArgument = narrowNameCID
       ? "app"
-      : 'cast("adsk.core.Application", app)';
+      : '_cad_document_cast("adsk.core.Application", app)';
     return [
-      "from typing import cast",
       "import json",
-      `request = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
+      `request = _cad_document_cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
       app,
       'pin = request["document"]',
       ...pinPlan.selectionLines(),
       "_cad_document_design(doc)",
-      `print(json.dumps(camera_save(${appArgument}, cast("adsk.core.Document", doc)), allow_nan=False))`,
+      `print(json.dumps(camera_save(${appArgument}, _cad_document_cast("adsk.core.Document", doc)), allow_nan=False))`,
       "",
     ].join("\n");
   },

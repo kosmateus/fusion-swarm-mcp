@@ -236,15 +236,19 @@ test("camera.save compiles a minimal name and creationId pin", async () => {
     "class _CadPinApplication",
     "_CadPinDocuments[",
     "_CadPinApplication[",
-    'cast("adsk.core.Application", app)',
     'cast("dict[str, object]", request["document"])',
   ])
     assert.ok(!code.includes(unrelated), unrelated);
+  assert.doesNotMatch(code, /^from typing import cast$/m);
+  assert.match(code, /^from typing import cast as _cad_document_cast$/m);
+  assert.doesNotMatch(code, /\bcast\(/);
   assert.ok(code.includes("app = adsk.core.Application.get()"));
-  assert.ok(code.includes('request = cast("dict[str, object]"'));
-  assert.ok(code.includes('cast("adsk.core.Document", doc)'));
+  assert.ok(
+    code.includes('_cad_document_cast("dict[str, object]", json.loads(')
+  );
+  assert.ok(code.includes('_cad_document_cast("adsk.core.Document", doc)'));
   assert.ok(code.includes("if not isinstance(pin, dict):"));
-  assert.ok(code.includes("camera_save(app, cast("));
+  assert.ok(code.includes("camera_save(app, _cad_document_cast("));
   await admission.check(admission.prepare(code));
 
   const execution = runPython(code);
@@ -275,10 +279,21 @@ test("camera.save fileId pin emits only file identity guards", async () => {
   assert.match(code, /_CadPinFileDataFile/);
   assert.match(
     code,
-    /app = cast\("_CadPinApplication\[_CadPinFileIdDocument\]", adsk\.core\.Application\.get\(\)\)/
+    /app = _cad_document_cast\("_CadPinApplication\[_CadPinFileIdDocument\]", adsk\.core\.Application\.get\(\)\)/
   );
-  assert.match(code, /camera_save\(cast\("adsk\.core\.Application", app\)/);
+  assert.match(
+    code,
+    /camera_save\(_cad_document_cast\("adsk\.core\.Application", app\)/
+  );
   assert.ok(!code.includes('cast("dict[str, object]", request["document"])'));
+  assert.doesNotMatch(code, /^from typing import cast$/m);
+  assert.match(code, /^from typing import cast as _cad_document_cast$/m);
+  assert.doesNotMatch(code, /\bcast\(/);
+  assert.match(
+    code,
+    /request = _cad_document_cast\("dict\[str, object\]", json\.loads\(/
+  );
+  assert.match(code, /_cad_document_cast\("adsk\.core\.Document", doc\)/);
   assert.ok(code.includes("if not isinstance(pin, dict):"));
   for (const unrelated of [
     "_cad_document_target(",
@@ -342,10 +357,21 @@ test("camera.save version pin retains exact file and version guards", async () =
   assert.match(code, /versionNumber/);
   assert.match(
     code,
-    /app = cast\("_CadPinApplication\[_CadPinVersionDocument\]", adsk\.core\.Application\.get\(\)\)/
+    /app = _cad_document_cast\("_CadPinApplication\[_CadPinVersionDocument\]", adsk\.core\.Application\.get\(\)\)/
   );
-  assert.match(code, /camera_save\(cast\("adsk\.core\.Application", app\)/);
+  assert.match(
+    code,
+    /camera_save\(_cad_document_cast\("adsk\.core\.Application", app\)/
+  );
   assert.ok(!code.includes('cast("dict[str, object]", request["document"])'));
+  assert.doesNotMatch(code, /^from typing import cast$/m);
+  assert.match(code, /^from typing import cast as _cad_document_cast$/m);
+  assert.doesNotMatch(code, /\bcast\(/);
+  assert.match(
+    code,
+    /request = _cad_document_cast\("dict\[str, object\]", json\.loads\(/
+  );
+  assert.match(code, /_cad_document_cast\("adsk\.core\.Document", doc\)/);
   assert.ok(code.includes("if not isinstance(pin, dict):"));
   assert.doesNotMatch(code, /_CadApplication/);
   assert.doesNotMatch(code, /_cad_document_target\(/);
