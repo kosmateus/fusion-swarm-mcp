@@ -188,14 +188,13 @@ test("statistics source plans include only metrics supported by known kinds", as
       absent: [],
     },
   ];
-  const sampleRows = JSON.stringify([
-    {
-      geometry: { type: "Circle3D", radius: 2 },
-      length: { value: 3, units: "cm" },
-      area: { value: 4, units: "cm^2" },
-      volume: { value: 5, units: "cm^3" },
-    },
-  ]);
+  const sampleRow = {
+    geometry: { type: "Circle3D", radius: 2 },
+    length: { value: 3, units: "cm" },
+    area: { value: 4, units: "cm^2" },
+    volume: { value: 5, units: "cm^3" },
+  };
+  const sampleRows = JSON.stringify([sampleRow]);
   const methods = cases.map(({ kind, present }) => {
     const plan = cadEntityQueryStatisticsPlan(kind);
     return {
@@ -210,7 +209,7 @@ test("statistics source plans include only metrics supported by known kinds", as
           "import json",
           present.length > 0
             ? `rows = _cad_cast("list[JsonRecord]", json.loads(${JSON.stringify(sampleRows)}))`
-            : 'rows: "list[JsonRecord]" = []',
+            : `rows: "list[JsonRecord]" = [${JSON.stringify(sampleRow)}]`,
           "print(json.dumps(_entity_stats(rows), allow_nan=False))",
           "",
         ].join("\n"),
@@ -239,7 +238,7 @@ test("statistics source plans include only metrics supported by known kinds", as
   };
 
   for (const { kind, present, absent } of cases) {
-    const sampleCount = present.length > 0 ? 1 : 0;
+    const sampleCount = 1;
     const prepared = runtime.prepare({
       operation: `fixture.entity-stats.${kind ?? "default"}`,
       data: {},
