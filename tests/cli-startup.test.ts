@@ -57,6 +57,62 @@ test("public CLI rejects invalid execution input before autostart or creating a 
   assert.equal(fs.existsSync(directory), false);
 });
 
+test("public fs-cli MCP initialize and tools/list run to EOF without broker startup", (t) => {
+  const project = path.resolve(__dirname, "../..");
+  const dependencies = fs.realpathSync(path.join(project, "node_modules"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-cli-mcp-lazy-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const directory = path.join(root, "empty-queue");
+  const input = [
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1" },
+      },
+    }),
+    JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+    "",
+  ].join("\n");
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--permission",
+      `--allow-fs-read=${project}`,
+      `--allow-fs-read=${dependencies}`,
+      path.resolve(__dirname, "../../dist/cli/index.js"),
+      "mcp",
+      "--directory",
+      directory,
+    ],
+    { cwd: project, encoding: "utf8", input, timeout: 5000 }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, "");
+  const frames = result.stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  assert.equal(frames.length, 2);
+  assert.equal(frames[0]?.["id"], 1);
+  assert.equal(
+    (frames[0]?.["result"] as Record<string, unknown>)["protocolVersion"],
+    "2025-06-18"
+  );
+  assert.equal(frames[1]?.["id"], 2);
+  assert.ok(
+    Array.isArray((frames[1]?.["result"] as Record<string, unknown>)["tools"])
+  );
+  assert.equal(
+    fs.existsSync(directory),
+    false,
+    "MCP initialization and catalog requests must not create a broker queue"
+  );
+});
+
 test("separate fs-cli processes use the shared typed IPC and durable broker without resubmitting get", async (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-cli-ipc-"));
   const lifetime = claimBrokerLifetime({ dir: directory, store: records });
