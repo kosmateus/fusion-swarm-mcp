@@ -1,0 +1,671 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
+import test from "node:test";
+import { createCadRuntime } from "../src/cad";
+import { cadMethod } from "../src/cad/methods/param-apply";
+import type { BrokerPort, DocumentPin, JsonValue } from "../src/contracts";
+import { createPythonAdmission } from "../src/python";
+
+const sourceRoot = resolve(__dirname, "../..");
+const pin: DocumentPin = {
+  name: "Parameter apply fixture",
+  creationId: "parameter-apply-creation",
+};
+const runtime = createCadRuntime({ sourceRoot, methods: [cadMethod] });
+
+const prepare = (data: JsonValue, document: DocumentPin = pin) =>
+  runtime.prepare({
+    operation: "param.apply",
+    data,
+    document,
+    requestId: "param-apply-offline",
+  });
+
+const runPython = (code: string, setup = "") =>
+  spawnSync(
+    process.env["PYTHON"] ?? "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      resolve(sourceRoot, "tests/fixtures/cad-param-apply.py"),
+    ],
+    {
+      encoding: "utf8",
+      input: JSON.stringify({ code, setup }),
+      timeout: 15_000,
+      maxBuffer: 1024 * 1024,
+    }
+  );
+
+test("param.apply executes a forward dependency batch in dependency order", () => {
+  const prepared = prepare({
+    parameters: [
+      { name: "outer", expression: "2 * wall", unit: "mm" },
+      { name: "wall", expression: "3 mm", unit: "mm" },
+    ],
+  });
+  const code = prepared.request.code;
+  assert.deepEqual(prepared.request.document, pin);
+  assert.equal(
+    prepared.artifact.sha256,
+    createHash("sha256").update(code).digest("hex")
+  );
+  for (const expected of [
+    "def _param_apply_plan(",
+    "def _param_apply_expand(",
+    "def _param_apply_validate(",
+    "def _param_apply_write(",
+    "def _param_apply_reject_existing(",
+    "def _param_apply_create(",
+    "def _param_apply_expression(",
+    "def _cad_parameter_snapshot(",
+    "class _CadPinDocument(_CAD_PROTOCOL)",
+    "class _CadProducts(_CAD_PROTOCOL)",
+    "def itemByProductType(self, product_type: str, /) -> object | None",
+    "JsonRecord: TypeAlias",
+    "import adsk.fusion as _EntityFusionTypes",
+    "import adsk.core as _EntityCoreTypes",
+    "_EntityFusionTypes.Parameter",
+    "_EntityCoreTypes.Attribute",
+    "def _cad_document_pin_names(",
+    "def _cad_document_target_identity(",
+    "app.documents",
+    "allDocumentReferences",
+  ])
+    assert.ok(code.includes(expected), expected);
+  assert.doesNotMatch(code, /\bcad_document_pin\b/);
+  for (const unrelated of [
+    "class CadContext",
+    "class _CadDocument(_CAD_PROTOCOL)",
+    "_entity_query",
+    "_entity_context",
+    "_cad_parameter_info",
+    "def _cad_geometry(",
+    "_EntityAttributePredicate",
+    "_EntityNormalizedFilters",
+    "_EntityGeometry",
+    "_CadItemCollection",
+    "_param_dependencies",
+    "_cad_document_target(",
+    "def _cad_document_pin_identity(",
+    "def _cad_document_pin_validate_file_id(",
+    "def _cad_document_pin_validate_version(",
+    "def _cad_document_pin_verify_file_id(",
+    "def _cad_document_pin_verify_version(",
+    "_cad_geometry",
+    "def _cad_entity",
+    "class _CadDataFile",
+    "class _CadDocumentReferences",
+    "_CadPinFileDataFile",
+    "_CadPinVersionDataFile",
+    "_CadPinFileIdDocument",
+    "_CadPinVersionDocument",
+    "dataFile",
+    "versionNumber",
+    "checkpoint_guard",
+    "_cad_param_assert_checkpoint",
+    "_param_checkpoint",
+    "ParamCheckpointGuardV1",
+    "fmcad.param-checkpoint-v1",
+    "fingerprint",
+    "stateDigest",
+    "_fmcadCheckpointGuard",
+    "_param_apply_parameter_snapshot",
+  ])
+    assert.ok(!code.includes(unrelated), unrelated);
+
+  const execution = runPython(code);
+  assert.equal(execution.status, 0, execution.stdout + execution.stderr);
+  const outcome = JSON.parse(execution.stdout) as {
+    result: {
+      parameters: Array<{ name: string; expression: string; changed: boolean }>;
+      prevalidated: boolean;
+      atomic: boolean;
+    };
+    writes: string[];
+  };
+  assert.deepEqual(
+    outcome.result.parameters.map(({ name, expression, changed }) => ({
+      name,
+      expression,
+      changed,
+    })),
+    [
+      { name: "wall", expression: "3 mm", changed: true },
+      { name: "outer", expression: "2 * wall", changed: true },
+    ]
+  );
+  assert.equal(outcome.result.prevalidated, true);
+  assert.equal(outcome.result.atomic, false);
+  assert.deepEqual(outcome.writes, ["wall", "outer"]);
+});
+
+test("param.apply default payload is create-only and still rejects existing parameters", () => {
+  const prepared = prepare({
+    parameters: [{ name: "size", expression: "size", unit: "mm" }],
+  });
+  const code = prepared.request.code;
+  assert.ok(code.includes("def _param_apply_reject_existing("));
+  assert.ok(code.includes("def _param_apply_create("));
+  assert.ok(!code.includes("def _param_apply_upsert("));
+  assert.ok(!code.includes("def _param_apply_require_confirm("));
+  assert.ok(!code.includes('data.get("overwrite")'));
+  assert.ok(!code.includes('data.get("confirm")'));
+  assert.ok(!code.includes("overwrite must be boolean"));
+  assert.ok(!code.includes("confirm must be boolean"));
+  assert.ok(code.includes("requires overwrite: true"));
+  assert.ok(!code.includes("parameter.expression ="));
+
+  const execution = runPython(
+    code,
+    `
+existing = Parameter("size", "1 mm", "mm", "existing")
+user_parameters.add_existing(existing)
+`
+  );
+  assert.equal(execution.status, 0, execution.stdout + execution.stderr);
+  assert.deepEqual(JSON.parse(execution.stdout), {
+    errorType: "ValueError",
+    error: "Updating size requires overwrite: true",
+    writes: [],
+    parameterNames: ["size"],
+    activeIsTarget: true,
+    activateCalls: 0,
+  });
+});
+
+test("param.apply selects payload helpers from explicit overwrite and confirm inputs", () => {
+  const parameters = [{ name: "size", expression: "2 mm", unit: "mm" }];
+  const defaultCode = prepare({ parameters }).request.code;
+  const overwriteFalseCode = prepare({
+    parameters,
+    overwrite: false,
+  }).request.code;
+  const confirmWithoutOverwriteCode = prepare({
+    parameters,
+    confirm: true,
+  }).request.code;
+  assert.equal(overwriteFalseCode, defaultCode);
+  assert.equal(confirmWithoutOverwriteCode, defaultCode);
+
+  const overwriteCode = prepare({
+    parameters,
+    overwrite: true,
+  }).request.code;
+  assert.ok(overwriteCode.includes("def _param_apply_upsert("));
+  assert.ok(overwriteCode.includes("def _param_apply_require_confirm("));
+  assert.ok(!overwriteCode.includes("def _param_apply_reject_existing("));
+  assert.ok(!overwriteCode.includes("confirm must be boolean"));
+  assert.ok(!overwriteCode.includes('data.get("confirm")'));
+  const overwriteCreate = runPython(overwriteCode);
+  assert.equal(
+    overwriteCreate.status,
+    0,
+    overwriteCreate.stdout + overwriteCreate.stderr
+  );
+  assert.deepEqual(JSON.parse(overwriteCreate.stdout).writes, ["size"]);
+
+  const explicitFalseConfirmCode = prepare({
+    parameters,
+    overwrite: true,
+    confirm: false,
+  }).request.code;
+  assert.equal(explicitFalseConfirmCode, overwriteCode);
+
+  const confirmedCode = prepare({
+    parameters,
+    overwrite: true,
+    confirm: true,
+  }).request.code;
+  assert.ok(confirmedCode.includes("def _param_apply_upsert("));
+  assert.ok(!confirmedCode.includes("def _param_apply_require_confirm("));
+  assert.ok(!confirmedCode.includes("def _param_apply_reject_existing("));
+  assert.ok(!confirmedCode.includes("overwrite must be boolean"));
+  assert.ok(!confirmedCode.includes("confirm must be boolean"));
+
+  assert.throws(
+    () => prepare({ parameters, overwrite: "yes" }),
+    /overwrite must be boolean/
+  );
+  assert.throws(
+    () => prepare({ parameters, confirm: 1 }),
+    /confirm must be boolean/
+  );
+});
+
+test("param.apply selects only the document-pin branches required by the pin", () => {
+  const data = {
+    parameters: [{ name: "size", expression: "1 mm", unit: "mm" }],
+  };
+  const byFile = prepare(data, {
+    ...pin,
+    fileId: "file-parameter-apply",
+  }).request.code;
+  const byVersion = prepare(data, {
+    ...pin,
+    fileId: "file-parameter-apply",
+    version: 4,
+  }).request.code;
+
+  assert.ok(!byFile.includes("def _cad_document_pin_validate_version("));
+  assert.ok(!byFile.includes("def _cad_document_pin_verify_version("));
+  assert.ok(!byFile.includes("versionNumber"));
+  assert.ok(byFile.includes("def _cad_document_pin_validate_file_id("));
+  assert.ok(byFile.includes("def _cad_document_pin_verify_file_id("));
+
+  assert.ok(!byVersion.includes("def _cad_document_pin_validate_file_id("));
+  assert.ok(!byVersion.includes("def _cad_document_pin_verify_file_id("));
+  assert.ok(byVersion.includes("def _cad_document_pin_validate_version("));
+  assert.ok(byVersion.includes("def _cad_document_pin_verify_version("));
+  assert.ok(byVersion.includes("versionNumber"));
+});
+
+test("param.apply validates the full batch before its first mutation", () => {
+  const prepared = prepare({
+    parameters: [
+      { name: "good", expression: "10 mm", unit: "mm" },
+      { name: "bad", expression: "10 deg", unit: "mm" },
+    ],
+  });
+  const execution = runPython(prepared.request.code);
+  assert.equal(execution.status, 0, execution.stdout + execution.stderr);
+  assert.deepEqual(JSON.parse(execution.stdout), {
+    errorType: "ValueError",
+    error: "Invalid or incompatible expression '10 deg' for units 'mm'",
+    writes: [],
+    parameterNames: [],
+    activeIsTarget: true,
+    activateCalls: 0,
+  });
+});
+
+test("param.apply preserves no-op, overwrite, and unit-change behavior", () => {
+  const setup = `
+parameter = Parameter("size", "10 mm", "mm", "input")
+user_parameters.add_existing(parameter)
+`;
+  const unchanged = prepare({
+    parameters: [
+      { name: "size", expression: "10 mm", unit: "mm", comment: "input" },
+    ],
+  });
+  const unchangedExecution = runPython(unchanged.request.code, setup);
+  assert.equal(
+    unchangedExecution.status,
+    0,
+    unchangedExecution.stdout + unchangedExecution.stderr
+  );
+  const unchangedOutcome = JSON.parse(unchangedExecution.stdout) as {
+    result: { parameters: Array<{ changed: boolean }> };
+    writes: string[];
+  };
+  assert.equal(unchangedOutcome.result.parameters[0]?.changed, false);
+  assert.deepEqual(unchangedOutcome.writes, []);
+
+  const update = prepare({
+    parameters: [{ name: "size", expression: "1 cm" }],
+    overwrite: true,
+  });
+  const updateExecution = runPython(update.request.code, setup);
+  assert.equal(
+    updateExecution.status,
+    0,
+    updateExecution.stdout + updateExecution.stderr
+  );
+  const updateOutcome = JSON.parse(updateExecution.stdout) as {
+    result: { parameters: Array<{ expression: string; changed: boolean }> };
+    writes: string[];
+  };
+  assert.deepEqual(updateOutcome.result.parameters[0], {
+    name: "size",
+    expression: "1 cm",
+    unit: "mm",
+    value: 1,
+    valueType: "numeric",
+    valueUnits: "Fusion internal units (cm, rad, kg, s)",
+    comment: "input",
+    metadata: {},
+    changed: true,
+  });
+  assert.deepEqual(updateOutcome.writes, ["size"]);
+
+  const unitChange = prepare({
+    parameters: [{ name: "size", expression: "10 cm", unit: "cm" }],
+    overwrite: true,
+  });
+  const unitChangeExecution = runPython(unitChange.request.code, setup);
+  assert.equal(
+    unitChangeExecution.status,
+    0,
+    unitChangeExecution.stdout + unitChangeExecution.stderr
+  );
+  assert.deepEqual(JSON.parse(unitChangeExecution.stdout), {
+    errorType: "ValueError",
+    error: "Changing parameter unit is unsupported: size",
+    writes: [],
+    parameterNames: ["size"],
+    activeIsTarget: true,
+    activateCalls: 0,
+  });
+});
+
+test("param.apply preserves overwrite, protected metadata, and confirmation rules", () => {
+  const setup = `
+parameter = Parameter("size", "1 mm", "mm", "drawing")
+parameter.attributes.add("fmcad.parameter", "metadata", '{"protected":true,"source":"drawing"}')
+user_parameters.add_existing(parameter)
+`;
+  const denied = prepare({
+    parameters: [{ name: "size", expression: "2 mm" }],
+    overwrite: true,
+  });
+  const deniedExecution = runPython(denied.request.code, setup);
+  assert.equal(
+    deniedExecution.status,
+    0,
+    deniedExecution.stdout + deniedExecution.stderr
+  );
+  assert.deepEqual(JSON.parse(deniedExecution.stdout), {
+    errorType: "ValueError",
+    error: "This operation requires confirm: true",
+    writes: [],
+    parameterNames: ["size"],
+    activeIsTarget: true,
+    activateCalls: 0,
+  });
+
+  const accepted = prepare({
+    parameters: [{ name: "size", expression: "2 mm" }],
+    overwrite: true,
+    confirm: true,
+  });
+  const acceptedExecution = runPython(accepted.request.code, setup);
+  assert.equal(
+    acceptedExecution.status,
+    0,
+    acceptedExecution.stdout + acceptedExecution.stderr
+  );
+  const outcome = JSON.parse(acceptedExecution.stdout) as {
+    result: { parameters: Array<{ name: string; metadata: object }> };
+    writes: string[];
+  };
+  assert.equal(outcome.result.parameters[0]?.name, "size");
+  assert.deepEqual(outcome.result.parameters[0]?.metadata, {
+    protected: true,
+    source: "drawing",
+  });
+  assert.deepEqual(outcome.writes, ["size"]);
+});
+
+test("param.apply resolves implicit UI units, unitless values, and forward dependencies", () => {
+  const setup = `
+implicit = Parameter("implicit_width", "10", "mm", "")
+user_parameters.add_existing(implicit)
+explicit = Parameter("explicit_width", "5 mm", "mm", "")
+user_parameters.add_existing(explicit)
+`;
+  const prepared = prepare({
+    parameters: [
+      { name: "implicit_outer", expression: "2 * implicit_width", unit: "mm" },
+      { name: "explicit_outer", expression: "2 * explicit_width", unit: "mm" },
+      { name: "count", expression: 4, unit: "" },
+    ],
+  });
+  const execution = runPython(prepared.request.code, setup);
+  assert.equal(execution.status, 0, execution.stdout + execution.stderr);
+  const result = JSON.parse(execution.stdout) as {
+    result: {
+      parameters: Array<{ name: string; expression: string; value: number }>;
+    };
+    writes: string[];
+  };
+  assert.deepEqual(
+    result.result.parameters.map(({ name, expression }) => ({
+      name,
+      expression,
+    })),
+    [
+      { name: "implicit_outer", expression: "2 * implicit_width" },
+      { name: "explicit_outer", expression: "2 * explicit_width" },
+      { name: "count", expression: "4" },
+    ]
+  );
+  assert.deepEqual(
+    result.result.parameters.map(({ value }) => value),
+    [2, 1, 4]
+  );
+  assert.deepEqual(result.writes, [
+    "implicit_outer",
+    "explicit_outer",
+    "count",
+  ]);
+});
+
+test("param.apply rejects cycles, duplicates, model parameters, and negative tolerance before writes", () => {
+  const cycle = prepare({
+    parameters: [
+      { name: "first", expression: "second", unit: "mm" },
+      { name: "second", expression: "first", unit: "mm" },
+    ],
+  });
+  const cycleExecution = runPython(cycle.request.code);
+  assert.equal(
+    cycleExecution.status,
+    0,
+    cycleExecution.stdout + cycleExecution.stderr
+  );
+  assert.deepEqual(JSON.parse(cycleExecution.stdout), {
+    errorType: "ValueError",
+    error: "Cyclic parameter dependency involving first",
+    writes: [],
+    parameterNames: [],
+    activeIsTarget: true,
+    activateCalls: 0,
+  });
+
+  const duplicate = prepare({
+    parameters: [
+      { name: "same", expression: "1 mm", unit: "mm" },
+      { name: "same", expression: "2 mm", unit: "mm" },
+    ],
+  });
+  const duplicateExecution = runPython(duplicate.request.code);
+  assert.equal(
+    duplicateExecution.status,
+    0,
+    duplicateExecution.stdout + duplicateExecution.stderr
+  );
+  assert.deepEqual(JSON.parse(duplicateExecution.stdout), {
+    errorType: "ValueError",
+    error: "Duplicate parameter in batch: same",
+    writes: [],
+    parameterNames: [],
+    activeIsTarget: true,
+    activateCalls: 0,
+  });
+
+  const model = prepare({
+    parameters: [{ name: "model_size", expression: "2 mm", unit: "mm" }],
+  });
+  const modelExecution = runPython(
+    model.request.code,
+    'parameter = Parameter("model_size", "1 mm", "mm", "")\nparameter.design = design\nall_parameters.append(parameter)'
+  );
+  assert.equal(
+    modelExecution.status,
+    0,
+    modelExecution.stdout + modelExecution.stderr
+  );
+  assert.deepEqual(JSON.parse(modelExecution.stdout), {
+    errorType: "ValueError",
+    error: "Cannot overwrite a model parameter: model_size",
+    writes: [],
+    parameterNames: [],
+    activeIsTarget: true,
+    activateCalls: 0,
+  });
+
+  const tolerance = prepare({
+    parameters: [
+      {
+        name: "size",
+        expression: "1 mm",
+        unit: "mm",
+        metadata: { tolerance: "-1 mm" },
+      },
+    ],
+  });
+  const toleranceExecution = runPython(tolerance.request.code);
+  assert.equal(
+    toleranceExecution.status,
+    0,
+    toleranceExecution.stdout + toleranceExecution.stderr
+  );
+  assert.deepEqual(JSON.parse(toleranceExecution.stdout), {
+    errorType: "ValueError",
+    error: "metadata.tolerance cannot be negative",
+    writes: [],
+    parameterNames: [],
+    activeIsTarget: true,
+    activateCalls: 0,
+  });
+});
+
+test("param.apply retains visible partial changes when a later metadata write fails", () => {
+  const prepared = prepare({
+    parameters: [
+      {
+        name: "first",
+        expression: "1 mm",
+        unit: "mm",
+        metadata: { source: "fixture" },
+      },
+      {
+        name: "second",
+        expression: "2 mm",
+        unit: "mm",
+        metadata: { source: "fixture" },
+      },
+    ],
+  });
+  const execution = runPython(
+    prepared.request.code,
+    'fail_metadata_names.add("second")'
+  );
+  assert.equal(execution.status, 0, execution.stdout + execution.stderr);
+  assert.deepEqual(JSON.parse(execution.stdout), {
+    errorType: "RuntimeError",
+    error:
+      "Store parameter metadata failed; inspect the document for partial changes",
+    writes: ["first", "second"],
+    parameterNames: ["first", "second"],
+    activeIsTarget: true,
+    activateCalls: 0,
+  });
+});
+
+test("param.apply rejects caller checkpoint data and resolves the exact target", () => {
+  assert.throws(
+    () =>
+      prepare({
+        parameters: [{ name: "size", expression: "1 mm", unit: "mm" }],
+        _fmcadCheckpointGuard: {},
+      }),
+    /accepts parameters, overwrite, confirm only/
+  );
+  const prepared = prepare({
+    parameters: [{ name: "size", expression: "1 mm", unit: "mm" }],
+  });
+  const switched = runPython(
+    prepared.request.code,
+    "app.activeDocument = peer"
+  );
+  assert.equal(switched.status, 0, switched.stdout + switched.stderr);
+  const selected = JSON.parse(switched.stdout) as {
+    result: { parameters: Array<{ name: string }> };
+    writes: string[];
+    activeIsTarget: boolean;
+    activateCalls: number;
+  };
+  assert.equal(selected.result.parameters[0]?.name, "size");
+  assert.deepEqual(selected.writes, ["size"]);
+  assert.equal(selected.activeIsTarget, false);
+  assert.equal(selected.activateCalls, 0);
+
+  const mismatch = runPython(
+    prepared.request.code,
+    'target.creationId = "different-creation"'
+  );
+  assert.equal(mismatch.status, 0, mismatch.stdout + mismatch.stderr);
+  assert.match(
+    JSON.parse(mismatch.stdout).error,
+    /doc-id mismatch for document Parameter apply fixture/
+  );
+});
+
+test("param.apply rejects a caller checkpoint before broker submission", async () => {
+  let submissions = 0;
+  const broker: BrokerPort = {
+    submit: async () => {
+      submissions += 1;
+      throw new Error("must not submit");
+    },
+    get: async () => {
+      throw new Error("unexpected get");
+    },
+    cancel: async () => {
+      throw new Error("unexpected cancel");
+    },
+    status: async () => {
+      throw new Error("unexpected status");
+    },
+    control: async () => {
+      throw new Error("unexpected control");
+    },
+  };
+
+  await assert.rejects(
+    runtime.execute(broker, "fixture-client", {
+      operation: "param.apply",
+      data: {
+        parameters: [{ name: "size", expression: "1 mm", unit: "mm" }],
+        _fmcadCheckpointGuard: {},
+      },
+      document: pin,
+      requestId: "param-apply-forged-checkpoint",
+    }),
+    /param.apply accepts parameters, overwrite, confirm only/
+  );
+  assert.equal(submissions, 0);
+});
+
+test("param.apply prepared Python passes strict SDK admission", async () => {
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  const data = {
+    parameters: [
+      { name: "outer", expression: "2 * wall", unit: "mm" },
+      { name: "wall", expression: "3 mm", unit: "mm" },
+    ],
+  };
+  const variants: JsonValue[] = [
+    data,
+    { ...data, overwrite: true },
+    { ...data, overwrite: true, confirm: true },
+  ];
+  const documents: DocumentPin[] = [
+    pin,
+    { ...pin, fileId: "file-parameter-apply" },
+    { ...pin, fileId: "file-parameter-apply", version: 4 },
+  ];
+  for (const variant of variants) {
+    for (const document of documents)
+      await admission.check(
+        admission.prepare(prepare(variant, document).request.code)
+      );
+  }
+});
