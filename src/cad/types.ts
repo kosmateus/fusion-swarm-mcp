@@ -34,6 +34,7 @@ export interface CadSourceReference {
   readonly annotationBindings?: readonly {
     readonly symbol: string;
     readonly replacement: string;
+    readonly kind?: "concrete";
     readonly when?: string;
   }[];
 }
