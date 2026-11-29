@@ -1,0 +1,20 @@
+{
+  "document": {
+    "name": "Camera set fixture",
+    "creationId": "camera-set-creation"
+  },
+  "orthographic": {
+    "orientation": "front",
+    "target": ["10 mm", "20 mm", "30 mm"],
+    "extents": ["300 mm", "200 mm"],
+    "fit": true
+  },
+  "perspective": {
+    "projection": "perspective",
+    "perspectiveAngle": "45 deg",
+    "eye": ["120 mm", "-90 mm", "100 mm"],
+    "target": ["0 mm", "0 mm", "0 mm"],
+    "up": [0, 0, 1],
+    "fit": false
+  }
+}
