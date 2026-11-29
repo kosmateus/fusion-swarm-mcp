@@ -4,6 +4,7 @@ const filename = "src/cad/methods/simulation-capabilities.py";
 
 export const cadMethod: CadMethodModule = {
   operation: "simulation.capabilities",
+  resultMode: "none",
   roots: ["_simulation_capabilities"],
   conditions: {},
   definitions: [
