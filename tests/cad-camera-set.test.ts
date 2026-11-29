@@ -327,6 +327,29 @@ test("camera.set specializes its source closure to the concrete request", () => 
   assert.ok(code.includes("prepared = _restore_camera_validate(doc, state)"));
   assert.ok(!code.includes("def _camera_set_prepare_pose("));
   assert.ok(!code.includes("ViewOrientations"));
+  const perspectiveWrapper = code.slice(code.indexOf("\nrequest = "));
+  assert.equal(
+    perspectiveWrapper.match(
+      /prepared = _restore_camera_validate\(doc, state\)/g
+    )?.length,
+    1
+  );
+  assert.ok(
+    perspectiveWrapper.indexOf(
+      "prepared = _restore_camera_validate(doc, state)"
+    ) < perspectiveWrapper.indexOf("_camera_set_commit")
+  );
+  for (const redundantValidation of [
+    'if "perspectiveAngle" not in state:',
+    'if "extents" in data:',
+    'angle = state["perspectiveAngle"]',
+    "type(angle) not in (int, float)",
+    "_restore_math.isfinite(angle)",
+  ])
+    assert.ok(
+      !perspectiveWrapper.includes(redundantValidation),
+      redundantValidation
+    );
   for (const unrelated of [
     "_CadQueryContext",
     "_entity_query",
@@ -414,16 +437,15 @@ test("camera.set passes strict Python admission for each selected projection", a
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
   });
-  await admission.check(
-    admission.prepare(prepare(fixture.orthographic).request.code)
-  );
-  await admission.check(
-    admission.prepare(prepare(fixture.perspective).request.code)
-  );
-  await admission.check(admission.prepare(prepare({ fit: true }).request.code));
-  await admission.check(
-    admission.prepare(prepare({ extents: ["30 cm", "20 cm"] }).request.code)
-  );
+  for (const data of [
+    fixture.orthographic,
+    { ...fixture.orthographic, projection: "orthographic" },
+    fixture.perspective,
+    { perspectiveAngle: "50 deg" },
+    { fit: true },
+    { extents: ["30 cm", "20 cm"] },
+  ])
+    await admission.check(admission.prepare(prepare(data).request.code));
 });
 
 test("camera.set reads back orientation, projection, pose, and framing", () => {
@@ -558,6 +580,38 @@ test("camera.set preserves the current projection for inputs without projection 
   assert.deepEqual(retainedOutput.result.state["extents"], [20, 15]);
   assert.equal(retainedOutput.camera["cameraType"], 0);
 
+  const explicitOrthographic = prepare({
+    projection: "orthographic",
+    extents: ["300 mm", "200 mm"],
+  });
+  const setOrthographic = runPython(explicitOrthographic.request.code);
+  assert.equal(setOrthographic.status, 0, setOrthographic.stderr);
+  const explicitOrthographicOutput = JSON.parse(setOrthographic.stdout) as {
+    error?: string;
+    result: { state: Record<string, unknown> };
+    camera: Record<string, unknown>;
+  };
+  assert.equal(explicitOrthographicOutput.error, undefined);
+  assert.equal(explicitOrthographicOutput.camera["cameraType"], 0);
+  assert.deepEqual(
+    explicitOrthographicOutput.result.state["extents"],
+    [30, 20]
+  );
+
+  const explicitPerspective = prepare({ projection: "perspective" });
+  const setPerspective = runPython(
+    explicitPerspective.request.code,
+    "camera._camera_type = 1"
+  );
+  assert.equal(setPerspective.status, 0, setPerspective.stderr);
+  const explicitPerspectiveOutput = JSON.parse(setPerspective.stdout) as {
+    error?: string;
+    camera: Record<string, unknown>;
+  };
+  assert.equal(explicitPerspectiveOutput.error, undefined);
+  assert.equal(explicitPerspectiveOutput.camera["cameraType"], 1);
+  assert.equal(explicitPerspectiveOutput.camera["perspectiveAngle"], 0.7);
+
   const missingTransitionFraming = prepare({ projection: "perspective" });
   const missingFraming = runPython(missingTransitionFraming.request.code);
   assert.equal(missingFraming.status, 0, missingFraming.stderr);
@@ -569,6 +623,38 @@ test("camera.set preserves the current projection for inputs without projection 
   assert.equal(missingOutput.errorType, "ValueError");
   assert.match(missingOutput.error, /requires perspectiveAngle/);
   assert.equal(missingOutput.writes, 0);
+});
+
+test("camera.set specializes dynamic framing checks to supplied fields", () => {
+  const angleOnly = prepare({ perspectiveAngle: "60 deg" }).request.code;
+  const angleOnlyWrapper = angleOnly.slice(angleOnly.indexOf("\nrequest = "));
+  assert.ok(
+    angleOnlyWrapper.includes(
+      'if state["cameraType"] == "OrthographicCameraType":'
+    )
+  );
+  assert.ok(!angleOnlyWrapper.includes('if "perspectiveAngle" not in state:'));
+  assert.ok(!angleOnlyWrapper.includes('if "extents" in data:'));
+  assert.ok(!angleOnlyWrapper.includes('angle = state["perspectiveAngle"]'));
+  assert.ok(!angleOnlyWrapper.includes("_restore_math.isfinite(angle)"));
+
+  const onPerspective = runPython(angleOnly, "camera._camera_type = 1");
+  assert.equal(onPerspective.status, 0, onPerspective.stderr);
+  const perspectiveOutput = JSON.parse(onPerspective.stdout) as {
+    error?: string;
+    camera: Record<string, unknown>;
+  };
+  assert.equal(perspectiveOutput.error, undefined);
+  assert.equal(perspectiveOutput.camera["perspectiveAngle"], Math.PI / 3);
+
+  const onOrthographic = runPython(angleOnly);
+  assert.equal(onOrthographic.status, 0, onOrthographic.stderr);
+  const orthographicOutput = JSON.parse(onOrthographic.stdout) as {
+    error: string;
+    writes: number;
+  };
+  assert.match(orthographicOutput.error, /requires perspective projection/);
+  assert.equal(orthographicOutput.writes, 0);
 });
 
 test("camera.set validates pose before mutation and rolls back failed assignment", () => {
@@ -609,6 +695,21 @@ test("camera.set validates pose before mutation and rolls back failed assignment
   assert.equal(rejectedExtentsOutput.errorType, "ValueError");
   assert.match(rejectedExtentsOutput.error, /positive/);
   assert.equal(rejectedExtentsOutput.writes, 0);
+
+  const badAngle = prepare({
+    projection: "perspective",
+    perspectiveAngle: "180 deg",
+  });
+  const rejectedAngle = runPython(badAngle.request.code);
+  assert.equal(rejectedAngle.status, 0, rejectedAngle.stderr);
+  const rejectedAngleOutput = JSON.parse(rejectedAngle.stdout) as {
+    errorType: string;
+    error: string;
+    writes: number;
+  };
+  assert.equal(rejectedAngleOutput.errorType, "ValueError");
+  assert.match(rejectedAngleOutput.error, /Perspective angle/);
+  assert.equal(rejectedAngleOutput.writes, 0);
 
   const incompatible = prepare({ extents: ["30 cm", "20 cm"] });
   const perspectiveMismatch = runPython(

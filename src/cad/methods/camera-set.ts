@@ -309,53 +309,26 @@ const buildCameraSetWrapper = (
     );
 
   if (plan.dynamicProjection) {
-    lines.push(
-      'if state["cameraType"] == "OrthographicCameraType":',
-      '    if "extents" not in state:',
-      `        ${raisePython("Switching to orthographic requires extents")}`,
-      '    if "perspectiveAngle" in data:',
-      `        ${raisePython("perspectiveAngle requires perspective projection")}`,
-      '    extents = _restore_vector(state["extents"], "Camera extents", 2)',
-      "    if any(extent <= 0 for extent in extents):",
-      `        ${raisePython("Camera extents must be two positive finite cm values")}`,
-      '    state["extents"] = extents',
-      "else:",
-      '    if "perspectiveAngle" not in state:',
-      `        ${raisePython("Switching to perspective requires perspectiveAngle")}`,
-      '    if "extents" in data:',
-      `        ${raisePython("extents requires orthographic projection")}`,
-      '    angle = state["perspectiveAngle"]',
-      "    if type(angle) not in (int, float):",
-      `        ${raisePython("Perspective angle must be between zero and pi radians")}`,
-      '    angle = cast("int | float", angle)',
-      "    if not _restore_math.isfinite(angle) or not 0 < angle < _restore_math.pi:",
-      `        ${raisePython("Perspective angle must be between zero and pi radians")}`,
-      '    state["perspectiveAngle"] = float(angle)'
-    );
+    if (plan.has("perspectiveAngle"))
+      lines.push(
+        'if state["cameraType"] == "OrthographicCameraType":',
+        `    ${raisePython("perspectiveAngle requires perspective projection")}`
+      );
+    if (plan.has("extents"))
+      lines.push(
+        'if state["cameraType"] != "OrthographicCameraType":',
+        `    ${raisePython("extents requires orthographic projection")}`
+      );
   } else if (plan.orthographic) {
-    lines.push(
-      'if "extents" not in state:',
-      `    ${raisePython("Switching to orthographic requires extents")}`,
-      'if "perspectiveAngle" in data:',
-      `    ${raisePython("perspectiveAngle requires perspective projection")}`,
-      'extents = _restore_vector(state["extents"], "Camera extents", 2)',
-      "if any(extent <= 0 for extent in extents):",
-      `    ${raisePython("Camera extents must be two positive finite cm values")}`,
-      'state["extents"] = extents'
-    );
-  } else {
+    if (!plan.has("extents"))
+      lines.push(
+        'if "extents" not in state:',
+        `    ${raisePython("Switching to orthographic requires extents")}`
+      );
+  } else if (!plan.has("perspectiveAngle")) {
     lines.push(
       'if "perspectiveAngle" not in state:',
-      `    ${raisePython("Switching to perspective requires perspectiveAngle")}`,
-      'if "extents" in data:',
-      `    ${raisePython("extents requires orthographic projection")}`,
-      'angle = state["perspectiveAngle"]',
-      "if type(angle) not in (int, float):",
-      `    ${raisePython("Perspective angle must be between zero and pi radians")}`,
-      'angle = cast("int | float", angle)',
-      "if not _restore_math.isfinite(angle) or not 0 < angle < _restore_math.pi:",
-      `    ${raisePython("Perspective angle must be between zero and pi radians")}`,
-      'state["perspectiveAngle"] = float(angle)'
+      `    ${raisePython("Switching to perspective requires perspectiveAngle")}`
     );
   }
   lines.push("prepared = _restore_camera_validate(doc, state)");
