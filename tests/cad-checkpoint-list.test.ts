@@ -47,16 +47,18 @@ tree = ast.parse(source, filename="checkpoint.list payload")
 functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
 assert functions == {"checkpoint_list", "_cad_file_metadata"}, functions
 assert not any(isinstance(node, ast.ClassDef) for node in tree.body)
-imports = {
+imports = [
     ast.unparse(node)
     for node in tree.body
     if isinstance(node, (ast.Import, ast.ImportFrom))
-}
-assert imports == {
+]
+expected_imports = {
     "import json",
     "from pathlib import Path",
     "from typing import cast",
-}, imports
+}
+assert set(imports) == expected_imports, imports
+assert len(imports) == len(expected_imports), imports
 
 handler = next(
     node for node in tree.body
