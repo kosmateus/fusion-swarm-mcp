@@ -20,12 +20,23 @@ import { createPythonAdmission } from "../src/python";
 
 const documentName = "Alias context";
 const documentCreationId = "minimum-alias";
-const nameCIDPinPlan = cadDocumentPinPlan(
-  { name: documentName, creationId: documentCreationId },
-  { narrowNameCID: true }
-);
+const hostDocumentPin = {
+  name: documentName,
+  creationId: documentCreationId,
+};
+const hostDocumentPinLiteral = JSON.stringify(hostDocumentPin);
+const nameCIDPinPlan = cadDocumentPinPlan(hostDocumentPin, {
+  narrowNameCID: true,
+  knownPinDictionary: true,
+});
+const documentPinLines = nameCIDPinPlan.selectionLines({
+  app: "app",
+  pin: hostDocumentPinLiteral,
+  document: "doc",
+});
+const expectedKnownPinValidationLine = `cad_document_name, cad_document_creation_id = _cad_document_pin_fields(${hostDocumentPinLiteral})`;
 const documentSymbols = new Set([
-  "_cad_document_target_identity",
+  ...nameCIDPinPlan.roots,
   "_cad_document_design",
 ]);
 const documentImportSymbols = new Set([
@@ -122,72 +133,23 @@ const preparePlan = (
   plan: ContextSourcePlan,
   buildWrapper: () => string
 ) => {
-  const needsWrapperCast = !plan.definitions.some(
-    ({ symbol }) => symbol === "_cad_cast"
-  );
-  const wrapperCastDefinition: CadSourceDefinition[] = needsWrapperCast
-    ? [
-        {
-          symbol: "cast",
-          sourceId: "fixture.entity-context.alias.cast",
-          dependencies: [],
-        },
-      ]
-    : [];
-  const wrapperDefinitions: CadSourceDefinition[] = [
-    {
-      symbol: "json",
-      sourceId: "fixture.entity-context.alias.json",
-      dependencies: [],
-    },
-  ];
-  const wrapperSources: CadSourceReference[] = [
-    ...(needsWrapperCast
-      ? [
-          {
-            id: "fixture.entity-context.alias.cast",
-            filename: "runtime/python/cad/entity_attribute_get.py",
-            symbol: "cast",
-            importName: "typing.cast",
-          },
-        ]
-      : []),
-    {
-      id: "fixture.entity-context.alias.json",
-      filename: "src/cad/methods/shared/entity-context.py",
-      symbol: "json",
-      importName: "json",
-    },
-  ];
-  const castName = needsWrapperCast ? "cast" : "_cad_cast";
   const runtime = createCadRuntime({
     sourceRoot: process.cwd(),
     methods: [
       {
         operation,
-        roots: [
-          ...documentSymbols,
-          ...plan.roots,
-          ...wrapperCastDefinition.map(({ symbol }) => symbol),
-          ...wrapperDefinitions.map(({ symbol }) => symbol),
-        ],
-        definitions: [
-          ...documentDefinitions,
-          ...plan.definitions,
-          ...wrapperCastDefinition,
-          ...wrapperDefinitions,
-        ],
-        sources: [...documentSources, ...plan.sources, ...wrapperSources],
+        roots: [...documentSymbols, ...plan.roots],
+        definitions: [...documentDefinitions, ...plan.definitions],
+        sources: [...documentSources, ...plan.sources],
         typingSources: [...documentTypingSources, ...plan.typingSources],
         conditions: nameCIDPinPlan.conditions,
-        buildWrapper: ({ data }) =>
+        buildWrapper: () =>
           [
             "import adsk.core",
             "app = adsk.core.Application.get()",
-            `doc = _cad_document_target_identity([app.documents.item(index) for index in range(app.documents.count)], ${JSON.stringify(documentName)}, ${JSON.stringify(documentCreationId)})`,
+            ...documentPinLines,
             "design = _cad_document_design(doc)",
             "root = design.rootComponent",
-            `data = ${castName}('dict[str, object]', json.loads(${JSON.stringify(JSON.stringify({ data }))})['data'])`,
             buildWrapper(),
             "",
           ].join("\n"),
@@ -197,7 +159,7 @@ const preparePlan = (
   return runtime.prepare({
     operation,
     data: {},
-    document: { creationId: documentCreationId, name: documentName },
+    document: hostDocumentPin,
   }).request.code;
 };
 
@@ -253,9 +215,14 @@ test("raw alias snapshot preserves documented null semantics under strict SDK ad
     (code.match(/^from typing import cast as _cad_cast$/gm) ?? []).length,
     0
   );
-  assert.equal((code.match(/^from typing import cast$/gm) ?? []).length, 1);
+  assert.equal((code.match(/^from typing import cast$/gm) ?? []).length, 0);
   assert.equal(code.includes("_cad_cast"), false);
   assert.equal(code.includes("_cad_document_pin_names"), false);
+  assert.equal(code.includes("json.loads"), false);
+  assert.equal(code.includes('_cad_document_cast("dict[str, object]"'), false);
+  assert.ok(code.includes(hostDocumentPinLiteral));
+  assert.ok(code.includes(expectedKnownPinValidationLine));
+  assert.equal(code.includes("if not isinstance(pin, dict)"), false);
   assert.equal((code.match(/def _cad_alias_snapshot\(/g) ?? []).length, 1);
   assert.equal(
     (code.match(/_CAD_ALIAS_GROUP = 'fmcad\.aliases'/g) ?? []).length,
@@ -265,10 +232,17 @@ test("raw alias snapshot preserves documented null semantics under strict SDK ad
     (code.match(/from typing import cast as _cad_cast/g) ?? []).length,
     0
   );
+  assert.equal(
+    (code.match(/^from typing import cast as _cad_document_cast$/gm) ?? [])
+      .length,
+    1
+  );
+  assert.equal(code.includes("json"), false);
   for (const required of [
     "def _cad_alias_snapshot(",
     "getattr(",
     "root.attributes.itemByName(_CAD_ALIAS_GROUP, name), 'value', None)",
+    "_cad_document_pin_fields(",
     "fmcad.aliases",
   ]) {
     assert.ok(code.includes(required), required);
@@ -280,6 +254,11 @@ test("raw alias snapshot preserves documented null semantics under strict SDK ad
     "_CadQueryContext",
     "_cad_entity_query_context",
     "_cad_resolve_basic_reference",
+    "_cad_document_pin_identity",
+    "_cad_document_pin_validate_file_id",
+    "_cad_document_pin_validate_version",
+    "_cad_document_pin_verify_file_id",
+    "_cad_document_pin_verify_version",
     "Mapping",
     "Sequence",
     "BRepBody",
@@ -337,9 +316,14 @@ test("raw alias assertion detects exact value and absence changes without a reso
     (code.match(/from typing import cast as _cad_cast/g) ?? []).length,
     0
   );
-  assert.equal((code.match(/^from typing import cast$/gm) ?? []).length, 1);
+  assert.equal((code.match(/^from typing import cast$/gm) ?? []).length, 0);
   assert.equal(code.includes("_cad_cast"), false);
   assert.equal(code.includes("_cad_document_pin_names"), false);
+  assert.equal(code.includes("json.loads"), false);
+  assert.equal(code.includes('_cad_document_cast("dict[str, object]"'), false);
+  assert.ok(code.includes(hostDocumentPinLiteral));
+  assert.ok(code.includes(expectedKnownPinValidationLine));
+  assert.equal(code.includes("if not isinstance(pin, dict)"), false);
   for (const required of [
     "def _cad_alias_snapshot(",
     "def _cad_alias_assert_current(",
