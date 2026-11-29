@@ -80,7 +80,7 @@ export const discoverCadReferenceObservations = (
   const queries: JsonValue[] = [];
   const visited = new Set<string>();
   const active = new Set<string>();
-  const visitAlias = (name: string): void => {
+  const visitAlias = (name: string, requiredKind?: string): void => {
     if (origins.has(name)) return;
     if (!Object.hasOwn(snapshot, name)) {
       missing.add(name);
@@ -88,10 +88,11 @@ export const discoverCadReferenceObservations = (
     }
     if (active.has(name))
       throw new Error("Cyclic observed alias reference: " + name);
-    if (visited.has(name)) return;
+    const visitKey = JSON.stringify([name, requiredKind ?? null]);
+    if (visited.has(visitKey)) return;
     const value = snapshot[name];
     if (value === null) {
-      visited.add(name);
+      visited.add(visitKey);
       return;
     }
     if (typeof value !== "string")
@@ -99,13 +100,13 @@ export const discoverCadReferenceObservations = (
     // Empty strings and malformed JSON are errors, not absence permissions.
     const target: JsonValue = JSON.parse(value) as JsonValue;
     active.add(name);
-    visit(target);
+    visit(target, requiredKind);
     active.delete(name);
-    visited.add(name);
+    visited.add(visitKey);
   };
   const visit = (value: JsonValue | undefined, requiredKind?: string): void => {
     if (typeof value === "string") {
-      if (value) visitAlias(value);
+      if (value) visitAlias(value, requiredKind);
       return;
     }
     if (!record(value)) return;
@@ -162,7 +163,7 @@ export const discoverCadReferenceObservations = (
     }
     if (truthy(value["token"])) return;
     if (typeof value["name"] === "string" && value["name"])
-      visitAlias(value["name"]);
+      visitAlias(value["name"], typeof kind === "string" ? kind : undefined);
   };
   visit(reference, expectedKind);
   return { missing: [...missing].sort(), queries };

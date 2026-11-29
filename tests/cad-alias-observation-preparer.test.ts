@@ -56,10 +56,62 @@ test("first raw observation has only snapshot reads and pinned identity", async 
   await admission.check(admission.prepare(prepared.request.code));
 });
 
+test("collector owns its SDK document cast independently of the alias snapshot helper", async () => {
+  const code = prepare(root, ["owned-alias"], {}, 0).request.code;
+  assert.match(
+    code,
+    /ctx = _CadDocumentContext\(_cad_document_cast\("adsk.core.Document", doc\), design\)/
+  );
+  assert.match(code, /from typing import cast as _cad_document_cast/);
+  assert.equal(
+    [...code.matchAll(/^import adsk\.core$/gm)].length,
+    1,
+    "Collector must own its document SDK type independently of raw alias typing"
+  );
+  await admission.check(admission.prepare(code));
+});
+
+for (const optional of [
+  { fileId: "owned-file" },
+  { fileId: "owned-file", version: 3 },
+]) {
+  test(`known ${"version" in optional ? "version" : "fileId"} observation preserves optional identity guards without an input cast`, async () => {
+    const code = prepare(
+      {
+        ...root,
+        input: {
+          ...root.input,
+          document: { ...root.input.document, ...optional },
+        },
+      },
+      ["owned-alias"],
+      {},
+      0
+    ).request.code;
+    assert.doesNotMatch(
+      code,
+      /def _cad_document_pin_names\(|def _cad_document_pin_identity\(|isinstance\(pin|json\.loads/
+    );
+    assert.match(code, /pin: dict\[str, object\] = /);
+    assert.match(code, /_cad_document_pin_fields\(pin\)/);
+    assert.match(code, /ctx = _CadDocumentContext\(doc, design\)/);
+    const suffix = "version" in optional ? "version" : "file_id";
+    assert.match(
+      code,
+      new RegExp(`_cad_document_pin_validate_${suffix}\\(pin\\)`)
+    );
+    assert.match(
+      code,
+      new RegExp(`_cad_document_pin_verify_${suffix}\\(doc, pin,`)
+    );
+    await admission.check(admission.prepare(code));
+  });
+}
+
 test("subsequent collection guards every raw presence and absence before new reads", async () => {
   const prepared = prepare(root, ["next"], { absent: null, empty: "" }, 1);
   const code = prepared.request.code;
-  const absent = '_cad_alias_assert_current(ctx.root, "absent", None)';
+  const absent = '_cad_alias_assert_absent(ctx.root, "absent")';
   const empty = '_cad_alias_assert_current(ctx.root, "empty", "")';
   assert.ok(code.includes(absent));
   assert.ok(code.includes(empty));
@@ -69,6 +121,33 @@ test("subsequent collection guards every raw presence and absence before new rea
   assert.ok(!code.includes("json.loads"));
   await admission.check(admission.prepare(code));
 });
+
+test("absent raw observation selects the presence-only guard, not a nullable value read", () => {
+  assert.deepEqual(
+    cadAliasObservationGuardLines({ missing: null, empty: "" }),
+    [
+      '_cad_alias_assert_current(ctx.root, "empty", "")',
+      '_cad_alias_assert_absent(ctx.root, "missing")',
+    ]
+  );
+});
+
+for (const previous of [{ missing: null }, { empty: "" }, {}]) {
+  test(`collector selects only the guards needed by ${JSON.stringify(previous)}`, async () => {
+    const code = prepare(root, ["next"], previous, 1).request.code;
+    assert.equal(
+      code.includes("def _cad_alias_assert_absent("),
+      Object.values(previous).includes(null)
+    );
+    assert.equal(
+      code.includes("def _cad_alias_assert_current("),
+      Object.values(previous).some((value) => value !== null)
+    );
+    assert.match(code, /def _cad_alias_snapshot\(/);
+    assert.doesNotMatch(code, /expected: 'str \| None'/);
+    await admission.check(admission.prepare(code));
+  });
+}
 
 test("invalid raw snapshots and repeated names are not silently normalized", () => {
   assert.throws(() => prepare(root, [], {}, 0), /distinct new names/);
@@ -91,10 +170,22 @@ test("invalid raw snapshots and repeated names are not silently normalized", () 
 });
 
 test("NameCID observation emits neither unused raw pin tuple nor legacy collection branches", () => {
-  // Regression for the pending canonical fix fmcad-9ni.63. Not a live PASS.
+  // Actual pin and typing preparations are consumed without broad fallback.
   const code = prepare(root, ["owned-alias"], {}, 0).request.code;
   assert.doesNotMatch(code, /cad_document_pin,\s*cad_document_name/);
   assert.doesNotMatch(code, /isinstance\(collection, \(list, tuple\)\)/);
+  assert.doesNotMatch(
+    code,
+    /_CAD_GENERIC|_CAD_TYPEVAR|_CadPinApplicationT|_CadPinDocumentT/
+  );
+  assert.doesNotMatch(
+    code,
+    /def _cad_document_pin_names\(|isinstance\(pin|pin: dict/
+  );
+  assert.match(
+    code,
+    /_cad_document_pin_fields\(\{"name":"Owned","creationId":"owned-id"\}\)/
+  );
 });
 
 test("actual collector refuses changed presence or bytes before reading any new alias", () => {

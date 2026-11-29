@@ -11,13 +11,11 @@ import {
   cadDocumentTypingSources,
 } from "./methods/shared/document";
 import {
-  cadEntityAliasAssertionPlan,
-  cadEntityAliasSnapshotPlan,
+  cadEntityAliasDefinitions,
+  cadEntityAliasSources,
+  cadEntityAliasTypingSources,
   cadEntityRootBodyContextPlan,
 } from "./methods/shared/entity-context";
-
-const pythonValue = (value: string | null): string =>
-  value === null ? "None" : JSON.stringify(value);
 
 /** The same canonical assertions must precede reads in each subsequent turn. */
 export const cadAliasObservationGuardLines = (
@@ -32,7 +30,9 @@ export const cadAliasObservationGuardLines = (
         throw new Error(
           "Alias guards require exact raw strings or explicit absence."
         );
-      return `_cad_alias_assert_current(${rootExpression}, ${JSON.stringify(name)}, ${pythonValue(value)})`;
+      return value === null
+        ? `_cad_alias_assert_absent(${rootExpression}, ${JSON.stringify(name)})`
+        : `_cad_alias_assert_current(${rootExpression}, ${JSON.stringify(name)}, ${JSON.stringify(value)})`;
     });
 
 /**
@@ -62,11 +62,21 @@ export const createCadAliasObservationPreparer =
       throw new Error(
         "Alias observation requires distinct new names and raw snapshots."
       );
-    const pin = cadDocumentPinPlan(root.input.document);
-    const alias =
-      Object.keys(previous).length > 0
-        ? cadEntityAliasAssertionPlan
-        : cadEntityAliasSnapshotPlan;
+    const pin = cadDocumentPinPlan(root.input.document, {
+      narrowNameCID: true,
+      knownPinDictionary: true,
+    });
+    const pinLiteral = JSON.stringify(root.input.document);
+    const optionalPin =
+      pin.conditions.documentPinFileId || pin.conditions.documentPinVersion;
+    const previousValues = Object.values(previous);
+    const aliasRoots = [
+      "_cad_alias_snapshot",
+      ...(previousValues.some((value) => value !== null)
+        ? ["_cad_alias_assert_current"]
+        : []),
+      ...(previousValues.includes(null) ? ["_cad_alias_assert_absent"] : []),
+    ];
     const identityDefinitions = cadEntityRootBodyContextPlan.definitions.filter(
       ({ symbol }) => symbol === "_CadDocumentContext"
     );
@@ -75,12 +85,12 @@ export const createCadAliasObservationPreparer =
     );
     const wrapper = [
       "import json",
-      "from adsk.core import Application",
-      `pin: dict[str, object] = ${JSON.stringify(root.input.document)}`,
-      "app = Application.get()",
-      ...pin.selectionLines(),
+      "import adsk.core",
+      ...(optionalPin ? [`pin: dict[str, object] = ${pinLiteral}`] : []),
+      "app = adsk.core.Application.get()",
+      ...pin.selectionLines({ pin: optionalPin ? "pin" : pinLiteral }),
       "design = _cad_document_design(doc)",
-      "ctx = _CadDocumentContext(doc, design)",
+      `ctx = _CadDocumentContext(${pin.conditions.documentPinNarrowNameCID ? '_cad_document_cast("adsk.core.Document", doc)' : "doc"}, design)`,
       "ctx.assert_identity()",
       ...cadAliasObservationGuardLines(previous),
       `aliases = {${names
@@ -101,18 +111,19 @@ export const createCadAliasObservationPreparer =
           roots: [
             ...pin.roots,
             "_cad_document_design",
+            "_cad_document_cast",
             "_CadDocumentContext",
-            ...alias.roots,
+            ...aliasRoots,
           ],
           conditions: pin.conditions,
           definitions: [
             ...cadDocumentPinDefinitions,
-            ...alias.definitions,
+            ...cadEntityAliasDefinitions,
             ...identityDefinitions,
           ],
           sources: [
             ...cadDocumentPinSources,
-            ...alias.sources,
+            ...cadEntityAliasSources,
             ...identitySources,
           ],
           typingSources: [
@@ -120,7 +131,7 @@ export const createCadAliasObservationPreparer =
             ...cadDocumentTypingSources.filter(({ symbol }) =>
               ["_CAD_FUSION", "Callable", "_CadProducts"].includes(symbol)
             ),
-            ...alias.typingSources,
+            ...cadEntityAliasTypingSources,
           ],
           buildWrapper: () => wrapper,
         },

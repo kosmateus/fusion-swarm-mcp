@@ -105,12 +105,13 @@ test("absence suppresses hidden queries but unexpected observations never author
   assert.equal(final, 1);
 });
 
-test("method-required profile kind retains sketch aliases even without an explicit kind field", () => {
+test("method-required profile kind retains sketch aliases across raw alias rounds", () => {
   const collected: unknown[] = [];
+  const profile = '{"sketch":"profile-sketch","index":0}';
   const planner = createCadObservedAliasPlanner({
     expectedKind: () => "profile",
     currentBuildId: () => root.buildId,
-    reference: () => ({ sketch: "profile-sketch", index: 0 }),
+    reference: () => "profile-alias",
     observation: (_bound, names, previous, index) => {
       collected.push({ names, previous });
       return {
@@ -124,6 +125,7 @@ test("method-required profile kind retains sketch aliases even without an explic
     },
     execution: (_bound, snapshot, queries, index) => {
       assert.deepEqual(snapshot, {
+        "profile-alias": profile,
         "profile-sketch": '{"query":{"kind":"sketch","name":"OwnedSketch"}}',
       });
       assert.deepEqual(queries, [{ kind: "sketch", name: "OwnedSketch" }]);
@@ -138,9 +140,16 @@ test("method-required profile kind retains sketch aliases even without an explic
     },
   });
   assert.equal(planner.next(root, []).kind, "observe");
-  assert.deepEqual(collected, [{ names: ["profile-sketch"], previous: {} }]);
+  assert.deepEqual(collected, [{ names: ["profile-alias"], previous: {} }]);
+  const first = observation({ "profile-alias": profile });
+  assert.equal(planner.next(root, [first]).kind, "observe");
+  assert.deepEqual(collected[1], {
+    names: ["profile-sketch"],
+    previous: { "profile-alias": profile },
+  });
   assert.equal(
     planner.next(root, [
+      first,
       observation({
         "profile-sketch": '{"query":{"kind":"sketch","name":"OwnedSketch"}}',
       }),

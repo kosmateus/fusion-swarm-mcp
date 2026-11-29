@@ -62,6 +62,39 @@ test("profile token validation still discovers explicit sketch queries", () => {
   );
 });
 
+test("method-required profile kind survives raw alias targets and named aliases", () => {
+  for (const reference of [
+    "profile-alias",
+    { name: "profile-alias" },
+    { name: "profile-alias", kind: "profile" },
+  ]) {
+    assert.deepEqual(
+      discoverCadReferenceObservations(
+        reference,
+        {
+          "profile-alias": '{"name":"nested-profile"}',
+          "nested-profile": '{"sketch":"sketch-alias","index":0}',
+        },
+        "profile"
+      ),
+      { missing: ["sketch-alias"], queries: [] }
+    );
+    const query = { kind: "sketch", scope: { component: "part" } };
+    assert.deepEqual(
+      discoverCadReferenceObservations(
+        reference,
+        {
+          "profile-alias": '{"name":"nested-profile"}',
+          "nested-profile": '{"sketch":"sketch-alias","index":0}',
+          "sketch-alias": JSON.stringify({ query }),
+        },
+        "profile"
+      ),
+      { missing: ["part"], queries: [query] }
+    );
+  }
+});
+
 test("nested scope, frame and adjacency references retain hidden queries", () => {
   const inner = { kind: "body", scope: { component: "deep" } };
   const query = {
