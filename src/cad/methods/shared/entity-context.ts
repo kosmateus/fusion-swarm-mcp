@@ -29,6 +29,7 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
   _cad_require_result: [],
   _cad_alias_snapshot: ["_CAD_ALIAS_GROUP", "_cad_cast"],
   _cad_alias_assert_current: ["_cad_alias_snapshot"],
+  _cad_alias_assert_absent: ["_CAD_ALIAS_GROUP"],
   _CAD_ALIAS_GROUP: [],
   _CAD_KINDS: [],
   _CAD_ORIGINS: [],
@@ -55,6 +56,7 @@ export const cadEntityContextSources: readonly CadSourceReference[] =
 const aliasSymbols = new Set([
   "_cad_alias_snapshot",
   "_cad_alias_assert_current",
+  "_cad_alias_assert_absent",
   "_CAD_ALIAS_GROUP",
   "_cad_cast",
 ]);
@@ -63,6 +65,18 @@ const aliasSnapshotSymbols = new Set([
   "_cad_alias_snapshot",
   "_CAD_ALIAS_GROUP",
   "_cad_cast",
+]);
+
+const aliasAssertionSymbols = new Set([
+  "_cad_alias_snapshot",
+  "_cad_alias_assert_current",
+  "_CAD_ALIAS_GROUP",
+  "_cad_cast",
+]);
+
+const aliasAbsenceAssertionSymbols = new Set([
+  "_cad_alias_assert_absent",
+  "_CAD_ALIAS_GROUP",
 ]);
 
 export const cadEntityAliasDefinitions = cadEntityContextDefinitions.filter(
@@ -316,7 +330,9 @@ export const cadEntityRootBodyContextTypingSources: readonly CadSourceReference[
   ];
 
 export const cadEntityAliasTypingSources =
-  cadEntityRootBodyContextTypingSources;
+  cadEntityRootBodyContextTypingSources.filter(
+    ({ importName }) => importName !== "adsk.core"
+  );
 
 export const cadEntityAliasSnapshotPlan = {
   roots: ["_cad_alias_snapshot"],
@@ -331,8 +347,23 @@ export const cadEntityAliasSnapshotPlan = {
 
 export const cadEntityAliasAssertionPlan = {
   roots: ["_cad_alias_assert_current"],
-  definitions: cadEntityAliasDefinitions,
-  sources: cadEntityAliasSources,
+  definitions: cadEntityAliasDefinitions.filter(({ symbol }) =>
+    aliasAssertionSymbols.has(symbol)
+  ),
+  sources: cadEntityAliasSources.filter(({ symbol }) =>
+    aliasAssertionSymbols.has(symbol)
+  ),
+  typingSources: cadEntityAliasTypingSources,
+} as const;
+
+export const cadEntityAliasAbsenceAssertionPlan = {
+  roots: ["_cad_alias_assert_absent"],
+  definitions: cadEntityAliasDefinitions.filter(({ symbol }) =>
+    aliasAbsenceAssertionSymbols.has(symbol)
+  ),
+  sources: cadEntityAliasSources.filter(({ symbol }) =>
+    aliasAbsenceAssertionSymbols.has(symbol)
+  ),
   typingSources: cadEntityAliasTypingSources,
 } as const;
 

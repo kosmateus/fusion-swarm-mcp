@@ -4,11 +4,45 @@ import path from "node:path";
 import test from "node:test";
 import { createCadRuntime } from "../src/cad";
 import {
+  cadEntityAliasAbsenceAssertionPlan,
   cadEntityAliasAssertionPlan,
   cadEntityAliasSnapshotPlan,
 } from "../src/cad/methods/shared/entity-context";
+import {
+  cadDocumentPinDefinitions,
+  cadDocumentPinSources,
+  cadDocumentPinTypingSources,
+  cadDocumentTypingSources,
+} from "../src/cad/methods/shared/document";
 import type { CadSourceDefinition, CadSourceReference } from "../src/cad/types";
 import { createPythonAdmission } from "../src/python";
+
+const documentName = "Alias context";
+const documentCreationId = "minimum-alias";
+const documentSymbols = new Set([
+  "_cad_document_target_identity",
+  "_cad_document_design",
+]);
+const documentDefinitions = cadDocumentPinDefinitions.filter(({ symbol }) =>
+  documentSymbols.has(symbol)
+);
+const documentSources = cadDocumentPinSources.filter(({ symbol }) =>
+  documentSymbols.has(symbol)
+);
+const documentTypingSources = [
+  ...cadDocumentPinTypingSources.filter(({ symbol }) =>
+    [
+      "_CAD_PROTOCOL",
+      "_CAD_TYPEVAR",
+      "_CadPinDocumentReferences",
+      "_CadPinDocument",
+      "_CadPinApplicationT",
+    ].includes(symbol)
+  ),
+  ...cadDocumentTypingSources.filter(({ symbol }) =>
+    ["Callable", "_CAD_FUSION", "_CadProducts"].includes(symbol)
+  ),
+];
 
 interface ContextSourcePlan {
   readonly roots: readonly string[];
@@ -18,9 +52,50 @@ interface ContextSourcePlan {
 }
 
 const runPython = (code: string, assertions: string) => {
+  const sdk = [
+    "import sys, types",
+    "class Attributes:",
+    "    def __init__(self): self.values = {}",
+    "    def itemByName(self, group, name): return self.values.get((group, name))",
+    "class Component:",
+    "    def __init__(self): self.attributes = Attributes()",
+    "class Design:",
+    "    def __init__(self): self.rootComponent = Component()",
+    "    @staticmethod",
+    "    def cast(value): return value",
+    "design = Design()",
+    "class Products:",
+    "    def itemByProductType(self, product_type): return design",
+    "class References:",
+    "    count = 1",
+    "class Document:",
+    "    name = 'Alias context'",
+    "    creationId = 'minimum-alias'",
+    "    allDocumentReferences = References()",
+    "    products = Products()",
+    "document = Document()",
+    "class Documents:",
+    "    count = 1",
+    "    def item(self, index): return document",
+    "app = types.SimpleNamespace(documents=Documents())",
+    "core = types.ModuleType('adsk.core')",
+    "class Application:",
+    "    @staticmethod",
+    "    def get(): return app",
+    "core.Application = Application",
+    "fusion = types.ModuleType('adsk.fusion')",
+    "fusion.Design = Design",
+    "adsk = types.ModuleType('adsk')",
+    "adsk.__path__ = []",
+    "adsk.core = core",
+    "adsk.fusion = fusion",
+    "sys.modules['adsk'] = adsk",
+    "sys.modules['adsk.core'] = core",
+    "sys.modules['adsk.fusion'] = fusion",
+  ].join("\n");
   const result = spawnSync(
     "python3",
-    ["-I", "-S", "-B", "-c", `${code}\n${assertions}`],
+    ["-I", "-S", "-B", "-c", `${sdk}\n${code}\n${assertions}`],
     { encoding: "utf8" }
   );
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
@@ -31,21 +106,82 @@ const preparePlan = (
   plan: ContextSourcePlan,
   buildWrapper: () => string
 ) => {
+  const needsWrapperCast = !plan.definitions.some(
+    ({ symbol }) => symbol === "_cad_cast"
+  );
+  const wrapperCastDefinition: CadSourceDefinition[] = needsWrapperCast
+    ? [
+        {
+          symbol: "cast",
+          sourceId: "fixture.entity-context.alias.cast",
+          dependencies: [],
+        },
+      ]
+    : [];
+  const wrapperDefinitions: CadSourceDefinition[] = [
+    {
+      symbol: "json",
+      sourceId: "fixture.entity-context.alias.json",
+      dependencies: [],
+    },
+  ];
+  const wrapperSources: CadSourceReference[] = [
+    ...(needsWrapperCast
+      ? [
+          {
+            id: "fixture.entity-context.alias.cast",
+            filename: "runtime/python/cad/entity_attribute_get.py",
+            symbol: "cast",
+            importName: "typing.cast",
+          },
+        ]
+      : []),
+    {
+      id: "fixture.entity-context.alias.json",
+      filename: "src/cad/methods/shared/entity-context.py",
+      symbol: "json",
+      importName: "json",
+    },
+  ];
+  const castName = needsWrapperCast ? "cast" : "_cad_cast";
   const runtime = createCadRuntime({
     sourceRoot: process.cwd(),
     methods: [
       {
         operation,
-        ...plan,
-        conditions: {},
-        buildWrapper,
+        roots: [
+          ...documentSymbols,
+          ...plan.roots,
+          ...wrapperCastDefinition.map(({ symbol }) => symbol),
+          ...wrapperDefinitions.map(({ symbol }) => symbol),
+        ],
+        definitions: [
+          ...documentDefinitions,
+          ...plan.definitions,
+          ...wrapperCastDefinition,
+          ...wrapperDefinitions,
+        ],
+        sources: [...documentSources, ...plan.sources, ...wrapperSources],
+        typingSources: [...documentTypingSources, ...plan.typingSources],
+        conditions: { documentPinFileId: false, documentPinVersion: false },
+        buildWrapper: ({ data }) =>
+          [
+            "import adsk.core",
+            "app = adsk.core.Application.get()",
+            `doc = _cad_document_target_identity([app.documents.item(index) for index in range(app.documents.count)], ${JSON.stringify(documentName)}, ${JSON.stringify(documentCreationId)})`,
+            "design = _cad_document_design(doc)",
+            "root = design.rootComponent",
+            `data = ${castName}('dict[str, object]', json.loads(${JSON.stringify(JSON.stringify({ data }))})['data'])`,
+            buildWrapper(),
+            "",
+          ].join("\n"),
       },
     ],
   });
   return runtime.prepare({
     operation,
     data: {},
-    document: { creationId: "minimum-alias", name: "Alias context" },
+    document: { creationId: documentCreationId, name: documentName },
   }).request.code;
 };
 
@@ -53,13 +189,21 @@ const checkStrict = async (code: string) => {
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
   });
-  await admission.check(admission.prepare(code));
+  try {
+    await admission.check(admission.prepare(code));
+  } catch (error) {
+    const details =
+      typeof error === "object" && error !== null && "pythonCheck" in error
+        ? JSON.stringify(error.pythonCheck, null, 2)
+        : String(error);
+    assert.fail(`Strict Python admission failed:\n${details}`);
+  }
 };
 
-const typingImportCount = (code: string, module: string) =>
+const importCount = (code: string, module: string) =>
   (
     code.match(
-      new RegExp(`^[ \\t]{4}import ${module.replace(".", "\\.")}$`, "gm")
+      new RegExp(`^\\s*import ${module.replace(".", "\\.")}$`, "gm")
     ) ?? []
   ).length;
 
@@ -75,8 +219,14 @@ test("raw alias snapshot emits only the reader, attribute cast, and SDK types", 
       ].join("\n")
   );
 
-  assert.equal(typingImportCount(code, "adsk.core"), 1);
-  assert.equal(typingImportCount(code, "adsk.fusion"), 1);
+  assert.equal(importCount(code, "adsk.core"), 1);
+  assert.equal(importCount(code, "adsk.fusion"), 2);
+  assert.equal(
+    (code.match(/^from typing import cast as _cad_cast$/gm) ?? []).length,
+    1
+  );
+  assert.equal((code.match(/^from typing import cast$/gm) ?? []).length, 0);
+  assert.equal(code.includes("_cad_document_pin_names"), false);
   assert.equal((code.match(/def _cad_alias_snapshot\(/g) ?? []).length, 1);
   assert.equal(
     (code.match(/_CAD_ALIAS_GROUP = 'fmcad\.aliases'/g) ?? []).length,
@@ -103,8 +253,6 @@ test("raw alias snapshot emits only the reader, attribute cast, and SDK types", 
     "_CadQueryContext",
     "_cad_entity_query_context",
     "_cad_resolve_basic_reference",
-    "json",
-    "Callable",
     "Mapping",
     "Sequence",
     "BRepBody",
@@ -140,14 +288,14 @@ test("raw alias assertion detects exact value and absence changes without a reso
     cadEntityAliasAssertionPlan,
     () =>
       [
-        "def assert_alias_current(root: 'adsk.fusion.Component', name: str, expected: 'str | None') -> None:",
+        "def assert_alias_current(root: 'adsk.fusion.Component', name: str, expected: str) -> None:",
         "    _cad_alias_assert_current(root, name, expected)",
         "",
       ].join("\n")
   );
 
-  assert.equal(typingImportCount(code, "adsk.core"), 1);
-  assert.equal(typingImportCount(code, "adsk.fusion"), 1);
+  assert.equal(importCount(code, "adsk.core"), 1);
+  assert.equal(importCount(code, "adsk.fusion"), 2);
   assert.equal((code.match(/def _cad_alias_snapshot\(/g) ?? []).length, 1);
   assert.equal(
     (code.match(/def _cad_alias_assert_current\(/g) ?? []).length,
@@ -161,6 +309,8 @@ test("raw alias assertion detects exact value and absence changes without a reso
     (code.match(/from typing import cast as _cad_cast/g) ?? []).length,
     1
   );
+  assert.equal((code.match(/^from typing import cast$/gm) ?? []).length, 0);
+  assert.equal(code.includes("_cad_document_pin_names"), false);
   for (const required of [
     "def _cad_alias_snapshot(",
     "def _cad_alias_assert_current(",
@@ -170,7 +320,6 @@ test("raw alias assertion detects exact value and absence changes without a reso
     assert.ok(code.includes(required), required);
   }
   for (const excluded of [
-    "json",
     "resolve_reference",
     "_cad_alias_target_if_current",
     "CadContext",
@@ -179,7 +328,6 @@ test("raw alias assertion detects exact value and absence changes without a reso
     "_cad_resolve_basic_reference",
     "_CAD_KINDS",
     "BRepBody",
-    "Callable",
     "Mapping",
     "Sequence",
   ]) {
@@ -200,15 +348,12 @@ test("raw alias assertion detects exact value and absence changes without a reso
       "raw = '{  \\'target\\' : \\'body-token\\' }'",
       "root.attributes.values[('fmcad.aliases', 'alias')] = Attribute(raw)",
       "_cad_alias_assert_current(root, 'alias', raw)",
-      "_cad_alias_assert_current(root, 'absent', None)",
       "root.attributes.values[('fmcad.aliases', 'alias')].value = '{\\'target\\': \\'body-token\\'}'",
       "try: _cad_alias_assert_current(root, 'alias', raw)",
       "except RuntimeError as error: assert 'changed after' in str(error)",
       "else: raise AssertionError('changed raw bytes were accepted')",
       "root.attributes.values[('fmcad.aliases', 'alias')].value = ''",
-      "try: _cad_alias_assert_current(root, 'alias', None)",
-      "except RuntimeError: pass",
-      "else: raise AssertionError('absent-to-empty change was accepted')",
+      "_cad_alias_assert_current(root, 'alias', '')",
       "try: _cad_alias_assert_current(root, 'alias', raw)",
       "except RuntimeError: pass",
       "else: raise AssertionError('empty-to-raw change was accepted')",
@@ -216,6 +361,39 @@ test("raw alias assertion detects exact value and absence changes without a reso
       "try: _cad_alias_assert_current(root, 'alias', '')",
       "except RuntimeError: pass",
       "else: raise AssertionError('empty-to-absent change was accepted')",
+    ].join("\n")
+  );
+});
+
+test("raw alias absence assertion emits only a presence check", async () => {
+  const code = preparePlan(
+    "fixture.entity-context.alias-assert-absent",
+    cadEntityAliasAbsenceAssertionPlan,
+    () =>
+      [
+        "def assert_alias_absent(root: 'adsk.fusion.Component', name: str) -> None:",
+        "    _cad_alias_assert_absent(root, name)",
+        "",
+      ].join("\n")
+  );
+
+  assert.equal(importCount(code, "adsk.core"), 1);
+  assert.equal(code.includes("adsk.core.Attribute"), false);
+  assert.equal(code.includes("_cad_alias_snapshot"), false);
+  assert.equal(code.includes("_cad_cast"), false);
+  assert.equal(code.includes("_cad_document_pin_names"), false);
+  assert.ok(
+    code.includes("root.attributes.itemByName(_CAD_ALIAS_GROUP, name)")
+  );
+  await checkStrict(code);
+  runPython(
+    code,
+    [
+      "_cad_alias_assert_absent(root, 'absent')",
+      "root.attributes.values[('fmcad.aliases', 'empty')] = type('Attribute', (), {'value': ''})()",
+      "try: _cad_alias_assert_absent(root, 'empty')",
+      "except RuntimeError as error: assert 'changed after' in str(error)",
+      "else: raise AssertionError('present empty alias was accepted as absent')",
     ].join("\n")
   );
 });
