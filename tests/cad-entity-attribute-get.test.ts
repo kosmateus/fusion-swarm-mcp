@@ -202,6 +202,187 @@ test("direct and nested alias query scenarios compile the exact pinned query wir
   }
 });
 
+test("an exact named parameter reference compiles only its attribute-read closure", async () => {
+  const runtime = createCadRuntime({
+    sourceRoot: root,
+    methods: [cadMethod],
+  });
+  const data = {
+    ref: {
+      kind: "parameter",
+      query: { kind: "parameter", filters: { name: "model-dimension" } },
+    },
+    group: "fmcad.parameter",
+    name: "metadata",
+  };
+  const prepared = runtime.prepare({
+    operation: "entity.attribute.get",
+    data,
+    document,
+    requestId: "offline-parameter-name",
+  });
+  const code = prepared.request.code;
+
+  assert.match(code, /def _cad_parameter_by_name\(/);
+  assert.match(code, /def _cad_document_parameter_identity\(/);
+  assert.match(code, /def entity_attribute_get_parameter\(/);
+  assert.match(
+    code,
+    /parameter = _cad_parameter_by_name\(design, "model-dimension"\)/
+  );
+  assert.match(
+    code,
+    /result = entity_attribute_get_parameter\(doc, parameter, "fmcad\.parameter", "metadata"\)/
+  );
+  for (const excluded of [
+    "def entity_attribute_get(",
+    "def _attr_entity(",
+    "def _entity_query(",
+    "def _entity_resolve_reference(",
+    "def _entity_describe(",
+    "def _entity_geometry(",
+    "def _entity_frame(",
+    "def _entity_reasons(",
+    "def _entity_neighbors(",
+    "def _entity_stats(",
+    "def _entity_group_rows(",
+    "class _CadQueryContext",
+    "class CadContext",
+    "def itemsByGroup(",
+    "areaProperties",
+  ]) {
+    assert.equal(code.includes(excluded), false, excluded);
+  }
+
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  const checked = await admission.check(admission.prepare(code));
+  assert.equal(checked.report.status, "passed", JSON.stringify(checked.report));
+  assert.deepEqual(checked.report.diagnostics, []);
+
+  const guardedPins: Array<
+    typeof document & { fileId: string; version?: number }
+  > = [
+    { ...document, fileId: "parameter-file" },
+    { ...document, fileId: "parameter-file", version: 2 },
+  ];
+  for (const pin of guardedPins) {
+    const guarded = runtime.prepare({
+      operation: "entity.attribute.get",
+      data,
+      document: pin,
+      requestId: `offline-parameter-name-${pin.version ?? "file"}`,
+    }).request.code;
+    assert.ok(
+      guarded.includes(
+        `document_pin: dict[str, object] = ${JSON.stringify(pin)}`
+      )
+    );
+    assert.match(guarded, /doc-file-id mismatch/);
+    if (pin.version !== undefined) {
+      assert.match(guarded, /document\.version mismatch/);
+      assert.match(guarded, /versionNumber/);
+    }
+    const guardedCheck = await admission.check(admission.prepare(guarded));
+    assert.equal(
+      guardedCheck.report.status,
+      "passed",
+      JSON.stringify(guardedCheck.report)
+    );
+    assert.deepEqual(guardedCheck.report.diagnostics, []);
+  }
+
+  const execution = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      `
+import json, sys, types
+request = json.load(sys.stdin)
+adsk = types.ModuleType("adsk")
+adsk.__path__ = []
+core = types.ModuleType("adsk.core")
+fusion = types.ModuleType("adsk.fusion")
+class Application:
+    @staticmethod
+    def get():
+        return app
+class Design:
+    @staticmethod
+    def cast(value):
+        return value
+core.Application = Application
+core.Base = type("Base", (), {})
+fusion.Design = Design
+adsk.core, adsk.fusion = core, fusion
+sys.modules.update({"adsk": adsk, "adsk.core": core, "adsk.fusion": fusion})
+class Collection:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+    def item(self, index):
+        return self.values[index]
+class Attribute:
+    name = "metadata"
+    value = '{"fixture":"model-parameter"}'
+class Attributes:
+    def itemByName(self, group, name):
+        assert (group, name) == ("fmcad.parameter", "metadata")
+        return Attribute()
+class Parameter:
+    name = "model-dimension"
+    entityToken = "model-parameter-token"
+    attributes = Attributes()
+class UnrelatedParameter:
+    name = "unrelated"
+    @property
+    def attributes(self):
+        raise AssertionError("unrelated parameter attributes must not be read")
+doc = types.SimpleNamespace(
+    name=${JSON.stringify(document.name)},
+    creationId=${JSON.stringify(document.creationId)},
+    isValid=True,
+    allDocumentReferences=Collection([]),
+)
+design = types.SimpleNamespace(
+    parentDocument=doc,
+    allParameters=Collection([UnrelatedParameter(), Parameter()]),
+)
+doc.products = types.SimpleNamespace(itemByProductType=lambda kind: design)
+app = types.SimpleNamespace(documents=Collection([doc]))
+exec(compile(request["source"], "<entity-attribute-get-parameter>", "exec"), globals())
+`,
+    ],
+    {
+      input: JSON.stringify({ source: code }),
+      encoding: "utf8",
+    }
+  );
+  assert.equal(execution.error, undefined, execution.error?.message);
+  assert.equal(execution.status, 0, execution.stdout + execution.stderr);
+  const result = JSON.parse(execution.stdout) as Record<string, unknown>;
+  assert.deepEqual(result["resourceIdentity"], {
+    token: "model-parameter-token",
+    kind: "parameter",
+    name: "model-dimension",
+  });
+  assert.deepEqual(result["attributes"], [
+    { name: "metadata", value: '{"fixture":"model-parameter"}' },
+  ]);
+  assert.deepEqual(result["documentIdentity"], {
+    creationId: document.creationId,
+    name: document.name,
+  });
+  assert.deepEqual(result["frame"], {
+    space: "component",
+    component: { kind: "component", name: "root" },
+  });
+});
+
 test("registered method binds the exact document and read-only handler", () => {
   const wrapper = cadMethod.buildWrapper({
     data: { ref: { kind: "component", name: "root" }, group: "coverage" },
