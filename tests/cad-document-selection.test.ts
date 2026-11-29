@@ -49,7 +49,7 @@ import ast, sys, types
 tree = ast.parse(source)
 assert {node.name for node in tree.body if isinstance(node, ast.FunctionDef)} == {
     "_cad_document_target", "_cad_document_pin_identity",
-    "_cad_document_pin_names", "_cad_document_target_identity",
+    "_cad_document_pin_names", "_cad_document_pin_fields", "_cad_document_target_identity",
     "_cad_document_pin_validate_file_id",
     "_cad_document_pin_validate_version", "_cad_document_pin_file_id_data_file",
     "_cad_document_pin_version_data_file",
@@ -332,7 +332,7 @@ test("guarded protocol type projection accepts CRLF source files", () => {
 
     assert.match(script, /class _CadDataFile/);
     assert.doesNotMatch(
-      script.slice(0, script.indexOf("def _cad_document_pin_names")),
+      script.slice(0, script.indexOf("def _cad_document_pin_fields")),
       /\r/
     );
     assert.equal(result.status, 0, result.stderr);
