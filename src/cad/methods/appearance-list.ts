@@ -10,6 +10,12 @@ import {
 
 const filename = "src/cad/methods/appearance-list.py";
 
+const documentPinPlan = (document: CadMethodBuildInput["document"]) =>
+  cadDocumentPinPlan(document, {
+    narrowNameCID: true,
+    knownPinDictionary: true,
+  });
+
 const isRecord = (
   data: JsonValue
 ): data is { readonly [key: string]: JsonValue } =>
@@ -55,7 +61,7 @@ const readInput = (data: JsonValue): AppearanceListInput => {
 
 const roots = ({ data, document }: CadMethodBuildInput): readonly string[] => {
   const options = readInput(data);
-  const documentPlan = cadDocumentPinPlan(document);
+  const documentPlan = documentPinPlan(document);
   return [
     "_appearance_list_result",
     "_appearance_value",
@@ -71,9 +77,23 @@ const roots = ({ data, document }: CadMethodBuildInput): readonly string[] => {
 
 const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
   const options = readInput(data);
-  const pin = JSON.stringify(document);
-  if (!pin) throw new Error("appearance.list requires an exact document pin");
-  const documentPlan = cadDocumentPinPlan(document);
+  const pinLiteral = JSON.stringify(document);
+  if (!pinLiteral)
+    throw new Error("appearance.list requires an exact document pin");
+  const pinPlan = documentPinPlan(document);
+  const narrowNameCID = pinPlan.conditions.documentPinNarrowNameCID;
+  const documentType =
+    document.version !== undefined && document.version !== null
+      ? "_CadPinVersionDocument"
+      : document.fileId !== undefined && document.fileId !== null
+        ? "_CadPinFileIdDocument"
+        : "_CadPinDocument";
+  const selectionLines = pinPlan.selectionLines({
+    app: narrowNameCID
+      ? "app"
+      : `_cad_document_cast("_CadPinApplication[${documentType}]", app)`,
+    pin: narrowNameCID ? pinLiteral : "pin",
+  });
 
   const collection = options.hasLibrary
     ? `_appearance_library_source(app, ${JSON.stringify(options.library)}).appearances`
@@ -84,14 +104,11 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
     : "_appearance_list_items(collection)";
 
   return [
-    "from typing import cast",
     "import adsk.core",
     "import json",
     "app = adsk.core.Application.get()",
-    `pin = cast("dict[str, object]", json.loads(${JSON.stringify(pin)}))`,
-    ...documentPlan.selectionLines({
-      app: 'cast("_CadPinApplication[_CadPinDocument]", app)',
-    }),
+    ...(narrowNameCID ? [] : [`pin: dict[str, object] = ${pinLiteral}`]),
+    ...selectionLines,
     "design = _cad_document_design(doc)",
     `collection = ${collection}`,
     `print(json.dumps(_appearance_list_result(${items}, ${library}, _appearance_loaded_libraries(app)), allow_nan=False))`,
@@ -102,7 +119,7 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
 export const cadMethod: CadMethodModule = {
   operation: "appearance.list",
   roots,
-  conditions: (input) => cadDocumentPinPlan(input.document).conditions,
+  conditions: (input) => documentPinPlan(input.document).conditions,
   definitions: [
     ...cadDocumentPinDefinitions,
     {

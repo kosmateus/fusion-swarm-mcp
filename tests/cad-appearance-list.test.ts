@@ -74,7 +74,7 @@ peer = Document(
     types.SimpleNamespace(itemByProductType=lambda kind: peer_design if kind == "DesignProductType" else None),
 )
 app = types.SimpleNamespace(
-    documents=[peer, target],
+    documents=Items([peer, target]),
     activeDocument=peer,
     materialLibraries=Items(loaded_libraries),
 )
@@ -142,11 +142,11 @@ test("appearance.list compiles only the requested listing variant", () => {
     assert.equal(code.includes("design.appearances"), !usesLibrary);
     assert.match(
       code,
-      /cad_document_pin, cad_document_name, cad_document_creation_id = _cad_document_pin_identity\(pin\)/
+      /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(\{"name":"Appearance fixture","creationId":"appearance-owned"\}\)/
     );
     assert.match(
       code,
-      /doc = _cad_document_target_identity\(cast\("_CadPinApplication\[_CadPinDocument\]", app\), cad_document_name, cad_document_creation_id\)/
+      /doc = _cad_document_target_identity\(\[app\.documents\.item\(index\) for index in range\(app\.documents\.count\)\], cad_document_name, cad_document_creation_id\)/
     );
     assert.equal(
       [...code.matchAll(/\.allDocumentReferences\.count/g)].length,
@@ -155,7 +155,7 @@ test("appearance.list compiles only the requested listing variant", () => {
     assert.equal([...code.matchAll(/doc-id mismatch/g)].length, 1);
     assert.doesNotMatch(
       code,
-      /class CadContext|_cad_entity_context|_cad_entity_query|_cad_owner|AppearanceSourceTypes|adsk\.core\.Material\b|def _io_style|_cad_document_target\(|fileId|version|dataFile|doc-file-id|_CadDataFile|_CadPinFile|_CadPinVersion/
+      /class CadContext|_cad_entity_context|_cad_entity_query|_cad_owner|AppearanceSourceTypes|adsk\.core\.Material\b|def _io_style|_cad_document_target\(|fileId|version|dataFile|doc-file-id|_CadDataFile|_CadPinFile|_CadPinVersion|_cad_document_pin_names|_cad_document_pin_identity|json\.loads|cast\("dict\[str, object\]"|isinstance\(pin,\s*dict\)|^\s*pin\s*:/m
     );
     assert.doesNotMatch(
       code,
