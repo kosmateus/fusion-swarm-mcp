@@ -103,10 +103,7 @@ const cameraSetDefinitions = [
   {
     symbol: "_camera_set_expression",
     sourceId: "camera.set.expression",
-    dependencies: [
-      { symbol: "_camera_set_math" },
-      { symbol: "_camera_set_re" },
-    ],
+    dependencies: [{ symbol: "_restore_math" }, { symbol: "_camera_set_re" }],
   },
   {
     symbol: "_camera_set_length",
@@ -187,11 +184,6 @@ const cameraSetDefinitions = [
     ],
   },
   {
-    symbol: "_camera_set_math",
-    sourceId: "camera.set.math",
-    dependencies: [],
-  },
-  {
     symbol: "_camera_set_re",
     sourceId: "camera.set.re",
     dependencies: [],
@@ -253,12 +245,6 @@ const cameraSetSources = [
     id: "camera.set.commit",
     filename: cameraSetSource,
     symbol: "_camera_set_commit",
-  },
-  {
-    id: "camera.set.math",
-    filename: cameraSetSource,
-    symbol: "_camera_set_math",
-    importName: "math",
   },
   {
     id: "camera.set.re",

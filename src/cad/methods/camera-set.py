@@ -1,6 +1,5 @@
 """Small camera.set-specific operations assembled by the CAD source plan."""
 
-import math as _camera_set_math
 import re as _camera_set_re
 
 
@@ -58,7 +57,7 @@ def _camera_set_expression(
     if manager.isValidExpression(expression, "cm/cm"):
         raise ValueError("Dimensionless expression cannot implicitly acquire units: " + expression)
     value = manager.evaluateExpression(expression, units)
-    if not _camera_set_math.isfinite(value):
+    if not _restore_math.isfinite(value):
         raise ValueError("Expression evaluated to a non-finite value: " + expression)
     return float(value)
 

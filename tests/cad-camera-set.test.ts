@@ -415,6 +415,29 @@ test("camera.set reuses the canonical typing.cast import", () => {
   assert.ok(code.includes("cast = _cad_document_cast"));
 });
 
+test("camera.set reuses the canonical math import and rejects non-finite expressions", () => {
+  const code = prepare({ perspectiveAngle: "50 deg" }).request.code;
+  assert.deepEqual(code.match(/^import math as _[A-Za-z_]\w*$/gm) ?? [], [
+    "import math as _restore_math",
+  ]);
+  assert.ok(code.includes("_restore_math.isfinite(value)"));
+  assert.ok(!code.includes("_camera_set_math"));
+
+  const invalid = runPython(
+    code,
+    'design.unitsManager.evaluateExpression = lambda expression, units: float("inf")'
+  );
+  assert.equal(invalid.status, 0, invalid.stderr);
+  const output = JSON.parse(invalid.stdout) as {
+    errorType: string;
+    error: string;
+    writes: number;
+  };
+  assert.equal(output.errorType, "ValueError");
+  assert.match(output.error, /non-finite/);
+  assert.equal(output.writes, 0);
+});
+
 test("camera.set emits its known Name/CID pin as a Python literal for every input shape", () => {
   const shapes: JsonValue[] = [
     fixture.orthographic,
