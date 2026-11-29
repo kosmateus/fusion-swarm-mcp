@@ -139,14 +139,29 @@ test("missing-path errors match the historical predicate; real failures propagat
     `
 import json
 from unittest.mock import patch
-cases = [2, 20, 9, 40, 13, 5]
+# Frozen Python 3.11/3.12 Path.is_file oracle used by the historical Fusion
+# helper. Python 3.14 suppresses every OSError instead, including real failures.
+def historical_is_file(path):
+    import stat
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except OSError as error:
+        if error.errno not in (2, 20, 9, 40) and getattr(error, "winerror", None) not in (21, 123, 1921):
+            raise
+        return False
+    except ValueError:
+        return False
+cases = [(2, None), (20, None), (9, None), (40, None), (13, None), (5, None),
+         (13, 21), (5, 123), (5, 1921), (13, 5)]
 outcomes = []
-for number in cases:
+for number, windows_error in cases:
     error = OSError(number, "owned failure")
+    if windows_error is not None:
+        error.winerror = windows_error
     with patch.object(Path, "stat", side_effect=error):
         values = []
         for check in (lambda: _cad_regular_file_stat(Path("/owned")) is not None,
-                      lambda: Path("/owned").is_file()):
+                      lambda: historical_is_file(Path("/owned"))):
             try:
                 values.append(check())
             except OSError as failure:
@@ -162,6 +177,10 @@ print(json.dumps(outcomes))
     [false, false],
     [13, 13],
     [5, 5],
+    [false, false],
+    [false, false],
+    [false, false],
+    [13, 13],
   ]);
 });
 
