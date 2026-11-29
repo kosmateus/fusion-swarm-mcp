@@ -31,19 +31,17 @@ const metricsByKind: Readonly<
   profile: ["area"],
 };
 
-const metricDefinitions: readonly CadSourceDefinition[] = metrics.map(
-  (metric) => ({
-    symbol: `_entity_stat_${metric}`,
-    sourceId: `shared.query-statistics.${metric}`,
-    dependencies: [
-      { symbol: "_entity_stat_metric" },
-      { symbol: "_ENTITY_STAT_EXTRACTORS" },
-      ...(metric === "radius"
-        ? [{ symbol: "_entity_json_object" }, { symbol: "math" }]
-        : [{ symbol: "_entity_stat_quantity" }]),
-    ],
-  })
-);
+const metricDefinition = (
+  metric: Exclude<EntityStatistic, "radius">
+): CadSourceDefinition => ({
+  symbol: `_entity_stat_${metric}`,
+  sourceId: `shared.query-statistics.${metric}`,
+  dependencies: [
+    { symbol: "_entity_stat_metric" },
+    { symbol: "_ENTITY_STAT_EXTRACTORS" },
+    { symbol: "_entity_stat_quantity" },
+  ],
+});
 
 export const cadEntityStatisticsDefinitions: readonly CadSourceDefinition[] = [
   {
@@ -70,14 +68,40 @@ export const cadEntityStatisticsDefinitions: readonly CadSourceDefinition[] = [
       { symbol: "math" },
     ],
   },
-  ...metricDefinitions,
+  {
+    symbol: "_entity_stat_radius",
+    sourceId: "shared.query-statistics.radius",
+    dependencies: [
+      { symbol: "_entity_stat_metric" },
+      { symbol: "_ENTITY_STAT_EXTRACTORS" },
+      { symbol: "_entity_geometry" },
+    ],
+  },
+  {
+    symbol: "_entity_stat_radius_known",
+    sourceId: "shared.query-statistics.radius-known",
+    dependencies: [
+      { symbol: "_entity_stat_metric" },
+      { symbol: "_ENTITY_STAT_EXTRACTORS" },
+      { symbol: "_entity_json_object" },
+      { symbol: "math" },
+    ],
+  },
+  metricDefinition("length"),
+  metricDefinition("area"),
+  metricDefinition("volume"),
   {
     symbol: "_entity_statistics",
     sourceId: "shared.query-statistics.statistics",
     dependencies: [
       { symbol: "_ENTITY_STAT_EXTRACTORS" },
       { symbol: "_entity_metric_stats" },
-      ...metrics.map((metric) => ({ symbol: `_entity_stat_${metric}` })),
+      ...metrics.map((metric) => ({
+        symbol:
+          metric === "radius"
+            ? "_entity_stat_radius"
+            : `_entity_stat_${metric}`,
+      })),
     ],
   },
   {
@@ -108,11 +132,23 @@ export const cadEntityStatisticsSources: readonly CadSourceReference[] = [
     filename,
     symbol: "_entity_stat_quantity",
   },
-  ...metrics.map((metric) => ({
-    id: `shared.query-statistics.${metric}`,
+  {
+    id: "shared.query-statistics.radius",
     filename,
-    symbol: `_entity_stat_${metric}`,
-  })),
+    symbol: "_entity_stat_radius",
+  },
+  {
+    id: "shared.query-statistics.radius-known",
+    filename,
+    symbol: "_entity_stat_radius_known",
+  },
+  ...metrics
+    .filter((metric) => metric !== "radius")
+    .map((metric) => ({
+      id: `shared.query-statistics.${metric}`,
+      filename,
+      symbol: `_entity_stat_${metric}`,
+    })),
   {
     id: "shared.query-statistics.statistics",
     filename,
@@ -159,7 +195,11 @@ export const cadEntityStatisticsDependencies = (
     { symbol: "_ENTITY_STAT_EXTRACTORS" },
     { symbol: "_entity_metric_stats" },
     ...capabilities.map((metric) => ({
-      symbol: `_entity_stat_${metric}`,
+      symbol:
+        metric === "radius" &&
+        (kind === undefined || kind === "face" || kind === "edge")
+          ? "_entity_stat_radius_known"
+          : `_entity_stat_${metric}`,
     })),
   ];
 };

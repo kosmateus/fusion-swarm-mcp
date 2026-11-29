@@ -37,6 +37,11 @@ def _entity_stat_quantity(row: "JsonRecord", key: str) -> int | float | None:
 
 @_entity_stat_metric('radius')
 def _entity_stat_radius(row: "JsonRecord") -> int | float | None:
+    return _entity_geometry(row.get('geometry')).get('radius')
+
+
+@_entity_stat_metric('radius')
+def _entity_stat_radius_known(row: "JsonRecord") -> int | float | None:
     value = row.get('geometry')
     if value is None:
         return None
@@ -70,8 +75,13 @@ def _entity_statistics(rows: "Sequence[JsonRecord]") -> "JsonRecord":
     result: JsonRecord = {}
     for key, units in (('radius', 'cm'), ('length', 'cm'), ('area', 'cm^2'), ('volume', 'cm^3')):
         extract = _ENTITY_STAT_EXTRACTORS.get(key)
-        values = [extract(row) if extract is not None else None for row in rows]
-        result[key] = _entity_metric_stats(values, units)
+        if extract is None:
+            result[key] = {
+                'count': 0, 'missing': len(rows), 'units': units,
+                'min': None, 'max': None, 'sum': None, 'mean': None,
+            }
+        else:
+            result[key] = _entity_metric_stats([extract(row) for row in rows], units)
     return result
 
 

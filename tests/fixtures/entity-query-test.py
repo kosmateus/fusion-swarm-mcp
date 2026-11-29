@@ -98,6 +98,7 @@ def load_module():
     }
     exec(compile(SOURCE.read_text(), str(SOURCE), "exec"), namespace)
     exec(compile(STATISTICS_SOURCE.read_text(), str(STATISTICS_SOURCE), "exec"), namespace)
+    namespace["_ENTITY_STAT_EXTRACTORS"]["radius"] = namespace["_entity_stat_radius"]
     return namespace
 
 
@@ -323,6 +324,10 @@ class QueryReferenceTests(unittest.TestCase):
             })
         with self.assertRaisesRegex(ValueError, "geometry radius must be finite and numeric"):
             MODULE["_entity_stats"]([{"geometry": {"type": "Circle3D", "radius": True}}])
+        with self.assertRaisesRegex(ValueError, "geometry center must contain three numeric values"):
+            MODULE["_entity_stats"]([{
+                "geometry": {"type": "Circle3D", "radius": 2, "center": [0, 0]}
+            }])
         with self.assertRaisesRegex(ValueError, "area value must be finite and numeric"):
             MODULE["_entity_stats"]([{"area": {"value": float("nan"), "units": "cm^2"}}])
 

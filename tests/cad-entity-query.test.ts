@@ -247,8 +247,13 @@ test("statistics source plans include only metrics supported by known kinds", as
       document: { creationId: "owned-offline-query", name: "Query" },
     });
     for (const metric of present) {
+      const symbol =
+        metric === "radius" &&
+        (kind === undefined || kind === "face" || kind === "edge")
+          ? "_entity_stat_radius_known"
+          : `_entity_stat_${metric}`;
       assert.ok(
-        prepared.request.code.includes(`def _entity_stat_${metric}`),
+        prepared.request.code.includes(`def ${symbol}`),
         `${kind} should include ${metric}`
       );
     }
@@ -298,8 +303,8 @@ test("statistics source plans include only metrics supported by known kinds", as
     }
     assert.equal(
       prepared.request.code.includes("def _entity_geometry"),
-      false,
-      `${kind} radius parser`
+      kind === "unknown",
+      `${kind} generic geometry validation`
     );
     assert.equal(
       prepared.request.code.includes("def _entity_quantity"),
@@ -308,26 +313,55 @@ test("statistics source plans include only metrics supported by known kinds", as
     );
     assert.equal(
       prepared.request.code.includes("class _EntityGeometry"),
-      false,
-      `${kind} radius type`
+      kind === "unknown",
+      `${kind} geometry type`
     );
+    let executionCode = prepared.request.code;
+    if (present.length > 0) {
+      const outputLine = `print(json.dumps(${plan.roots[0]}(rows), allow_nan=False))`;
+      assert.ok(executionCode.includes(outputLine), `${kind} output wrapper`);
+      executionCode = executionCode.replace(
+        outputLine,
+        [
+          "metric_aggregation_calls = []",
+          "_original_metric_stats = _entity_metric_stats",
+          "def _entity_metric_stats(values, units):",
+          "    metric_aggregation_calls.append(units)",
+          "    return _original_metric_stats(values, units)",
+          `statistics = ${plan.roots[0]}(rows)`,
+          'print(json.dumps({"statistics": statistics, "aggregationCalls": metric_aggregation_calls}, allow_nan=False))',
+        ].join("\n")
+      );
+    }
     const result = spawnSync(
       "python3",
-      ["-I", "-S", "-B", "-c", prepared.request.code],
+      ["-I", "-S", "-B", "-c", executionCode],
       { encoding: "utf8" }
     );
     assert.equal(result.status, 0, result.stderr);
-    const stats = JSON.parse(result.stdout) as Record<
-      string,
-      {
-        count: number;
-        missing: number;
-        min: number | null;
-        max: number | null;
-        sum: number | null;
-        mean: number | null;
-      }
-    >;
+    const output = JSON.parse(result.stdout) as {
+      statistics: Record<
+        string,
+        {
+          count: number;
+          missing: number;
+          min: number | null;
+          max: number | null;
+          sum: number | null;
+          mean: number | null;
+        }
+      >;
+      aggregationCalls?: string[];
+    };
+    const stats =
+      present.length > 0
+        ? output.statistics
+        : (output as unknown as typeof output.statistics);
+    assert.equal(
+      output.aggregationCalls?.length ?? 0,
+      present.length,
+      `${kind} only aggregates supported metrics`
+    );
     for (const metric of ["radius", "length", "area", "volume"]) {
       if (present.includes(metric)) {
         assert.deepEqual(stats[metric], {
@@ -352,6 +386,32 @@ test("statistics source plans include only metrics supported by known kinds", as
           mean: null,
         });
       }
+    }
+    if (kind === "unknown") {
+      const malformedRows = JSON.stringify([
+        {
+          geometry: {
+            type: "Circle3D",
+            radius: 2,
+            center: [0, 0],
+          },
+        },
+      ]);
+      const malformedCode = prepared.request.code.replace(
+        `json.loads(${JSON.stringify(sampleRows)})`,
+        `json.loads(${JSON.stringify(malformedRows)})`
+      );
+      assert.notEqual(malformedCode, prepared.request.code);
+      const invalid = spawnSync(
+        "python3",
+        ["-I", "-S", "-B", "-c", malformedCode],
+        { encoding: "utf8" }
+      );
+      assert.notEqual(invalid.status, 0);
+      assert.match(
+        invalid.stderr,
+        /geometry center must contain three numeric values/
+      );
     }
     if (strictKinds.has(kind ?? "face"))
       await admission.check(admission.prepare(prepared.request.code));
