@@ -6,13 +6,36 @@ import type { DocumentPin, ResultMode } from "../contracts";
 export const preparePinnedPython = (
   code: string,
   document: DocumentPin,
-  resultMode: ResultMode = "capture"
+  resultMode: ResultMode = "capture",
+  activateDocument = true
 ) => {
   const sourceHash = createHash("sha256").update(code, "utf8").digest("hex");
   const returnValue =
     resultMode === "none"
       ? "None"
       : 'str(_swarm_scope["_mcp_result"]) if _swarm_scope.get("_mcp_result") is not None else None';
+  const scopeDeclaration =
+    resultMode === "none"
+      ? ""
+      : '_swarm_scope: dict[str, object] = {"__name__": "__main__"}\n';
+  const scope =
+    resultMode === "none" ? '{"__name__": "__main__"}' : "_swarm_scope";
+  const activation = activateDocument
+    ? `if _swarm_app.activeDocument != _swarm_document:
+    if not _swarm_document.activate():
+        raise ValueError("DOCUMENT_ACTIVATION_FAILED")
+_swarm_assert_target()
+if _swarm_app.activeDocument != _swarm_document:
+    raise ValueError("DOCUMENT_ACTIVATION_MISMATCH")
+`
+    : "";
+  const postExecution = activateDocument
+    ? `if _swarm_document.isValid and _swarm_document.creationId != ${JSON.stringify(document.creationId)}:
+    raise ValueError("DOCUMENT_IDENTITY_MISMATCH")`
+    : "_swarm_assert_target()";
+  const validityCheck = activateDocument
+    ? ""
+    : '    if not _swarm_document.isValid:\n        raise ValueError("DOCUMENT_IDENTITY_MISMATCH")\n';
   const source = `import adsk.core
 import os as _swarm_os
 import json as _swarm_json
@@ -45,20 +68,12 @@ ${
 `
 }
 def _swarm_assert_target() -> None:
-    if _swarm_document.name != ${JSON.stringify(document.name)} or _swarm_document.creationId != ${JSON.stringify(document.creationId)}:
+${validityCheck}    if _swarm_document.name != ${JSON.stringify(document.name)} or _swarm_document.creationId != ${JSON.stringify(document.creationId)}:
         raise ValueError("DOCUMENT_IDENTITY_MISMATCH")
 ${document.fileId === undefined ? "" : "    _swarm_assert_file(_swarm_document.dataFile)\n"}
 _swarm_assert_target()
-if _swarm_app.activeDocument != _swarm_document:
-    if not _swarm_document.activate():
-        raise ValueError("DOCUMENT_ACTIVATION_FAILED")
-_swarm_assert_target()
-if _swarm_app.activeDocument != _swarm_document:
-    raise ValueError("DOCUMENT_ACTIVATION_MISMATCH")
-_swarm_scope: dict[str, object] = {"__name__": "__main__"}
-exec(compile(${JSON.stringify(code)}, "<swarm-caller>", "exec"), _swarm_scope)
-if _swarm_document.isValid and _swarm_document.creationId != ${JSON.stringify(document.creationId)}:
-    raise ValueError("DOCUMENT_IDENTITY_MISMATCH")
+${activation}${scopeDeclaration}exec(compile(${JSON.stringify(code)}, "<swarm-caller>", "exec"), ${scope})
+${postExecution}
 _mcp_result = _swarm_json.dumps({"swarmSourceHash": ${JSON.stringify(sourceHash)}, "pid": _swarm_os.getpid(), "document": {"name": ${JSON.stringify(document.name)}, "creationId": ${JSON.stringify(document.creationId)}}, "returnValue": ${returnValue}})
 `;
   return Object.freeze({

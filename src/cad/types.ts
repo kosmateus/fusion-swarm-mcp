@@ -47,6 +47,7 @@ export interface CadMethodBuildInput {
 export interface CadMethodModule {
   readonly operation: string;
   readonly resultMode?: ResultMode;
+  readonly activateDocument?: boolean;
   readonly roots:
     readonly string[] | ((input: CadMethodBuildInput) => readonly string[]);
   readonly conditions:

@@ -276,6 +276,7 @@ test("real checker → private journal → Native protocol → Python → bound 
     definitions: [],
     sources: [],
     resultMode: "none" as const,
+    activateDocument: false,
     buildWrapper: () => 'print("CAD_RESULT_MODE_NONE")\n',
   };
   const cadRuntime = createCadRuntime({
@@ -289,6 +290,7 @@ test("real checker → private journal → Native protocol → Python → bound 
     document: { name: "target-b", creationId: "target-b" },
   });
   assert.equal(Reflect.get(cadPrepared.request, "resultMode"), "none");
+  assert.equal(cadPrepared.request.activateDocument, false);
   const noneInput = {
     jobId: "cad-result-mode-none",
     request: cadPrepared.request,
@@ -329,6 +331,22 @@ test("real checker → private journal → Native protocol → Python → bound 
     2,
     "A changed result mode is fenced before Native dispatch"
   );
+  const changedActivationHash = createHash("sha256")
+    .update(JSON.stringify({ ...cadPrepared.request, activateDocument: true }))
+    .digest("hex");
+  await assert.rejects(
+    executor.execute({
+      jobId: noneInput.jobId,
+      requestId: noneInput.request.requestId,
+      document: noneInput.request.document,
+      sourceBytes: noneBytes,
+      hashes: { ...noneInput.hashes, inputHash: changedActivationHash },
+      attempt: 1,
+      attemptId: randomUUID(),
+    }),
+    /no exact checked source/
+  );
+  assert.equal(calls, 2, "A changed activation policy never reaches Native");
 
   const noneOutcome = await executor.execute({
     jobId: noneInput.jobId,
@@ -348,6 +366,7 @@ test("real checker → private journal → Native protocol → Python → bound 
     });
   assert.equal(calls, 3);
   const noneWire = nativePayloads[2]!;
+  assert.doesNotMatch(noneWire, /activeDocument|\.activate\(|_swarm_scope/);
   assert.doesNotMatch(noneWire, /_swarm_scope\["_mcp_result"\]/);
   assert.doesNotMatch(noneWire, /_swarm_scope\.get\("_mcp_result"\)/);
   assert.doesNotMatch(noneWire, /str\(_swarm_scope/);

@@ -29,6 +29,7 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
     "document",
     "timeoutMs",
     "resultMode",
+    "activateDocument",
   ]);
   const document = record(value["document"], [
     "name",
@@ -44,6 +45,7 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
   const version = document["version"];
   const timeoutMs = value["timeoutMs"];
   const resultMode = value["resultMode"];
+  const activateDocument = value["activateDocument"];
   if (/\s/.test(creationId) || creationId.startsWith("-"))
     throw new TypeError("document.creationId must be an exact identity");
   if (fileId !== undefined) {
@@ -77,6 +79,8 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
     resultMode !== "none"
   )
     throw new TypeError("resultMode must be capture or none");
+  if (activateDocument !== undefined && typeof activateDocument !== "boolean")
+    throw new TypeError("activateDocument must be boolean");
   return Object.freeze({
     requestId,
     code,
@@ -90,5 +94,6 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
     ...(resultMode === "capture" || resultMode === "none"
       ? { resultMode }
       : {}),
+    ...(typeof activateDocument === "boolean" ? { activateDocument } : {}),
   });
 };

@@ -56,6 +56,7 @@ export const tools = [
           maximum: 2_147_483_647,
         },
         resultMode: { type: "string", enum: ["capture", "none"] },
+        activateDocument: { type: "boolean" },
       },
     },
   },

@@ -22,6 +22,9 @@ export interface ExecuteRequest {
   readonly document: DocumentPin;
   readonly timeoutMs?: number;
   readonly resultMode?: ResultMode;
+  /** False avoids implicit activation and requires a valid, unchanged target afterwards.
+   * Omitted/true preserves the legacy active-document execution lifecycle. */
+  readonly activateDocument?: boolean;
 }
 
 export type JobState =

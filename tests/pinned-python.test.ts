@@ -105,6 +105,27 @@ test("default result mode retains explicit capture semantics with the narrowed s
   );
 });
 
+test("no-result Native globals need no scope binding or annotation", () => {
+  const prepared = preparePinnedPython(
+    'from __future__ import annotations\nglobals()["_mcp_result"] = "ignored"\nprint(__name__)\n',
+    { name: "target", creationId: "target" },
+    "none"
+  );
+  assert.doesNotMatch(prepared.code, /_swarm_scope/);
+  assert.match(prepared.code, /, \{"__name__": "__main__"\}\)/);
+  const run = spawnSync(
+    "python3",
+    ["-I", "-c", sdk + prepared.code + "\nprint(_mcp_result)\n"],
+    { encoding: "utf8" }
+  );
+  assert.equal(run.status, 0, run.stderr);
+  const lines = run.stdout.trim().split("\n");
+  assert.equal(lines[0], "__main__");
+  const envelope = lines[1];
+  assert.ok(envelope);
+  assert.equal(JSON.parse(envelope).returnValue, null);
+});
+
 test("single-fetch Native selection passes strict admission for each identity and result mode", async () => {
   const admission = createPythonAdmission({
     typingRoot: resolve("runtime/python/typing"),
@@ -115,13 +136,94 @@ test("single-fetch Native selection passes strict admission for each identity an
     { fileId: "file", version: 7 },
   ]) {
     for (const mode of ["capture", "none"] as const) {
-      const prepared = preparePinnedPython(
-        '_mcp_result = "captured"\n',
-        { name: "target", creationId: "target", ...optional },
-        mode
-      );
-      await admission.check(admission.prepare(prepared.code));
+      for (const activateDocument of [true, false]) {
+        const prepared = preparePinnedPython(
+          '_mcp_result = "captured"\n',
+          { name: "target", creationId: "target", ...optional },
+          mode,
+          activateDocument
+        );
+        await admission.check(admission.prepare(prepared.code));
+      }
     }
+  }
+});
+
+test("background pin emits no activation code and retains peer focus or no active document", () => {
+  for (const mode of ["capture", "none"] as const) {
+    for (const peerFocused of [true, false]) {
+      const prepared = preparePinnedPython(
+        'from __future__ import annotations\nglobals()["_" + "mcp_result"] = "background-capture"\n',
+        { name: "target", creationId: "target", fileId: "file", version: 7 },
+        mode,
+        false
+      );
+      assert.doesNotMatch(
+        prepared.code,
+        /activeDocument|\.activate\(|DOCUMENT_ACTIVATION/
+      );
+      const run = spawnSync(
+        "python3",
+        [
+          "-I",
+          "-c",
+          sdk +
+            `
+peer = app.documents.items[0]
+target = app.documents.items[1]
+target.dataFile = types.SimpleNamespace(id="file", versionNumber=7)
+app.activeDocument = peer if ${peerFocused ? "True" : "False"} else None
+before = app.activeDocument
+def refuse_activation():
+    raise AssertionError("Background target must not be activated")
+target.activate = refuse_activation
+` +
+            prepared.code +
+            `
+assert app.activeDocument is before
+print(_mcp_result)
+`,
+        ],
+        { encoding: "utf8" }
+      );
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(
+        JSON.parse(run.stdout).returnValue,
+        mode === "none" ? null : "background-capture"
+      );
+    }
+  }
+});
+
+test("background pin refuses invalid, renamed, substituted, or changed-file targets after caller execution", () => {
+  for (const caller of [
+    'import adsk.core\nadsk.core.Application.get().documents.item(1).name = "renamed"',
+    'import adsk.core\nadsk.core.Application.get().documents.item(1).creationId = "foreign"',
+    "import adsk.core\nassert adsk.core.Application.get().documents.item(1).close(False)",
+    'import adsk.core\nadsk.core.Application.get().documents.item(1).dataFile.id = "foreign"',
+    "import adsk.core\nadsk.core.Application.get().documents.item(1).dataFile.versionNumber = 8",
+  ]) {
+    const prepared = preparePinnedPython(
+      caller,
+      { name: "target", creationId: "target", fileId: "file", version: 7 },
+      "none",
+      false
+    );
+    const run = spawnSync(
+      "python3",
+      [
+        "-I",
+        "-c",
+        sdk +
+          '\napp.documents.items[1].dataFile = types.SimpleNamespace(id="file", versionNumber=7)\n' +
+          prepared.code +
+          '\nprint("MUST_NOT_SUCCEED")\n',
+      ],
+      { encoding: "utf8" }
+    );
+    assert.notEqual(run.status, 0);
+    assert.doesNotMatch(run.stdout, /MUST_NOT_SUCCEED/);
+    assert.match(run.stderr, /DOCUMENT_(IDENTITY|FILE|VERSION)_MISMATCH/);
   }
 });
 
