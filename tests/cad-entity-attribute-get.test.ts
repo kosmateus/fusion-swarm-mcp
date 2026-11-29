@@ -226,6 +226,11 @@ test("an exact named parameter reference compiles only its attribute-read closur
   assert.match(code, /def _cad_parameter_by_name\(/);
   assert.match(code, /def _cad_document_parameter_identity\(/);
   assert.match(code, /def entity_attribute_get_parameter\(/);
+  assert.equal(code.includes("    import adsk.fusion\n"), false);
+  assert.equal(
+    (code.match(/from collections\.abc import Callable/g) ?? []).length,
+    1
+  );
   assert.match(
     code,
     /parameter = _cad_parameter_by_name\(design, "model-dimension"\)/
@@ -336,7 +341,12 @@ class Attributes:
 class Parameter:
     name = "model-dimension"
     entityToken = "model-parameter-token"
-    attributes = Attributes()
+    def __init__(self):
+        self.attributes_reads = 0
+    @property
+    def attributes(self):
+        self.attributes_reads += 1
+        return Attributes()
 class UnrelatedParameter:
     name = "unrelated"
     @property
@@ -348,13 +358,36 @@ doc = types.SimpleNamespace(
     isValid=True,
     allDocumentReferences=Collection([]),
 )
+parameter = Parameter()
 design = types.SimpleNamespace(
     parentDocument=doc,
-    allParameters=Collection([UnrelatedParameter(), Parameter()]),
+    allParameters=Collection([UnrelatedParameter(), parameter]),
 )
 doc.products = types.SimpleNamespace(itemByProductType=lambda kind: design)
 app = types.SimpleNamespace(documents=Collection([doc]))
 exec(compile(request["source"], "<entity-attribute-get-parameter>", "exec"), globals())
+assert parameter.attributes_reads == 1, parameter.attributes_reads
+class MissingAttributes:
+    pass
+class NullAttributes:
+    def __init__(self):
+        self.attributes_reads = 0
+    @property
+    def attributes(self):
+        self.attributes_reads += 1
+        return None
+missing_attribute_message = "Target does not expose attributes; select a component, body, face, occurrence, or parameter"
+def assert_missing_attributes(parameter):
+    try:
+        entity_attribute_get_parameter(doc, parameter, "fmcad.parameter", "metadata")
+    except ValueError as error:
+        assert str(error) == missing_attribute_message, str(error)
+    else:
+        raise AssertionError("Expected missing-attributes ValueError")
+assert_missing_attributes(MissingAttributes())
+null_attributes = NullAttributes()
+assert_missing_attributes(null_attributes)
+assert null_attributes.attributes_reads == 1, null_attributes.attributes_reads
 `,
     ],
     {

@@ -53,10 +53,6 @@ def entity_attribute_get_parameter(
     group: str,
     name: str,
 ) -> dict[str, object]:
-    if not hasattr(parameter, "attributes"):
-        raise ValueError(
-            "Target does not expose attributes; select a component, body, face, occurrence, or parameter"
-        )
     attributes_value = getattr(parameter, "attributes", None)
     if attributes_value is None:
         raise ValueError(

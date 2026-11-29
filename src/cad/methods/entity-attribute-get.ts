@@ -86,6 +86,32 @@ const parameterNameInput = (
   return { parameterName: filters["name"], group, name };
 };
 
+const parameterProtocolTypingSources = cadEntityContextTypingSources.filter(
+  ({ symbol }) => symbol === "Protocol"
+);
+
+const parameterAttributeTypingSources = [
+  {
+    id: "entity.attribute.get.type.parameter-attribute-value",
+    filename: parameterFilename,
+    symbol: "_ParameterAttributeValue",
+    typeOnly: true,
+  },
+  {
+    id: "entity.attribute.get.type.parameter-attribute-collection",
+    filename: parameterFilename,
+    symbol: "_ParameterAttributeCollection",
+    typeOnly: true,
+  },
+] as const;
+
+const documentTypingSources = [
+  ...cadDocumentPinTypingSources,
+  ...cadDocumentTypingSources.filter(({ symbol }) =>
+    ["Callable", "_CadProducts"].includes(symbol)
+  ),
+];
+
 const referencePlan = (input: CadMethodBuildInput): EntityAttributeGetPlan => {
   if (parameterNameInput(input)) return "parameter-name";
   const data = input.data;
@@ -241,32 +267,25 @@ export const cadMethod: CadMethodModule = {
     ...cadEntityQuerySources,
     ...attributeSources,
   ],
-  typingSources: [
-    ...cadDocumentPinTypingSources,
-    ...cadDocumentTypingSources.filter(({ symbol }) =>
-      ["Callable", "_CadProducts"].includes(symbol)
-    ),
-    ...cadEntityContextTypingSources,
-    ...cadEntityQueryTypingSources,
-    {
-      id: "entity.attribute.get.type.parameter-attribute-value",
-      filename: parameterFilename,
-      symbol: "_ParameterAttributeValue",
-      typeOnly: true,
-    },
-    {
-      id: "entity.attribute.get.type.parameter-attribute-collection",
-      filename: parameterFilename,
-      symbol: "_ParameterAttributeCollection",
-      typeOnly: true,
-    },
-    {
-      id: "entity.attribute.get.type.attribute-collection",
-      filename,
-      symbol: "_AttributeCollection",
-      typeOnly: true,
-    },
-  ],
+  typingSources: (input) =>
+    referencePlan(input) === "parameter-name"
+      ? [
+          ...documentTypingSources,
+          ...parameterProtocolTypingSources,
+          ...parameterAttributeTypingSources,
+        ]
+      : [
+          ...documentTypingSources,
+          ...cadEntityContextTypingSources,
+          ...cadEntityQueryTypingSources,
+          ...parameterAttributeTypingSources,
+          {
+            id: "entity.attribute.get.type.attribute-collection",
+            filename,
+            symbol: "_AttributeCollection",
+            typeOnly: true,
+          },
+        ],
   buildWrapper: (input) => {
     const plan = referencePlan(input);
     if (plan !== "parameter-name")
