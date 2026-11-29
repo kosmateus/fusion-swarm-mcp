@@ -10,11 +10,7 @@ import {
 } from "./shared/document";
 
 const cameraSetSource = "src/cad/methods/camera-set.py";
-const cameraSetDesignTypingSymbols = new Set([
-  "Callable",
-  "_CAD_FUSION",
-  "_CadProducts",
-]);
+const cameraSetDesignTypingSymbols = new Set(["Callable", "_CadProducts"]);
 const cameraSetRestoreDefinitions = cameraRestoreMethod.definitions.filter(
   ({ symbol }) => !symbol.startsWith("_cad_document_")
 );

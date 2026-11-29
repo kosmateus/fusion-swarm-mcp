@@ -302,7 +302,8 @@ test("camera.set specializes its source closure to the concrete request", () => 
       "app.documents.item(index) for index in range(app.documents.count)"
     )
   );
-  assert.ok(code.includes("import adsk.fusion as _CAD_FUSION"));
+  assert.ok(code.includes("import adsk.fusion as _cad_document_fusion"));
+  assert.ok(!code.includes("_CAD_FUSION"));
   assert.ok(code.includes("from collections.abc import Callable"));
   assert.ok(code.includes("class _CadProducts(_CAD_PROTOCOL):"));
   assert.ok(!code.includes("def _camera_set_apply_orthographic("));
