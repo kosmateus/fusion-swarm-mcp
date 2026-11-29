@@ -25,12 +25,30 @@ def _entity_stat_quantity(row: "JsonRecord", key: str) -> int | float | None:
     value = row.get(key)
     if value is None:
         return None
-    return _entity_quantity(value, key)['value']
+    quantity = _entity_json_object(value, key)
+    _entity_input_keys(quantity, ('value', 'units'), ('accuracy',))
+    amount, units = quantity['value'], quantity['units']
+    if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not math.isfinite(amount):
+        raise ValueError(key + ' value must be finite and numeric')
+    if not isinstance(units, str):
+        raise ValueError(key + ' units must be text')
+    return amount
 
 
 @_entity_stat_metric('radius')
 def _entity_stat_radius(row: "JsonRecord") -> int | float | None:
-    return _entity_geometry(row.get('geometry')).get('radius')
+    value = row.get('geometry')
+    if value is None:
+        return None
+    geometry = _entity_json_object(value, 'geometry')
+    if not isinstance(geometry.get('type'), str):
+        raise ValueError('geometry type must be text')
+    if 'radius' not in geometry:
+        return None
+    radius = geometry['radius']
+    if isinstance(radius, bool) or not isinstance(radius, (int, float)) or not math.isfinite(radius):
+        raise ValueError('geometry radius must be finite and numeric')
+    return float(radius)
 
 
 @_entity_stat_metric('length')
@@ -55,3 +73,12 @@ def _entity_statistics(rows: "Sequence[JsonRecord]") -> "JsonRecord":
         values = [extract(row) if extract is not None else None for row in rows]
         result[key] = _entity_metric_stats(values, units)
     return result
+
+
+def _entity_statistics_missing(rows: "Sequence[JsonRecord]") -> "JsonRecord":
+    missing = len(rows)
+    return {
+        key: {'count': 0, 'missing': missing, 'units': units,
+              'min': None, 'max': None, 'sum': None, 'mean': None}
+        for key, units in (('radius', 'cm'), ('length', 'cm'), ('area', 'cm^2'), ('volume', 'cm^3'))
+    }

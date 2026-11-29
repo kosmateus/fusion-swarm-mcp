@@ -39,7 +39,7 @@ const metricDefinitions: readonly CadSourceDefinition[] = metrics.map(
       { symbol: "_entity_stat_metric" },
       { symbol: "_ENTITY_STAT_EXTRACTORS" },
       ...(metric === "radius"
-        ? [{ symbol: "_entity_geometry" }]
+        ? [{ symbol: "_entity_json_object" }, { symbol: "math" }]
         : [{ symbol: "_entity_stat_quantity" }]),
     ],
   })
@@ -64,7 +64,11 @@ export const cadEntityStatisticsDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_entity_stat_quantity",
     sourceId: "shared.query-statistics.quantity",
-    dependencies: [{ symbol: "_entity_quantity" }],
+    dependencies: [
+      { symbol: "_entity_json_object" },
+      { symbol: "_entity_input_keys" },
+      { symbol: "math" },
+    ],
   },
   ...metricDefinitions,
   {
@@ -75,6 +79,11 @@ export const cadEntityStatisticsDefinitions: readonly CadSourceDefinition[] = [
       { symbol: "_entity_metric_stats" },
       ...metrics.map((metric) => ({ symbol: `_entity_stat_${metric}` })),
     ],
+  },
+  {
+    symbol: "_entity_statistics_missing",
+    sourceId: "shared.query-statistics.statistics-missing",
+    dependencies: [],
   },
 ];
 
@@ -109,6 +118,11 @@ export const cadEntityStatisticsSources: readonly CadSourceReference[] = [
     filename,
     symbol: "_entity_statistics",
   },
+  {
+    id: "shared.query-statistics.statistics-missing",
+    filename,
+    symbol: "_entity_statistics_missing",
+  },
 ];
 
 export const cadEntityStatisticsTypingSources: readonly CadSourceReference[] = [
@@ -126,15 +140,21 @@ export const cadEntityStatisticsTypingSources: readonly CadSourceReference[] = [
   },
 ];
 
+const metricsForKind = (kind: unknown): readonly EntityStatistic[] =>
+  kind === undefined
+    ? metricsByKind["face"]!
+    : typeof kind !== "string" || !supportedKinds.has(kind)
+      ? metrics
+      : (metricsByKind[kind] ?? []);
+
+export const cadEntityStatisticsHasMetrics = (kind: unknown): boolean =>
+  metricsForKind(kind).length > 0;
+
 export const cadEntityStatisticsDependencies = (
   kind: unknown
 ): readonly { readonly symbol: string }[] => {
-  const capabilities =
-    kind === undefined
-      ? metricsByKind["face"]!
-      : typeof kind !== "string" || !supportedKinds.has(kind)
-        ? metrics
-        : (metricsByKind[kind] ?? []);
+  const capabilities = metricsForKind(kind);
+  if (capabilities.length === 0) return [];
   return [
     { symbol: "_ENTITY_STAT_EXTRACTORS" },
     { symbol: "_entity_metric_stats" },

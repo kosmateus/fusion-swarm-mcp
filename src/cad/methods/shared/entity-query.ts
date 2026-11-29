@@ -9,6 +9,7 @@ import {
 import {
   cadEntityStatisticsDefinitions,
   cadEntityStatisticsDefinitionsForKind,
+  cadEntityStatisticsHasMetrics,
   cadEntityStatisticsSources,
   cadEntityStatisticsTypingSources,
 } from "./query-statistics";
@@ -988,7 +989,11 @@ export const cadEntityQueryStatisticsPlan = (kind: unknown) => {
     ])
   );
   return {
-    roots: ["_entity_stats"],
+    roots: [
+      cadEntityStatisticsHasMetrics(kind)
+        ? "_entity_stats"
+        : "_entity_statistics_missing",
+    ],
     definitions: [
       ...cadEntityContextDefinitions,
       ...cadEntityQueryContextDefinitions,

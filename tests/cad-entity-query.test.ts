@@ -197,6 +197,7 @@ test("statistics source plans include only metrics supported by known kinds", as
   const sampleRows = JSON.stringify([sampleRow]);
   const methods = cases.map(({ kind, present }) => {
     const plan = cadEntityQueryStatisticsPlan(kind);
+    const statisticsSymbol = plan.roots[0]!;
     return {
       operation: `fixture.entity-stats.${kind ?? "default"}`,
       roots: plan.roots,
@@ -210,7 +211,7 @@ test("statistics source plans include only metrics supported by known kinds", as
           present.length > 0
             ? `rows = _cad_cast("list[JsonRecord]", json.loads(${JSON.stringify(sampleRows)}))`
             : `rows: "list[JsonRecord]" = [${JSON.stringify(sampleRow)}]`,
-          "print(json.dumps(_entity_stats(rows), allow_nan=False))",
+          `print(json.dumps(${statisticsSymbol}(rows), allow_nan=False))`,
           "",
         ].join("\n"),
     };
@@ -239,6 +240,7 @@ test("statistics source plans include only metrics supported by known kinds", as
 
   for (const { kind, present, absent } of cases) {
     const sampleCount = 1;
+    const plan = cadEntityQueryStatisticsPlan(kind);
     const prepared = runtime.prepare({
       operation: `fixture.entity-stats.${kind ?? "default"}`,
       data: {},
@@ -257,8 +259,25 @@ test("statistics source plans include only metrics supported by known kinds", as
         `${kind} should exclude ${metric}`
       );
     }
-    assert.match(prepared.request.code, /def _entity_stats/);
-    assert.match(prepared.request.code, /def _entity_statistics/);
+    assert.ok(
+      prepared.request.code.includes(`def ${plan.roots[0]}`),
+      `${kind} statistics entry point`
+    );
+    assert.equal(
+      prepared.request.code.includes("def _entity_stats"),
+      present.length > 0,
+      `${kind} numeric statistics dispatcher`
+    );
+    assert.equal(
+      prepared.request.code.includes("def _entity_metric_stats"),
+      present.length > 0,
+      `${kind} numeric aggregation`
+    );
+    assert.equal(
+      prepared.request.code.includes("def _entity_statistics_missing"),
+      present.length === 0,
+      `${kind} missing-only statistics`
+    );
     for (const unrelated of [
       "import adsk",
       "def _cad_entity_context",
@@ -268,6 +287,8 @@ test("statistics source plans include only metrics supported by known kinds", as
       "def _entity_candidates",
       "def _entity_group_rows",
       "CAD_HANDLERS.update",
+      "def _entity_fields",
+      "includeModel must be boolean",
     ]) {
       assert.equal(
         prepared.request.code.includes(unrelated),
@@ -277,23 +298,18 @@ test("statistics source plans include only metrics supported by known kinds", as
     }
     assert.equal(
       prepared.request.code.includes("def _entity_geometry"),
-      present.includes("radius"),
+      false,
       `${kind} radius parser`
     );
     assert.equal(
       prepared.request.code.includes("def _entity_quantity"),
-      present.some((metric) => metric !== "radius"),
-      `${kind} quantity parser`
+      false,
+      `${kind} shared quantity parser`
     );
     assert.equal(
       prepared.request.code.includes("class _EntityGeometry"),
-      present.includes("radius"),
+      false,
       `${kind} radius type`
-    );
-    assert.equal(
-      prepared.request.code.includes("class _EntityQuantity"),
-      present.some((metric) => metric !== "radius"),
-      `${kind} quantity type`
     );
     const result = spawnSync(
       "python3",
