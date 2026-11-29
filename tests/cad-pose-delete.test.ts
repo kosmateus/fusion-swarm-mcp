@@ -198,6 +198,11 @@ test("pose.delete emits the minimal input-specific closure and no-result Native 
     assert.match(code, /No saved pose named /);
     assert.match(code, /Pose manifest requires root-component attributes/);
     assert.match(code, /design\.rootComponent/);
+    assert.match(
+      code,
+      /root = _cad_document_cast\("object", design\.rootComponent\)/
+    );
+    assert.doesNotMatch(code, /root_value|root = root_value/);
     assert.match(code, /attributes\.add\(/);
     assert.doesNotMatch(
       code,
