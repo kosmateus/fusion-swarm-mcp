@@ -98,7 +98,11 @@ const readInput = (data: JsonValue): ThreadCatalogInput => {
 
   const starts = Object.hasOwn(data, "starts") ? data["starts"] : 1;
   if (
-    !(typeof starts === "number" && Number.isInteger(starts) && starts >= 1) &&
+    !(
+      typeof starts === "number" &&
+      Number.isSafeInteger(starts) &&
+      starts >= 1
+    ) &&
     starts !== true
   )
     throw new Error("starts must be a positive integer");

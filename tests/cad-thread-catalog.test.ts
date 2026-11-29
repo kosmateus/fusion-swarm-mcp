@@ -336,6 +336,16 @@ test("thread.catalog preserves default starts and exact historical errors", () =
       }),
     /starts must be a positive integer/
   );
+  for (const starts of [Number.MAX_SAFE_INTEGER + 1, 1e21])
+    assert.throws(
+      () =>
+        prepare({
+          schemaVersion: 1,
+          frame: "component",
+          starts,
+        }),
+      /starts must be a positive integer/
+    );
   assert.throws(
     () =>
       prepare({
