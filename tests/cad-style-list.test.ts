@@ -101,6 +101,7 @@ const liveFixtureMethod = (
   scope: "design" | "library",
   search?: string
 ): CadMethodModule => {
+  const pinPlan = cadDocumentPinPlan(liveFixturePin, { narrowNameCID: true });
   const data = {
     ...(scope === "library" ? { library: "library-exact" } : {}),
     ...(search ? { search } : {}),
@@ -109,15 +110,15 @@ const liveFixtureMethod = (
 
   return {
     operation: `fixture.${kind}-list-${scope}`,
-    roots: ({ document }) => [
-      ...cadDocumentPinPlan(document).roots,
+    roots: () => [
+      ...pinPlan.roots,
       ...(scope === "design" ? ["_cad_document_design"] : []),
       ...(scope === "library" ? ["_cad_style_library_source"] : []),
       ...(search ? ["_cad_style_search_items"] : ["_cad_style_items"]),
       "_cad_style_items",
       "_cad_style_list_result",
     ],
-    conditions: ({ document }) => cadDocumentPinPlan(document).conditions,
+    conditions: () => pinPlan.conditions,
     definitions: [...cadDocumentPinDefinitions, ...cadStyleListDefinitions],
     sources: [...cadDocumentPinSources, ...cadStyleListSources],
     typingSources: [
@@ -152,9 +153,8 @@ const liveFixtureMethod = (
         "from typing import cast",
         `request = cast("dict[str, object]", json.loads(${encoded}))`,
         "application = adsk.core.Application.get()",
-        "app = cast('_CadPinApplication[_CadPinDocument]', application)",
         `pin = cast("dict[str, object]", request["document"])`,
-        ...cadDocumentPinPlan(document).selectionLines(),
+        ...pinPlan.selectionLines({ app: "application" }),
         'libraries = cast("_CadStyleCollection", application.materialLibraries)',
         ...collection,
         `items = ${items}`,
@@ -474,12 +474,14 @@ test("all six prepared style-list variants are minimal and executable", async ()
       code,
       /_CAD_STYLE_PROTOCOL|_CAD_STYLE_TYPEVAR|class _CadPinFileDataFile|class _CadPinVersionDataFile|class _CadDataFile|dataFile|versionNumber/
     );
+    assert.doesNotMatch(
+      code,
+      /_CAD_GENERIC|_CAD_TYPEVAR|typing\.(?:Generic|TypeVar)|_CadPinApplication|_CadPinDocuments/
+    );
+    assert.match(code, /application = adsk\.core\.Application\.get\(\)/);
+    assert.doesNotMatch(code, /app = cast\(['"]_CadPinApplication/);
     assert.equal(
       [...code.matchAll(/from typing import Protocol(?: as \w+)?/g)].length,
-      1
-    );
-    assert.equal(
-      [...code.matchAll(/from typing import TypeVar(?: as \w+)?/g)].length,
       1
     );
     if (variant.scope === "library") {
