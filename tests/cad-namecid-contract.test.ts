@@ -17,9 +17,13 @@ const sourceRoot = resolve(__dirname, "../..");
 const nameCID: DocumentPin = { name: "Owned", creationId: "owned-id" };
 const makeMethod = (
   document: DocumentPin,
-  narrowNameCID: boolean
+  narrowNameCID: boolean,
+  knownPinDictionary = false
 ): CadMethodModule => {
-  const pin = cadDocumentPinPlan(document, { narrowNameCID });
+  const pin = cadDocumentPinPlan(document, {
+    narrowNameCID,
+    knownPinDictionary,
+  });
   const narrow = pin.conditions.documentPinNarrowNameCID;
   const subtype = document.version
     ? "_CadPinVersionDocument"
@@ -48,16 +52,91 @@ const makeMethod = (
       ].join("\n"),
   };
 };
-const prepare = (document: DocumentPin, narrow = true) =>
+const prepare = (
+  document: DocumentPin,
+  narrow = true,
+  knownPinDictionary = false
+) =>
   createCadRuntime({
     sourceRoot,
-    methods: [makeMethod(document, narrow)],
+    methods: [makeMethod(document, narrow, knownPinDictionary)],
   }).prepare({
     operation: "fixture.namecid.contract",
     document,
     data: {},
     requestId: "fixed-offline-probe",
   });
+
+test("known dictionary NameCID selects only canonical field validation", async () => {
+  const prepared = prepare(nameCID, true, true);
+  assert.match(prepared.request.code, /def _cad_document_pin_fields/);
+  assert.doesNotMatch(prepared.request.code, /def _cad_document_pin_names/);
+  assert.doesNotMatch(prepared.request.code, /isinstance\(pin, dict\)/);
+  assert.doesNotMatch(prepared.request.code, /_cad_document_cast/);
+  assert.match(prepared.request.code, /document.name must be explicit/);
+  assert.match(
+    prepared.request.code,
+    /document.creationId must be an exact identity/
+  );
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(prepared.request.code));
+});
+
+test("known dictionary opt-in leaves file and version dynamic validation intact", () => {
+  for (const document of [
+    { ...nameCID, fileId: "file-id" },
+    { ...nameCID, fileId: "file-id", version: 2 },
+  ]) {
+    assert.equal(
+      prepare(document, true, true).request.code,
+      prepare(document).request.code
+    );
+    assert.match(prepare(document).request.code, /isinstance\(pin, dict\)/);
+  }
+});
+
+test("canonical fields preserve all identity errors while the object wrapper rejects non-dictionaries", () => {
+  const result = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      `import ast, pathlib, typing
+source = pathlib.Path(${JSON.stringify(resolve(sourceRoot, "src/cad/methods/shared/document.py"))}).read_text()
+tree = ast.parse(source)
+names = {"_cad_document_pin_fields", "_cad_document_pin_names"}
+functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
+assert len(functions) == 2
+scope = {"_cad_document_cast": typing.cast}
+exec(compile(ast.Module(body=functions, type_ignores=[]), "<canonical-pin-fields>", "exec"), scope)
+def outcome(name, pin):
+    try:
+        return ("value", scope[name](pin))
+    except Exception as error:
+        return (type(error).__name__, str(error))
+for pin in [
+    {"name": "Owned", "creationId": "owned-id"},
+    {"name": "Śruba", "creationId": "exact-id"},
+    {}, {"name": 3}, {"name": ""}, {"name": "  "},
+    {"name": "Owned", "creationId": None},
+    {"name": "Owned", "creationId": ""},
+    {"name": "Owned", "creationId": "-id"},
+    {"name": "Owned", "creationId": "two ids"},
+    {"name": "Owned", "creationId": "id\\tid"},
+]:
+    assert outcome("_cad_document_pin_fields", pin) == outcome("_cad_document_pin_names", pin)
+for pin in [None, [], "pin", 1]:
+    assert outcome("_cad_document_pin_names", pin) == ("ValueError", "An exact document pin is required")
+`,
+    ],
+    { encoding: "utf8" }
+  );
+  assert.equal(result.status, 0, result.stderr);
+});
 
 test("opt-in NameCID emits the concrete contract without Generic or TypeVar", async () => {
   const prepared = prepare(nameCID);
