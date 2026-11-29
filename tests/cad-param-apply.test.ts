@@ -302,6 +302,27 @@ test("param.apply NameCID payloads omit generic selector typing in every mode", 
   }
 });
 
+test("param.apply payloads do not repeat identical local casts", () => {
+  const parameters = [{ name: "size", expression: "1 mm", unit: "mm" }];
+  const inputs: JsonValue[] = [
+    { parameters },
+    { parameters, overwrite: true },
+    { parameters, overwrite: true, confirm: true },
+  ];
+
+  for (const data of inputs) {
+    const code = prepare(data).request.code;
+    assert.equal(
+      [...code.matchAll(/cast\("str", specification\["unit"\]\)/g)].length,
+      2
+    );
+    assert.equal(
+      [...code.matchAll(/cast\("str", specification\["name"\]\)/g)].length,
+      1
+    );
+  }
+});
+
 test("param.apply validates the full batch before its first mutation", () => {
   const prepared = prepare({
     parameters: [

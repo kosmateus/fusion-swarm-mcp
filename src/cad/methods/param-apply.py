@@ -275,10 +275,11 @@ def _param_apply_validate(
     pending, expanded, order = plan
     for name in order:
         specification = pending[name]
+        unit = cast("str", specification["unit"])
         _param_apply_expression(
             design.unitsManager,
             expanded[name],
-            cast("str", specification["unit"]),
+            unit,
             specification["unit"] == "",
         )
         tolerance = cast("dict[str, object]", specification["metadata"]).get(
@@ -293,7 +294,7 @@ def _param_apply_validate(
                 _param_apply_expression(
                     design.unitsManager,
                     tolerance,
-                    cast("str", specification["unit"]),
+                    unit,
                     specification["unit"] == "",
                 )[1]
                 < 0
@@ -304,18 +305,19 @@ def _param_apply_validate(
 def _param_apply_create(
     design: "adsk.fusion.Design", specification: dict[str, object]
 ) -> "adsk.fusion.Parameter":
+    name = cast("str", specification["name"])
     return cast(
         "adsk.fusion.Parameter",
         _param_apply_require_result(
             design.userParameters.add(
-                cast("str", specification["name"]),
+                name,
                 adsk.core.ValueInput.createByString(
                     cast("str", specification["expression"])
                 ),
                 cast("str", specification["unit"]),
                 cast("str", specification["comment"]),
             ),
-            "Create parameter " + cast("str", specification["name"]),
+            "Create parameter " + name,
         ),
     )
 
