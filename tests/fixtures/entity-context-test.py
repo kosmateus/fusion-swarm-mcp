@@ -108,6 +108,39 @@ class ReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'kind conflicts'):
             self.ctx.resolve({'name': 'Body', 'kind': 'body'}, 'face')
 
+    def test_alias_reader_preserves_raw_values_and_physical_unique_semantics(self):
+        physical = self.body('alias')
+        target = self.body('target')
+        attribute = types.SimpleNamespace(value=json.dumps(self.ctx.ref(physical)))
+        key = ('fmcad.aliases', 'alias')
+        self.root.attributes.values[key] = attribute
+        original_reader = namespace['_cad_alias_snapshot']
+        reads = []
+
+        def read_alias(root, name):
+            reads.append((root, name))
+            return original_reader(root, name)
+
+        namespace['_cad_alias_snapshot'] = read_alias
+        try:
+            self.assertEqual(original_reader(self.root, 'alias'), attribute.value)
+            self.assertIs(self.ctx.resolve('alias', 'body'), physical)
+            attribute.value = json.dumps(self.ctx.ref(target))
+            with self.assertRaisesRegex(ValueError, 'found 2'):
+                self.ctx.resolve('alias', 'body')
+            attribute.value = ''
+            with self.assertRaises(json.JSONDecodeError):
+                self.ctx.resolve('alias', 'body')
+            del self.root.attributes.values[key]
+            self.assertIs(self.ctx.resolve('alias', 'body'), physical)
+            with self.assertRaisesRegex(ValueError, 'found 0'):
+                self.ctx.resolve('absent', 'body')
+            self.assertEqual(
+                [name for _, name in reads],
+                ['alias', 'alias', 'alias', 'alias', 'absent'])
+        finally:
+            namespace['_cad_alias_snapshot'] = original_reader
+
     def test_token_ambiguity_and_missing_token_never_fall_back_to_name(self):
         self.body(token='same-token')
         self.body('Other', token='same-token')
