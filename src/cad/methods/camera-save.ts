@@ -129,7 +129,7 @@ export const cadMethod: CadMethodModule = {
       "import json",
       `request = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
       app,
-      'pin = cast("dict[str, object]", request["document"])',
+      'pin = request["document"]',
       ...pinPlan.selectionLines(),
       "_cad_document_design(doc)",
       `print(json.dumps(camera_save(${appArgument}, cast("adsk.core.Document", doc)), allow_nan=False))`,
