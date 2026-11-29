@@ -63,8 +63,9 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       typeof method.roots === "function"
         ? method.roots(buildInput)
         : method.roots;
+    const { typingSources: methodTypingSources, ...methodPlan } = method;
     const sourcePlan = {
-      ...method,
+      ...methodPlan,
       roots: [...roots],
       conditions:
         typeof method.conditions === "function"
@@ -76,9 +77,16 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       throw new Error(
         `CAD method returned an empty wrapper: ${input.operation}`
       );
+    const typingSources =
+      typeof methodTypingSources === "function"
+        ? methodTypingSources(buildInput)
+        : methodTypingSources;
     const sources = prepareRegisteredCadSources(
       options.sourceRoot,
-      sourcePlan,
+      {
+        ...sourcePlan,
+        ...(typingSources === undefined ? {} : { typingSources }),
+      },
       wrapperSource
     );
     const artifact = preparePythonArtifact([

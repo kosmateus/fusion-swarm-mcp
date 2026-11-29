@@ -33,6 +33,9 @@ const isJsonObject = (
 const isString = (value: JsonValue): value is string =>
   typeof value === "string";
 
+const isDefaultUserParametersInput = (input: CadMethodBuildInput): boolean =>
+  isJsonObject(input.data) && Object.keys(input.data).length === 0;
+
 const modelParameterNames = (
   input: CadMethodBuildInput
 ): readonly string[] | undefined => {
@@ -49,6 +52,12 @@ const modelParameterNames = (
 export const cadMethod: CadMethodModule = {
   operation: "param.inspect",
   roots: (input) => {
+    if (isDefaultUserParametersInput(input))
+      return [
+        "_cad_parameter_snapshot",
+        ...wrapperRoots,
+        ...documentRoots(input),
+      ];
     const names = modelParameterNames(input);
     if (names === undefined) return ["_param_inspect", ...documentRoots(input)];
     if (names.length === 0) return [...wrapperRoots, ...documentRoots(input)];
@@ -133,9 +142,12 @@ export const cadMethod: CadMethodModule = {
     if (data === null || typeof data !== "object" || Array.isArray(data))
       throw new Error("param.inspect data must be an object");
 
+    const defaultUserParameters = isDefaultUserParametersInput(input);
     const names = modelParameterNames(input);
     const request = JSON.stringify(
-      names === undefined ? { data, document } : { document }
+      names === undefined && !defaultUserParameters
+        ? { data, document }
+        : { document }
     );
     const pinDocumentType =
       document.version !== undefined && document.version !== null
@@ -143,8 +155,12 @@ export const cadMethod: CadMethodModule = {
         : document.fileId !== undefined && document.fileId !== null
           ? "_CadPinFileIdDocument"
           : "_CadPinDocument";
-    const operation =
-      names === undefined
+    const operation = defaultUserParameters
+      ? [
+          "parameters = design.userParameters",
+          'result = {"parameters": [_cad_parameter_snapshot(parameters.item(index)) for index in range(parameters.count)]}',
+        ]
+      : names === undefined
         ? [
             'data = _cad_cast("JsonObject", request["data"])',
             "result = _param_inspect(design, data)",

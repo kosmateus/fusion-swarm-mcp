@@ -219,7 +219,7 @@ const assertNameCreationPin = (source: string) => {
   );
 };
 
-test("param.inspect uses only its basic context and canonical snapshot closure", async () => {
+test("param.inspect uses only its user-parameter snapshot path for empty input", async () => {
   const prepared = prepare({});
   const source = prepared.request.code;
 
@@ -230,16 +230,18 @@ test("param.inspect uses only its basic context and canonical snapshot closure",
     createHash("sha256").update(source).digest("hex")
   );
   for (const required of [
-    "def _param_inspect(",
     "def _cad_parameter_snapshot(",
-    "def _cad_unique(",
     "def _cad_document_pin_names(",
     "def _cad_document_target_identity(",
     "_ENTITY_PARAMETER_GROUP",
+    "parameters = design.userParameters",
   ]) {
     assert.ok(source.includes(required), required);
   }
   for (const excluded of [
+    "def _param_inspect(",
+    "def _param_inspect_model_names(",
+    "def _cad_unique(",
     "def _cad_entity_context(",
     "def _cad_items(",
     "class CadContext:",
@@ -265,6 +267,9 @@ test("param.inspect uses only its basic context and canonical snapshot closure",
     "_CadDataFile",
     "_cad_parameter_info",
     "CadContext",
+    "_CadItem",
+    "_CAD_TYPEVAR",
+    "design.allParameters",
   ]) {
     assert.equal(source.includes(excluded), false, excluded);
   }
@@ -289,6 +294,9 @@ test("param.inspect preserves default order, caller name order, and metadata", (
   const { prepared: namesPrepared, result } = run({
     names: ["secondary", "primary", "secondary"],
   });
+  assert.match(namesPrepared.request.code, /def _param_inspect\(/);
+  assert.match(namesPrepared.request.code, /def _cad_unique\(/);
+  assert.match(namesPrepared.request.code, /_CAD_TYPEVAR\("_CadItem"\)/);
   assertNameCreationPin(namesPrepared.request.code);
   assert.deepEqual(
     (result["parameters"] as Record<string, unknown>[]).map(

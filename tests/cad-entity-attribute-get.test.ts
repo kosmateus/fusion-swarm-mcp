@@ -19,14 +19,20 @@ import ast, json, sys, types
 
 source = ${JSON.stringify(source)}
 tree = ast.parse(source, filename="runtime/python/cad/entity_attribute_get.py")
-expected_functions = {"_attr_entity", "entity_attribute_get"}
+expected_functions = {
+    "_attr_entity", "_attr_request", "_attr_values", "_attribute_result",
+    "entity_attribute_get", "entity_attribute_get_root",
+}
 functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
 assert functions == expected_functions, (functions, expected_functions)
 classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
 assert classes == {"_AttributeCollection"}, classes
 imports = [node for node in tree.body if isinstance(node, ast.ImportFrom)]
 assert len(imports) == 1 and imports[0].module == "typing"
-assert {alias.name for alias in imports[0].names} == {"Protocol", "cast"}
+assert {
+    (alias.name, alias.asname)
+    for alias in imports[0].names
+} == {("Protocol", "_CAD_PROTOCOL"), ("cast", "_cad_document_cast")}
 assert not any(isinstance(node, (ast.Import, ast.Assign)) for node in tree.body)
 
 namespace = {}
@@ -97,7 +103,7 @@ const document = {
   creationId: "eed0494a-6d62-41c8-b9f1-d9d71d32b04d",
 };
 
-test("registered method compiles its pinned basic-reference payload", () => {
+test("registered method compiles and strictly admits a minimal reserved-root payload", async () => {
   const data = {
     ref: { kind: "component", name: "root" },
     group: "FMCAD_COVERAGE_attribute_get_8f449d2b4f",
@@ -113,31 +119,56 @@ test("registered method compiles its pinned basic-reference payload", () => {
     document,
   });
 
-  assert.equal(entityAttributeGetReferencePlan(data.ref), "basic");
-  assert.match(prepared.request.code, /def entity_attribute_get\(/);
-  assert.match(prepared.request.code, /def _cad_document_target\(/);
+  assert.equal(entityAttributeGetReferencePlan(data.ref), "root");
+  assert.match(prepared.request.code, /def entity_attribute_get_root\(/);
+  assert.match(prepared.request.code, /def _cad_document_pin_names\(/);
+  assert.match(prepared.request.code, /def _cad_document_target_identity\(/);
+  assert.match(prepared.request.code, /design\.rootComponent/);
   assert.match(
     prepared.request.code,
     /FMCAD_COVERAGE_attribute_get_8f449d2b4f/
   );
   assert.match(prepared.request.code, /eed0494a-6d62-41c8-b9f1-d9d71d32b04d/);
+  assert.doesNotMatch(prepared.request.code, /_CAD_TYPEVAR|_CadItem/);
   assert.equal(
-    [
-      ...prepared.request.code.matchAll(
-        /^\s{4}from typing import TypeVar as _CAD_TYPEVAR$/gm
-      ),
-    ].length,
+    (
+      prepared.request.code.match(/from collections\.abc import Callable/g) ??
+      []
+    ).length,
     1
   );
-  assert.match(
-    prepared.request.code,
-    /^\s{4}_CadItem = _CAD_TYPEVAR\("_CadItem"\)$/m
+  assert.equal(
+    (
+      prepared.request.code.match(
+        /from typing import Protocol as _CAD_PROTOCOL/g
+      ) ?? []
+    ).length,
+    1
   );
-  assert.doesNotMatch(prepared.request.code, /from typing import TypeVar\n/);
+  assert.equal(
+    (
+      prepared.request.code.match(
+        /from typing import cast as _cad_document_cast/g
+      ) ?? []
+    ).length,
+    1
+  );
   assert.doesNotMatch(
     prepared.request.code,
-    /_CadQueryContext|_entity_resolve_reference|entity_attribute_set|fmcad\.adapters/
+    /from typing import Protocol(?:\n|$)|from typing import cast(?:\n|$)|(?:^|\n)\s+import adsk\.fusion(?:\n|$)/m
   );
+  assert.doesNotMatch(
+    prepared.request.code,
+    /CadContext|_cad_entity_context|_CadQueryContext|_entity_resolve_reference|_cad_items|_cad_owner|_cad_kind|_cad_unique|_CadPinApplication|_CadPinFile|_CadPinVersion|versionNumber|dataFile|doc-file-id|entity_attribute_set|fmcad\.adapters/
+  );
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  const checked = await admission.check(
+    admission.prepare(prepared.request.code)
+  );
+  assert.equal(checked.report.status, "passed");
+  assert.deepEqual(checked.report.diagnostics, []);
 });
 
 test("direct and nested alias query scenarios compile the exact pinned query wire", async () => {
@@ -208,12 +239,15 @@ test("registered method binds the exact document and read-only handler", () => {
 
   assert.match(
     wrapper,
-    /document_pin = cast\('dict\[str, object\]', request\['document'\]\)/
+    /document_pin = _cad_document_cast\('dict\[str, object\]', request\['document'\]\)/
   );
-  assert.match(wrapper, /_cad_document_target\(app, document_pin\)/);
-  assert.match(wrapper, /_cad_document_design\(cast\('_CadDocument', doc\)\)/);
-  assert.match(wrapper, /_cad_entity_context\(doc, design\)/);
-  assert.match(wrapper, /entity_attribute_get\(ctx, request\['data'\]\)/);
+  assert.match(wrapper, /_cad_document_pin_names\(document_pin\)/);
+  assert.match(wrapper, /_cad_document_design\(doc\)/);
+  assert.match(wrapper, /design\.parentDocument != doc/);
+  assert.match(
+    wrapper,
+    /entity_attribute_get_root\(doc, design\.rootComponent, request\['data'\]\)/
+  );
   assert.match(wrapper, /allow_nan=False/);
   assert.doesNotMatch(
     wrapper,
@@ -221,6 +255,53 @@ test("registered method binds the exact document and read-only handler", () => {
   );
   assert.match(wrapper, /Pinned document/);
   assert.match(wrapper, /pinned-creation/);
+});
+
+test("registered method retains the general resolver for non-root basic references", () => {
+  const data = {
+    ref: { kind: "body", token: "body-token" },
+    group: "coverage",
+  };
+  assert.equal(entityAttributeGetReferencePlan(data.ref), "basic");
+  const prepared = createCadRuntime({
+    sourceRoot: root,
+    methods: [cadMethod],
+  }).prepare({
+    operation: "entity.attribute.get",
+    data,
+    document,
+  });
+  assert.match(prepared.request.code, /def entity_attribute_get\(/);
+  assert.match(prepared.request.code, /_cad_entity_context\(doc, design\)/);
+  assert.match(prepared.request.code, /class CadContext/);
+  assert.doesNotMatch(prepared.request.code, /def entity_attribute_get_root\(/);
+});
+
+test("entity.attribute.get reads the reserved root without the generic context", () => {
+  const result = runPython(`
+collection = AttributeCollection([
+    Attribute("coverage", "source", "root-value"),
+    Attribute("other", "source", "isolated"),
+])
+root = types.SimpleNamespace(attributes=collection)
+doc = types.SimpleNamespace(creationId="target-creation", name="Pinned document")
+out = namespace["entity_attribute_get_root"](
+    doc, root,
+    {"ref": {"kind": "component", "name": "root"}, "group": "coverage", "name": "source"},
+)
+assert out["attributes"] == [{"name": "source", "value": "root-value"}]
+assert out["resourceIdentity"] == {"kind": "component", "name": "root"}
+assert out["frame"] == {
+    "space": "component",
+    "component": {"kind": "component", "name": "root"},
+}
+assert out["documentIdentity"] == {
+    "creationId": "target-creation",
+    "name": "Pinned document",
+}
+assert collection.calls == [("itemByName", "coverage", "source")]
+`);
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test("entity.attribute.get reads one exact name and returns the real owner", () => {

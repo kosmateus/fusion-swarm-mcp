@@ -3,6 +3,9 @@ import { entityAttributeGetReferencePlan } from "../routing/entity-attribute-get
 import type { EntityAttributeGetReferencePlan } from "../routing/entity-attribute-get-reference-plan";
 import {
   cadDocumentDefinitions,
+  cadDocumentPinDefinitions,
+  cadDocumentPinPlan,
+  cadDocumentPinSources,
   cadDocumentSources,
   cadDocumentTypingSources,
 } from "./shared/document";
@@ -30,23 +33,41 @@ const referencePlan = (input: CadMethodBuildInput) => {
   return entityAttributeGetReferencePlan(reference);
 };
 
+const documentPinPlan = (input: CadMethodBuildInput) =>
+  cadDocumentPinPlan(input.document, {
+    narrowNameCID: referencePlan(input) === "root",
+  });
+
 const attributeDefinitions = [
-  {
-    symbol: "cast",
-    sourceId: "entity.attribute.get.cast",
-    dependencies: [],
-  },
   {
     symbol: "_attr_entity",
     sourceId: "entity.attribute.get.attr_entity",
-    dependencies: [{ symbol: "cast" }],
+    dependencies: [{ symbol: "_cad_document_cast" }],
+  },
+  {
+    symbol: "_attr_request",
+    sourceId: "entity.attribute.get.attr_request",
+    dependencies: [{ symbol: "_cad_document_cast" }],
+  },
+  {
+    symbol: "_attr_values",
+    sourceId: "entity.attribute.get.attr_values",
+    dependencies: [],
+  },
+  {
+    symbol: "_attribute_result",
+    sourceId: "entity.attribute.get.result",
+    dependencies: [],
   },
   {
     symbol: "entity_attribute_get",
     sourceId: "entity.attribute.get.handler",
     dependencies: [
       { symbol: "_attr_entity" },
-      { symbol: "cast" },
+      { symbol: "_attr_request" },
+      { symbol: "_attr_values" },
+      { symbol: "_attribute_result" },
+      { symbol: "_cad_document_cast" },
       { symbol: "_cad_entity_context", when: "entityAttributeGetBasic" },
       {
         symbol: "_cad_entity_query_context",
@@ -58,43 +79,92 @@ const attributeDefinitions = [
       },
     ],
   },
+  {
+    symbol: "entity_attribute_get_root",
+    sourceId: "entity.attribute.get.root-handler",
+    dependencies: [
+      { symbol: "_attr_entity" },
+      { symbol: "_attr_request" },
+      { symbol: "_attr_values" },
+      { symbol: "_attribute_result" },
+      { symbol: "_cad_document_cast" },
+    ],
+  },
 ] as const;
 
 const attributeSources = [
-  {
-    id: "entity.attribute.get.cast",
-    filename,
-    symbol: "cast",
-    importName: "typing.cast",
-  },
-  {
-    id: "entity.attribute.get.attr_entity",
-    filename,
-    symbol: "_attr_entity",
-  },
-  {
-    id: "entity.attribute.get.handler",
-    filename,
-    symbol: "entity_attribute_get",
-  },
-] as const;
+  ...(
+    [
+      ["entity.attribute.get.attr_entity", "_attr_entity"],
+      ["entity.attribute.get.attr_request", "_attr_request"],
+      ["entity.attribute.get.attr_values", "_attr_values"],
+      ["entity.attribute.get.result", "_attribute_result"],
+      ["entity.attribute.get.handler", "entity_attribute_get"],
+      ["entity.attribute.get.root-handler", "entity_attribute_get_root"],
+    ] as const
+  ).map(([id, symbol]) => ({ id, filename, symbol })),
+];
+
+const documentDefinitions = [
+  ...cadDocumentPinDefinitions,
+  ...cadDocumentDefinitions.filter(
+    ({ symbol }) => symbol === "_cad_document_target"
+  ),
+];
+
+const documentSources = [
+  ...cadDocumentPinSources,
+  ...cadDocumentSources.filter(
+    ({ symbol }) => symbol === "_cad_document_target"
+  ),
+];
 
 export const buildEntityAttributeGetWrapper = (
-  { data, document }: CadMethodBuildInput,
+  input: CadMethodBuildInput,
   plan: EntityAttributeGetReferencePlan
 ): string => {
-  const input = JSON.stringify({ data, document });
+  const { data, document } = input;
+  const serializedInput = JSON.stringify({ data, document });
+  if (plan === "root") {
+    const pinPlan = cadDocumentPinPlan(document, { narrowNameCID: true });
+    const pinDocumentType =
+      document.version !== undefined && document.version !== null
+        ? "_CadPinVersionDocument"
+        : document.fileId !== undefined && document.fileId !== null
+          ? "_CadPinFileIdDocument"
+          : "_CadPinDocument";
+    const app = pinPlan.conditions.documentPinNarrowNameCID
+      ? "app"
+      : `_cad_document_cast("_CadPinApplication[${pinDocumentType}]", app)`;
+    return [
+      "import adsk.core",
+      "import json",
+      `request = _cad_document_cast('dict[str, object]', json.loads(${JSON.stringify(serializedInput)}))`,
+      "document_pin = _cad_document_cast('dict[str, object]', request['document'])",
+      "app = adsk.core.Application.get()",
+      ...pinPlan.selectionLines({ app, pin: "document_pin" }),
+      "design = _cad_document_design(doc)",
+      "if not getattr(doc, 'isValid', False) or getattr(doc, 'creationId', None) != document_pin.get('creationId'):",
+      "    raise RuntimeError('Pinned document identity changed during entity reference resolution')",
+      "if design.parentDocument != doc:",
+      "    raise RuntimeError('Design no longer belongs to the pinned document')",
+      "result = entity_attribute_get_root(doc, design.rootComponent, request['data'])",
+      "print(json.dumps(result, allow_nan=False))",
+      "",
+    ].join("\n");
+  }
+
   const context =
     plan === "query"
       ? "ctx = _cad_entity_query_context(doc, design, _entity_resolve_reference)"
       : "ctx = _cad_entity_context(doc, design)";
   return [
     "import adsk.core",
-    `request = cast('dict[str, object]', json.loads(${JSON.stringify(input)}))`,
-    "app = cast('_CadApplication', adsk.core.Application.get())",
-    "document_pin = cast('dict[str, object]', request['document'])",
-    "doc = cast('adsk.core.Document', _cad_document_target(app, document_pin))",
-    "design = _cad_document_design(cast('_CadDocument', doc))",
+    `request = _cad_document_cast('dict[str, object]', json.loads(${JSON.stringify(serializedInput)}))`,
+    "app = _cad_document_cast('_CadApplication', adsk.core.Application.get())",
+    "document_pin = _cad_document_cast('dict[str, object]', request['document'])",
+    "doc = _cad_document_cast('adsk.core.Document', _cad_document_target(app, document_pin))",
+    "design = _cad_document_design(_cad_document_cast('_CadDocument', doc))",
     context,
     "result = entity_attribute_get(ctx, request['data'])",
     "print(json.dumps(result, allow_nan=False))",
@@ -104,36 +174,44 @@ export const buildEntityAttributeGetWrapper = (
 
 export const cadMethod: CadMethodModule = {
   operation: "entity.attribute.get",
-  roots: [
-    "entity_attribute_get",
-    "_cad_document_target",
-    "_cad_document_design",
-  ],
-  conditions: (input) => {
-    const plan = referencePlan(input);
-    return {
-      entityAttributeGetBasic: plan === "basic",
-      entityAttributeGetQuery: plan === "query",
-    };
-  },
+  roots: (input) =>
+    referencePlan(input) === "root"
+      ? [
+          "entity_attribute_get_root",
+          "_cad_document_design",
+          ...documentPinPlan(input).roots,
+        ]
+      : [
+          "entity_attribute_get",
+          "_cad_document_target",
+          "_cad_document_design",
+        ],
+  conditions: (input) => ({
+    ...documentPinPlan(input).conditions,
+    entityAttributeGetBasic: referencePlan(input) === "basic",
+    entityAttributeGetQuery: referencePlan(input) === "query",
+  }),
   definitions: [
-    ...cadDocumentDefinitions,
+    ...documentDefinitions,
     ...cadEntityContextDefinitions,
     ...cadEntityQueryContextDefinitions,
     ...cadEntityQueryDefinitions,
     ...attributeDefinitions,
   ],
   sources: [
-    ...cadDocumentSources,
+    ...documentSources,
     ...cadEntityContextSources,
     ...cadEntityQueryContextSources,
     ...cadEntityQuerySources,
     ...attributeSources,
   ],
-  typingSources: [
+  typingSources: (input) => [
     ...cadDocumentTypingSources,
     ...cadEntityContextTypingSources.filter(
-      ({ symbol }) => symbol !== "_CAD_TYPEVAR"
+      ({ symbol }) =>
+        symbol !== "_CAD_TYPEVAR" &&
+        symbol !== "Callable" &&
+        !(symbol === "adsk" && referencePlan(input) === "root")
     ),
     ...cadEntityQueryTypingSources,
     {

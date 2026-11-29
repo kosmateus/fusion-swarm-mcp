@@ -82,11 +82,22 @@ const inspectTypeVarInteriors = (code: string) => {
         "             if isinstance(node, ast.If)",
         "             and isinstance(node.test, ast.Name)",
         "             and node.test.id == 'TYPE_CHECKING')",
+        "guard_nodes = set(ast.walk(guard))",
         "imports = [",
-        "    alias.asname or alias.name",
-        "    for node in ast.walk(guard)",
+        "    {'name': alias.asname or alias.name, 'guarded': node in guard_nodes}",
+        "    for node in ast.walk(tree)",
         "    if isinstance(node, ast.ImportFrom) and node.module == 'typing'",
         "    for alias in node.names if alias.name == 'TypeVar'",
+        "]",
+        "factory_names = {item['name'] for item in imports}",
+        "factory_calls_outside_guard = [",
+        "    ast.unparse(node) for node in ast.walk(tree)",
+        "    if isinstance(node, ast.Call)",
+        "    and (",
+        "        (isinstance(node.func, ast.Name) and node.func.id in factory_names)",
+        "        or (isinstance(node.func, ast.Attribute) and node.func.attr == 'TypeVar')",
+        "    )",
+        "    and node not in guard_nodes",
         "]",
         "classes = {",
         "    node.name: node for node in ast.walk(guard)",
@@ -110,10 +121,15 @@ const inspectTypeVarInteriors = (code: string) => {
         "               and node.name == '_cad_require_result')",
         "print(json.dumps({",
         "    'imports': imports,",
+        "    'factoryCallsOutsideGuard': factory_calls_outside_guard,",
         "    'variables': variables,",
         "    'itemCollectionReturn': annotation(method('_CadItemCollection', 'item').returns) if method('_CadItemCollection', 'item') else None,",
         "    'pinDocumentsItemReturn': annotation(method('_CadPinDocuments', 'item').returns) if method('_CadPinDocuments', 'item') else None,",
         "    'pinApplicationDocumentsReturn': annotation(method('_CadPinApplication', 'documents').returns) if method('_CadPinApplication', 'documents') else None,",
+        "    'fileIdDataFileReturn': annotation(method('_CadPinFileIdDocument', 'dataFile').returns) if method('_CadPinFileIdDocument', 'dataFile') else None,",
+        "    'versionDataFileReturn': annotation(method('_CadPinVersionDocument', 'dataFile').returns) if method('_CadPinVersionDocument', 'dataFile') else None,",
+        "    'fileDataFileHasVersionNumber': method('_CadPinFileDataFile', 'versionNumber') is not None,",
+        "    'versionDataFileVersionNumber': annotation(method('_CadPinVersionDataFile', 'versionNumber').returns) if method('_CadPinVersionDataFile', 'versionNumber') else None,",
         "    'requireParameter': ast.unparse(require.args.args[0].annotation),",
         "    'requireReturn': ast.unparse(require.returns),",
         "    'requireBody': [ast.unparse(node) for node in require.body],",
@@ -130,11 +146,16 @@ const inspectTypeVarInteriors = (code: string) => {
   );
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout) as {
-    imports: string[];
+    imports: { name: string; guarded: boolean }[];
+    factoryCallsOutsideGuard: string[];
     variables: Record<string, string>;
     itemCollectionReturn: string;
     pinDocumentsItemReturn: string;
     pinApplicationDocumentsReturn: string;
+    fileIdDataFileReturn: string | null;
+    versionDataFileReturn: string | null;
+    fileDataFileHasVersionNumber: boolean;
+    versionDataFileVersionNumber: string | null;
     requireParameter: string;
     requireReturn: string;
     requireBody: string[];
@@ -186,7 +207,8 @@ const admission = createPythonAdmission({
 });
 
 const expectedTypeVarInteriors = {
-  imports: ["_CAD_TYPEVAR"],
+  imports: [{ name: "_CAD_TYPEVAR", guarded: true }],
+  factoryCallsOutsideGuard: [],
   variables: {
     _CadItem: "_CAD_TYPEVAR('_CadItem')",
     _CadItemCo: "_CAD_TYPEVAR('_CadItemCo', covariant=True)",
@@ -198,6 +220,10 @@ const expectedTypeVarInteriors = {
   itemCollectionReturn: "_CadItemCo",
   pinDocumentsItemReturn: "_CadPinDocumentT",
   pinApplicationDocumentsReturn: "_CadPinDocuments[_CadPinApplicationT]",
+  fileIdDataFileReturn: null,
+  versionDataFileReturn: null,
+  fileDataFileHasVersionNumber: false,
+  versionDataFileVersionNumber: null,
   requireParameter: "'_CadItem | None'",
   requireReturn: "'_CadItem'",
   requireBody: [
@@ -218,7 +244,8 @@ test("entity-context uses the canonical TypeVar alias and preserves its generic 
   );
 
   assert.deepEqual(inspectTypeVarInteriors(code), {
-    imports: ["_CAD_TYPEVAR"],
+    imports: [{ name: "_CAD_TYPEVAR", guarded: true }],
+    factoryCallsOutsideGuard: [],
     variables: {
       _CadItem: "_CAD_TYPEVAR('_CadItem')",
       _CadItemCo: "_CAD_TYPEVAR('_CadItemCo', covariant=True)",
@@ -226,6 +253,10 @@ test("entity-context uses the canonical TypeVar alias and preserves its generic 
     itemCollectionReturn: "_CadItemCo",
     pinDocumentsItemReturn: null,
     pinApplicationDocumentsReturn: null,
+    fileIdDataFileReturn: null,
+    versionDataFileReturn: null,
+    fileDataFileHasVersionNumber: false,
+    versionDataFileVersionNumber: null,
     requireParameter: "'_CadItem | None'",
     requireReturn: "'_CadItem'",
     requireBody: expectedTypeVarInteriors.requireBody,
@@ -262,18 +293,45 @@ test("document pins and entity results emit one TypeVar factory for fileId and v
     ),
   ] as typeof cadEntityContextTypingSources;
 
-  for (const document of [
-    { name: "Fixture", creationId: "offline", fileId: "file-id" },
+  for (const {
+    document,
+    pinType,
+    pinDataFile,
+    versionDataFile,
+    versionNumber,
+  } of [
     {
-      name: "Fixture",
-      creationId: "offline",
-      fileId: "file-id",
-      version: 4,
+      document: { name: "Fixture", creationId: "offline", fileId: "file-id" },
+      pinType: "_CadPinFileIdDocument",
+      pinDataFile: "_CadPinFileDataFile | None",
+      versionDataFile: null,
+      versionNumber: null,
+    },
+    {
+      document: {
+        name: "Fixture",
+        creationId: "offline",
+        fileId: "file-id",
+        version: 4,
+      },
+      pinType: "_CadPinVersionDocument",
+      pinDataFile: null,
+      versionDataFile: "_CadPinVersionDataFile | None",
+      versionNumber: "int",
     },
   ]) {
     const code = prepare(document, typingSources);
     const interiors = inspectTypeVarInteriors(code);
-    assert.deepEqual(interiors, expectedTypeVarInteriors);
+    assert.deepEqual(interiors, {
+      ...expectedTypeVarInteriors,
+      fileIdDataFileReturn: pinDataFile,
+      versionDataFileReturn: versionDataFile,
+      versionDataFileVersionNumber: versionNumber,
+    });
+    assert.equal(interiors.fileDataFileHasVersionNumber, false);
+    if (pinType === "_CadPinFileIdDocument")
+      assert.doesNotMatch(code, /versionNumber/);
+    assert.match(code, new RegExp(`cast\\("${pinType}", object\\(\\)\\)`));
     assert.equal((code.match(/from typing import TypeVar\n/g) ?? []).length, 0);
     assert.equal(
       (code.match(/from typing import TypeVar as _CAD_TYPEVAR/g) ?? []).length,
