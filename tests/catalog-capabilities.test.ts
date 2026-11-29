@@ -288,3 +288,39 @@ test("CLI public inspection succeeds without creating its broker directory", () 
     fs.rmSync(parent, { recursive: true });
   }
 });
+
+test("CLI compatibility route and metadata preserve local search semantics", () => {
+  const expected = executeCapabilityInspection({ data: { limit: 1 } });
+  assert.deepEqual(
+    inspectFromCli([
+      "cad",
+      "capabilities",
+      "inspect",
+      "--data",
+      '{"limit":1}',
+      "--doc",
+      "Unopened document",
+      "--doc-id",
+      "unopened-identity",
+      "--component",
+      "unresolved-component",
+      "--project-id",
+      "unopened-project",
+      "--purpose",
+      "Catalog lookup only",
+      "--preview",
+      "--json",
+    ]),
+    expected
+  );
+  for (const tail of [
+    ["--data"],
+    ["--limit", "1"],
+    ["--json", "--json"],
+    ["--data", "{}", "--data", "{}"],
+    ["--data", "not-json"],
+    ["--doc-id", "without-document"],
+    ["--doc", "Owned", "--doc-id", "has whitespace"],
+  ])
+    assert.throws(() => inspectFromCli(["capabilities", "inspect", ...tail]));
+});
