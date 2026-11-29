@@ -80,7 +80,7 @@ export const discoverCadReferenceObservations = (
   const queries: JsonValue[] = [];
   const visited = new Set<string>();
   const active = new Set<string>();
-  const visitAlias = (name: string, requiredKind?: string): void => {
+  const visitAlias = (name: string): void => {
     if (origins.has(name)) return;
     if (!Object.hasOwn(snapshot, name)) {
       missing.add(name);
@@ -88,11 +88,10 @@ export const discoverCadReferenceObservations = (
     }
     if (active.has(name))
       throw new Error("Cyclic observed alias reference: " + name);
-    const visitKey = JSON.stringify([name, requiredKind ?? null]);
-    if (visited.has(visitKey)) return;
+    if (visited.has(name)) return;
     const value = snapshot[name];
     if (value === null) {
-      visited.add(visitKey);
+      visited.add(name);
       return;
     }
     if (typeof value !== "string")
@@ -100,13 +99,15 @@ export const discoverCadReferenceObservations = (
     // Empty strings and malformed JSON are errors, not absence permissions.
     const target: JsonValue = JSON.parse(value) as JsonValue;
     active.add(name);
-    visit(target, requiredKind);
+    // Canonical name resolution resolves an alias target with kind=None, then
+    // checks the resulting entity against the outer required kind.
+    visit(target);
     active.delete(name);
-    visited.add(visitKey);
+    visited.add(name);
   };
   const visit = (value: JsonValue | undefined, requiredKind?: string): void => {
     if (typeof value === "string") {
-      if (value) visitAlias(value, requiredKind);
+      if (value) visitAlias(value);
       return;
     }
     if (!record(value)) return;
@@ -163,7 +164,7 @@ export const discoverCadReferenceObservations = (
     }
     if (truthy(value["token"])) return;
     if (typeof value["name"] === "string" && value["name"])
-      visitAlias(value["name"], typeof kind === "string" ? kind : undefined);
+      visitAlias(value["name"]);
   };
   visit(reference, expectedKind);
   return { missing: [...missing].sort(), queries };

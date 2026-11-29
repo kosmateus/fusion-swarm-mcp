@@ -62,12 +62,8 @@ test("profile token validation still discovers explicit sketch queries", () => {
   );
 });
 
-test("method-required profile kind survives raw alias targets and named aliases", () => {
-  for (const reference of [
-    "profile-alias",
-    { name: "profile-alias" },
-    { name: "profile-alias", kind: "profile" },
-  ]) {
+test("alias targets reset required kind exactly as canonical name resolution does", () => {
+  for (const reference of ["profile-alias", { name: "profile-alias" }]) {
     assert.deepEqual(
       discoverCadReferenceObservations(
         reference,
@@ -77,7 +73,7 @@ test("method-required profile kind survives raw alias targets and named aliases"
         },
         "profile"
       ),
-      { missing: ["sketch-alias"], queries: [] }
+      { missing: [], queries: [] }
     );
     const query = { kind: "sketch", scope: { component: "part" } };
     assert.deepEqual(
@@ -85,10 +81,11 @@ test("method-required profile kind survives raw alias targets and named aliases"
         reference,
         {
           "profile-alias": '{"name":"nested-profile"}',
-          "nested-profile": '{"sketch":"sketch-alias","index":0}',
+          "nested-profile":
+            '{"kind":"profile","sketch":"sketch-alias","index":0}',
           "sketch-alias": JSON.stringify({ query }),
         },
-        "profile"
+        "body"
       ),
       { missing: ["part"], queries: [query] }
     );

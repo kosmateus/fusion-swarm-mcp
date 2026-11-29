@@ -105,9 +105,9 @@ test("absence suppresses hidden queries but unexpected observations never author
   assert.equal(final, 1);
 });
 
-test("method-required profile kind retains sketch aliases across raw alias rounds", () => {
+test("explicit alias-target profile kind retains sketch aliases across raw alias rounds", () => {
   const collected: unknown[] = [];
-  const profile = '{"sketch":"profile-sketch","index":0}';
+  const profile = '{"kind":"profile","sketch":"profile-sketch","index":0}';
   const planner = createCadObservedAliasPlanner({
     expectedKind: () => "profile",
     currentBuildId: () => root.buildId,
