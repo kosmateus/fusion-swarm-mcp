@@ -3,21 +3,19 @@
 _cad_cast = _cad_document_cast
 
 
-def _param_inspect_model_names(
-    design: "_EntityFusionTypes.Design", names: "list[str]"
+def _param_inspect_names(
+    parameters: "list[_EntityFusionTypes.Parameter]", names: "list[str]"
 ) -> "JsonRecord":
-    collection: "_EntityFusionTypes.ParameterList" = design.allParameters
-    parameters: "list[_EntityFusionTypes.Parameter]" = []
+    selected: "list[_EntityFusionTypes.Parameter]" = []
     for name in names:
         matches: "list[_EntityFusionTypes.Parameter]" = []
-        for index in range(collection.count):
-            parameter = collection.item(index)
+        for parameter in parameters:
             if parameter.name == name:
                 matches.append(parameter)
-        parameters.append(_cad_unique(matches, "Parameter " + name))
+        selected.append(_cad_unique(matches, "Parameter " + name))
     return {
         "parameters": [
-            _cad_parameter_snapshot(parameter) for parameter in parameters
+            _cad_parameter_snapshot(parameter) for parameter in selected
         ]
     }
 

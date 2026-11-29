@@ -232,7 +232,7 @@ const assertNameCreationPin = (source: string) => {
   );
 };
 
-test("param.inspect uses only its basic context and canonical snapshot closure", async () => {
+test("param.inspect selects only the default user-parameter snapshot closure", async () => {
   const prepared = prepare({});
   const source = prepared.request.code;
 
@@ -243,16 +243,25 @@ test("param.inspect uses only its basic context and canonical snapshot closure",
     createHash("sha256").update(source).digest("hex")
   );
   for (const required of [
-    "def _param_inspect(",
     "def _cad_parameter_snapshot(",
-    "def _cad_unique(",
     "def _cad_document_pin_fields(",
     "def _cad_document_target_identity(",
     "_ENTITY_PARAMETER_GROUP",
+    "design.userParameters.item(index)",
+    "for index in range(design.userParameters.count)",
   ]) {
     assert.ok(source.includes(required), required);
   }
   for (const excluded of [
+    "def _param_inspect(",
+    "def _param_inspect_names(",
+    "def _cad_unique(",
+    "design.allParameters",
+    "unknown = data.keys()",
+    "names = data.get(",
+    "request = _cad_cast(",
+    "isinstance(pin, dict)",
+    "_cad_document_pin_identity",
     "def _cad_entity_context(",
     "def _cad_items(",
     "class CadContext:",
@@ -302,7 +311,16 @@ test("param.inspect preserves default order, caller name order, and metadata", (
   const { prepared: namesPrepared, result } = run({
     names: ["secondary", "primary", "secondary"],
   });
-  assertNameCreationPin(namesPrepared.request.code);
+  const namesSource = namesPrepared.request.code;
+  assertNameCreationPin(namesSource);
+  assert.match(
+    namesSource,
+    /result = _param_inspect_names\(\[design\.userParameters\.item\(index\) for index in range\(design\.userParameters\.count\)\], \["secondary","primary","secondary"\]\)/
+  );
+  assert.doesNotMatch(
+    namesSource,
+    /def _param_inspect\(|design\.allParameters/
+  );
   assert.deepEqual(
     (result["parameters"] as Record<string, unknown>[]).map(
       (item) => item["name"]
@@ -366,8 +384,10 @@ test("param.inspect compiles only the named model-parameter path", async () => {
     comment: "model comment",
     metadata: { source: "fixture-model" },
   });
-  assert.ok(source.includes("def _param_inspect_model_names("));
-  assert.ok(source.includes("design.allParameters"));
+  assert.match(
+    source,
+    /result = _param_inspect_names\(\[design\.allParameters\.item\(index\) for index in range\(design\.allParameters\.count\)\], \["model-dimension","primary","model-dimension"\]\)/
+  );
   for (const excluded of [
     "def _param_inspect(",
     "def _cad_parameter_info(",
@@ -466,7 +486,16 @@ test("param.inspect preserves escaped strings in known dictionary pin literals",
 
 test("param.inspect includes model parameters only when requested and reads text values", async () => {
   const { prepared, result } = run({ includeModel: true });
-  assertNameCreationPin(prepared.request.code);
+  const source = prepared.request.code;
+  assertNameCreationPin(source);
+  assert.match(
+    source,
+    /_cad_parameter_snapshot\(design\.allParameters\.item\(index\)\)/
+  );
+  assert.doesNotMatch(
+    source,
+    /def _param_inspect\(|def _param_inspect_names\(|def _cad_unique\(|design\.userParameters|names = data\.get\(/
+  );
   const parameters = result["parameters"] as Record<string, unknown>[];
   assert.deepEqual(
     parameters.map((item) => item["name"]),

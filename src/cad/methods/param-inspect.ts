@@ -35,38 +35,55 @@ const isJsonObject = (
 const isString = (value: JsonValue): value is string =>
   typeof value === "string";
 
-const modelParameterNames = (
+const staticParameterSelection = (
   input: CadMethodBuildInput
-): readonly string[] | undefined => {
+):
+  | { readonly includeModel: boolean; readonly names?: readonly string[] }
+  | undefined => {
   const { data } = input;
   if (!isJsonObject(data)) return undefined;
-  if (data["includeModel"] !== true) return undefined;
-  if (Object.keys(data).some((key) => !["names", "includeModel"].includes(key)))
+  const keys = Object.keys(data);
+  if (keys.some((key) => !["names", "includeModel"].includes(key)))
+    return undefined;
+  const includeModel = data["includeModel"];
+  if (keys.includes("includeModel") && typeof includeModel !== "boolean")
     return undefined;
   const names = data["names"];
-  if (!Array.isArray(names) || !names.every(isString)) return undefined;
-  return names;
+  if (
+    keys.includes("names") &&
+    names !== null &&
+    (!Array.isArray(names) || !names.every(isString))
+  )
+    return undefined;
+  return {
+    includeModel: includeModel === true,
+    ...(Array.isArray(names) ? { names } : {}),
+  };
 };
 
 const wrapperRoots = (input: CadMethodBuildInput): readonly string[] => {
-  const names = modelParameterNames(input);
-  const needsCast =
-    names === undefined ||
-    names.length > 0 ||
-    !documentPinPlan(input).conditions.documentPinNarrowNameCID;
-  return [...(needsCast ? ["_cad_cast"] : []), "json"];
+  const selection = staticParameterSelection(input);
+  return [
+    ...(selection === undefined ||
+    !documentPinPlan(input).conditions.documentPinNarrowNameCID
+      ? ["_cad_cast"]
+      : []),
+    "json",
+  ];
 };
 
 export const cadMethod: CadMethodModule = {
   operation: "param.inspect",
   roots: (input) => {
-    const names = modelParameterNames(input);
+    const selection = staticParameterSelection(input);
     return [
-      ...(names === undefined
+      ...(selection === undefined
         ? ["_param_inspect"]
-        : names.length === 0
-          ? []
-          : ["_param_inspect_model_names"]),
+        : selection.names === undefined
+          ? ["_cad_parameter_snapshot"]
+          : selection.names.length > 0
+            ? ["_param_inspect_names"]
+            : []),
       ...wrapperRoots(input),
       ...documentRoots(input),
     ];
@@ -86,8 +103,8 @@ export const cadMethod: CadMethodModule = {
       dependencies: [{ symbol: "_cad_document_cast" }],
     },
     {
-      symbol: "_param_inspect_model_names",
-      sourceId: "param.inspect.model-names",
+      symbol: "_param_inspect_names",
+      sourceId: "param.inspect.names",
       dependencies: [
         { symbol: "_cad_parameter_snapshot" },
         { symbol: "_cad_unique" },
@@ -106,9 +123,9 @@ export const cadMethod: CadMethodModule = {
   sources: [
     ...cadDocumentPinSources,
     {
-      id: "param.inspect.model-names",
+      id: "param.inspect.names",
       filename,
-      symbol: "_param_inspect_model_names",
+      symbol: "_param_inspect_names",
     },
     {
       id: "param.inspect.handler",
@@ -151,8 +168,9 @@ export const cadMethod: CadMethodModule = {
     if (data === null || typeof data !== "object" || Array.isArray(data))
       throw new Error("param.inspect data must be an object");
 
-    const names = modelParameterNames(input);
-    const request = names === undefined ? JSON.stringify({ data }) : undefined;
+    const selection = staticParameterSelection(input);
+    const request =
+      selection === undefined ? JSON.stringify({ data }) : undefined;
     const pinDocumentType =
       document.version !== undefined && document.version !== null
         ? "_CadPinVersionDocument"
@@ -160,18 +178,20 @@ export const cadMethod: CadMethodModule = {
           ? "_CadPinFileIdDocument"
           : "_CadPinDocument";
     const operation =
-      names === undefined
+      selection === undefined
         ? [
             'data = _cad_cast("JsonObject", request["data"])',
             "result = _param_inspect(design, data)",
           ]
-        : names.length === 0
-          ? ['result: dict[str, object] = {"parameters": []}']
-          : [
-              `result = _param_inspect_model_names(design, _cad_cast("list[str]", json.loads(${JSON.stringify(
-                JSON.stringify(names)
-              )})))`,
-            ];
+        : selection.names === undefined
+          ? [
+              `result: dict[str, object] = {"parameters": [\n    _cad_parameter_snapshot(design.${selection.includeModel ? "allParameters" : "userParameters"}.item(index))\n    for index in range(design.${selection.includeModel ? "allParameters" : "userParameters"}.count)\n]}`,
+            ]
+          : selection.names.length === 0
+            ? ['result: dict[str, object] = {"parameters": []}']
+            : [
+                `result = _param_inspect_names([design.${selection.includeModel ? "allParameters" : "userParameters"}.item(index) for index in range(design.${selection.includeModel ? "allParameters" : "userParameters"}.count)], ${JSON.stringify(selection.names)})`,
+              ];
     const pinPlan = documentPinPlan(input);
     const app = pinPlan.conditions.documentPinNarrowNameCID
       ? "app"
