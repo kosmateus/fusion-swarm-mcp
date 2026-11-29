@@ -318,10 +318,12 @@ test("prepared document-pin variants narrow NameCID and preserve file/version gu
       "_cad_document_pin_verify_version",
     ].some((unnecessary) => nameCID.includes(unnecessary))
   );
-  assert.ok(
-    nameCID.indexOf("if not isinstance(pin, dict):") <
-      nameCID.indexOf('pin = _cad_document_cast("dict[str, object]", pin)')
+  const dictionaryGuard = nameCID.indexOf("if not isinstance(pin, dict):");
+  const dictionaryCast = nameCID.indexOf(
+    '_cad_document_cast("dict[str, object]", pin)',
+    dictionaryGuard
   );
+  assert.ok(dictionaryGuard >= 0 && dictionaryCast > dictionaryGuard);
 
   for (const code of [nameCID, fileId, version]) {
     assert.doesNotMatch(
