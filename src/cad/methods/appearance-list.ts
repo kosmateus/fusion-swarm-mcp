@@ -120,6 +120,7 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
 
 export const cadMethod: CadMethodModule = {
   operation: "appearance.list",
+  resultMode: "none",
   roots,
   conditions: (input) => documentPinPlan(input.document).conditions,
   definitions: [

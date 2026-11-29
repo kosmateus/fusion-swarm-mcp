@@ -7,6 +7,7 @@ import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import { cadMethod } from "../src/cad/methods/appearance-list";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const sourceRoot = path.resolve(__dirname, "../..");
 const document: DocumentPin = {
@@ -132,10 +133,19 @@ test("appearance.list compiles only the requested listing variant", () => {
   for (const { prepared, search, library: usesLibrary } of cases) {
     const code = prepared.request.code;
     assert.deepEqual(prepared.request.document, document);
+    assert.equal(prepared.request.resultMode, "none");
     assert.equal(
       prepared.sourceHash,
       createHash("sha256").update(code).digest("hex")
     );
+    const native = preparePinnedPython(
+      code,
+      prepared.request.document,
+      prepared.request.resultMode
+    );
+    assert.match(native.code, /"returnValue": None/);
+    assert.doesNotMatch(native.code, /_swarm_scope(?:\.get|\[)/);
+    assert.doesNotMatch(native.code, /str\(_swarm_scope/);
     assert.equal(code.includes("def _appearance_list_search_items("), search);
     assert.equal(code.includes("def _appearance_list_items("), !search);
     assert.equal(code.includes("def _appearance_library_source("), usesLibrary);
@@ -291,5 +301,11 @@ test("appearance.list variants pass strict SDK admission", async () => {
   ]) {
     const prepared = prepare(data);
     await admission.check(admission.prepare(prepared.request.code));
+    const native = preparePinnedPython(
+      prepared.request.code,
+      prepared.request.document,
+      prepared.request.resultMode
+    );
+    await admission.check(admission.prepare(native.code));
   }
 });
