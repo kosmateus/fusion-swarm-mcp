@@ -11,7 +11,6 @@ export const cadMethod: CadMethodModule = {
   roots: (input) => [
     "_document_status",
     ...cadDocumentPinPlan(input.document, { narrowNameCID: true }).roots,
-    "_cad_cast",
   ],
   conditions: (input) =>
     cadDocumentPinPlan(input.document, { narrowNameCID: true }).conditions,
@@ -32,11 +31,6 @@ export const cadMethod: CadMethodModule = {
       sourceId: "document.status.data-file",
       dependencies: [],
     },
-    {
-      symbol: "_cad_cast",
-      sourceId: "document.status.cast",
-      dependencies: [],
-    },
   ],
   sources: [
     ...cadDocumentPinSources,
@@ -54,12 +48,6 @@ export const cadMethod: CadMethodModule = {
       id: "document.status.data-file",
       filename: "src/cad/methods/document-status.py",
       symbol: "_document_data_file",
-    },
-    {
-      id: "document.status.cast",
-      filename: "src/cad/methods/document-status.py",
-      symbol: "_cad_cast",
-      importName: "typing.cast",
     },
   ],
   typingSources: [
@@ -103,12 +91,12 @@ export const cadMethod: CadMethodModule = {
         ? []
         : [
             "if TYPE_CHECKING:",
-            `    app = _cad_cast(_CadPinApplication[${pinDocumentType}], app)`,
+            `    app = _cad_document_cast(_CadPinApplication[${pinDocumentType}], app)`,
           ]),
-      `pin = _cad_cast(dict[str, object], json.loads(${JSON.stringify(pin)}))`,
+      `pin = _cad_document_cast(object, json.loads(${JSON.stringify(pin)}))`,
       ...cadDocumentPinPlan(document, { narrowNameCID: true }).selectionLines(),
       "if TYPE_CHECKING:",
-      "    doc = _cad_cast(adsk.core.Document, doc)",
+      "    doc = _cad_document_cast(adsk.core.Document, doc)",
       "print(json.dumps(_document_status(doc)))",
       "",
     ].join("\n");
