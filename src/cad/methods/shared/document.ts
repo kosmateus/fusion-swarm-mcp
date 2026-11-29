@@ -308,6 +308,13 @@ export const cadDocumentPinSources: readonly CadSourceReference[] = [
     id: pinSourceId("target-identity"),
     filename,
     symbol: "_cad_document_target_identity",
+    annotationBindings: [
+      {
+        symbol: "_CadPinApplicationT",
+        replacement: "_CadPinDocument",
+        when: "documentPinNarrowNameCID",
+      },
+    ],
   },
   {
     id: pinSourceId("validate-file-id"),
@@ -392,7 +399,10 @@ export interface CadDocumentPinSelectionExpressions {
   readonly document?: string;
 }
 
-export const cadDocumentPinPlan = (pin: DocumentPin) => {
+export const cadDocumentPinPlan = (
+  pin: DocumentPin,
+  options: { readonly narrowNameCID?: boolean } = {}
+) => {
   const hasVersion = pin.version !== undefined && pin.version !== null;
   const hasFileId = pin.fileId !== undefined && pin.fileId !== null;
   const fileIdOnly = hasFileId && !hasVersion;
@@ -407,6 +417,8 @@ export const cadDocumentPinPlan = (pin: DocumentPin) => {
     conditions: {
       documentPinFileId: fileIdOnly,
       documentPinVersion: hasVersion,
+      documentPinNarrowNameCID:
+        options.narrowNameCID === true && !hasFileId && !hasVersion,
     },
     selectionLines: ({
       app = "app",
