@@ -137,7 +137,7 @@ test("view.compare emits only its file-pair and exact document-pin payload", () 
   for (const required of [
     "def view_compare(",
     "def _cad_readonly_input_path(",
-    "def _cad_readonly_input_suffix(",
+    "def _cad_readonly_input_suffix_check(",
     "def _cad_readonly_input_file(",
     "def _cad_file_metadata(",
     "def _cad_document_pin_names(",
@@ -148,6 +148,16 @@ test("view.compare emits only its file-pair and exact document-pin payload", () 
     '"geometryVerified": False',
   ])
     assert.ok(code.includes(required), required);
+  for (const unnecessary of [
+    "def _cad_readonly_input_suffix(",
+    "_cad_readonly_input_suffix(",
+    "if suffixes:",
+    "paths: list[Path]",
+    "paths.append(",
+    "[_cad_file_metadata(path) for path in paths]",
+  ])
+    assert.ok(!code.includes(unnecessary), unnecessary);
+  assert.ok(code.includes("images.append(_cad_file_metadata(path))"));
   assert.equal(
     code.split("from typing import cast as _cad_document_cast").length - 1,
     1
@@ -200,12 +210,17 @@ assert calls == {
     "ValueError",
     "sorted",
     "_cad_readonly_input_path",
-    "_cad_readonly_input_suffix",
+    "_cad_readonly_input_suffix_check",
     "_cad_readonly_input_file",
     "_cad_file_metadata",
 }, calls
 assert sum(isinstance(node, ast.If) for node in ast.walk(handler)) == 2
 assert sum(isinstance(node, ast.For) for node in ast.walk(handler)) == 1
+assert not any(isinstance(node, ast.ListComp) for node in ast.walk(handler))
+assert not any(
+    isinstance(node, ast.Name) and node.id == "paths"
+    for node in ast.walk(handler)
+)
 `,
     ],
     { encoding: "utf8" }

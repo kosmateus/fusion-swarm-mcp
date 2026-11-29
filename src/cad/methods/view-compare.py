@@ -16,13 +16,12 @@ def view_compare(data: dict[str, object]) -> dict[str, object]:
         )
 
     suffixes = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff")
-    paths: list[Path] = []
+    images: list[dict[str, object]] = []
     for key in ("left", "right"):
         path = _cad_readonly_input_path(data[key], key)
-        _cad_readonly_input_suffix(path, suffixes)
+        _cad_readonly_input_suffix_check(path, suffixes)
         _cad_readonly_input_file(path)
-        paths.append(path)
-    images = [_cad_file_metadata(path) for path in paths]
+        images.append(_cad_file_metadata(path))
 
     return {
         "mode": "pair",

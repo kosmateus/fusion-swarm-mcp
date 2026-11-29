@@ -19,7 +19,7 @@ const definitions = [
     sourceId: "view.compare.handler",
     dependencies: [
       { symbol: "_cad_readonly_input_path" },
-      { symbol: "_cad_readonly_input_suffix" },
+      { symbol: "_cad_readonly_input_suffix_check" },
       { symbol: "_cad_readonly_input_file" },
       { symbol: "_cad_file_metadata" },
     ],
