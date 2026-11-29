@@ -216,6 +216,20 @@ const checkStrict = async (code: string) => {
   }
 };
 
+const strictFailureDetails = async (code: string) => {
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  try {
+    await admission.check(admission.prepare(code));
+  } catch (error) {
+    return typeof error === "object" && error !== null && "pythonCheck" in error
+      ? JSON.stringify(error.pythonCheck)
+      : String(error);
+  }
+  return "";
+};
+
 const importCount = (code: string, module: string) =>
   (
     code.match(
@@ -234,7 +248,7 @@ const assertNarrowNameCID = (code: string) => {
   assert.match(code, /documents: 'list\[_CadPinDocument\]'/);
 };
 
-test("raw alias snapshot emits only the reader, attribute cast, and SDK types", async () => {
+test("raw alias snapshot preserves documented null semantics under strict SDK admission", async () => {
   const code = preparePlan(
     "fixture.entity-context.alias-snapshot",
     cadEntityAliasSnapshotPlan,
@@ -254,6 +268,7 @@ test("raw alias snapshot emits only the reader, attribute cast, and SDK types", 
     1
   );
   assert.equal((code.match(/^from typing import cast$/gm) ?? []).length, 0);
+  assert.equal(code.includes("_cad_cast"), true);
   assert.equal(code.includes("_cad_document_pin_names"), false);
   assert.equal((code.match(/def _cad_alias_snapshot\(/g) ?? []).length, 1);
   assert.equal(
@@ -266,11 +281,11 @@ test("raw alias snapshot emits only the reader, attribute cast, and SDK types", 
   );
   for (const required of [
     "def _cad_alias_snapshot(",
-    "root.attributes.itemByName(_CAD_ALIAS_GROUP, name)",
-    "adsk.core.Attribute | None",
+    "alias = _cad_cast(",
+    "'adsk.core.Attribute | None'",
+    "root.attributes.itemByName(_CAD_ALIAS_GROUP, name))",
     "alias.value if alias is not None else None",
     "fmcad.aliases",
-    "from typing import cast as _cad_cast",
   ]) {
     assert.ok(code.includes(required), required);
   }
@@ -290,6 +305,15 @@ test("raw alias snapshot emits only the reader, attribute cast, and SDK types", 
   }
 
   await checkStrict(code);
+  const directSdkResult = code.replace(
+    /alias = _cad_cast\(\s*'adsk\.core\.Attribute \| None',\s*(root\.attributes\.itemByName\(_CAD_ALIAS_GROUP, name\))\)/,
+    "alias = $1"
+  );
+  assert.notEqual(directSdkResult, code);
+  assert.match(
+    await strictFailureDetails(directSdkResult),
+    /reportUnnecessaryComparison/
+  );
   runPython(
     code,
     [
@@ -339,6 +363,7 @@ test("raw alias assertion detects exact value and absence changes without a reso
     1
   );
   assert.equal((code.match(/^from typing import cast$/gm) ?? []).length, 0);
+  assert.equal(code.includes("_cad_cast"), true);
   assert.equal(code.includes("_cad_document_pin_names"), false);
   for (const required of [
     "def _cad_alias_snapshot(",
