@@ -304,14 +304,24 @@ test("camera.save fileId pin emits only file identity guards", async () => {
   assert.match(code, /document\.fileId must be an exact identity/);
   assert.match(code, /doc-file-id mismatch/);
   assert.match(code, /_CadPinFileDataFile/);
-  assert.match(
-    code,
-    /app = _cad_document_cast\("_CadPinApplication\[_CadPinFileIdDocument\]", adsk\.core\.Application\.get\(\)\)/
+  assert.match(code, /^app = adsk\.core\.Application\.get\(\)$/m);
+  assert.match(code, /camera_save\(app, doc\)/);
+  assert.ok(
+    code.includes(
+      "app.documents.item(index) for index in range(app.documents.count)"
+    )
   );
-  assert.match(
+  assert.doesNotMatch(code, /_cad_document_cast\("_CadPinApplication\[/);
+  assert.doesNotMatch(
     code,
-    /camera_save\(_cad_document_cast\("adsk\.core\.Application", app\)/
+    /_cad_document_cast\("adsk\.core\.(?:Application|Document)",/
   );
+  assert.doesNotMatch(
+    code,
+    /_CAD_GENERIC|class _CadPinDocuments|class _CadPinApplication/
+  );
+  assert.match(code, /_CadPinApplicationT = _CAD_TYPEVAR/);
+  assert.match(code, /documents: "list\[_CadPinApplicationT\]"/);
   assert.doesNotMatch(code, /^from typing import cast$/m);
   assert.match(code, /^from typing import cast as _cad_document_cast$/m);
   assert.doesNotMatch(code, /\bcast\(/);
@@ -321,7 +331,10 @@ test("camera.save fileId pin emits only file identity guards", async () => {
     code,
     /json\.loads\(|request\s*=|cast\("dict\[str, object\]"/
   );
-  assert.match(code, /_cad_document_cast\("adsk\.core\.Document", doc\)/);
+  assert.doesNotMatch(
+    code,
+    /_cad_document_cast\("adsk\.core\.Document", doc\)/
+  );
   assert.match(code, /_cad_document_pin_fields\(pin\)/);
   assert.doesNotMatch(
     code,
@@ -388,14 +401,24 @@ test("camera.save version pin retains exact file and version guards", async () =
   assert.match(code, /_CadPinVersionDocument/);
   assert.match(code, /_CadPinVersionDataFile/);
   assert.match(code, /versionNumber/);
-  assert.match(
-    code,
-    /app = _cad_document_cast\("_CadPinApplication\[_CadPinVersionDocument\]", adsk\.core\.Application\.get\(\)\)/
+  assert.match(code, /^app = adsk\.core\.Application\.get\(\)$/m);
+  assert.match(code, /camera_save\(app, doc\)/);
+  assert.ok(
+    code.includes(
+      "app.documents.item(index) for index in range(app.documents.count)"
+    )
   );
-  assert.match(
+  assert.doesNotMatch(code, /_cad_document_cast\("_CadPinApplication\[/);
+  assert.doesNotMatch(
     code,
-    /camera_save\(_cad_document_cast\("adsk\.core\.Application", app\)/
+    /_cad_document_cast\("adsk\.core\.(?:Application|Document)",/
   );
+  assert.doesNotMatch(
+    code,
+    /_CAD_GENERIC|class _CadPinDocuments|class _CadPinApplication/
+  );
+  assert.match(code, /_CadPinApplicationT = _CAD_TYPEVAR/);
+  assert.match(code, /documents: "list\[_CadPinApplicationT\]"/);
   assert.doesNotMatch(code, /^from typing import cast$/m);
   assert.match(code, /^from typing import cast as _cad_document_cast$/m);
   assert.doesNotMatch(code, /\bcast\(/);
@@ -405,7 +428,10 @@ test("camera.save version pin retains exact file and version guards", async () =
     code,
     /json\.loads\(|request\s*=|cast\("dict\[str, object\]"/
   );
-  assert.match(code, /_cad_document_cast\("adsk\.core\.Document", doc\)/);
+  assert.doesNotMatch(
+    code,
+    /_cad_document_cast\("adsk\.core\.Document", doc\)/
+  );
   assert.match(code, /_cad_document_pin_fields\(pin\)/);
   assert.doesNotMatch(
     code,

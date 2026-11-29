@@ -114,19 +114,11 @@ export const cadMethod: CadMethodModule = {
   buildWrapper: ({ document }) => {
     const pinLiteral = JSON.stringify(document);
     const pinPlan = cameraSavePinPlan(document);
-    const pinDocumentType =
-      document.version !== undefined && document.version !== null
-        ? "_CadPinVersionDocument"
-        : document.fileId !== undefined && document.fileId !== null
-          ? "_CadPinFileIdDocument"
-          : "_CadPinDocument";
     const narrowNameCID = pinPlan.conditions.documentPinNarrowNameCID;
-    const app = narrowNameCID
-      ? "app = adsk.core.Application.get()"
-      : `app = _cad_document_cast("_CadPinApplication[${pinDocumentType}]", adsk.core.Application.get())`;
-    const appArgument = narrowNameCID
-      ? "app"
-      : '_cad_document_cast("adsk.core.Application", app)';
+    const app = "app = adsk.core.Application.get()";
+    const documentArgument = narrowNameCID
+      ? '_cad_document_cast("adsk.core.Document", doc)'
+      : "doc";
     const pinLines = narrowNameCID
       ? pinPlan.selectionLines({ pin: pinLiteral })
       : [
@@ -138,7 +130,7 @@ export const cadMethod: CadMethodModule = {
       app,
       ...pinLines,
       "_cad_document_design(doc)",
-      `print(json.dumps(camera_save(${appArgument}, _cad_document_cast("adsk.core.Document", doc)), allow_nan=False))`,
+      `print(json.dumps(camera_save(app, ${documentArgument}), allow_nan=False))`,
       "",
     ].join("\n");
   },
