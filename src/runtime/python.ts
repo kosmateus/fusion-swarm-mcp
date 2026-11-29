@@ -5,9 +5,6 @@ import type { DocumentPin } from "../contracts";
  * The admission checker analyzes both the wrapper and the literal compile unit. */
 export const preparePinnedPython = (code: string, document: DocumentPin) => {
   const sourceHash = createHash("sha256").update(code, "utf8").digest("hex");
-  const returnValue = code.includes("_mcp_result")
-    ? 'str(_swarm_scope["_mcp_result"]) if _swarm_scope.get("_mcp_result") is not None else None'
-    : "None";
   const source = `import adsk.core
 import os as _swarm_os
 import json as _swarm_json
@@ -54,7 +51,7 @@ _swarm_scope: dict[str, object] = {"__name__": "__main__"}
 exec(compile(${JSON.stringify(code)}, "<swarm-caller>", "exec"), _swarm_scope)
 if _swarm_document.isValid and _swarm_document.creationId != ${JSON.stringify(document.creationId)}:
     raise ValueError("DOCUMENT_IDENTITY_MISMATCH")
-_mcp_result = _swarm_json.dumps({"swarmSourceHash": ${JSON.stringify(sourceHash)}, "pid": _swarm_os.getpid(), "document": {"name": ${JSON.stringify(document.name)}, "creationId": ${JSON.stringify(document.creationId)}}, "returnValue": ${returnValue}})
+_mcp_result = _swarm_json.dumps({"swarmSourceHash": ${JSON.stringify(sourceHash)}, "pid": _swarm_os.getpid(), "document": {"name": ${JSON.stringify(document.name)}, "creationId": ${JSON.stringify(document.creationId)}}, "returnValue": str(_swarm_scope["_mcp_result"]) if _swarm_scope.get("_mcp_result") is not None else None})
 `;
   return Object.freeze({
     code: source,

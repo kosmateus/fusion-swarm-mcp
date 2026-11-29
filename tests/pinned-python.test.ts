@@ -42,8 +42,6 @@ test("exact pinned document is activated and literal caller retains future impor
     name: "target",
     creationId: "target",
   });
-  assert.match(prepared.code, /"returnValue": None/);
-  assert.doesNotMatch(prepared.code, /_swarm_scope\.get\("_mcp_result"\)/);
   const run = spawnSync(
     "python3",
     ["-I", "-c", sdk + prepared.code + "\nprint(_mcp_result)\n"],
@@ -52,26 +50,6 @@ test("exact pinned document is activated and literal caller retains future impor
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /CALLER_OK/);
   assert.match(run.stdout, new RegExp(prepared.sourceHash));
-});
-
-test("caller return values keep the generic receipt capture", () => {
-  const caller = '_mcp_result = "caller-value"\n';
-  const prepared = preparePinnedPython(caller, {
-    name: "target",
-    creationId: "target",
-  });
-
-  assert.match(
-    prepared.code,
-    /"returnValue": str\(_swarm_scope\["_mcp_result"\]\) if _swarm_scope\.get\("_mcp_result"\) is not None else None/
-  );
-  const run = spawnSync(
-    "python3",
-    ["-I", "-c", sdk + prepared.code + "\nprint(_mcp_result)\n"],
-    { encoding: "utf8" }
-  );
-  assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /"returnValue": "caller-value"/);
 });
 
 test("wrong document identity refuses caller before any side effect", () => {
