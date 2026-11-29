@@ -144,7 +144,6 @@ test("compiled animation.capabilities pins one document and emits only its minim
   assert.deepEqual(prepared.request.document, document);
   for (const required of [
     "def _animation_capabilities(",
-    "def _cad_document_pin_fields(",
     "def _cad_document_target_identity(",
     "def _cad_document_design(",
     "type(manager)",
@@ -152,12 +151,12 @@ test("compiled animation.capabilities pins one document and emits only its minim
     'getattr(manager_type, "storyboards", None)',
     'getattr(_cad_document_fusion, "Storyboards", None)',
     "_cad_document_cast",
-    "_cad_document_pin_fields(",
     ".documents.item(index)",
     "animationManager",
     "activateAnimationWorkspace",
     "doc.creationId",
     "doc-id mismatch",
+    `_cad_document_target_identity([app.documents.item(index) for index in range(app.documents.count)], ${JSON.stringify(document.name)}, ${JSON.stringify(document.creationId)})`,
     "No exposed stable action-creation interface",
     '"operation": "animation.seek"',
   ])
@@ -165,6 +164,8 @@ test("compiled animation.capabilities pins one document and emits only its minim
   for (const unnecessary of [
     "def _cad_document_target(",
     "def _cad_document_pin_identity(",
+    "def _cad_document_pin_fields(",
+    "_cad_document_pin_fields({",
     "def _cad_document_pin_validate_file_id(",
     "def _cad_document_pin_validate_version(",
     "def _cad_document_pin_verify_file_id(",
@@ -353,19 +354,23 @@ test("prepared document-pin variants use host literals and preserve optional gua
     const pinLiteral = JSON.stringify(pin);
     const expectedLiteralUse =
       index === 0
-        ? `_cad_document_pin_fields(${pinLiteral})`
+        ? `_cad_document_target_identity([app.documents.item(index) for index in range(app.documents.count)], ${JSON.stringify(pin.name)}, ${JSON.stringify(pin.creationId)})`
         : `pin: dict[str, object] = ${pinLiteral}`;
     assert.ok(code.includes(expectedLiteralUse), expectedLiteralUse);
     assert.doesNotMatch(
       code,
       /json\.loads\(|\brequest\b|_cad_document_pin_names|_cad_document_pin_identity|isinstance\(pin, dict\)|_cad_document_cast\("dict\[str, object\]", pin\)/
     );
-    assert.match(
-      code,
-      index === 0
-        ? /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(/
-        : /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(pin\)/
-    );
+    if (index === 0)
+      assert.doesNotMatch(
+        code,
+        /def _cad_document_pin_fields\(|_cad_document_pin_fields\(/
+      );
+    else
+      assert.match(
+        code,
+        /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(pin\)/
+      );
     const execution = spawnSync(
       "python3",
       ["-I", "-S", "-B", "-c", pythonHarness],
