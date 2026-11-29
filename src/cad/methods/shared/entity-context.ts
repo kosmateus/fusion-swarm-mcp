@@ -13,7 +13,7 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
     "_cad_owner",
     "_cad_unique",
     "_cad_require_result",
-    "_CAD_ALIAS_GROUP",
+    "_cad_alias_snapshot",
     "_CAD_KINDS",
     "_CAD_ORIGINS",
     "json",
@@ -27,6 +27,9 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
   _cad_owner: ["_cad_cast", "_cad_kind"],
   _cad_unique: [],
   _cad_require_result: [],
+  _cad_alias_snapshot: ["_CAD_ALIAS_GROUP"],
+  _cad_alias_assert_current: ["_cad_alias_snapshot"],
+  _cad_alias_assert_absent: ["_CAD_ALIAS_GROUP"],
   _CAD_ALIAS_GROUP: [],
   _CAD_KINDS: [],
   _CAD_ORIGINS: [],
@@ -49,6 +52,37 @@ export const cadEntityContextSources: readonly CadSourceReference[] =
     ...(symbol === "_cad_cast" ? { importName: "typing.cast" } : {}),
     ...(symbol === "json" ? { importName: "json" } : {}),
   }));
+
+const aliasSymbols = new Set([
+  "_cad_alias_snapshot",
+  "_cad_alias_assert_current",
+  "_cad_alias_assert_absent",
+  "_CAD_ALIAS_GROUP",
+]);
+
+const aliasSnapshotSymbols = new Set([
+  "_cad_alias_snapshot",
+  "_CAD_ALIAS_GROUP",
+]);
+
+const aliasAssertionSymbols = new Set([
+  "_cad_alias_snapshot",
+  "_cad_alias_assert_current",
+  "_CAD_ALIAS_GROUP",
+]);
+
+const aliasAbsenceAssertionSymbols = new Set([
+  "_cad_alias_assert_absent",
+  "_CAD_ALIAS_GROUP",
+]);
+
+export const cadEntityAliasDefinitions = cadEntityContextDefinitions.filter(
+  ({ symbol }) => aliasSymbols.has(symbol)
+);
+
+export const cadEntityAliasSources = cadEntityContextSources.filter(
+  ({ symbol }) => aliasSymbols.has(symbol)
+);
 
 export const cadEntityBodyCandidatesPlan = {
   roots: ["_cad_entity_candidate_bodies"],
@@ -291,6 +325,44 @@ export const cadEntityRootBodyContextTypingSources: readonly CadSourceReference[
       importName: "adsk.fusion",
     },
   ];
+
+export const cadEntityAliasTypingSources =
+  cadEntityRootBodyContextTypingSources.filter(
+    ({ importName }) => importName !== "adsk.core"
+  );
+
+export const cadEntityAliasSnapshotPlan = {
+  roots: ["_cad_alias_snapshot"],
+  definitions: cadEntityAliasDefinitions.filter(({ symbol }) =>
+    aliasSnapshotSymbols.has(symbol)
+  ),
+  sources: cadEntityAliasSources.filter(({ symbol }) =>
+    aliasSnapshotSymbols.has(symbol)
+  ),
+  typingSources: cadEntityAliasTypingSources,
+} as const;
+
+export const cadEntityAliasAssertionPlan = {
+  roots: ["_cad_alias_assert_current"],
+  definitions: cadEntityAliasDefinitions.filter(({ symbol }) =>
+    aliasAssertionSymbols.has(symbol)
+  ),
+  sources: cadEntityAliasSources.filter(({ symbol }) =>
+    aliasAssertionSymbols.has(symbol)
+  ),
+  typingSources: cadEntityAliasTypingSources,
+} as const;
+
+export const cadEntityAliasAbsenceAssertionPlan = {
+  roots: ["_cad_alias_assert_absent"],
+  definitions: cadEntityAliasDefinitions.filter(({ symbol }) =>
+    aliasAbsenceAssertionSymbols.has(symbol)
+  ),
+  sources: cadEntityAliasSources.filter(({ symbol }) =>
+    aliasAbsenceAssertionSymbols.has(symbol)
+  ),
+  typingSources: cadEntityAliasTypingSources,
+} as const;
 
 export const cadEntityRootBodyContextPlan = {
   roots: ["_cad_entity_root_body_context"],

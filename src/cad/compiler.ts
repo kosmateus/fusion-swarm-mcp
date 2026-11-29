@@ -90,6 +90,9 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       code: artifact.script,
       document: input.document,
       ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+      ...(method.resultMode === undefined
+        ? {}
+        : { resultMode: method.resultMode }),
     });
     return Object.freeze({
       operation: input.operation,

@@ -6,6 +6,8 @@ export type JsonValue =
   | readonly JsonValue[]
   | { readonly [key: string]: JsonValue };
 
+export type ResultMode = "capture" | "none";
+
 /** A target pin, not permission to select another document after admission. */
 export interface DocumentPin {
   readonly name: string;
@@ -19,6 +21,7 @@ export interface ExecuteRequest {
   readonly code: string;
   readonly document: DocumentPin;
   readonly timeoutMs?: number;
+  readonly resultMode?: ResultMode;
 }
 
 export type JobState =
