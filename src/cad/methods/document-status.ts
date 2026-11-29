@@ -1,16 +1,21 @@
 import type { CadMethodModule } from "../types";
 import {
-  cadDocumentDefinitions,
-  cadDocumentSources,
-  cadDocumentTypingSources,
+  cadDocumentPinDefinitions,
+  cadDocumentPinPlan,
+  cadDocumentPinSources,
+  cadDocumentPinTypingSources,
 } from "./shared/document";
 
 export const cadMethod: CadMethodModule = {
   operation: "document.status",
-  roots: ["_document_status", "_cad_document_target", "_cad_cast"],
-  conditions: {},
+  roots: (input) => [
+    "_document_status",
+    ...cadDocumentPinPlan(input.document).roots,
+    "_cad_cast",
+  ],
+  conditions: (input) => cadDocumentPinPlan(input.document).conditions,
   definitions: [
-    ...cadDocumentDefinitions,
+    ...cadDocumentPinDefinitions,
     {
       symbol: "_document_status",
       sourceId: "document.status.handler",
@@ -33,7 +38,7 @@ export const cadMethod: CadMethodModule = {
     },
   ],
   sources: [
-    ...cadDocumentSources,
+    ...cadDocumentPinSources,
     {
       id: "document.status.handler",
       filename: "src/cad/methods/document-status.py",
@@ -57,24 +62,7 @@ export const cadMethod: CadMethodModule = {
     },
   ],
   typingSources: [
-    ...cadDocumentTypingSources
-      .filter(
-        ({ id, symbol }) =>
-          id !== "shared.document.type.design" && symbol !== "_CadProducts"
-      )
-      .map((source) =>
-        source.symbol === "_CadDocument"
-          ? {
-              ...source,
-              members: [
-                "name",
-                "creationId",
-                "dataFile",
-                "allDocumentReferences",
-              ],
-            }
-          : source
-      ),
+    ...cadDocumentPinTypingSources,
     {
       id: "document.status.adsk-core",
       filename: "src/cad/methods/document-status.py",
@@ -96,14 +84,21 @@ export const cadMethod: CadMethodModule = {
     const pin = JSON.stringify(document);
     if (!pin) throw new Error("document.status requires an exact document pin");
 
+    const pinDocumentType =
+      document.version !== undefined && document.version !== null
+        ? "_CadPinVersionDocument"
+        : document.fileId !== undefined && document.fileId !== null
+          ? "_CadPinFileIdDocument"
+          : "_CadPinDocument";
+
     return [
       "import adsk.core",
       "import json",
       "app = adsk.core.Application.get()",
       "if TYPE_CHECKING:",
-      "    app = _cad_cast(_CadApplication, app)",
+      `    app = _cad_cast(_CadPinApplication[${pinDocumentType}], app)`,
       `pin = _cad_cast(dict[str, object], json.loads(${JSON.stringify(pin)}))`,
-      "doc = _cad_document_target(app, pin)",
+      ...cadDocumentPinPlan(document).selectionLines(),
       "if TYPE_CHECKING:",
       "    doc = _cad_cast(adsk.core.Document, doc)",
       "print(json.dumps(_document_status(doc)))",

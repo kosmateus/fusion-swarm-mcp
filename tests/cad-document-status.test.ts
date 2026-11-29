@@ -6,8 +6,12 @@ import test from "node:test";
 import { createCadRuntime } from "../src/cad";
 import { cadMethod } from "../src/cad/methods/document-status";
 import type { DocumentPin } from "../src/contracts";
+import { createPythonAdmission } from "../src/python";
 
 const sourceRoot = resolve(__dirname, "../..");
+const admission = createPythonAdmission({
+  typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+});
 
 test("document.status source behavior stays read-only", () => {
   const result = spawnSync(
@@ -54,10 +58,11 @@ test("public CAD compilation reads only the exactly pinned document", () => {
     prepared.sourceHash,
     createHash("sha256").update(source).digest("hex")
   );
-  assert.match(source, /def _cad_document_target\(/);
+  assert.match(source, /def _cad_document_target_identity\(/);
   assert.match(source, /def _document_data_file\(/);
   assert.match(source, /def _document_snapshot\(/);
   assert.match(source, /def _document_status\(/);
+  assert.doesNotMatch(source, /def _cad_document_target\(/);
   assert.doesNotMatch(source, /_cad_document_design|DesignProductType/);
   assert.doesNotMatch(source, /import adsk\.fusion|_CadProducts|\bproducts\b/);
   assert.match(source, /if document\.creationId != creation_id:/);
@@ -142,4 +147,57 @@ app = types.SimpleNamespace(
     folderId: "folder-1",
     projectId: "project-1",
   });
+});
+
+test("public compilation selects only pin guards while retaining status metadata", async () => {
+  const runtime = createCadRuntime({ sourceRoot, methods: [cadMethod] });
+  const prepare = (document: DocumentPin) =>
+    runtime.prepare({
+      operation: "document.status",
+      data: {},
+      document,
+      requestId: "document-status-pin-minimum",
+    }).request.code;
+  const namePin = { name: "Exact target", creationId: "target-creation" };
+  const nameCode = prepare(namePin);
+  const fileIdCode = prepare({ ...namePin, fileId: "file-1" });
+  const versionCode = prepare({ ...namePin, fileId: "file-1", version: 7 });
+
+  assert.match(nameCode, /def _cad_document_pin_names\(/);
+  assert.doesNotMatch(nameCode, /_cad_document_pin_identity/);
+  assert.match(nameCode, /def _cad_document_target_identity\(/);
+  assert.match(
+    nameCode,
+    /_cad_document_target_identity\(\[app\.documents\.item\(index\) for index in range\(app\.documents\.count\)\]/
+  );
+  assert.match(nameCode, /doc-id mismatch/);
+  assert.doesNotMatch(nameCode, /def _cad_document_target\(/);
+  assert.doesNotMatch(
+    nameCode,
+    /_cad_document_pin_(?:validate_file_id|validate_version|verify_file_id|verify_version|file_id_data_file|version_data_file)\(|_CadPin(?:FileId|Version)Document|_CadPin(?:File|Version)DataFile|\b_Cad(?:Document|DataFile|Application|Products)\b|doc-file-id mismatch|document\.version mismatch|isinstance\(collection, \(list, tuple\)\)|\|\s*list\[_CadPinApplicationT\]|\|\s*tuple\[_CadPinApplicationT/
+  );
+  assert.match(nameCode, /def _document_data_file\(/);
+  assert.match(nameCode, /adsk\.core\.DataFile \| None/);
+  assert.match(nameCode, /getattr\(file, "versionNumber", None\)/);
+  assert.match(nameCode, /dataFileError/);
+
+  assert.match(fileIdCode, /document\.fileId must be an exact identity/);
+  assert.match(fileIdCode, /_cad_document_pin_verify_file_id\(/);
+  assert.match(fileIdCode, /_CadPinFileIdDocument/);
+  assert.doesNotMatch(
+    fileIdCode,
+    /_cad_document_pin_(?:validate_version|verify_version|version_data_file)\(|_CadPinVersion(?:Document|DataFile)|document\.version requires/
+  );
+
+  assert.match(versionCode, /document\.version requires a file pin/);
+  assert.match(versionCode, /_cad_document_pin_verify_version\(/);
+  assert.match(versionCode, /_CadPinVersionDocument/);
+  assert.match(versionCode, /document\.version mismatch/);
+  assert.doesNotMatch(
+    versionCode,
+    /_cad_document_pin_(?:file_id_data_file|verify_file_id)\(|_CadPinFileIdDocument|\b_Cad(?:Document|DataFile|Application|Products)\b/
+  );
+
+  for (const code of [nameCode, fileIdCode, versionCode])
+    await admission.check(admission.prepare(code));
 });
