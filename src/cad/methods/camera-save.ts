@@ -26,6 +26,7 @@ const cameraSaveTypingSources = [
 
 export const cadMethod: CadMethodModule = {
   operation: "camera.save",
+  resultMode: "none",
   roots: (input) => [
     "camera_save",
     "_cad_document_design",
