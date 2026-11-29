@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { inspectFromCli } from "./capabilities";
+import { inspectFromCli, isCapabilityInspectionRoute } from "./capabilities";
 import { decodeExecuteRequest } from "../contracts";
 import { serveStdio } from "../mcp";
 import { startBrokerRuntime } from "../runtime/broker";
@@ -21,15 +21,28 @@ const help = `Usage: fs-cli <command> [--directory PATH]
   pause REQUEST_ID        Pause dispatch, idempotently
   resume REQUEST_ID       Resume dispatch, idempotently
 
-Commands connect to the shared broker, starting it when needed.
+Broker commands connect to the shared broker, starting it when needed.
+Capability inspection stays local without connecting to the broker.
 Execution request JSON requires document.name and document.creationId.
 `;
+
+const writeCapabilityInspection = (args: readonly string[]): void => {
+  const result = inspectFromCli(args);
+  process.stdout.write(
+    result === undefined ? help : JSON.stringify(result, null, 2) + "\n"
+  );
+};
 
 export const main = async (source: SourceFence) => {
   source.assert();
   const args = process.argv.slice(2);
-  if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
+  if (args.length === 0 || args[0] === "--help" || args[0] === "-h") {
     process.stdout.write(help);
+    return;
+  }
+  // Parse local option values before interpreting global-looking tokens.
+  if (isCapabilityInspectionRoute(args)) {
+    writeCapabilityInspection(args);
     return;
   }
   let directory = defaultQueueDirectory();
@@ -41,9 +54,12 @@ export const main = async (source: SourceFence) => {
     directory = path.resolve(value);
     args.splice(flag, 2);
   }
-  const route = args[0] === "cad" ? args.slice(1) : args;
-  if (route[0] === "capabilities" && route[1] === "inspect") {
-    process.stdout.write(JSON.stringify(inspectFromCli(args), null, 2) + "\n");
+  if (isCapabilityInspectionRoute(args)) {
+    writeCapabilityInspection(args);
+    return;
+  }
+  if (args.includes("--help") || args.includes("-h")) {
+    process.stdout.write(help);
     return;
   }
   const [command, argument] = args;

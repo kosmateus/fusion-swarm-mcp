@@ -324,3 +324,91 @@ test("CLI compatibility route and metadata preserve local search semantics", () 
   ])
     assert.throws(() => inspectFromCli(["capabilities", "inspect", ...tail]));
 });
+
+test("CLI does not confuse a printable purpose value with its directory option", () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-purpose-test-"));
+  const directory = path.join(parent, "never-start");
+  try {
+    for (const args of [
+      [
+        "capabilities",
+        "inspect",
+        "--data",
+        '{"limit":1}',
+        "--purpose",
+        "--directory",
+        "--directory",
+        directory,
+      ],
+      [
+        "--directory",
+        directory,
+        "capabilities",
+        "inspect",
+        "--data",
+        '{"limit":1}',
+        "--purpose",
+        "--directory",
+      ],
+      [
+        "capabilities",
+        "inspect",
+        "--data",
+        '{"limit":1}',
+        "--purpose",
+        "--help",
+        "--directory",
+        directory,
+      ],
+      [
+        "--directory",
+        directory,
+        "capabilities",
+        "inspect",
+        "--data",
+        '{"limit":1}',
+        "--purpose",
+        "--help",
+      ],
+      [
+        "capabilities",
+        "inspect",
+        "--data",
+        '{"limit":1}',
+        "--purpose",
+        "-h",
+        "--directory",
+        directory,
+      ],
+    ]) {
+      const child = spawnSync(
+        process.execPath,
+        [path.resolve("dist/cli/index.js"), ...args],
+        { encoding: "utf8", timeout: 15_000 }
+      );
+      assert.equal(child.status, 0, child.stderr);
+      assert.deepEqual(
+        JSON.parse(child.stdout),
+        executeCapabilityInspection({ data: { limit: 1 } })
+      );
+      assert.equal(fs.existsSync(directory), false);
+    }
+    const help = spawnSync(
+      process.execPath,
+      [
+        path.resolve("dist/cli/index.js"),
+        "--directory",
+        directory,
+        "capabilities",
+        "inspect",
+        "--help",
+      ],
+      { encoding: "utf8", timeout: 15_000 }
+    );
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /Usage: fs-cli/);
+    assert.equal(fs.existsSync(directory), false);
+  } finally {
+    fs.rmSync(parent, { recursive: true });
+  }
+});
