@@ -4,6 +4,7 @@ import type {
   ExecuteRequest,
   JobView,
   JsonValue,
+  ResultMode,
 } from "../contracts";
 import type { PreparedPythonArtifact } from "../python/types";
 
@@ -45,6 +46,7 @@ export interface CadMethodBuildInput {
 /** One independently-owned CAD operation module and its exact Python source plan. */
 export interface CadMethodModule {
   readonly operation: string;
+  readonly resultMode?: ResultMode;
   readonly roots:
     readonly string[] | ((input: CadMethodBuildInput) => readonly string[]);
   readonly conditions:

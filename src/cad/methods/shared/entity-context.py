@@ -41,6 +41,24 @@ _CAD_ORIGINS = {'XY': 'xYConstructionPlane', 'XZ': 'xZConstructionPlane',
                 'origin': 'originConstructionPoint'}
 
 
+def _cad_alias_snapshot(
+        root: 'adsk.fusion.Component', name: str) -> 'str | None':
+    return getattr(
+        root.attributes.itemByName(_CAD_ALIAS_GROUP, name), 'value', None)
+
+
+def _cad_alias_assert_current(
+        root: 'adsk.fusion.Component', name: str, expected: str) -> None:
+    if _cad_alias_snapshot(root, name) != expected:
+        raise RuntimeError('Entity alias changed after its reference snapshot')
+
+
+def _cad_alias_assert_absent(
+        root: 'adsk.fusion.Component', name: str) -> None:
+    if bool(root.attributes.itemByName(_CAD_ALIAS_GROUP, name)):
+        raise RuntimeError('Entity alias changed after its reference snapshot')
+
+
 def _cad_items(collection: '_CadItemCollection[_CadItem] | list[_CadItem] | tuple[_CadItem, ...]') -> 'list[_CadItem]':
     if isinstance(collection, (list, tuple)):
         return list(collection)
@@ -288,9 +306,9 @@ class CadContext:
                 candidates += list(self._entities('component')) + list(self._entities('occurrence'))
             matches = [e for e in candidates if _cad_cast('str | None', getattr(e, 'name', None)) == name or
                        (_cad_kind(e) == 'occurrence' and _cad_cast('adsk.fusion.Occurrence', e).fullPathName == name)]
-            alias = _cad_cast('adsk.core.Attribute | None', self.root.attributes.itemByName(_CAD_ALIAS_GROUP, name))
-            if alias:
-                target = resolve_reference(_cad_cast(object, json.loads(alias.value)), None)
+            alias_snapshot = _cad_alias_snapshot(self.root, name)
+            if alias_snapshot is not None:
+                target = resolve_reference(_cad_cast(object, json.loads(alias_snapshot)), None)
                 if (not kind or _cad_kind(target) == kind) and (_cad_owner(target) == component or
                                                                 _cad_kind(target) in ('component', 'occurrence', 'parameter')):
                     target_context = _cad_cast('adsk.fusion.Occurrence | None', getattr(target, 'assemblyContext', None))
