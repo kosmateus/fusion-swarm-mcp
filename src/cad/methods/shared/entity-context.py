@@ -43,10 +43,8 @@ _CAD_ORIGINS = {'XY': 'xYConstructionPlane', 'XZ': 'xZConstructionPlane',
 
 def _cad_alias_snapshot(
         root: 'adsk.fusion.Component', name: str) -> 'str | None':
-    alias = _cad_cast(
-        'adsk.core.Attribute | None',
-        root.attributes.itemByName(_CAD_ALIAS_GROUP, name))
-    return alias.value if alias is not None else None
+    return getattr(
+        root.attributes.itemByName(_CAD_ALIAS_GROUP, name), 'value', None)
 
 
 def _cad_alias_assert_current(

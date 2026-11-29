@@ -27,7 +27,7 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
   _cad_owner: ["_cad_cast", "_cad_kind"],
   _cad_unique: [],
   _cad_require_result: [],
-  _cad_alias_snapshot: ["_CAD_ALIAS_GROUP", "_cad_cast"],
+  _cad_alias_snapshot: ["_CAD_ALIAS_GROUP"],
   _cad_alias_assert_current: ["_cad_alias_snapshot"],
   _cad_alias_assert_absent: ["_CAD_ALIAS_GROUP"],
   _CAD_ALIAS_GROUP: [],
@@ -58,20 +58,17 @@ const aliasSymbols = new Set([
   "_cad_alias_assert_current",
   "_cad_alias_assert_absent",
   "_CAD_ALIAS_GROUP",
-  "_cad_cast",
 ]);
 
 const aliasSnapshotSymbols = new Set([
   "_cad_alias_snapshot",
   "_CAD_ALIAS_GROUP",
-  "_cad_cast",
 ]);
 
 const aliasAssertionSymbols = new Set([
   "_cad_alias_snapshot",
   "_cad_alias_assert_current",
   "_CAD_ALIAS_GROUP",
-  "_cad_cast",
 ]);
 
 const aliasAbsenceAssertionSymbols = new Set([
