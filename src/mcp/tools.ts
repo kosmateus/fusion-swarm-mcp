@@ -55,6 +55,7 @@ export const tools = [
           minimum: 1,
           maximum: 2_147_483_647,
         },
+        resultMode: { type: "string", enum: ["capture", "none"] },
       },
     },
   },

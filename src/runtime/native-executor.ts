@@ -231,7 +231,8 @@ export const createNativeExecutor = (options: {
         throw new Error("Submitted Python source hash changed");
       const wrapper = preparePinnedPython(
         input.request.code,
-        input.request.document
+        input.request.document,
+        input.request.resultMode
       );
       const certificate = await options.admission.check(
         options.admission.prepare(wrapper.code)
