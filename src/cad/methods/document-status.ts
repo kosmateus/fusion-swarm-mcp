@@ -16,7 +16,10 @@ export const cadMethod: CadMethodModule = {
   operation: "document.status",
   roots: (input) => [
     "_document_status",
-    "_cad_document_cast",
+    ...(cadDocumentStatusPinPlan(input.document).conditions
+      .documentPinNarrowNameCID
+      ? ["_cad_document_cast"]
+      : []),
     ...cadDocumentStatusPinPlan(input.document).roots,
   ],
   conditions: (input) => cadDocumentStatusPinPlan(input.document).conditions,
@@ -82,29 +85,20 @@ export const cadMethod: CadMethodModule = {
     const pin = JSON.stringify(document);
     if (!pin) throw new Error("document.status requires an exact document pin");
 
-    const pinDocumentType =
-      document.version !== undefined && document.version !== null
-        ? "_CadPinVersionDocument"
-        : document.fileId !== undefined && document.fileId !== null
-          ? "_CadPinFileIdDocument"
-          : "_CadPinDocument";
-
     return [
       "import adsk.core",
       "import json",
       "app = adsk.core.Application.get()",
-      ...(narrowNameCID
-        ? []
-        : [
-            "if TYPE_CHECKING:",
-            `    app = _cad_document_cast(_CadPinApplication[${pinDocumentType}], app)`,
-            `pin: dict[str, object] = ${pin}`,
-          ]),
+      ...(narrowNameCID ? [] : [`pin: dict[str, object] = ${pin}`]),
       ...cadDocumentStatusPinPlan(document).selectionLines({
         pin: narrowNameCID ? pin : "pin",
       }),
-      "if TYPE_CHECKING:",
-      "    doc = _cad_document_cast(adsk.core.Document, doc)",
+      ...(narrowNameCID
+        ? [
+            "if TYPE_CHECKING:",
+            "    doc = _cad_document_cast(adsk.core.Document, doc)",
+          ]
+        : []),
       "print(json.dumps(_document_status(doc)))",
       "",
     ].join("\n");
