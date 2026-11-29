@@ -9,6 +9,7 @@ const filename = "src/cad/methods/checkpoint-list.py";
 
 export const cadMethod: CadMethodModule = {
   operation: "checkpoint.list",
+  resultMode: "none",
   roots: ["checkpoint_list"],
   conditions: {},
   definitions: [
@@ -19,7 +20,7 @@ export const cadMethod: CadMethodModule = {
       dependencies: [
         { symbol: "Path" },
         { symbol: "cast" },
-        { symbol: "_cad_file_metadata" },
+        { symbol: "_cad_file_metadata_size" },
       ],
     },
     {
