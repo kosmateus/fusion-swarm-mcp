@@ -95,7 +95,10 @@ const liveFixtureMethod = (
   scope: "design" | "library",
   search?: string
 ): CadMethodModule => {
-  const pinPlan = cadDocumentPinPlan(liveFixturePin, { narrowNameCID: true });
+  const pinPlan = cadDocumentPinPlan(liveFixturePin, {
+    narrowNameCID: true,
+    knownPinDictionary: true,
+  });
   const data = {
     ...(scope === "library" ? { library: "library-exact" } : {}),
     ...(search ? { search } : {}),
@@ -106,6 +109,7 @@ const liveFixtureMethod = (
     operation: `fixture.${kind}-list-${scope}`,
     roots: () => [
       ...pinPlan.roots,
+      "_cad_document_cast",
       ...(scope === "design" ? ["_cad_document_design"] : []),
       ...(scope === "library" ? ["_cad_style_library_source"] : []),
       ...(search ? ["_cad_style_search_items"] : ["_cad_style_items"]),
@@ -122,7 +126,6 @@ const liveFixtureMethod = (
       ...cadStyleListTypingSources,
     ],
     buildWrapper: ({ document }) => {
-      const encoded = JSON.stringify(JSON.stringify({ data, document }));
       const collection =
         scope === "library"
           ? [
@@ -144,11 +147,10 @@ const liveFixtureMethod = (
       return [
         "import adsk.core",
         "import json",
-        `request = _cad_document_cast("dict[str, object]", json.loads(${encoded}))`,
+        `pin: dict[str, object] = ${JSON.stringify(document)}`,
         "application = adsk.core.Application.get()",
         ...pinPlan.selectionLines({
           app: "application",
-          pin: 'request["document"]',
         }),
         'libraries = _cad_document_cast("_CadStyleCollection", application.materialLibraries)',
         ...collection,
@@ -475,17 +477,18 @@ test("all six prepared style-list variants are minimal and executable", async ()
     );
     assert.match(code, /application = adsk\.core\.Application\.get\(\)/);
     assert.doesNotMatch(code, /app = cast\(['"]_CadPinApplication/);
-    assert.equal(
-      [...code.matchAll(/^from typing import cast as _cad_document_cast$/gm)]
-        .length,
-      1
-    );
     assert.doesNotMatch(code, /^from typing import cast$/m);
+    assert.ok(
+      code.includes(
+        `pin: dict[str, object] = ${JSON.stringify(liveFixturePin)}`
+      )
+    );
+    assert.doesNotMatch(code, /json\.loads|request\["document"\]/);
+    assert.match(code, /_cad_document_pin_fields\(pin\)/);
     assert.doesNotMatch(
       code,
-      /pin = cast\("dict\[str, object\]", request\["document"\]\)/
+      /_cad_document_pin_names|_cad_document_pin_identity/
     );
-    assert.match(code, /_cad_document_pin_names\(request\["document"\]\)/);
     assert.equal(
       [...code.matchAll(/from typing import Protocol(?: as \w+)?/g)].length,
       1
