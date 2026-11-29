@@ -36,12 +36,13 @@ export const cadMethod: CadMethodModule = {
   roots: ({ document }) => [
     "checkpoint_inspect",
     "_cad_readonly_input_path",
-    "_cad_readonly_input_suffix",
+    "_cad_readonly_input_suffix_check",
     "_cad_readonly_input_file",
     "_cad_file_metadata",
-    ...cadDocumentPinPlan(document).roots,
+    ...cadDocumentPinPlan(document, { narrowNameCID: true }).roots,
   ],
-  conditions: ({ document }) => cadDocumentPinPlan(document).conditions,
+  conditions: ({ document }) =>
+    cadDocumentPinPlan(document, { narrowNameCID: true }).conditions,
   definitions: [
     ...cadDocumentPinDefinitions,
     ...cadReadOnlyFileDefinitions,
@@ -50,7 +51,7 @@ export const cadMethod: CadMethodModule = {
       sourceId: "checkpoint.inspect.handler",
       dependencies: [
         { symbol: "_cad_readonly_input_path" },
-        { symbol: "_cad_readonly_input_suffix" },
+        { symbol: "_cad_readonly_input_suffix_check" },
         { symbol: "_cad_readonly_input_file" },
         { symbol: "_cad_file_metadata" },
       ],
@@ -71,9 +72,8 @@ export const cadMethod: CadMethodModule = {
   ],
   buildWrapper: ({ data, document }) => {
     const path = checkpointPath(data);
-    const pin = JSON.stringify(document);
-    if (!pin)
-      throw new Error("checkpoint.inspect requires an exact document pin");
+    const pinPlan = cadDocumentPinPlan(document, { narrowNameCID: true });
+    const narrowNameCID = pinPlan.conditions.documentPinNarrowNameCID === true;
     const hasVersion =
       document.version !== undefined && document.version !== null;
     const hasFileId = document.fileId !== undefined && document.fileId !== null;
@@ -82,14 +82,22 @@ export const cadMethod: CadMethodModule = {
       : hasFileId
         ? "_CadPinFileIdDocument"
         : "_CadPinDocument";
+    const pinFields = [
+      `"name": ${JSON.stringify(document.name)}`,
+      `"creationId": ${JSON.stringify(document.creationId)}`,
+      ...(hasFileId ? [`"fileId": ${JSON.stringify(document.fileId)}`] : []),
+      ...(hasVersion ? [`"version": ${JSON.stringify(document.version)}`] : []),
+    ];
 
     return [
       "import adsk.core",
       "import json",
-      "from typing import cast",
-      `app = cast("_CadPinApplication[${pinDocumentType}]", adsk.core.Application.get())`,
-      `pin = cast("dict[str, object]", json.loads(${JSON.stringify(pin)}))`,
-      ...cadDocumentPinPlan(document).selectionLines(),
+      ...(!narrowNameCID ? ["from typing import cast"] : []),
+      narrowNameCID
+        ? "app = adsk.core.Application.get()"
+        : `app = cast("_CadPinApplication[${pinDocumentType}]", adsk.core.Application.get())`,
+      `pin: dict[str, object] = {${pinFields.join(", ")}}`,
+      ...pinPlan.selectionLines(),
       `print(json.dumps(checkpoint_inspect(${JSON.stringify(path)}), allow_nan=False))`,
       "",
     ].join("\n");
