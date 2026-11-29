@@ -7,6 +7,7 @@ import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import { cadMethod } from "../src/cad/methods/material-list";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const sourceRoot = path.resolve(__dirname, "../..");
 const document: DocumentPin = {
@@ -114,6 +115,22 @@ test("material.list is discovered as one public CAD method", () => {
     methods.filter((method) => method.operation === "material.list").length,
     1
   );
+});
+
+test("material.list sends a native envelope without caller-result capture", () => {
+  const prepared = prepare();
+  assert.equal(prepared.request.resultMode, "none");
+
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode
+  );
+  assert.doesNotMatch(native.code, /_swarm_scope\["_mcp_result"\]/);
+  assert.doesNotMatch(native.code, /_swarm_scope\.get\("_mcp_result"\)/);
+  assert.doesNotMatch(native.code, /str\(_swarm_scope/);
+  assert.match(native.code, /"returnValue": None/);
+  assert.match(native.code, /_mcp_result = _swarm_json\.dumps/);
 });
 
 test("material.list compiles the absolute minimum for each listing input", () => {
