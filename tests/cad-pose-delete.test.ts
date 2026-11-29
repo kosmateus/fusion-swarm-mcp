@@ -1,0 +1,413 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import test from "node:test";
+import { createCadRuntime, loadCadMethodModules } from "../src/cad";
+import { cadMethod } from "../src/cad/methods/pose-delete";
+import type { BrokerPort, DocumentPin, JsonValue } from "../src/contracts";
+import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
+
+const sourceRoot = path.resolve(__dirname, "../..");
+const methods = loadCadMethodModules(
+  path.resolve(__dirname, "../src/cad/methods")
+);
+const runtime = createCadRuntime({ sourceRoot, methods: [cadMethod] });
+const data = {
+  schemaVersion: 1,
+  frame: "component",
+  name: "TargetPose",
+  confirm: true,
+};
+const document: DocumentPin = {
+  name: "Pose fixture",
+  creationId: "pose-owned",
+};
+
+const prepare = (
+  input: JsonValue = data,
+  pin: DocumentPin = document,
+  requestId = "pose-delete-offline"
+) =>
+  runtime.prepare({
+    operation: "pose.delete",
+    data: input,
+    document: pin,
+    requestId,
+  });
+
+const pythonHarness = (
+  code: string,
+  initialIndex?: string,
+  addResult: "attribute" | "none" | "false" = "attribute"
+) => String.raw`
+import contextlib, io, json, sys, types
+
+adsk = types.ModuleType("adsk")
+adsk.__path__ = []
+adsk.core = types.ModuleType("adsk.core")
+adsk.fusion = types.ModuleType("adsk.fusion")
+sys.modules.update({"adsk": adsk, "adsk.core": adsk.core, "adsk.fusion": adsk.fusion})
+
+class Attribute:
+    def __init__(self, value):
+        self.value = value
+
+class Attributes:
+    def __init__(self, initial, add_result):
+        self.values = {}
+        self.add_result = add_result
+        self.reads = []
+        self.writes = []
+        if initial is not None:
+            self.values[("fmcad.pose", "__index__")] = Attribute(initial)
+    def itemByName(self, group, name):
+        self.reads.append((group, name))
+        return self.values.get((group, name))
+    def add(self, group, name, value):
+        self.writes.append((group, name, value))
+        self.values[(group, name)] = Attribute(value)
+        if self.add_result == "none":
+            return None
+        if self.add_result == "false":
+            return False
+        return self.values[(group, name)]
+
+raw_index = ${initialIndex === undefined ? "None" : JSON.stringify(initialIndex)}
+attributes = Attributes(raw_index, ${JSON.stringify(addResult)})
+root = types.SimpleNamespace(attributes=attributes)
+design = types.SimpleNamespace(rootComponent=root)
+adsk.fusion.Design = types.SimpleNamespace(
+    cast=lambda value: value if value is design else None
+)
+
+class Items:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+    def item(self, index):
+        return self.values[index]
+
+class Document:
+    def __init__(self, name, creation_id, product):
+        self.name = name
+        self.creationId = creation_id
+        self.allDocumentReferences = types.SimpleNamespace(count=0)
+        self.products = types.SimpleNamespace(
+            itemByProductType=lambda kind: product if kind == "DesignProductType" else None
+        )
+
+target = Document("Pose fixture", "pose-owned", design)
+peer = Document("Peer", "peer-owned", types.SimpleNamespace())
+app = types.SimpleNamespace(
+    documents=Items([peer, target]),
+    activeDocument=peer,
+)
+adsk.core.Application = types.SimpleNamespace(get=lambda: app)
+
+joint_state = {"rotation": 0.25, "slide": 4.0}
+joint_before = json.dumps(joint_state, sort_keys=True)
+captured = io.StringIO()
+try:
+    with contextlib.redirect_stdout(captured):
+        exec(compile(${JSON.stringify(code)}, "<pose-delete>", "exec"), {})
+    outcome = {"result": json.loads(captured.getvalue())}
+except Exception as error:
+    outcome = {"errorType": type(error).__name__, "error": str(error)}
+outcome["indexReads"] = attributes.reads
+outcome["indexWrites"] = attributes.writes
+outcome["storedIndex"] = (
+    attributes.values[("fmcad.pose", "__index__")].value
+    if ("fmcad.pose", "__index__") in attributes.values
+    else None
+)
+outcome["activeIsPeer"] = app.activeDocument is peer
+outcome["jointStateUnchanged"] = json.dumps(joint_state, sort_keys=True) == joint_before
+print(json.dumps(outcome))
+`;
+
+const runPython = (
+  code: string,
+  initialIndex?: string,
+  addResult: "attribute" | "none" | "false" = "attribute"
+) => {
+  const result = spawnSync(
+    process.env["PYTHON"] ?? "python3",
+    ["-I", "-S", "-B", "-c", pythonHarness(code, initialIndex, addResult)],
+    { encoding: "utf8", timeout: 15_000, maxBuffer: 1024 * 1024 }
+  );
+  assert.equal(result.error, undefined, result.error?.message);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  return JSON.parse(result.stdout) as {
+    readonly result?: Record<string, unknown>;
+    readonly errorType?: string;
+    readonly error?: string;
+    readonly indexReads: readonly (readonly string[])[];
+    readonly indexWrites: readonly (readonly string[])[];
+    readonly storedIndex: string | null;
+    readonly activeIsPeer: boolean;
+    readonly jointStateUnchanged: boolean;
+  };
+};
+
+test("pose.delete is discovered as one public CAD method", () => {
+  assert.equal(
+    methods.filter((method) => method.operation === "pose.delete").length,
+    1
+  );
+  assert.equal(cadMethod.resultMode, "none");
+});
+
+test("pose.delete emits the minimal input-specific closure and no-result Native payload", async () => {
+  const pins: readonly {
+    readonly pin: DocumentPin;
+    readonly fileIdVerification: boolean;
+    readonly version: boolean;
+  }[] = [
+    { pin: document, fileIdVerification: false, version: false },
+    {
+      pin: { ...document, fileId: "pose-file" },
+      fileIdVerification: true,
+      version: false,
+    },
+    {
+      pin: { ...document, fileId: "pose-file", version: 7 },
+      fileIdVerification: false,
+      version: true,
+    },
+  ];
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve(sourceRoot, "runtime/python/typing"),
+  });
+
+  for (const { pin, fileIdVerification, version } of pins) {
+    const prepared = prepare(data, pin);
+    const code = prepared.request.code;
+    assert.equal(prepared.request.resultMode, "none");
+    assert.deepEqual(prepared.request.document, pin);
+    assert.equal(
+      prepared.sourceHash,
+      createHash("sha256").update(code).digest("hex")
+    );
+
+    assert.match(code, /def _pose_delete_read_index\(/);
+    assert.match(code, /def _pose_delete_write_index\(/);
+    assert.match(code, /def pose_delete\(/);
+    assert.match(code, /if confirm is not True:/);
+    assert.match(code, /No saved pose named /);
+    assert.match(code, /Pose manifest requires root-component attributes/);
+    assert.match(code, /design\.rootComponent/);
+    assert.match(code, /attributes\.add\(/);
+    assert.doesNotMatch(
+      code,
+      /pose_(?:save|list|apply|evaluate)\b|_pose_(?:apply_manifest|resolve_refs|restore|capture)\b|joint\.drive|param\.apply|ctx\.(?:resolve|call)|findEntityByToken|\.occurrences\b|\.bRepBodies\b/
+    );
+    assert.doesNotMatch(code, /datetime|_POSE_SCHEMA|_pose_manifest/);
+    assert.equal(
+      code.includes("_cad_document_pin_verify_file_id"),
+      fileIdVerification
+    );
+    assert.equal(code.includes("_cad_document_pin_verify_version"), version);
+    assert.doesNotMatch(code, /activeDocument\s*=|activate\(/);
+
+    const native = preparePinnedPython(
+      prepared.request.code,
+      prepared.request.document,
+      prepared.request.resultMode
+    );
+    assert.doesNotMatch(native.code, /_swarm_scope\.get\("_mcp_result"\)/);
+    assert.doesNotMatch(native.code, /_swarm_scope\["_mcp_result"\]/);
+    assert.match(native.code, /"returnValue": None/);
+    await admission.check(admission.prepare(native.code));
+  }
+});
+
+test("pose.delete removes only the named record and preserves the GM18 envelope", () => {
+  const index = {
+    TargetPose: {
+      schema: "fmcad.pose.manifest.v1",
+      name: "TargetPose",
+      revision: 4,
+      joints: [{ joint: { token: "joint-secret" }, rotation: "30 deg" }],
+    },
+    KeepPose: {
+      schema: "fmcad.pose.manifest.v1",
+      name: "KeepPose",
+      revision: 9,
+      visibility: [{ ref: { token: "body-secret" }, visible: false }],
+    },
+  };
+  const outcome = runPython(prepare().request.code, JSON.stringify(index));
+
+  assert.equal(outcome.error, undefined);
+  assert.deepEqual(outcome.result, {
+    schemaVersion: 1,
+    operation: "pose.delete",
+    status: "pass",
+    success: true,
+    documentIdentity: { creationId: "pose-owned", name: "Pose fixture" },
+    units: { length: "cm", angle: "rad" },
+    frame: {
+      space: "component",
+      component: { kind: "component", name: "root" },
+    },
+    associativity: "snapshot",
+    method:
+      "GM18 named product states; local manifest, not a native ConfigurationTable",
+    provenance: { requirement: "GM18", source: "docs/POSES.md" },
+    warnings: [],
+    limitations: [
+      "Local attribute manifest, not a native Fusion ConfigurationTable.",
+      "Fill/spring/route/service states are manifest-carried; their mass/force effect is resolved by GM12/GM23, not recomputed here.",
+    ],
+    affected: [],
+    name: "TargetPose",
+    deleted: true,
+    revision: 4,
+  });
+  assert.deepEqual(JSON.parse(outcome.storedIndex ?? "null"), {
+    KeepPose: index.KeepPose,
+  });
+  assert.deepEqual(outcome.indexReads, [["fmcad.pose", "__index__"]]);
+  assert.equal(outcome.indexWrites.length, 1);
+  assert.deepEqual(outcome.indexWrites[0]?.slice(0, 2), [
+    "fmcad.pose",
+    "__index__",
+  ]);
+  assert.equal(outcome.activeIsPeer, true);
+  assert.equal(outcome.jointStateUnchanged, true);
+});
+
+test("pose.delete preserves missing, empty, malformed, and unknown-index failures", () => {
+  const code = prepare().request.code;
+  const missing = runPython(code);
+  assert.equal(missing.errorType, "ValueError");
+  assert.equal(missing.error, "No saved pose named TargetPose");
+  assert.equal(missing.indexWrites.length, 0);
+
+  const empty = runPython(code, "{}");
+  assert.equal(empty.errorType, "ValueError");
+  assert.equal(empty.error, "No saved pose named TargetPose");
+  assert.equal(empty.indexWrites.length, 0);
+
+  const nonObject = runPython(code, "[]");
+  assert.equal(nonObject.errorType, "ValueError");
+  assert.equal(nonObject.error, "No saved pose named TargetPose");
+  assert.equal(nonObject.indexWrites.length, 0);
+
+  const malformed = runPython(code, "{");
+  assert.equal(malformed.errorType, "JSONDecodeError");
+  assert.equal(malformed.indexWrites.length, 0);
+
+  const unknown = runPython(
+    code,
+    JSON.stringify({ OtherPose: { revision: 1 } })
+  );
+  assert.equal(unknown.errorType, "ValueError");
+  assert.equal(unknown.error, "No saved pose named TargetPose");
+  assert.equal(unknown.indexWrites.length, 0);
+});
+
+test("pose.delete keeps legacy handling of malformed records and failed attribute writes", () => {
+  const nonObjectRecord = runPython(
+    prepare().request.code,
+    JSON.stringify({ TargetPose: "legacy-record" })
+  );
+  assert.equal(nonObjectRecord.error, undefined);
+  assert.equal(nonObjectRecord.result?.["revision"], null);
+  assert.deepEqual(JSON.parse(nonObjectRecord.storedIndex ?? "null"), {});
+
+  for (const addResult of ["none", "false"] as const) {
+    const failedWrite = runPython(
+      prepare().request.code,
+      JSON.stringify({ TargetPose: { revision: 2 } }),
+      addResult
+    );
+    assert.equal(failedWrite.errorType, "RuntimeError");
+    assert.equal(
+      failedWrite.error,
+      "Store pose index failed; inspect the document for partial changes"
+    );
+  }
+});
+
+test("pose.delete rejects invalid inputs before submitting broker work", async () => {
+  const invalidInputs: readonly JsonValue[] = [
+    null,
+    [],
+    { schemaVersion: 1, frame: "component", name: "TargetPose" },
+    {
+      schemaVersion: 1,
+      frame: "component",
+      name: "TargetPose",
+      confirm: false,
+    },
+    {
+      schemaVersion: 1,
+      frame: "component",
+      name: "TargetPose",
+      confirm: "true",
+    },
+    {
+      schemaVersion: 2,
+      frame: "component",
+      name: "TargetPose",
+      confirm: true,
+    },
+    {
+      schemaVersion: 1,
+      frame: "document",
+      name: "TargetPose",
+      confirm: true,
+    },
+    {
+      schemaVersion: 1,
+      frame: "component",
+      name: "   ",
+      confirm: true,
+    },
+    {
+      schemaVersion: 1,
+      frame: "component",
+      name: "TargetPose",
+      confirm: true,
+      unexpected: true,
+    },
+  ];
+  let submissions = 0;
+  const broker: BrokerPort = {
+    submit: async (_clientId, request) => {
+      submissions += 1;
+      return {
+        id: "unexpected",
+        requestId: request.requestId,
+        state: "failed",
+        sourceHash: "",
+      };
+    },
+    get: async () => {
+      throw new Error("unexpected broker get");
+    },
+    cancel: async () => {
+      throw new Error("unexpected broker cancel");
+    },
+    status: async () => {
+      throw new Error("unexpected broker status");
+    },
+    control: async () => {
+      throw new Error("unexpected broker control");
+    },
+  };
+
+  for (const input of invalidInputs) {
+    await assert.rejects(
+      runtime.execute(broker, "pose-delete-invalid-input", {
+        operation: "pose.delete",
+        data: input,
+        document,
+      })
+    );
+  }
+  assert.equal(submissions, 0);
+});
