@@ -7,6 +7,7 @@ import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import { cadMethod } from "../src/cad/methods/animation-capabilities";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const sourceRoot = resolve(__dirname, "../..");
 const document: DocumentPin = {
@@ -216,6 +217,39 @@ test("compiled animation.capabilities pins one document and emits only its minim
     }
   );
   assert.equal(execution.status, 0, execution.stderr);
+});
+
+test("animation.capabilities selects no Native result capture and keeps the transport envelope", () => {
+  const prepared = prepare();
+  assert.equal(prepared.request.resultMode, "none");
+
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode
+  );
+  assert.equal(
+    native.wireHash,
+    createHash("sha256").update(native.code).digest("hex")
+  );
+  assert.doesNotMatch(native.code, /_swarm_scope\["_mcp_result"\]/);
+  assert.doesNotMatch(native.code, /_swarm_scope\.get\("_mcp_result"\)/);
+  assert.doesNotMatch(native.code, /str\(_swarm_scope/);
+  assert.ok(
+    native.code.includes(
+      `"swarmSourceHash": ${JSON.stringify(prepared.sourceHash)}`
+    )
+  );
+  assert.ok(
+    native.code.includes(
+      `"document": {"name": ${JSON.stringify(document.name)}, "creationId": ${JSON.stringify(document.creationId)}}`
+    )
+  );
+  assert.ok(native.code.includes('"pid": _swarm_os.getpid()'));
+  assert.match(native.code, /_mcp_result = _swarm_json\.dumps/);
+  assert.ok(native.code.includes('"returnValue": None'));
+  assert.match(native.code, /if len\(_swarm_matches\) != 1:/);
+  assert.match(native.code, /_swarm_assert_target\(\)/);
 });
 
 test("no-input contract rejects non-empty and non-object data", () => {
