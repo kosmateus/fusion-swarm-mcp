@@ -10,6 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src/cad/methods/shared/entity-query.py"
+STATISTICS_SOURCE = ROOT / "src/cad/methods/shared/query-statistics.py"
 ATTRIBUTE_SOURCE = ROOT / "runtime/python/cad/entity_attribute_get.py"
 _CAD_KINDS = {
     "Component": "component",
@@ -96,6 +97,7 @@ def load_module():
         "enum": enum,
     }
     exec(compile(SOURCE.read_text(), str(SOURCE), "exec"), namespace)
+    exec(compile(STATISTICS_SOURCE.read_text(), str(STATISTICS_SOURCE), "exec"), namespace)
     return namespace
 
 
@@ -278,6 +280,51 @@ class Context:
 class QueryReferenceTests(unittest.TestCase):
     def setUp(self):
         self.context = Context()
+
+    def test_entity_statistics_keep_missing_units_aggregates_and_errors(self):
+        stats = MODULE["_entity_stats"]([
+            {
+                "geometry": {"type": "Circle3D", "radius": 2},
+                "length": {"value": 0.5, "units": "cm"},
+                "area": {"value": 3, "units": "cm^2"},
+                "volume": None,
+            },
+            {
+                "geometry": None,
+                "length": None,
+                "area": {"value": 5, "units": "cm^2"},
+                "volume": {"value": 4, "units": "cm^3"},
+            },
+        ])
+        self.assertEqual(stats["radius"], {
+            "count": 1, "missing": 1, "units": "cm",
+            "min": 2.0, "max": 2.0, "sum": 2.0, "mean": 2.0,
+        })
+        self.assertEqual(stats["length"], {
+            "count": 1, "missing": 1, "units": "cm",
+            "min": 0.5, "max": 0.5, "sum": 0.5, "mean": 0.5,
+        })
+        self.assertEqual(stats["area"], {
+            "count": 2, "missing": 0, "units": "cm^2",
+            "min": 3.0, "max": 5.0, "sum": 8.0, "mean": 4.0,
+        })
+        self.assertEqual(stats["volume"], {
+            "count": 1, "missing": 1, "units": "cm^3",
+            "min": 4.0, "max": 4.0, "sum": 4.0, "mean": 4.0,
+        })
+
+        empty = MODULE["_entity_stats"]([])
+        for key, units in (
+            ("radius", "cm"), ("length", "cm"), ("area", "cm^2"), ("volume", "cm^3")
+        ):
+            self.assertEqual(empty[key], {
+                "count": 0, "missing": 0, "units": units,
+                "min": None, "max": None, "sum": None, "mean": None,
+            })
+        with self.assertRaisesRegex(ValueError, "geometry radius must be finite and numeric"):
+            MODULE["_entity_stats"]([{"geometry": {"type": "Circle3D", "radius": True}}])
+        with self.assertRaisesRegex(ValueError, "area value must be finite and numeric"):
+            MODULE["_entity_stats"]([{"area": {"value": float("nan"), "units": "cm^2"}}])
 
     def test_count_interval_dispatch_never_uses_length_units(self):
         context = types.SimpleNamespace(

@@ -13,6 +13,7 @@ import {
 import {
   cadEntityQueryDefinitions,
   cadEntityQuerySources,
+  cadEntityQueryStatisticsPlan,
   cadEntityQueryTypingSources,
 } from "../src/cad/methods/shared/entity-query";
 import { createPythonAdmission } from "../src/python";
@@ -103,4 +104,239 @@ test("historical query-reference edge cases pass offline", () => {
     { encoding: "utf8" }
   );
   assert.equal(result.status, 0, result.stderr);
+});
+
+test("statistics source plans include only metrics supported by known kinds", async () => {
+  const cases: readonly {
+    readonly kind: string | undefined;
+    readonly present: readonly string[];
+    readonly absent: readonly string[];
+  }[] = [
+    {
+      kind: "body",
+      present: ["area", "volume"],
+      absent: ["radius", "length"],
+    },
+    {
+      kind: "face",
+      present: ["radius", "area"],
+      absent: ["length", "volume"],
+    },
+    {
+      kind: undefined,
+      present: ["radius", "area"],
+      absent: ["length", "volume"],
+    },
+    {
+      kind: "edge",
+      present: ["radius", "length"],
+      absent: ["area", "volume"],
+    },
+    {
+      kind: "profile",
+      present: ["area"],
+      absent: ["radius", "length", "volume"],
+    },
+    {
+      kind: "component",
+      present: [],
+      absent: ["radius", "length", "area", "volume"],
+    },
+    {
+      kind: "occurrence",
+      present: [],
+      absent: ["radius", "length", "area", "volume"],
+    },
+    {
+      kind: "vertex",
+      present: [],
+      absent: ["radius", "length", "area", "volume"],
+    },
+    {
+      kind: "sketch",
+      present: [],
+      absent: ["radius", "length", "area", "volume"],
+    },
+    {
+      kind: "plane",
+      present: [],
+      absent: ["radius", "length", "area", "volume"],
+    },
+    {
+      kind: "axis",
+      present: [],
+      absent: ["radius", "length", "area", "volume"],
+    },
+    {
+      kind: "point",
+      present: [],
+      absent: ["radius", "length", "area", "volume"],
+    },
+    {
+      kind: "parameter",
+      present: [],
+      absent: ["radius", "length", "area", "volume"],
+    },
+    {
+      kind: "feature",
+      present: [],
+      absent: ["radius", "length", "area", "volume"],
+    },
+    {
+      kind: "unknown",
+      present: ["radius", "length", "area", "volume"],
+      absent: [],
+    },
+  ];
+  const sampleRows = JSON.stringify([
+    {
+      geometry: { type: "Circle3D", radius: 2 },
+      length: { value: 3, units: "cm" },
+      area: { value: 4, units: "cm^2" },
+      volume: { value: 5, units: "cm^3" },
+    },
+  ]);
+  const methods = cases.map(({ kind, present }) => {
+    const plan = cadEntityQueryStatisticsPlan(kind);
+    return {
+      operation: `fixture.entity-stats.${kind ?? "default"}`,
+      roots: plan.roots,
+      conditions: {},
+      definitions: plan.definitions,
+      sources: plan.sources,
+      typingSources: plan.typingSources,
+      buildWrapper: () =>
+        [
+          "import json",
+          present.length > 0
+            ? `rows = _cad_cast("list[JsonRecord]", json.loads(${JSON.stringify(sampleRows)}))`
+            : 'rows: "list[JsonRecord]" = []',
+          "print(json.dumps(_entity_stats(rows), allow_nan=False))",
+          "",
+        ].join("\n"),
+    };
+  });
+  const runtime = createCadRuntime({
+    sourceRoot: process.cwd(),
+    methods,
+  });
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  const strictKinds = new Set([
+    "body",
+    "face",
+    "edge",
+    "profile",
+    "component",
+    "unknown",
+  ]);
+  const values: Readonly<Record<string, number>> = {
+    radius: 2,
+    length: 3,
+    area: 4,
+    volume: 5,
+  };
+
+  for (const { kind, present, absent } of cases) {
+    const sampleCount = present.length > 0 ? 1 : 0;
+    const prepared = runtime.prepare({
+      operation: `fixture.entity-stats.${kind ?? "default"}`,
+      data: {},
+      document: { creationId: "owned-offline-query", name: "Query" },
+    });
+    for (const metric of present) {
+      assert.ok(
+        prepared.request.code.includes(`def _entity_stat_${metric}`),
+        `${kind} should include ${metric}`
+      );
+    }
+    for (const metric of absent) {
+      assert.equal(
+        prepared.request.code.includes(`def _entity_stat_${metric}`),
+        false,
+        `${kind} should exclude ${metric}`
+      );
+    }
+    assert.match(prepared.request.code, /def _entity_stats/);
+    assert.match(prepared.request.code, /def _entity_statistics/);
+    for (const unrelated of [
+      "class _CadQueryContext",
+      "def _cad_entity_query_context",
+      "def _entity_query",
+      "def _entity_candidates",
+      "def _entity_group_rows",
+      "CAD_HANDLERS.update",
+    ]) {
+      assert.equal(
+        prepared.request.code.includes(unrelated),
+        false,
+        `${kind ?? "default"} should exclude ${unrelated}`
+      );
+    }
+    assert.equal(
+      prepared.request.code.includes("def _entity_geometry"),
+      present.includes("radius"),
+      `${kind} radius parser`
+    );
+    assert.equal(
+      prepared.request.code.includes("def _entity_quantity"),
+      present.some((metric) => metric !== "radius"),
+      `${kind} quantity parser`
+    );
+    assert.equal(
+      prepared.request.code.includes("class _EntityGeometry"),
+      present.includes("radius"),
+      `${kind} radius type`
+    );
+    assert.equal(
+      prepared.request.code.includes("class _EntityQuantity"),
+      present.some((metric) => metric !== "radius"),
+      `${kind} quantity type`
+    );
+    const result = spawnSync(
+      "python3",
+      ["-I", "-S", "-B", "-c", prepared.request.code],
+      { encoding: "utf8" }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const stats = JSON.parse(result.stdout) as Record<
+      string,
+      {
+        count: number;
+        missing: number;
+        min: number | null;
+        max: number | null;
+        sum: number | null;
+        mean: number | null;
+      }
+    >;
+    for (const metric of ["radius", "length", "area", "volume"]) {
+      if (present.includes(metric)) {
+        assert.deepEqual(stats[metric], {
+          count: 1,
+          missing: 0,
+          units:
+            metric === "area" ? "cm^2" : metric === "volume" ? "cm^3" : "cm",
+          min: values[metric],
+          max: values[metric],
+          sum: values[metric],
+          mean: values[metric],
+        });
+      } else {
+        assert.deepEqual(stats[metric], {
+          count: 0,
+          missing: sampleCount,
+          units:
+            metric === "area" ? "cm^2" : metric === "volume" ? "cm^3" : "cm",
+          min: null,
+          max: null,
+          sum: null,
+          mean: null,
+        });
+      }
+    }
+    if (strictKinds.has(kind ?? "face"))
+      await admission.check(admission.prepare(prepared.request.code));
+  }
 });
