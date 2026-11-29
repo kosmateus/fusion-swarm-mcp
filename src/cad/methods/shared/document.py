@@ -1,14 +1,14 @@
 """Exact, non-activating document selection shared by CAD method wrappers."""
 
 from typing import TYPE_CHECKING as _CAD_TYPE_CHECKING, Protocol as _CAD_PROTOCOL
+from typing import cast as _cad_document_cast
 from collections.abc import Callable
+import adsk.fusion as _cad_document_fusion
 
 
 if _CAD_TYPE_CHECKING:
     from typing import Generic as _CAD_GENERIC
     from typing import TypeVar as _CAD_TYPEVAR
-
-    import adsk.fusion as _CAD_FUSION
 
     class _CadPinDocumentReferences(_CAD_PROTOCOL):
         @property
@@ -36,7 +36,7 @@ if _CAD_TYPE_CHECKING:
         "_CadPinDocumentT", bound=_CadPinDocument, covariant=True
     )
     _CadPinApplicationT = _CAD_TYPEVAR(
-        "_CadPinApplicationT", bound=_CadPinDocument
+        "_CadPinApplicationT", bound=_CadPinDocument, covariant=True
     )
     class _CadPinDocuments(_CAD_PROTOCOL, _CAD_GENERIC[_CadPinDocumentT]):
         @property
@@ -48,11 +48,7 @@ if _CAD_TYPE_CHECKING:
         @property
         def documents(
             self,
-        ) -> (
-            _CadPinDocuments[_CadPinApplicationT]
-            | list[_CadPinApplicationT]
-            | tuple[_CadPinApplicationT, ...]
-        ): ...
+        ) -> _CadPinDocuments[_CadPinApplicationT]: ...
 
     class _CadPinFileIdDocument(_CadPinDocument, _CAD_PROTOCOL):
         @property
@@ -106,7 +102,13 @@ def _cad_document_target(
         _cad_document_pin_validate_version(pin)
     else:
         _cad_document_pin_validate_file_id(pin)
-    document = _cad_document_target_identity(app, name, creation_id)
+    collection = app.documents
+    documents = (
+        list(collection)
+        if isinstance(collection, (list, tuple))
+        else [collection.item(index) for index in range(collection.count)]
+    )
+    document = _cad_document_target_identity(documents, name, creation_id)
     if version is not None:
         _cad_document_pin_verify_version(document, pin, name)
     elif file_id is not None:
@@ -114,14 +116,13 @@ def _cad_document_target(
     return document
 
 
-def _cad_document_pin_identity(
-    pin: object,
-) -> "tuple[dict[str, object], str, str]":
-    from typing import cast as _cad_document_cast
-
+def _cad_document_pin_names(pin: object) -> "tuple[str, str]":
     if not isinstance(pin, dict):
         raise ValueError("An exact document pin is required")
-    pin = _cad_document_cast("dict[str, object]", pin)
+    return _cad_document_pin_fields(_cad_document_cast("dict[str, object]", pin))
+
+
+def _cad_document_pin_fields(pin: "dict[str, object]") -> "tuple[str, str]":
     name = pin.get("name")
     creation_id = pin.get("creationId")
     if not isinstance(name, str) or not name.strip():
@@ -133,18 +134,19 @@ def _cad_document_pin_identity(
         or creation_id.startswith("-")
     ):
         raise ValueError("document.creationId must be an exact identity")
-    return pin, name, creation_id
+    return name, creation_id
+
+
+def _cad_document_pin_identity(
+    pin: object,
+) -> "tuple[dict[str, object], str, str]":
+    name, creation_id = _cad_document_pin_names(pin)
+    return _cad_document_cast("dict[str, object]", pin), name, creation_id
 
 
 def _cad_document_target_identity(
-    app: "_CadPinApplication[_CadPinApplicationT]", name: str, creation_id: str
+    documents: "list[_CadPinApplicationT]", name: str, creation_id: str
 ) -> "_CadPinApplicationT":
-    collection = app.documents
-    documents = (
-        collection
-        if isinstance(collection, (list, tuple))
-        else [collection.item(index) for index in range(collection.count)]
-    )
     matches: list[_CadPinApplicationT] = []
     for document in documents:
         if document.name != name:
@@ -260,14 +262,11 @@ def _cad_document_pin_verify_version(
         )
 
 
-def _cad_document_design(document: object) -> "_CAD_FUSION.Design":
-    import adsk.fusion
-    from typing import cast as _cad_document_cast
-
+def _cad_document_design(document: object) -> "_cad_document_fusion.Design":
     products = _cad_document_cast("_CadProducts", getattr(document, "products"))
     design_cast = _cad_document_cast(
-        "Callable[[object], _CAD_FUSION.Design | None]",
-        getattr(adsk.fusion.Design, "cast"),
+        "Callable[[object], _cad_document_fusion.Design | None]",
+        getattr(_cad_document_fusion.Design, "cast"),
     )
     design = design_cast(products.itemByProductType("DesignProductType"))
     if design is None:

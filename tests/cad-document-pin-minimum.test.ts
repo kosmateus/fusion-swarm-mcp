@@ -60,6 +60,58 @@ const prepare = (document: DocumentPin, selectorPin: unknown = document) =>
     requestId: "document-pin-minimum-offline",
   }).request.code;
 
+const inspectCanonicalImports = (code: string) => {
+  const result = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      [
+        "import ast, json, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        "functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)]",
+        "helpers = {",
+        "    node.name: node for node in functions if node.name in (",
+        '        "_cad_document_pin_names", "_cad_document_pin_identity", "_cad_document_design"',
+        "    )",
+        "}",
+        "local_imports = [",
+        "    name for name, function in helpers.items()",
+        "    if any(isinstance(node, (ast.Import, ast.ImportFrom))",
+        "           for node in ast.walk(function))",
+        "]",
+        "cast_imports = sum(",
+        "    isinstance(node, ast.ImportFrom) and node.module == 'typing'",
+        "    and any(alias.name == 'cast' and alias.asname == '_cad_document_cast'",
+        "            for alias in node.names)",
+        "    for node in tree.body",
+        ")",
+        "fusion_imports = sum(",
+        "    isinstance(node, ast.Import) and any(",
+        "        alias.name == 'adsk.fusion' and alias.asname == '_cad_document_fusion'",
+        "        for alias in node.names",
+        "    ) for node in tree.body",
+        ")",
+        "print(json.dumps({",
+        "    'castImports': cast_imports, 'fusionImports': fusion_imports,",
+        "    'helperNames': sorted(helpers), 'localImports': local_imports,",
+        "}))",
+        "",
+      ].join("\n"),
+    ],
+    { encoding: "utf8", input: code }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout) as {
+    castImports: number;
+    fusionImports: number;
+    helperNames: string[];
+    localImports: string[];
+  };
+};
+
 const fixture = `
 import json, sys, types
 payload = json.load(sys.stdin)
@@ -135,6 +187,34 @@ const runPython = (code: string, documents: readonly object[]) =>
     input: JSON.stringify({ code, documents }),
   });
 
+const inspectCadDocumentPinBindings = (code: string) => {
+  const result = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      [
+        "import ast, json, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        "names = [",
+        "    node for node in ast.walk(tree)",
+        '    if isinstance(node, ast.Name) and node.id == "cad_document_pin"',
+        "]",
+        "print(json.dumps({",
+        '    "stores": sum(isinstance(node.ctx, ast.Store) for node in names),',
+        '    "loads": sum(isinstance(node.ctx, ast.Load) for node in names),',
+        "}))",
+        "",
+      ].join("\n"),
+    ],
+    { encoding: "utf8", input: code }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+};
+
 const admission = createPythonAdmission({
   typingRoot: path.resolve("runtime/python/typing"),
 });
@@ -142,12 +222,37 @@ const admission = createPythonAdmission({
 test("a name and creationId pin omits file and version selection support", async () => {
   const pin = { name: "Target", creationId: "creation" };
   const code = prepare(pin);
+  const imports = inspectCanonicalImports(code);
 
-  assert.match(code, /document\.name must be explicit/);
-  assert.match(code, /document\.creationId must be an exact identity/);
+  assert.equal(imports.castImports, 1);
+  assert.equal(imports.fusionImports, 0);
+  assert.deepEqual(imports.localImports, []);
+  assert.doesNotMatch(code, /adsk\.fusion|DesignProductType/);
+  assert.match(
+    code,
+    /cad_document_name, cad_document_creation_id = _cad_document_pin_names\(pin\)/
+  );
   assert.doesNotMatch(
     code,
-    /fileId|version|dataFile|doc-file-id|_CadDataFile|_CadProducts|_CadPinProducts|_CadPinFile|_CadPinVersion|_CadPinDataFileT|adsk\.fusion/
+    /cad_document_pin,\s*cad_document_name,\s*cad_document_creation_id/
+  );
+  assert.deepEqual(inspectCadDocumentPinBindings(code), {
+    stores: 0,
+    loads: 0,
+  });
+  assert.deepEqual(cadDocumentPinPlan(pin).roots, [
+    "_cad_document_pin_names",
+    "_cad_document_target_identity",
+  ]);
+  assert.match(code, /document\.name must be explicit/);
+  assert.match(code, /document\.creationId must be an exact identity/);
+  assert.match(
+    code,
+    /_cad_document_target_identity\(\[app\.documents\.item\(index\) for index in range\(app\.documents\.count\)\]/
+  );
+  assert.doesNotMatch(
+    code,
+    /fileId|version|dataFile|doc-file-id|_CadDataFile|_CadProducts|_CadPinProducts|_CadPinFile|_CadPinVersion|_CadPinDataFileT|adsk\.fusion|isinstance\(collection, \(list, tuple\)\)|\|\s*list\[_CadPinApplicationT\]|\|\s*tuple\[_CadPinApplicationT/
   );
   assert.equal([...code.matchAll(/\.allDocumentReferences\.count/g)].length, 1);
   assert.equal([...code.matchAll(/doc-id mismatch/g)].length, 1);
@@ -168,6 +273,18 @@ test("a name and creationId pin omits file and version selection support", async
     dataFileReads: 0,
     activationCalls: 0,
   });
+
+  for (const [selectorPin, expectedError] of [
+    [{ name: "", creationId: "creation" }, "document.name must be explicit"],
+    [
+      { name: "Target", creationId: "bad identity" },
+      "document.creationId must be an exact identity",
+    ],
+  ] as const) {
+    const invalid = runPython(prepare(pin, selectorPin), []);
+    assert.equal(invalid.status, 0, invalid.stderr);
+    assert.equal(JSON.parse(invalid.stdout).error, expectedError);
+  }
 });
 
 test("a fileId pin emits only fileId guards and fails closed for local files", async () => {
@@ -176,7 +293,23 @@ test("a fileId pin emits only fileId guards and fails closed for local files", a
     creationId: "creation",
     fileId: "file",
   });
+  const imports = inspectCanonicalImports(code);
 
+  assert.equal(imports.castImports, 1);
+  assert.equal(imports.fusionImports, 0);
+  assert.deepEqual(imports.localImports, []);
+  assert.deepEqual(inspectCadDocumentPinBindings(code), {
+    stores: 1,
+    loads: 2,
+  });
+  const selection = cadDocumentPinPlan({
+    name: "Target",
+    creationId: "creation",
+    fileId: "file",
+  })
+    .selectionLines({ pin: "make_pin()" })
+    .join("\n");
+  assert.equal(selection.split("make_pin()").length - 1, 1);
   assert.match(code, /document\.fileId must be an exact identity/);
   assert.match(code, /doc-file-id mismatch/);
   assert.match(code, /dataFile\(self\) -> _CadPinFileDataFile \| None/);
@@ -258,6 +391,10 @@ test("a version pin emits fileId and version guards and verifies both identities
     version: 4,
   });
 
+  assert.deepEqual(inspectCadDocumentPinBindings(code), {
+    stores: 1,
+    loads: 2,
+  });
   assert.match(
     code,
     /document\.version requires a file pin and positive integer/

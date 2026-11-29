@@ -61,6 +61,10 @@ def _cad_direction(value: object) -> list[float]:
         if isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item):
             raise ValueError('Direction must be three finite unitless numbers')
         values.append(item)
+    return _cad_direction_values(values)
+
+
+def _cad_direction_values(values: "Sequence[int | float]") -> list[float]:
     norm = math.hypot(*values)
     if norm == 0 or not math.isfinite(norm):
         raise ValueError('Direction cannot be zero or have non-finite magnitude')
@@ -85,22 +89,44 @@ _ENTITY_FRAME_GROUP = 'fmcad.frames'
 _ENTITY_PARAMETER_GROUP = 'fmcad.parameter'
 
 
-def _entity_fields(data: "Mapping[str, object]", required: tuple[str, ...]=(), optional: tuple[str, ...]=()) -> None:
+def _entity_input_keys(data: "Mapping[str, object]", required: tuple[str, ...]=(), optional: tuple[str, ...]=()) -> None:
     missing = set(required) - data.keys()
     unknown = data.keys() - set(required) - set(optional)
     if missing or unknown:
         raise ValueError('Missing inputs: %s; unsupported inputs: %s' % (sorted(missing), sorted(unknown)))
+
+
+def _entity_fields(data: "Mapping[str, object]", required: tuple[str, ...]=(), optional: tuple[str, ...]=()) -> None:
+    _entity_input_keys(data, required, optional)
     for key in ('confirm', 'overwrite', 'unique', 'replace', 'includeModel'):
         if key in data and type(data[key]) is not bool:
             raise ValueError(key + ' must be boolean')
 
 
+_ENTITY_GEOMETRY_PLANE = ('Plane',)
+_ENTITY_GEOMETRY_CYLINDER = ('Cylinder',)
+_ENTITY_GEOMETRY_CONE = ('Cone',)
+_ENTITY_GEOMETRY_SPHERE = ('Sphere',)
+_ENTITY_GEOMETRY_TORUS = ('Torus',)
+_ENTITY_GEOMETRY_CIRCLE = ('Circle3D', 'Arc3D')
+_ENTITY_GEOMETRY_ELLIPSE = ('Ellipse3D', 'EllipticalArc3D')
+_ENTITY_GEOMETRY_LINE = ('Line3D', 'InfiniteLine3D')
+_ENTITY_GEOMETRY_POINT = ('Point3D',)
+_ENTITY_GEOMETRY_NURBS_CURVE = ('NurbsCurve3D',)
+_ENTITY_GEOMETRY_NURBS_SURFACE = ('NurbsSurface',)
+
 _ENTITY_TYPES = {
-    'plane': ('Plane',), 'cylinder': ('Cylinder',), 'cone': ('Cone',),
-    'sphere': ('Sphere',), 'torus': ('Torus',), 'circle': ('Circle3D', 'Arc3D'),
-    'ellipse': ('Ellipse3D', 'EllipticalArc3D'),
-    'line': ('Line3D', 'InfiniteLine3D'), 'point': ('Point3D',),
-    'nurbsCurve': ('NurbsCurve3D',), 'nurbsSurface': ('NurbsSurface',),
+    'plane': _ENTITY_GEOMETRY_PLANE,
+    'cylinder': _ENTITY_GEOMETRY_CYLINDER,
+    'cone': _ENTITY_GEOMETRY_CONE,
+    'sphere': _ENTITY_GEOMETRY_SPHERE,
+    'torus': _ENTITY_GEOMETRY_TORUS,
+    'circle': _ENTITY_GEOMETRY_CIRCLE,
+    'ellipse': _ENTITY_GEOMETRY_ELLIPSE,
+    'line': _ENTITY_GEOMETRY_LINE,
+    'point': _ENTITY_GEOMETRY_POINT,
+    'nurbsCurve': _ENTITY_GEOMETRY_NURBS_CURVE,
+    'nurbsSurface': _ENTITY_GEOMETRY_NURBS_SURFACE,
 }
 
 
@@ -246,8 +272,20 @@ def _entity_inverse(m: "Sequence[int | float]") -> list[int | float]:
     return out
 
 
+def _entity_linear_row(m: "Sequence[int | float]", xyz: "Sequence[int | float]", r: int) -> int | float:
+    return sum(m[4 * r + c] * xyz[c] for c in range(3))
+
+
+def _entity_point_xyz(m: "Sequence[int | float]", xyz: "Sequence[int | float]") -> list[int | float]:
+    return [_entity_linear_row(m, xyz, r) + m[4 * r + 3] for r in range(3)]
+
+
+def _entity_vector_xyz(m: "Sequence[int | float]", xyz: "Sequence[int | float]") -> list[int | float]:
+    return [_entity_linear_row(m, xyz, r) for r in range(3)]
+
+
 def _entity_xyz(m: "Sequence[int | float]", xyz: "Sequence[int | float]", vector: bool = False) -> list[int | float]:
-    return [sum(m[4 * r + c] * xyz[c] for c in range(3)) + (0 if vector else m[4 * r + 3]) for r in range(3)]
+    return _entity_vector_xyz(m, xyz) if vector else _entity_point_xyz(m, xyz)
 
 
 def _entity_occurrence_matrix(ctx: "CadContext", occurrence: "adsk.fusion.Occurrence") -> list[int | float]:
@@ -283,13 +321,17 @@ def _entity_sketch_model_point(sketch: "adsk.fusion.Sketch",
     return _cad_xyz(sketch.sketchToModelSpace(point))
 
 
-def _entity_json_object(value: "JsonValue", label: str) -> "JsonObject":
+def _entity_object(value: object, label: str) -> dict[str, object]:
     if not isinstance(value, dict):
         raise ValueError(label + ' must be an object')
-    entries = _cad_cast("dict[object, JsonValue]", value)
+    entries = _cad_cast("dict[object, object]", value)
     if any(not isinstance(key, str) for key in entries):
         raise ValueError(label + ' keys must be strings')
-    return _cad_cast("JsonObject", entries)
+    return _cad_cast("dict[str, object]", entries)
+
+
+def _entity_json_object(value: "JsonValue", label: str) -> "JsonObject":
+    return _cad_cast("JsonObject", _entity_object(value, label))
 
 
 def _entity_vector(value: "JsonValue", label: str) -> list[float]:
@@ -411,29 +453,85 @@ def _entity_frame(ctx: "CadContext", frame: "str | JsonObject", owner: "adsk.fus
     return _entity_multiply(_entity_inverse(target), source), label
 
 
-def _entity_interval(ctx: "CadContext", value: "JsonValue", label: str,
-                     count: bool = False, signed: bool = False) -> tuple[int | float | None, int | float | None]:
-    def scalar(v: "JsonValue") -> int | float:
-        if count:
-            if type(v) is not int or v < 0:
-                raise ValueError(label + ' requires nonnegative integer counts')
-            return v
-        number = ctx.length(v)
-        if not signed and number < 0:
-            raise ValueError(label + ' cannot be negative')
-        return number
+def _entity_interval_limits(value: object, label: str,
+                            scalar: "Callable[[object], int | float]") -> tuple[int | float | None, int | float | None]:
     if isinstance(value, dict):
-        value = _entity_json_object(value, label + ' interval')
-        _entity_fields(value, optional=('min', 'max'))
-        if not value:
+        entries = _entity_object(_cad_cast(object, value), label + ' interval')
+        _entity_input_keys(entries, optional=('min', 'max'))
+        if not entries:
             raise ValueError(label + ' interval cannot be empty')
-        low = scalar(value['min']) if 'min' in value else None
-        high = scalar(value['max']) if 'max' in value else None
+        low = scalar(entries['min']) if 'min' in entries else None
+        high = scalar(entries['max']) if 'max' in entries else None
     else:
         low = high = scalar(value)
     if low is not None and high is not None and low > high:
         raise ValueError(label + ' interval min exceeds max')
     return low, high
+
+
+def _entity_count(value: object, label: str) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError(label + ' requires nonnegative integer counts')
+    return value
+
+
+def _entity_count_interval_exact(value: object, label: str) -> tuple[int, int]:
+    number = _entity_count(value, label)
+    return number, number
+
+
+def _entity_count_interval_entries(value: object, label: str,
+                                   keys: tuple[str, ...]) -> dict[str, object]:
+    entries = _entity_object(value, label + ' interval')
+    _entity_input_keys(entries, required=keys)
+    return entries
+
+
+def _entity_count_interval_min(value: object, label: str) -> tuple[int, None]:
+    entries = _entity_count_interval_entries(value, label, ('min',))
+    return _entity_count(entries['min'], label), None
+
+
+def _entity_count_interval_max(value: object, label: str) -> tuple[None, int]:
+    entries = _entity_count_interval_entries(value, label, ('max',))
+    return None, _entity_count(entries['max'], label)
+
+
+def _entity_count_interval_bounds(value: object, label: str) -> tuple[int, int]:
+    entries = _entity_count_interval_entries(value, label, ('min', 'max'))
+    low = _entity_count(entries['min'], label)
+    high = _entity_count(entries['max'], label)
+    if low > high:
+        raise ValueError(label + ' interval min exceeds max')
+    return low, high
+
+
+def _entity_count_interval(value: object, label: str) -> tuple[int | None, int | None]:
+    if not isinstance(value, dict):
+        return _entity_count_interval_exact(value, label)
+    mapping = _cad_cast("dict[object, object]", value)
+    if 'min' in mapping:
+        if 'max' in mapping:
+            return _entity_count_interval_bounds(mapping, label)
+        return _entity_count_interval_min(mapping, label)
+    if 'max' in mapping:
+        return _entity_count_interval_max(mapping, label)
+    entries = _entity_object(mapping, label + ' interval')
+    _entity_input_keys(entries, optional=('min', 'max'))
+    raise ValueError(label + ' interval cannot be empty')
+
+
+def _entity_interval(ctx: "CadContext", value: "JsonValue", label: str,
+                     count: bool = False, signed: bool = False) -> tuple[int | float | None, int | float | None]:
+    if count:
+        return _entity_count_interval(value, label)
+
+    def scalar(v: object) -> float:
+        number = ctx.length(v)
+        if not signed and number < 0:
+            raise ValueError(label + ' cannot be negative')
+        return number
+    return _entity_interval_limits(value, label, scalar)
 
 
 def _entity_attribute_filters(value: "JsonValue") -> list["_EntityAttributePredicate"]:
@@ -517,6 +615,30 @@ def _entity_in(value: int | float | None, interval: tuple[int | float | None, in
     return value is not None and (interval[0] is None or value >= interval[0] - tolerance) and (interval[1] is None or value <= interval[1] + tolerance)
 
 
+def _entity_name_filter(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError('name filter must be text')
+    return value
+
+
+def _entity_name_matches(name: object, expected: str) -> bool:
+    return name == expected
+
+
+def _entity_name_reasons(name: object, expected: str) -> list[str]:
+    return [] if _entity_name_matches(name, expected) else ['name']
+
+
+def _entity_geometry_filter(value: object, supported: "Sequence[str]") -> str:
+    if not isinstance(value, str) or value not in supported:
+        raise ValueError('Unsupported geometry type')
+    return value
+
+
+def _entity_geometry_type_reasons(actual: object, allowed: "Sequence[str]") -> list[str]:
+    return [] if actual in allowed else ['geometry']
+
+
 def _entity_filters(ctx: "CadContext", filters: "JsonValue", adjacency: bool = True) -> "_EntityNormalizedFilters":
     filters = _entity_json_object(filters, 'filters')
     allowed = ('name', 'geometry', 'radius', 'length', 'axis', 'position',
@@ -528,12 +650,10 @@ def _entity_filters(ctx: "CadContext", filters: "JsonValue", adjacency: bool = T
     out: dict[str, object] = _cad_cast("dict[str, object]", dict(filters))
     if 'attributes' in filters:
         out['attributes'] = _entity_attribute_filters(filters['attributes'])
-    if 'name' in out and not isinstance(out['name'], str):
-        raise ValueError('name filter must be text')
+    if 'name' in out:
+        out['name'] = _entity_name_filter(out['name'])
     if 'geometry' in out:
-        geometry_type = out['geometry']
-        if not isinstance(geometry_type, str) or geometry_type not in _ENTITY_TYPES:
-            raise ValueError('Unsupported geometry type')
+        out['geometry'] = _entity_geometry_filter(out['geometry'], tuple(_ENTITY_TYPES))
     tolerance = ctx.length(filters.get('tolerance', '0.001 mm'))
     angle_tolerance = ctx.angle(filters.get('angleTolerance', '0.01 deg'))
     out['tolerance'] = tolerance
@@ -845,18 +965,63 @@ def _entity_neighbors(entity: "adsk.core.Base", kind: str) -> list["adsk.core.Ba
     return result
 
 
+def _entity_position_delta(position: "Sequence[int | float]", actual: "Sequence[int | float]") -> list[int | float]:
+    return [a - b for a, b in zip(position, actual)]
+
+
+def _entity_plane_position_distance(delta: "Sequence[int | float]", normal: "Sequence[int | float] | None") -> float:
+    if normal is None:
+        raise ValueError('Plane geometry is missing its normal')
+    return abs(sum(a * b for a, b in zip(delta, _cad_direction_values(normal))))
+
+
+def _entity_axis_position_distance(delta: "Sequence[int | float]", direction: "Sequence[int | float] | None") -> float:
+    if direction is None:
+        raise ValueError('Linear geometry is missing its direction')
+    normalized = _cad_direction_values(direction)
+    dot = sum(a * b for a, b in zip(delta, normalized))
+    return math.hypot(*[a - dot * b for a, b in zip(delta, normalized)])
+
+
+def _entity_point_position_distance(delta: "Sequence[int | float]") -> float:
+    return math.hypot(*delta)
+
+
+def _entity_bbox_inside(actual_min: "Sequence[int | float]", actual_max: "Sequence[int | float]",
+                        wanted_min: "Sequence[int | float]", wanted_max: "Sequence[int | float]",
+                        tolerance: float) -> bool:
+    return not (any(a < b - tolerance for a, b in zip(actual_min, wanted_min)) or
+                any(a > b + tolerance for a, b in zip(actual_max, wanted_max)))
+
+
+def _entity_bbox_intersects(actual_min: "Sequence[int | float]", actual_max: "Sequence[int | float]",
+                            wanted_min: "Sequence[int | float]", wanted_max: "Sequence[int | float]",
+                            tolerance: float) -> bool:
+    return not (any(a > b + tolerance for a, b in zip(actual_min, wanted_max)) or
+                any(a < b - tolerance for a, b in zip(actual_max, wanted_min)))
+
+
+def _entity_level_center(minimum: "Sequence[int | float]", maximum: "Sequence[int | float]", index: int) -> int | float:
+    return (minimum[index] + maximum[index]) / 2
+
+
+def _entity_level_endpoint(values: "Sequence[int | float]", index: int) -> int | float:
+    return values[index]
+
+
 def _entity_reasons(ctx: "CadContext", entity: "adsk.core.Base", row: "JsonRecord",
                     filters: "_EntityNormalizedFilters", frame: "str | JsonObject") -> list[str]:
     geometry_value = row.get('geometry')
     geometry = _entity_geometry(geometry_value)
     tolerance = filters['tolerance']
     reasons: list[str] = []
-    if 'name' in filters and row.get('name') != filters['name']:
-        reasons.append('name')
+    if 'name' in filters:
+        reasons.extend(_entity_name_reasons(row.get('name'), filters['name']))
     if 'attributes' in filters:
         reasons.extend(_entity_attribute_reasons(entity, filters['attributes']))
-    if 'geometry' in filters and geometry.get('type') not in _ENTITY_TYPES[filters['geometry']]:
-        reasons.append('geometry')
+    if 'geometry' in filters:
+        reasons.extend(_entity_geometry_type_reasons(
+            geometry.get('type'), _ENTITY_TYPES[filters['geometry']]))
     radius_interval = filters.get('radius')
     if radius_interval is not None and not _entity_in(geometry.get('radius'), radius_interval, tolerance):
         reasons.append('radius')
@@ -882,22 +1047,16 @@ def _entity_reasons(ctx: "CadContext", entity: "adsk.core.Base", row: "JsonRecor
         if actual is None:
             reasons.append('position unavailable')
         else:
-            delta = [a - b for a, b in zip(position_filter, actual)]
+            delta = _entity_position_delta(position_filter, actual)
             direction = geometry.get('axis', geometry.get('direction'))
             geometry_type = geometry.get('type')
             if geometry_type == 'Plane':
                 normal = geometry.get('normal')
-                if normal is None:
-                    raise ValueError('Plane geometry is missing its normal')
-                distance = abs(sum(a * b for a, b in zip(delta, _cad_direction(normal))))
+                distance = _entity_plane_position_distance(delta, normal)
             elif geometry.get('type') in ('Cylinder', 'InfiniteLine3D'):
-                if direction is None:
-                    raise ValueError('Linear geometry is missing its direction')
-                direction = _cad_direction(direction)
-                dot = sum(a * b for a, b in zip(delta, direction))
-                distance = math.hypot(*[a - dot * b for a, b in zip(delta, direction)])
+                distance = _entity_axis_position_distance(delta, direction)
             else:
-                distance = math.hypot(*delta)
+                distance = _entity_point_position_distance(delta)
             if distance > tolerance:
                 reasons.append('position')
     wanted = filters.get('bbox')
@@ -905,9 +1064,9 @@ def _entity_reasons(ctx: "CadContext", entity: "adsk.core.Base", row: "JsonRecor
         if box is None:
             reasons.append('bbox unavailable')
         elif wanted.get('mode', 'inside') == 'inside':
-            if any(a < b - tolerance for a, b in zip(box['min'], wanted['min'])) or any(a > b + tolerance for a, b in zip(box['max'], wanted['max'])):
+            if not _entity_bbox_inside(box['min'], box['max'], wanted['min'], wanted['max'], tolerance):
                 reasons.append('bbox')
-        elif any(a > b + tolerance for a, b in zip(box['min'], wanted['max'])) or any(a < b - tolerance for a, b in zip(box['max'], wanted['min'])):
+        elif not _entity_bbox_intersects(box['min'], box['max'], wanted['min'], wanted['max'], tolerance):
             reasons.append('bbox')
     level = filters.get('level')
     if level is not None:
@@ -916,11 +1075,11 @@ def _entity_reasons(ctx: "CadContext", entity: "adsk.core.Base", row: "JsonRecor
         if box is None:
             value = None
         elif at == 'center':
-            value = (box['min'][index] + box['max'][index]) / 2
+            value = _entity_level_center(box['min'], box['max'], index)
         elif at == 'min':
-            value = box['min'][index]
+            value = _entity_level_endpoint(box['min'], index)
         else:
-            value = box['max'][index]
+            value = _entity_level_endpoint(box['max'], index)
         if not _entity_in(value, level['value'], tolerance):
             reasons.append('level')
     if 'adjacency' in filters:
@@ -932,6 +1091,13 @@ def _entity_reasons(ctx: "CadContext", entity: "adsk.core.Base", row: "JsonRecor
         if not _entity_in(len(matching), query['expect']):
             reasons.append('adjacency')
     return reasons
+
+
+def _entity_metric_stats(values: "Sequence[int | float | None]", units: str) -> dict[str, int | float | str | None]:
+    known = [v for v in values if v is not None]
+    return {'count': len(known), 'missing': len(values) - len(known), 'units': units,
+            'min': min(known) if known else None, 'max': max(known) if known else None,
+            'sum': sum(known) if known else None, 'mean': sum(known) / len(known) if known else None}
 
 
 def _entity_stats(rows: "Sequence[JsonRecord]") -> "JsonRecord":
@@ -951,11 +1117,53 @@ def _entity_stats(rows: "Sequence[JsonRecord]") -> "JsonRecord":
                 values.append(None)
             else:
                 values.append(raw)
-        known = [v for v in values if v is not None]
-        result[key] = {'count': len(known), 'missing': len(values) - len(known), 'units': units,
-                       'min': min(known) if known else None, 'max': max(known) if known else None,
-                       'sum': sum(known) if known else None, 'mean': sum(known) / len(known) if known else None}
+        result[key] = _entity_metric_stats(values, units)
     return result
+
+
+def _entity_group_rows(rows: "Sequence[JsonRecord]", group_by: "Sequence[str]",
+                       filters: "_EntityNormalizedFilters") -> "dict[str, tuple[JsonRecord, list[JsonRecord]]]":
+    groups: dict[str, tuple[JsonRecord, list[JsonRecord]]] = {}
+    for row in rows:
+        keys: JsonRecord = {}
+        for key in group_by:
+            geometry_value = row.get('geometry')
+            geometry = _entity_geometry(geometry_value)
+            value: JsonValue = row.get(key)
+            if key == 'geometry':
+                value = geometry.get('type')
+            elif key == 'radius':
+                value = {'value': _cad_cast("int | float", geometry['radius']), 'units': 'cm'} if 'radius' in geometry else None
+            elif key == 'axis':
+                value = geometry.get('axis', geometry.get('normal', geometry.get('direction')))
+                if value is not None:
+                    value = _cad_direction(value)
+                    sign = next((1 if v > 0 else -1 for v in value if abs(v) > 1e-12), 1)
+                    value = {'direction': [round(sign * v, 12) or 0.0 for v in value], 'units': 'unitless', 'frame': row['frame']}
+            elif key == 'level':
+                box_value = row.get('boundingBox')
+                box = _entity_bounds(box_value) if box_value is not None else None
+                level = filters.get('level')
+                axis = level['axis'] if level is not None else 'z'
+                at = level.get('at', 'center') if level is not None else 'center'
+                i = 'xyz'.index(axis)
+                if box is None:
+                    value = None
+                elif at == 'center':
+                    value = {'value': (box['min'][i] + box['max'][i]) / 2, 'units': 'cm', 'frame': row['frame']}
+                elif at == 'min':
+                    value = {'value': box['min'][i], 'units': 'cm', 'frame': row['frame']}
+                else:
+                    value = {'value': box['max'][i], 'units': 'cm', 'frame': row['frame']}
+            keys[key] = value
+        if group_by:
+            key = json.dumps(keys, sort_keys=True)
+            group: tuple[JsonRecord, list[JsonRecord]] | None = groups.get(key)
+            if group is None:
+                group = (keys, [])
+                groups[key] = group
+            group[1].append(row)
+    return groups
 
 
 def _entity_query(ctx: "CadContext", data: "JsonObject") -> tuple[list["adsk.core.Base"], "JsonRecord"]:
@@ -1003,46 +1211,7 @@ def _entity_query(ctx: "CadContext", data: "JsonObject") -> tuple[list["adsk.cor
         else:
             matches.append(entity)
             rows.append(row)
-    groups: dict[str, tuple[JsonRecord, list[JsonRecord]]] = {}
-    for row in rows:
-        keys: JsonRecord = {}
-        for key in group_by:
-            geometry_value = row.get('geometry')
-            geometry = _entity_geometry(geometry_value)
-            value: JsonValue = row.get(key)
-            if key == 'geometry':
-                value = geometry.get('type')
-            elif key == 'radius':
-                value = {'value': _cad_cast("int | float", geometry['radius']), 'units': 'cm'} if 'radius' in geometry else None
-            elif key == 'axis':
-                value = geometry.get('axis', geometry.get('normal', geometry.get('direction')))
-                if value is not None:
-                    value = _cad_direction(value)
-                    sign = next((1 if v > 0 else -1 for v in value if abs(v) > 1e-12), 1)
-                    value = {'direction': [round(sign * v, 12) or 0.0 for v in value], 'units': 'unitless', 'frame': row['frame']}
-            elif key == 'level':
-                box_value = row.get('boundingBox')
-                box = _entity_bounds(box_value) if box_value is not None else None
-                level = filters.get('level')
-                axis = level['axis'] if level is not None else 'z'
-                at = level.get('at', 'center') if level is not None else 'center'
-                i = 'xyz'.index(axis)
-                if box is None:
-                    value = None
-                elif at == 'center':
-                    value = {'value': (box['min'][i] + box['max'][i]) / 2, 'units': 'cm', 'frame': row['frame']}
-                elif at == 'min':
-                    value = {'value': box['min'][i], 'units': 'cm', 'frame': row['frame']}
-                else:
-                    value = {'value': box['max'][i], 'units': 'cm', 'frame': row['frame']}
-            keys[key] = value
-        if group_by:
-            key = json.dumps(keys, sort_keys=True)
-            group: tuple[JsonRecord, list[JsonRecord]] | None = groups.get(key)
-            if group is None:
-                group = (keys, [])
-                groups[key] = group
-            group[1].append(row)
+    groups = _entity_group_rows(rows, group_by, filters)
     passed = _entity_in(len(matches), expect)
     doc = ctx.doc
     file = doc.dataFile

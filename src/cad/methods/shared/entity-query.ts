@@ -2,7 +2,185 @@ import type { CadSourceDefinition, CadSourceReference } from "../../types";
 
 const filename = "src/cad/methods/shared/entity-query.py";
 
+const geometryKinds = [
+  "plane",
+  "cylinder",
+  "cone",
+  "sphere",
+  "torus",
+  "circle",
+  "ellipse",
+  "line",
+  "point",
+  "nurbsCurve",
+  "nurbsSurface",
+] as const;
+
+const geometrySymbol = (kind: string): string =>
+  `_ENTITY_GEOMETRY_${kind.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}`;
+
+export const entityGeometrySourceSymbol = (kind: unknown): string => {
+  if (typeof kind !== "string" || !geometryKinds.some((item) => item === kind))
+    throw new Error("Unsupported geometry type");
+  return geometrySymbol(kind);
+};
+
+/** The caller supplies the concrete interval, not a whole-query fallback flag. */
+export const entityCountIntervalSourceSymbol = (value: unknown): string => {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    return "_entity_count_interval_exact";
+  const keys = Object.keys(value);
+  if (keys.length === 0 || keys.some((key) => key !== "min" && key !== "max"))
+    throw new Error("Count interval requires only min and/or max bounds.");
+  return Object.hasOwn(value, "min")
+    ? Object.hasOwn(value, "max")
+      ? "_entity_count_interval_bounds"
+      : "_entity_count_interval_min"
+    : "_entity_count_interval_max";
+};
+
+const geometryDefinitions: readonly CadSourceDefinition[] = geometryKinds.map(
+  (kind) => ({
+    symbol: geometrySymbol(kind),
+    sourceId: `shared.entity-query.geometry.${kind}`,
+    dependencies: [],
+  })
+);
+
+export const cadEntityQueryFacetDefinitions: readonly CadSourceDefinition[] = [
+  ...geometryDefinitions,
+  {
+    symbol: "_entity_input_keys",
+    sourceId: "shared.entity-query.input-keys",
+    dependencies: [],
+  },
+  {
+    symbol: "_entity_object",
+    sourceId: "shared.entity-query.object",
+    dependencies: [{ symbol: "_cad_cast" }],
+  },
+  {
+    symbol: "_entity_interval_limits",
+    sourceId: "shared.entity-query.interval-limits",
+    dependencies: [
+      { symbol: "_cad_cast" },
+      { symbol: "_entity_object" },
+      { symbol: "_entity_input_keys" },
+    ],
+  },
+  {
+    symbol: "_entity_count",
+    sourceId: "shared.entity-query.count",
+    dependencies: [],
+  },
+  {
+    symbol: "_entity_count_interval",
+    sourceId: "shared.entity-query.count-interval",
+    dependencies: [
+      { symbol: "_entity_count_interval_exact" },
+      { symbol: "_entity_count_interval_min" },
+      { symbol: "_entity_count_interval_max" },
+      { symbol: "_entity_count_interval_bounds" },
+      { symbol: "_entity_object" },
+      { symbol: "_entity_input_keys" },
+    ],
+  },
+  {
+    symbol: "_entity_count_interval_exact",
+    sourceId: "shared.entity-query.count-interval-exact",
+    dependencies: [{ symbol: "_entity_count" }],
+  },
+  {
+    symbol: "_entity_count_interval_entries",
+    sourceId: "shared.entity-query.count-interval-entries",
+    dependencies: [
+      { symbol: "_entity_object" },
+      { symbol: "_entity_input_keys" },
+    ],
+  },
+  ...["min", "max", "bounds"].map((shape) => ({
+    symbol: `_entity_count_interval_${shape}`,
+    sourceId: `shared.entity-query.count-interval-${shape}`,
+    dependencies: [
+      { symbol: "_entity_count" },
+      { symbol: "_entity_count_interval_entries" },
+    ],
+  })),
+  {
+    symbol: "_entity_metric_stats",
+    sourceId: "shared.entity-query.metric-stats",
+    dependencies: [],
+  },
+  {
+    symbol: "_entity_name_filter",
+    sourceId: "shared.entity-query.name-filter",
+    dependencies: [],
+  },
+  {
+    symbol: "_entity_name_matches",
+    sourceId: "shared.entity-query.name-matches",
+    dependencies: [],
+  },
+  {
+    symbol: "_entity_name_reasons",
+    sourceId: "shared.entity-query.name-reasons",
+    dependencies: [{ symbol: "_entity_name_matches" }],
+  },
+  {
+    symbol: "_entity_geometry_filter",
+    sourceId: "shared.entity-query.geometry-filter",
+    dependencies: [],
+  },
+  {
+    symbol: "_entity_geometry_type_reasons",
+    sourceId: "shared.entity-query.geometry-type-reasons",
+    dependencies: [],
+  },
+  ...[
+    "_cad_direction_values",
+    "_entity_position_delta",
+    "_entity_plane_position_distance",
+    "_entity_axis_position_distance",
+    "_entity_point_position_distance",
+    "_entity_bbox_inside",
+    "_entity_bbox_intersects",
+    "_entity_level_center",
+    "_entity_level_endpoint",
+  ].map((symbol) => ({
+    symbol,
+    sourceId: `shared.entity-query.${symbol}`,
+    dependencies: (symbol === "_entity_plane_position_distance"
+      ? ["_cad_direction_values"]
+      : symbol === "_entity_axis_position_distance"
+        ? ["_cad_direction_values", "math"]
+        : symbol === "_entity_point_position_distance" ||
+            symbol === "_cad_direction_values"
+          ? ["math"]
+          : []
+    ).map((dependency) => ({ symbol: dependency })),
+  })),
+];
+
+export const cadEntityQueryFacetSources: readonly CadSourceReference[] =
+  cadEntityQueryFacetDefinitions.map(({ symbol, sourceId }) => ({
+    id: sourceId,
+    filename,
+    symbol,
+  }));
+
+export const cadEntityQueryFacetTypingSources: readonly CadSourceReference[] = [
+  "Mapping",
+  "Sequence",
+  "Callable",
+].map((symbol) => ({
+  id: `shared.entity-context.typing.${symbol}`,
+  filename: "src/cad/methods/shared/entity-context.py",
+  symbol,
+  importName: `collections.abc.${symbol}`,
+}));
+
 export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
+  ...cadEntityQueryFacetDefinitions,
   {
     symbol: "enum",
     sourceId: "shared.entity-query.enum",
@@ -36,7 +214,11 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_cad_direction",
     sourceId: "shared.entity-query.cad-direction",
-    dependencies: [{ symbol: "math" }],
+    dependencies: [
+      { symbol: "math" },
+      { symbol: "_cad_cast" },
+      { symbol: "_cad_direction_values" },
+    ],
   },
   {
     symbol: "_cad_parameter_info",
@@ -65,12 +247,12 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_entity_fields",
     sourceId: "shared.entity-query.entity-fields",
-    dependencies: [],
+    dependencies: [{ symbol: "_entity_input_keys" }],
   },
   {
     symbol: "_ENTITY_TYPES",
     sourceId: "shared.entity-query.ENTITY-TYPES",
-    dependencies: [],
+    dependencies: geometryDefinitions.map(({ symbol }) => ({ symbol })),
   },
   {
     symbol: "_ENTITY_QUERY_FIELDS",
@@ -115,8 +297,21 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_entity_xyz",
     sourceId: "shared.entity-query.entity-xyz",
+    dependencies: [
+      { symbol: "_entity_point_xyz" },
+      { symbol: "_entity_vector_xyz" },
+    ],
+  },
+  {
+    symbol: "_entity_linear_row",
+    sourceId: "shared.entity-query.entity-linear-row",
     dependencies: [],
   },
+  ...["point", "vector"].map((kind) => ({
+    symbol: `_entity_${kind}_xyz`,
+    sourceId: `shared.entity-query.entity-${kind}-xyz`,
+    dependencies: [{ symbol: "_entity_linear_row" }],
+  })),
   {
     symbol: "_entity_occurrence_matrix",
     sourceId: "shared.entity-query.entity-occurrence-matrix",
@@ -146,7 +341,7 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_entity_json_object",
     sourceId: "shared.entity-query.entity-json-object",
-    dependencies: [{ symbol: "_cad_cast" }],
+    dependencies: [{ symbol: "_cad_cast" }, { symbol: "_entity_object" }],
   },
   {
     symbol: "_entity_vector",
@@ -212,8 +407,8 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
     symbol: "_entity_interval",
     sourceId: "shared.entity-query.entity-interval",
     dependencies: [
-      { symbol: "_entity_fields" },
-      { symbol: "_entity_json_object" },
+      { symbol: "_entity_count_interval" },
+      { symbol: "_entity_interval_limits" },
     ],
   },
   {
@@ -265,6 +460,8 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
       { symbol: "_entity_fields" },
       { symbol: "_entity_interval" },
       { symbol: "_entity_json_object" },
+      { symbol: "_entity_name_filter" },
+      { symbol: "_entity_geometry_filter" },
       { symbol: "math" },
     ],
   },
@@ -320,6 +517,16 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
     symbol: "_entity_reasons",
     sourceId: "shared.entity-query.entity-reasons",
     dependencies: [
+      { symbol: "_entity_name_reasons" },
+      { symbol: "_entity_position_delta" },
+      { symbol: "_entity_plane_position_distance" },
+      { symbol: "_entity_axis_position_distance" },
+      { symbol: "_entity_point_position_distance" },
+      { symbol: "_entity_bbox_inside" },
+      { symbol: "_entity_bbox_intersects" },
+      { symbol: "_entity_level_center" },
+      { symbol: "_entity_level_endpoint" },
+      { symbol: "_entity_geometry_type_reasons" },
       { symbol: "_ENTITY_TYPES" },
       { symbol: "_cad_cast" },
       { symbol: "_cad_context_proxy" },
@@ -338,8 +545,20 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
     symbol: "_entity_stats",
     sourceId: "shared.entity-query.entity-stats",
     dependencies: [
+      { symbol: "_entity_metric_stats" },
       { symbol: "_entity_geometry" },
       { symbol: "_entity_quantity" },
+    ],
+  },
+  {
+    symbol: "_entity_group_rows",
+    sourceId: "shared.entity-query.group-rows",
+    dependencies: [
+      { symbol: "_cad_cast" },
+      { symbol: "_cad_direction" },
+      { symbol: "_entity_bounds" },
+      { symbol: "_entity_geometry" },
+      { symbol: "json" },
     ],
   },
   {
@@ -349,23 +568,20 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
       { symbol: "_CAD_KINDS" },
       { symbol: "_ENTITY_QUERY_FIELDS" },
       { symbol: "_cad_cast" },
-      { symbol: "_cad_direction" },
       { symbol: "_entity_attribute_occurrence_context" },
       { symbol: "_entity_attribute_predicates" },
-      { symbol: "_entity_bounds" },
       { symbol: "_entity_candidates" },
       { symbol: "_entity_describe" },
       { symbol: "_entity_fields" },
       { symbol: "_entity_filters" },
       { symbol: "_entity_frame_target" },
-      { symbol: "_entity_geometry" },
+      { symbol: "_entity_group_rows" },
       { symbol: "_entity_in" },
       { symbol: "_entity_interval" },
       { symbol: "_entity_json_object" },
       { symbol: "_entity_reasons" },
       { symbol: "_entity_stats" },
       { symbol: "adsk" },
-      { symbol: "json" },
     ],
   },
   {
@@ -383,6 +599,12 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
 ] as const;
 
 export const cadEntityQuerySources: readonly CadSourceReference[] = [
+  ...cadEntityQueryFacetSources,
+  {
+    id: "shared.entity-query.group-rows",
+    filename,
+    symbol: "_entity_group_rows",
+  },
   {
     id: "shared.entity-query.enum",
     filename,
@@ -484,6 +706,16 @@ export const cadEntityQuerySources: readonly CadSourceReference[] = [
     filename,
     symbol: "_entity_xyz",
   },
+  {
+    id: "shared.entity-query.entity-linear-row",
+    filename,
+    symbol: "_entity_linear_row",
+  },
+  ...["point", "vector"].map((kind) => ({
+    id: `shared.entity-query.entity-${kind}-xyz`,
+    filename,
+    symbol: `_entity_${kind}_xyz`,
+  })),
   {
     id: "shared.entity-query.entity-occurrence-matrix",
     filename,

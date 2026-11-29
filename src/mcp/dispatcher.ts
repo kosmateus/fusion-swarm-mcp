@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { executeCapabilityInspection } from "../catalog/inspect";
 import {
   decodeExecuteRequest,
   type BrokerPort,
@@ -124,6 +125,18 @@ export const createMcpDispatcher = (
           let isError = false;
 
           switch (params["name"]) {
+            case "fmcad_cad_capabilities_inspect": {
+              try {
+                value = executeCapabilityInspection(args);
+              } catch (error) {
+                return invalid(
+                  error instanceof Error
+                    ? error.message
+                    : "Invalid capability invocation"
+                );
+              }
+              break;
+            }
             case "execute_python": {
               const input = exactObject(
                 args,

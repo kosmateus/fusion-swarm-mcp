@@ -29,6 +29,12 @@ export interface CadSourceReference {
   readonly members?: readonly string[];
   readonly typingMembers?: readonly string[];
   readonly bindings?: Readonly<Record<string, Readonly<Record<string, null>>>>;
+  /** Explicit type-variable specialization; runtime statements are unchanged. */
+  readonly annotationBindings?: readonly {
+    readonly symbol: string;
+    readonly replacement: string;
+    readonly when?: string;
+  }[];
 }
 
 export interface CadMethodBuildInput {

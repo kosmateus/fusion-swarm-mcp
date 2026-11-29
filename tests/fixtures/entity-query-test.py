@@ -279,6 +279,43 @@ class QueryReferenceTests(unittest.TestCase):
     def setUp(self):
         self.context = Context()
 
+    def test_count_interval_dispatch_never_uses_length_units(self):
+        context = types.SimpleNamespace(
+            length=lambda value: self.fail("Count interval evaluated length units"))
+        cases = [(0, (0, 0)), ({"min": 0}, (0, None)),
+                 ({"max": 3}, (None, 3)), ({"min": 1, "max": 2}, (1, 2))]
+        for value, expected in cases:
+            self.assertEqual(MODULE["_entity_interval"](context, value, "expect", True), expected)
+            self.assertEqual(MODULE["_entity_count_interval"](value, "expect"), expected)
+        for value in [True, 1.0, -1, None, "1", {}, {"min": 2, "max": 1}, {"min": None}]:
+            with self.assertRaises(ValueError):
+                MODULE["_entity_interval"](context, value, "expect", True)
+
+    def test_grouping_keeps_canonical_geometry_axis_level_and_row_order(self):
+        first = {
+            "kind": "edge",
+            "frame": "root",
+            "geometry": {"type": "Cylinder", "radius": 2, "axis": [0, 0, -4]},
+            "boundingBox": {"min": [0, 0, 1], "max": [2, 4, 5], "units": "cm"},
+        }
+        second = dict(first, geometry=dict(first["geometry"], axis=[0, 0, 7]))
+        keys = {
+            "geometry": "Cylinder",
+            "radius": {"value": 2, "units": "cm"},
+            "axis": {"direction": [0.0, 0.0, 1.0], "units": "unitless", "frame": "root"},
+            "level": {"value": 3.0, "units": "cm", "frame": "root"},
+        }
+        groups = MODULE["_entity_group_rows"](
+            [first, second], ["geometry", "radius", "axis", "level"], {})
+        self.assertEqual(list(groups.values()), [(keys, [first, second])])
+        self.assertEqual(MODULE["_entity_group_rows"]([first], [], {}), {})
+        minimum = MODULE["_entity_group_rows"](
+            [first], ["level"], {"level": {"axis": "y", "at": "min"}})
+        self.assertEqual(list(minimum.values())[0][0],
+                         {"level": {"value": 0, "units": "cm", "frame": "root"}})
+        missing = MODULE["_entity_group_rows"]([{"kind": "edge"}], ["radius", "level"], {})
+        self.assertEqual(list(missing.values())[0][0], {"radius": None, "level": None})
+
     def test_short_edge_intervals_antiparallel_axes_and_rejected_diagnostics(self):
         matches, result = MODULE["_entity_query"](
             self.context,
