@@ -292,8 +292,20 @@ def _entity_inverse(m: "Sequence[int | float]") -> list[int | float]:
     return out
 
 
+def _entity_linear_row(m: "Sequence[int | float]", xyz: "Sequence[int | float]", r: int) -> int | float:
+    return sum(m[4 * r + c] * xyz[c] for c in range(3))
+
+
+def _entity_point_xyz(m: "Sequence[int | float]", xyz: "Sequence[int | float]") -> list[int | float]:
+    return [_entity_linear_row(m, xyz, r) + m[4 * r + 3] for r in range(3)]
+
+
+def _entity_vector_xyz(m: "Sequence[int | float]", xyz: "Sequence[int | float]") -> list[int | float]:
+    return [_entity_linear_row(m, xyz, r) for r in range(3)]
+
+
 def _entity_xyz(m: "Sequence[int | float]", xyz: "Sequence[int | float]", vector: bool = False) -> list[int | float]:
-    return [sum(m[4 * r + c] * xyz[c] for c in range(3)) + (0 if vector else m[4 * r + 3]) for r in range(3)]
+    return _entity_vector_xyz(m, xyz) if vector else _entity_point_xyz(m, xyz)
 
 
 def _entity_occurrence_matrix(ctx: "CadContext", occurrence: "adsk.fusion.Occurrence") -> list[int | float]:
