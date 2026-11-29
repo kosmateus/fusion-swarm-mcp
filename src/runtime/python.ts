@@ -20,10 +20,10 @@ import json as _swarm_json
 _swarm_app = adsk.core.Application.get()
 _swarm_documents = _swarm_app.documents
 _swarm_matches = [
-    _swarm_documents.item(i)
+    _swarm_candidate
     for i in range(_swarm_documents.count)
-    if _swarm_documents.item(i).name == ${JSON.stringify(document.name)}
-    and _swarm_documents.item(i).creationId == ${JSON.stringify(document.creationId)}
+    if (_swarm_candidate := _swarm_documents.item(i)).name == ${JSON.stringify(document.name)}
+    and _swarm_candidate.creationId == ${JSON.stringify(document.creationId)}
 ]
 if len(_swarm_matches) != 1:
     raise ValueError("DOCUMENT_IDENTITY_MISMATCH")

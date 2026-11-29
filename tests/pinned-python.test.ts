@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { resolve } from "node:path";
 import { preparePinnedPython } from "../src/runtime/python";
+import { createPythonAdmission } from "../src/python";
 
 const sdk = `
 from __future__ import annotations
@@ -35,7 +37,54 @@ sys.modules["adsk"] = adsk
 sys.modules["adsk.core"] = core
 `;
 
-test("omitting resultMode preserves the legacy Native wrapper bytes", () => {
+test("each pinned document candidate is fetched once for both identities and the match", () => {
+  for (const optional of [
+    {},
+    { fileId: "file" },
+    { fileId: "file", version: 7 },
+  ]) {
+    for (const mode of ["capture", "none"] as const) {
+      const prepared = preparePinnedPython(
+        'globals()["_" + "mcp_result"] = "dynamic-capture"',
+        { name: "target", creationId: "target", ...optional },
+        mode
+      );
+      const run = spawnSync(
+        "python3",
+        [
+          "-I",
+          "-c",
+          sdk +
+            `
+calls = []
+def fetch(index):
+    calls.append(index)
+    return app.documents.items[index]
+app.documents.item = fetch
+app.documents.items[1].dataFile = types.SimpleNamespace(id="file", versionNumber=7)
+` +
+            prepared.code +
+            `
+assert calls == [0, 1], calls
+print(_mcp_result)
+`,
+        ],
+        { encoding: "utf8" }
+      );
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(
+        (prepared.code.match(/_swarm_documents\.item\(i\)/g) ?? []).length,
+        1
+      );
+      assert.equal(
+        JSON.parse(run.stdout).returnValue,
+        mode === "none" ? null : "dynamic-capture"
+      );
+    }
+  }
+});
+
+test("default result mode retains explicit capture semantics with the narrowed selector", () => {
   const code = 'print("legacy-default")\n';
   const document = {
     name: "Target",
@@ -46,7 +95,7 @@ test("omitting resultMode preserves the legacy Native wrapper bytes", () => {
   const noCallerResult = preparePinnedPython(code, document, "none");
   assert.equal(
     prepared.wireHash,
-    "815ccb4e3e9aea42f829d1da64fe3566bf1a95526051fe608281fcf6971bef1c"
+    "b2116ac3a2c24dbb32cc732399be49881659afeeb4ebabe961481f6279f0bb6a"
   );
   assert.equal(explicitCapture.code, prepared.code);
   assert.match(noCallerResult.code, /"returnValue": None/);
@@ -54,6 +103,26 @@ test("omitting resultMode preserves the legacy Native wrapper bytes", () => {
     noCallerResult.code,
     /_swarm_scope\.(?:get)|_swarm_scope\[/
   );
+});
+
+test("single-fetch Native selection passes strict admission for each identity and result mode", async () => {
+  const admission = createPythonAdmission({
+    typingRoot: resolve("runtime/python/typing"),
+  });
+  for (const optional of [
+    {},
+    { fileId: "file" },
+    { fileId: "file", version: 7 },
+  ]) {
+    for (const mode of ["capture", "none"] as const) {
+      const prepared = preparePinnedPython(
+        '_mcp_result = "captured"\n',
+        { name: "target", creationId: "target", ...optional },
+        mode
+      );
+      await admission.check(admission.prepare(prepared.code));
+    }
+  }
 });
 
 test("exact pinned document is activated and literal caller retains future imports and globals", () => {
