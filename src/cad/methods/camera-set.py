@@ -168,6 +168,31 @@ def _camera_set_finish_orientation(
     return camera
 
 
+def _camera_set_commit_without_finish(
+    viewport: "adsk.core.Viewport",
+    doc: "adsk.core.Document",
+    before: "dict[str, object]",
+    prepared: "dict[str, object]",
+    target_apply: "Callable[[adsk.core.Viewport, dict[str, object]], adsk.core.Camera]",
+) -> "None":
+    try:
+        camera = target_apply(viewport, prepared)
+        viewport.camera = camera
+    except Exception as error:
+        try:
+            _restore_camera_apply(
+                viewport, doc, _restore_camera_validate(doc, before), before
+            )
+        except Exception as restore_error:
+            raise RuntimeError(
+                "Camera apply failed: "
+                + str(error)
+                + "; camera rollback also failed: "
+                + str(restore_error)
+            ) from error
+        raise
+
+
 def _camera_set_commit(
     viewport: "adsk.core.Viewport",
     doc: "adsk.core.Document",
