@@ -155,6 +155,42 @@ test("wrong document identity refuses caller before any side effect", () => {
   assert.match(run.stderr, /DOCUMENT_IDENTITY_MISMATCH/);
 });
 
+test("single-fetch selection still rejects duplicate identities before activation or caller effects", () => {
+  for (const mode of ["capture", "none"] as const) {
+    const prepared = preparePinnedPython(
+      'raise AssertionError("CALLER_MUST_NOT_RUN")',
+      { name: "target", creationId: "target" },
+      mode
+    );
+    const run = spawnSync(
+      "python3",
+      [
+        "-I",
+        "-c",
+        sdk +
+          `
+app.documents.items = [Document("target", "target"), Document("target", "target")]
+calls = []
+def fetch(index):
+    calls.append(index)
+    return app.documents.items[index]
+app.documents.item = fetch
+try:
+    exec(${JSON.stringify(prepared.code)})
+except ValueError as error:
+    assert str(error) == "DOCUMENT_IDENTITY_MISMATCH", error
+else:
+    raise AssertionError("Duplicate identities were accepted")
+assert calls == [0, 1], calls
+assert app.activeDocument is None
+`,
+      ],
+      { encoding: "utf8" }
+    );
+    assert.equal(run.status, 0, run.stderr);
+  }
+});
+
 test("activation reporting success cannot let the caller run in a peer document", () => {
   const prepared = preparePinnedPython('print("MUST_NOT_RUN")', {
     name: "target",
