@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import test from "node:test";
 import {
   decodeCadAliasObservation,
@@ -90,6 +93,53 @@ test("alias targets reset required kind exactly as canonical name resolution doe
       { missing: ["part"], queries: [query] }
     );
   }
+});
+
+test("canonical resolver independently confirms the alias target kind reset", () => {
+  const oracle = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      `
+import json, sys, types
+adsk = types.ModuleType("adsk")
+adsk.core = types.ModuleType("adsk.core")
+adsk.core.Base = object
+adsk.fusion = types.ModuleType("adsk.fusion")
+sys.modules.update({"adsk": adsk, "adsk.core": adsk.core, "adsk.fusion": adsk.fusion})
+canonical = {}
+exec(sys.stdin.read(), canonical)
+component = types.SimpleNamespace()
+body = types.SimpleNamespace(objectType="adsk::fusion::BRepBody", parentComponent=component)
+raw = '{"kind":"body","name":"Target"}'
+component.attributes = types.SimpleNamespace(itemByName=lambda group, name: types.SimpleNamespace(value=raw))
+ctx = types.SimpleNamespace(root=component, _entities=lambda *args: [], _proxy=lambda entity, occurrence: entity)
+received = []
+def target(reference, kind):
+    received.append({"reference": reference, "kind": kind})
+    return body
+result = canonical["CadContext"]._cad_resolve_basic_reference(
+    ctx, "alias", "body", target, lambda data: (component, None))
+assert result is body
+print(json.dumps(received))
+`,
+    ],
+    {
+      input: readFileSync(
+        resolve("src/cad/methods/shared/entity-context.py"),
+        "utf8"
+      ),
+      encoding: "utf8",
+      timeout: 5000,
+    }
+  );
+  assert.equal(oracle.status, 0, oracle.stderr);
+  assert.deepEqual(JSON.parse(oracle.stdout), [
+    { reference: { kind: "body", name: "Target" }, kind: null },
+  ]);
 });
 
 test("nested scope, frame and adjacency references retain hidden queries", () => {
