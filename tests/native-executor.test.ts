@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { createCadRuntime } from "../src/cad";
 import { createNativeExecutor } from "../src/runtime/native-executor";
 import { createNativeMcpClient } from "../src/native/mcp-client";
 import { prepareBrokerPhysicalGeneration } from "../src/native/physical-generation-broker";
@@ -142,12 +143,22 @@ test("real checker → private journal → Native protocol → Python → bound 
   let loseReply = true;
   let failInitialization = false;
   let calls = 0;
+  const nativePayloads: string[] = [];
   const client = createNativeMcpClient(
     {
       endpoint: info.endpointURL,
       transport: "node",
       authorize: scoped.headers,
       assertOwner: () => {},
+      capture: (payload) => {
+        const params = payload["params"];
+        assert.ok(params && typeof params === "object");
+        const args = (params as Record<string, unknown>)["arguments"];
+        assert.ok(args && typeof args === "object");
+        const code = (args as Record<string, unknown>)["code"];
+        assert.equal(typeof code, "string");
+        nativePayloads.push(code as string);
+      },
     },
     {
       post: async (settings, payload, options) => {
@@ -180,7 +191,7 @@ test("real checker → private journal → Native protocol → Python → bound 
     assertOwner: () => {},
   });
   const code =
-    'import adsk.core\nprint(adsk.core.Application.get().activeDocument.name)\n_mcp_result = "caller-value"\n';
+    'import adsk.core\nprint(adsk.core.Application.get().activeDocument.name)\nglobals()["_mcp_" + "result"] = "caller-value"\n';
   const input = (id: string, target: string) => {
     const request = {
       requestId: id,
@@ -256,6 +267,108 @@ test("real checker → private journal → Native protocol → Python → bound 
     "Failure before SDK submission does not occupy a turn"
   );
   assert.equal(calls, 2);
+
+  failInitialization = false;
+  const modeMethod = {
+    operation: "result-mode-probe",
+    roots: [],
+    conditions: {},
+    definitions: [],
+    sources: [],
+    resultMode: "none" as const,
+    buildWrapper: () => 'print("CAD_RESULT_MODE_NONE")\n',
+  };
+  const cadRuntime = createCadRuntime({
+    sourceRoot: path.resolve(__dirname, "../.."),
+    methods: [modeMethod],
+  });
+  const cadPrepared = cadRuntime.prepare({
+    operation: "result-mode-probe",
+    requestId: "cad-result-mode-none",
+    data: {},
+    document: { name: "target-b", creationId: "target-b" },
+  });
+  assert.equal(Reflect.get(cadPrepared.request, "resultMode"), "none");
+  const noneInput = {
+    jobId: "cad-result-mode-none",
+    request: cadPrepared.request,
+    hashes: {
+      sourceHash: createHash("sha256")
+        .update(cadPrepared.request.code)
+        .digest("hex"),
+      inputHash: createHash("sha256")
+        .update(JSON.stringify(cadPrepared.request))
+        .digest("hex"),
+    },
+  };
+  const noneBytes = await executor.prepare(noneInput);
+  const changedModeRequest = {
+    ...cadPrepared.request,
+    resultMode: "capture" as const,
+  };
+  const changedModeHash = createHash("sha256")
+    .update(JSON.stringify(changedModeRequest))
+    .digest("hex");
+  await assert.rejects(
+    executor.execute({
+      jobId: noneInput.jobId,
+      requestId: noneInput.request.requestId,
+      document: noneInput.request.document,
+      sourceBytes: noneBytes,
+      hashes: {
+        ...noneInput.hashes,
+        inputHash: changedModeHash,
+      },
+      attempt: 1,
+      attemptId: randomUUID(),
+    }),
+    /no exact checked source/
+  );
+  assert.equal(
+    calls,
+    2,
+    "A changed result mode is fenced before Native dispatch"
+  );
+
+  const noneOutcome = await executor.execute({
+    jobId: noneInput.jobId,
+    requestId: noneInput.request.requestId,
+    document: noneInput.request.document,
+    sourceBytes: noneBytes,
+    hashes: noneInput.hashes,
+    attempt: 1,
+    attemptId: randomUUID(),
+  });
+  assert.equal(noneOutcome.kind, "completed");
+  if (noneOutcome.kind === "completed")
+    assert.deepEqual(noneOutcome.result, {
+      stdout: "CAD_RESULT_MODE_NONE\n",
+      stderr: "",
+      returnValue: null,
+    });
+  assert.equal(calls, 3);
+  const noneWire = nativePayloads[2]!;
+  assert.doesNotMatch(noneWire, /_swarm_scope\["_mcp_result"\]/);
+  assert.doesNotMatch(noneWire, /_swarm_scope\.get\("_mcp_result"\)/);
+  assert.doesNotMatch(noneWire, /str\(_swarm_scope/);
+  assert.match(noneWire, /"returnValue": None/);
+  assert.match(noneWire, /_mcp_result = _swarm_json\.dumps/);
+  const noneRecord = JSON.parse(
+    fs.readFileSync(
+      path.join(
+        directory,
+        "native-execution",
+        `${createHash("sha256").update(noneInput.jobId).digest("hex")}.json`
+      ),
+      "utf8"
+    )
+  ) as { wireHash: string; hashes: { inputHash: string } };
+  assert.equal(
+    createHash("sha256").update(noneWire).digest("hex"),
+    noneRecord.wireHash
+  );
+  assert.equal(noneRecord.hashes.inputHash, noneInput.hashes.inputHash);
+
   const restarted = createNativeExecutor({
     directory,
     runtime: {
@@ -288,7 +401,7 @@ test("real checker → private journal → Native protocol → Python → bound 
   );
   assert.equal(
     calls,
-    2,
+    3,
     "Neither restart nor reconciliation retransmits UNKNOWN"
   );
   const activeFile = path.join(directory, "native-execution/active.json");
@@ -310,7 +423,7 @@ test("real checker → private journal → Native protocol → Python → bound 
     }),
     /not proven the preceding SDK turn released/
   );
-  assert.equal(calls, 2, "Losing the marker never authorizes another SDK turn");
+  assert.equal(calls, 3, "Losing the marker never authorizes another SDK turn");
   fs.writeFileSync(activeFile, idle);
 
   let failPublication = true;
@@ -364,7 +477,7 @@ test("real checker → private journal → Native protocol → Python → bound 
   });
   assert.equal(
     calls,
-    3,
+    4,
     "Retrying release publication does not retransmit Python"
   );
   let held = true;
@@ -403,14 +516,14 @@ test("real checker → private journal → Native protocol → Python → bound 
   fs.unlinkSync(activeFile);
   assert.equal((await holding.recover()).kind, "held");
   assert.equal(holding.needsPhysicalRefresh(), true);
-  assert.equal(calls, 4, "A missing pointer cannot release a held turn");
+  assert.equal(calls, 5, "A missing pointer cannot release a held turn");
   held = false;
   assert.equal((await holding.recover()).kind, "released");
   assert.equal(holding.needsPhysicalRefresh(), false);
   assert.deepEqual(JSON.parse(fs.readFileSync(activeFile, "utf8")), {
     jobId: null,
   });
-  assert.equal(calls, 4, "A fresh Native release proof does not retransmit A");
+  assert.equal(calls, 5, "A fresh Native release proof does not retransmit A");
 
   const fsync = fs.fsyncSync;
   let eioRaised = false;
@@ -418,7 +531,7 @@ test("real checker → private journal → Native protocol → Python → bound 
   fs.fsyncSync = (fd) => {
     if (
       fs.fstatSync(fd).isDirectory() &&
-      calls === 5 &&
+      calls === 6 &&
       JSON.parse(fs.readFileSync(activeFile, "utf8")).jobId === null
     ) {
       if (!eioRaised) {
@@ -457,7 +570,7 @@ test("real checker → private journal → Native protocol → Python → bound 
     assert.equal(holding.needsPhysicalRefresh(), false);
     assert.equal(
       calls,
-      5,
+      6,
       "Durability retry does not retransmit the operation"
     );
   } finally {

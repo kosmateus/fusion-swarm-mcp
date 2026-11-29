@@ -35,6 +35,27 @@ sys.modules["adsk"] = adsk
 sys.modules["adsk.core"] = core
 `;
 
+test("omitting resultMode preserves the legacy Native wrapper bytes", () => {
+  const code = 'print("legacy-default")\n';
+  const document = {
+    name: "Target",
+    creationId: "creation",
+  };
+  const prepared = preparePinnedPython(code, document);
+  const explicitCapture = preparePinnedPython(code, document, "capture");
+  const noCallerResult = preparePinnedPython(code, document, "none");
+  assert.equal(
+    prepared.wireHash,
+    "815ccb4e3e9aea42f829d1da64fe3566bf1a95526051fe608281fcf6971bef1c"
+  );
+  assert.equal(explicitCapture.code, prepared.code);
+  assert.match(noCallerResult.code, /"returnValue": None/);
+  assert.doesNotMatch(
+    noCallerResult.code,
+    /_swarm_scope\.(?:get)|_swarm_scope\[/
+  );
+});
+
 test("exact pinned document is activated and literal caller retains future imports and globals", () => {
   const caller =
     'from __future__ import annotations\nimport adsk.core\nassert __name__ == "__main__"\nassert adsk.core.Application.get().activeDocument.creationId == "target"\nprint("CALLER_OK")\n';
