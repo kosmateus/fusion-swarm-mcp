@@ -219,7 +219,7 @@ export const cadMethod: CadMethodModule = {
       ...(pinPlan.conditions.documentPinNarrowNameCID
         ? []
         : [`pin_app = cast("_CadPinApplication[${pinDocumentType}]", app)`]),
-      'pin = cast("dict[str, object]", request["document"])',
+      'pin = request["document"]',
       ...pinPlan.selectionLines({ app: pinApp }),
       'print(json.dumps(camera_restore(app, cast("adsk.core.Document", doc), cast("dict[str, object]", request["data"])), allow_nan=False))',
       "",

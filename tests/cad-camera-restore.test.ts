@@ -340,6 +340,11 @@ test("camera.restore emits only the selector and typing closure for each pin", a
       },
       document
     ).request.code;
+    assert.ok(code.includes('pin = request["document"]'));
+    assert.doesNotMatch(
+      code,
+      /pin = cast\("dict\[str, object\]", request\["document"\]\)/
+    );
     for (const expected of [
       ...required,
       '"dataFileId": data_file.id if data_file else None',
