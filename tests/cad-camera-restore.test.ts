@@ -292,12 +292,13 @@ test("camera.restore emits only the selector and typing closure for each pin", a
       required: [
         "document.name must be explicit",
         "document.creationId must be an exact identity",
-        "_CadPinApplication[_CadPinDocument]",
+        "app = adsk.core.Application.get()",
+        'cast("adsk.core.Document", doc)',
         "cad_document_name, cad_document_creation_id = _cad_document_pin_names(pin)",
-        "_cad_document_target_identity([pin_app.documents.item(index) for index in range(pin_app.documents.count)",
+        "_cad_document_target_identity([app.documents.item(index) for index in range(app.documents.count)",
       ],
       absent:
-        /\b(?:fileId|version|versionNumber)\b|\bcad_document_pin\b|_cad_document_pin_identity|_cad_document_pin_(?:validate|verify)_(?:file_id|version)|_CadPin(?:File|Version)|_CAD_FUSION|adsk\.fusion/,
+        /\b(?:fileId|version|versionNumber)\b|\bpin_app\b|\bcad_document_pin\b|_cad_document_pin_identity|_cad_document_pin_(?:validate|verify)_(?:file_id|version)|_CadPin(?:File|Version)|_CAD_(?:FUSION|GENERIC|TYPEVAR)|_CadPin(?:DocumentT|ApplicationT|Documents|Application)|adsk\.fusion/,
     },
     {
       document: { ...pin, fileId: "camera-file" },
@@ -306,6 +307,7 @@ test("camera.restore emits only the selector and typing closure for each pin", a
         "doc-file-id mismatch",
         "_CadPinFileDataFile",
         "_CadPinFileIdDocument",
+        'pin_app = cast("_CadPinApplication[_CadPinFileIdDocument]", app)',
       ],
       absent:
         /\b(?:document\.version|versionNumber)\b|_cad_document_pin_(?:validate|verify)_version|_CadPinVersion|_CAD_FUSION|adsk\.fusion/,
@@ -319,6 +321,7 @@ test("camera.restore emits only the selector and typing closure for each pin", a
         "versionNumber",
         "_CadPinVersionDataFile",
         "_CadPinVersionDocument",
+        'pin_app = cast("_CadPinApplication[_CadPinVersionDocument]", app)',
       ],
       absent:
         /_cad_document_pin_(?:validate|verify)_file_id|_CadPinFileIdDocument|_CAD_FUSION|adsk\.fusion/,

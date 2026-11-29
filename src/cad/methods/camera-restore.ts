@@ -193,28 +193,34 @@ export const cadMethod: CadMethodModule = {
   operation: "camera.restore",
   roots: (input) => [
     "camera_restore",
-    ...cadDocumentPinPlan(input.document).roots,
+    ...cadDocumentPinPlan(input.document, { narrowNameCID: true }).roots,
   ],
-  conditions: (input) => cadDocumentPinPlan(input.document).conditions,
+  conditions: (input) =>
+    cadDocumentPinPlan(input.document, { narrowNameCID: true }).conditions,
   definitions,
   sources,
   typingSources: cadDocumentPinTypingSources,
   buildWrapper: ({ data, document }) => {
     const input = JSON.stringify({ data, document });
+    const pinPlan = cadDocumentPinPlan(document, { narrowNameCID: true });
     const pinDocumentType =
       document.version !== undefined && document.version !== null
         ? "_CadPinVersionDocument"
         : document.fileId !== undefined && document.fileId !== null
           ? "_CadPinFileIdDocument"
           : "_CadPinDocument";
-    const pinPlan = cadDocumentPinPlan(document);
+    const pinApp = pinPlan.conditions.documentPinNarrowNameCID
+      ? "app"
+      : "pin_app";
     return [
       "import json",
       `request = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
       "app = adsk.core.Application.get()",
-      `pin_app = cast("_CadPinApplication[${pinDocumentType}]", app)`,
+      ...(pinPlan.conditions.documentPinNarrowNameCID
+        ? []
+        : [`pin_app = cast("_CadPinApplication[${pinDocumentType}]", app)`]),
       'pin = cast("dict[str, object]", request["document"])',
-      ...pinPlan.selectionLines({ app: "pin_app" }),
+      ...pinPlan.selectionLines({ app: pinApp }),
       'print(json.dumps(camera_restore(app, cast("adsk.core.Document", doc), cast("dict[str, object]", request["data"])), allow_nan=False))',
       "",
     ].join("\n");
