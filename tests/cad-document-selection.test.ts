@@ -16,27 +16,18 @@ import {
   cadDocumentTypingSources,
 } from "../src/cad/methods/shared/document";
 import { createCadRuntime } from "../src/cad";
-import { loadCadSourceDefinitions } from "../src/cad/source-registry";
+import { resolveCadSourceClosure } from "../src/cad/source-registry";
 import type { DocumentPin } from "../src/contracts";
 
 const sourceRoot = resolve(__dirname, "../..");
-const source = loadCadSourceDefinitions(sourceRoot, [
-  ...cadDocumentSources.filter(({ symbol }) =>
-    [
-      "_cad_document_target",
-      "_cad_document_pin_identity",
-      "_cad_document_pin_names",
-      "_cad_document_target_identity",
-      "_cad_document_pin_validate_file_id",
-      "_cad_document_pin_validate_version",
-      "_cad_document_pin_file_id_data_file",
-      "_cad_document_pin_version_data_file",
-      "_cad_document_pin_verify_file_id",
-      "_cad_document_pin_verify_version",
-      "_cad_document_design",
-    ].includes(symbol)
-  ),
-])
+const source = resolveCadSourceClosure(sourceRoot, {
+  operation: "test.document-selection",
+  roots: ["_cad_document_target", "_cad_document_design"],
+  conditions: {},
+  definitions: cadDocumentDefinitions,
+  sources: cadDocumentSources,
+  buildWrapper: () => "",
+})
   .map((unit) => unit.source)
   .join("\n\n");
 
@@ -66,6 +57,11 @@ assert {node.name for node in tree.body if isinstance(node, ast.FunctionDef)} ==
     "_cad_document_design"
 }
 assert not any(isinstance(node, (ast.ClassDef, ast.Assign)) for node in tree.body)
+fusion = types.ModuleType("adsk.fusion")
+fusion.Design = types.SimpleNamespace(cast=lambda value: value)
+adsk = types.ModuleType("adsk")
+adsk.fusion = fusion
+sys.modules.update({"adsk": adsk, "adsk.fusion": fusion})
 namespace = {}
 exec(compile(tree, "<shared-document>", "exec"), namespace)
 
@@ -97,6 +93,58 @@ def pin(**overrides):
         **overrides,
     }
 `;
+
+const inspectCanonicalImports = (code: string) => {
+  const result = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      [
+        "import ast, json, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        "functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)]",
+        "helpers = {",
+        "    node.name: node for node in functions if node.name in (",
+        '        "_cad_document_pin_names", "_cad_document_pin_identity", "_cad_document_design"',
+        "    )",
+        "}",
+        "local_imports = [",
+        "    name for name, function in helpers.items()",
+        "    if any(isinstance(node, (ast.Import, ast.ImportFrom))",
+        "           for node in ast.walk(function))",
+        "]",
+        "cast_imports = sum(",
+        "    isinstance(node, ast.ImportFrom) and node.module == 'typing'",
+        "    and any(alias.name == 'cast' and alias.asname == '_cad_document_cast'",
+        "            for alias in node.names)",
+        "    for node in tree.body",
+        ")",
+        "fusion_imports = sum(",
+        "    isinstance(node, ast.Import) and any(",
+        "        alias.name == 'adsk.fusion' and alias.asname == '_cad_document_fusion'",
+        "        for alias in node.names",
+        "    ) for node in tree.body",
+        ")",
+        "print(json.dumps({",
+        "    'castImports': cast_imports, 'fusionImports': fusion_imports,",
+        "    'helperNames': sorted(helpers), 'localImports': local_imports,",
+        "}))",
+        "",
+      ].join("\n"),
+    ],
+    { encoding: "utf8", input: code }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout) as {
+    castImports: number;
+    fusionImports: number;
+    helperNames: string[];
+    localImports: string[];
+  };
+};
 
 test("shared document selection verifies exact identity without activating", () => {
   const result = runPython(`
@@ -158,11 +206,6 @@ else:
 
 test("shared Design guard uses the native product cast and rejects non-Design documents", () => {
   const result = runPython(`
-fusion = types.ModuleType("adsk.fusion")
-fusion.Design = types.SimpleNamespace(cast=lambda value: value)
-adsk = types.ModuleType("adsk")
-adsk.fusion = fusion
-sys.modules.update({"adsk": adsk, "adsk.fusion": fusion})
 document = Document()
 assert namespace["_cad_document_design"](document) is document.design
 document.products = types.SimpleNamespace(itemByProductType=lambda kind: None)
@@ -201,7 +244,26 @@ test("shared document helper receives only its exact transitive type closure", (
     document,
     requestId: "shared-document-types",
   }).request.code;
+  const imports = inspectCanonicalImports(script);
 
+  assert.equal(imports.castImports, 1);
+  assert.equal(imports.fusionImports, 1);
+  assert.deepEqual(imports.helperNames, [
+    "_cad_document_design",
+    "_cad_document_pin_identity",
+    "_cad_document_pin_names",
+  ]);
+  assert.deepEqual(imports.localImports, []);
+  assert.equal(
+    [...script.matchAll(/^from typing import cast as _cad_document_cast$/gm)]
+      .length,
+    1
+  );
+  assert.equal(
+    [...script.matchAll(/^import adsk\.fusion as _cad_document_fusion$/gm)]
+      .length,
+    1
+  );
   assert.match(script, /class _CadApplication/);
   assert.match(script, /class _CadDocuments/);
   assert.match(script, /class _CadDocument/);
