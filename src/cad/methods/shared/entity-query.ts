@@ -297,8 +297,21 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_entity_xyz",
     sourceId: "shared.entity-query.entity-xyz",
+    dependencies: [
+      { symbol: "_entity_point_xyz" },
+      { symbol: "_entity_vector_xyz" },
+    ],
+  },
+  {
+    symbol: "_entity_linear_row",
+    sourceId: "shared.entity-query.entity-linear-row",
     dependencies: [],
   },
+  ...["point", "vector"].map((kind) => ({
+    symbol: `_entity_${kind}_xyz`,
+    sourceId: `shared.entity-query.entity-${kind}-xyz`,
+    dependencies: [{ symbol: "_entity_linear_row" }],
+  })),
   {
     symbol: "_entity_occurrence_matrix",
     sourceId: "shared.entity-query.entity-occurrence-matrix",
@@ -693,6 +706,16 @@ export const cadEntityQuerySources: readonly CadSourceReference[] = [
     filename,
     symbol: "_entity_xyz",
   },
+  {
+    id: "shared.entity-query.entity-linear-row",
+    filename,
+    symbol: "_entity_linear_row",
+  },
+  ...["point", "vector"].map((kind) => ({
+    id: `shared.entity-query.entity-${kind}-xyz`,
+    filename,
+    symbol: `_entity_${kind}_xyz`,
+  })),
   {
     id: "shared.entity-query.entity-occurrence-matrix",
     filename,
