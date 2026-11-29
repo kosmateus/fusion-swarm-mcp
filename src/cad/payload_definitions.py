@@ -371,6 +371,8 @@ def main():
     global_sources = [unit['source'] for unit in units] + [request.get('wrapperSource', '')]
     for item, unit in zip(definitions, units):
         if 'importBindings' in item:
+            if any(item.get(key) for key in ('typeOnly', 'importName', 'guard', 'members', 'bindings', 'nullArguments', 'typingMembers')):
+                raise ValueError('Import bindings require an unprojected runtime function')
             unit['source'] = bind_function_imports(unit['source'], item['importBindings'], global_sources)
     json.dump(units, sys.stdout)
 

@@ -214,3 +214,24 @@ test("dotted module binding distinguishes the root package from an aliased submo
     0
   );
 });
+
+test("import binding refuses composition with type-only projections", () => {
+  const result = spawnSync("python3", ["-I", "-S", "-B", extractor], {
+    input: JSON.stringify({
+      definitions: [
+        {
+          id: "fixture",
+          symbol: "helper",
+          source:
+            "def helper(value):\n    from typing import cast as _cad_document_cast\n    return _cad_document_cast(int, value)\n",
+          typeOnly: true,
+          importBindings: [castBinding],
+        },
+      ],
+      wrapperSource: "from typing import cast\n",
+    }),
+    encoding: "utf8",
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /unprojected runtime function/);
+});
