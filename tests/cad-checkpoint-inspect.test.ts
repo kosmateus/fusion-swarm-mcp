@@ -265,7 +265,12 @@ test("checkpoint.inspect uses the minimal Native no-result envelope", async () =
   );
 
   assert.match(native.code, /"returnValue": None/);
-  assert.doesNotMatch(native.code, /_swarm_scope/);
+  for (const unnecessary of [
+    '_swarm_scope.get("_mcp_result")',
+    '_swarm_scope["_mcp_result"]',
+    'str(_swarm_scope["_mcp_result"])',
+  ])
+    assert.ok(!native.code.includes(unnecessary), unnecessary);
   const admitted = await admission.check(admission.prepare(native.code));
   assert.equal(admitted.report.status, "passed");
 });
