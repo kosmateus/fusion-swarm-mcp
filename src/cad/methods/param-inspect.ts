@@ -19,9 +19,12 @@ import {
 } from "./shared/entity-query";
 
 const filename = "src/cad/methods/param-inspect.py";
-const wrapperRoots = ["_cad_cast", "json"];
+const wrapperRoots = ["json"];
 const documentPinPlan = (input: CadMethodBuildInput) =>
-  cadDocumentPinPlan(input.document, { narrowNameCID: true });
+  cadDocumentPinPlan(input.document, {
+    narrowNameCID: true,
+    knownPinDictionary: true,
+  });
 const documentRoots = (input: CadMethodBuildInput): readonly string[] => [
   ...documentPinPlan(input).roots,
   "_cad_document_design",
@@ -33,26 +36,60 @@ const isJsonObject = (
 const isString = (value: JsonValue): value is string =>
   typeof value === "string";
 
-const modelParameterNames = (
-  input: CadMethodBuildInput
-): readonly string[] | undefined => {
+type ParameterSelection = {
+  collection: "userParameters" | "allParameters";
+  names: readonly string[] | undefined;
+};
+
+const parameterSelection = (input: CadMethodBuildInput): ParameterSelection => {
   const { data } = input;
-  if (!isJsonObject(data)) return undefined;
-  if (data["includeModel"] !== true) return undefined;
-  if (Object.keys(data).some((key) => !["names", "includeModel"].includes(key)))
-    return undefined;
+  if (!isJsonObject(data))
+    throw new Error("param.inspect data must be an object");
+  const unknown = Object.keys(data)
+    .filter((key) => !["names", "includeModel"].includes(key))
+    .sort();
+  if (unknown.length)
+    throw new Error(
+      `Missing inputs: []; unsupported inputs: ['${unknown.join("', '")}']`
+    );
+  const includeModel = data["includeModel"];
+  if (includeModel !== undefined && typeof includeModel !== "boolean")
+    throw new Error("includeModel must be boolean");
   const names = data["names"];
-  if (!Array.isArray(names) || !names.every(isString)) return undefined;
-  return names;
+  if (names !== undefined && names !== null) {
+    if (!Array.isArray(names) || !names.every(isString))
+      throw new Error("names must be an array of parameter names");
+    return {
+      collection: includeModel === true ? "allParameters" : "userParameters",
+      names,
+    };
+  }
+  return {
+    collection: includeModel === true ? "allParameters" : "userParameters",
+    names: undefined,
+  };
 };
 
 export const cadMethod: CadMethodModule = {
   operation: "param.inspect",
+  resultMode: "none",
   roots: (input) => {
-    const names = modelParameterNames(input);
-    if (names === undefined) return ["_param_inspect", ...documentRoots(input)];
-    if (names.length === 0) return [...wrapperRoots, ...documentRoots(input)];
-    return ["_param_inspect_model_names", ...documentRoots(input)];
+    const selection = parameterSelection(input);
+    if (selection.names === undefined)
+      return [
+        "_cad_parameter_snapshot",
+        ...wrapperRoots,
+        ...documentRoots(input),
+      ];
+    if (selection.names.length === 0)
+      return [
+        ...wrapperRoots,
+        ...(documentPinPlan(input).conditions.documentPinNarrowNameCID
+          ? []
+          : ["_cad_cast"]),
+        ...documentRoots(input),
+      ];
+    return ["_param_inspect_names", ...wrapperRoots, ...documentRoots(input)];
   },
   conditions: (input) => documentPinPlan(input).conditions,
   definitions: [
@@ -61,7 +98,11 @@ export const cadMethod: CadMethodModule = {
       ["_cad_unique", "json"].includes(symbol)
     ),
     ...cadEntityQueryDefinitions.filter(({ symbol }) =>
-      ["_cad_parameter_snapshot", "_ENTITY_PARAMETER_GROUP"].includes(symbol)
+      [
+        "_cad_parameter_snapshot",
+        "_cad_parameter_snapshot_record",
+        "_ENTITY_PARAMETER_GROUP",
+      ].includes(symbol)
     ),
     {
       symbol: "_cad_cast",
@@ -69,18 +110,9 @@ export const cadMethod: CadMethodModule = {
       dependencies: [{ symbol: "_cad_document_cast" }],
     },
     {
-      symbol: "_param_inspect_model_names",
-      sourceId: "param.inspect.model-names",
+      symbol: "_param_inspect_names",
+      sourceId: "param.inspect.names",
       dependencies: [
-        { symbol: "_cad_parameter_snapshot" },
-        { symbol: "_cad_unique" },
-      ],
-    },
-    {
-      symbol: "_param_inspect",
-      sourceId: "param.inspect.handler",
-      dependencies: [
-        { symbol: "_cad_cast" },
         { symbol: "_cad_parameter_snapshot" },
         { symbol: "_cad_unique" },
       ],
@@ -89,26 +121,25 @@ export const cadMethod: CadMethodModule = {
   sources: [
     ...cadDocumentPinSources,
     {
-      id: "param.inspect.model-names",
+      id: "param.inspect.names",
       filename,
-      symbol: "_param_inspect_model_names",
-    },
-    {
-      id: "param.inspect.handler",
-      filename,
-      symbol: "_param_inspect",
-    },
-    {
-      id: "param.inspect.cast-alias",
-      filename,
-      symbol: "_cad_cast",
+      symbol: "_param_inspect_names",
     },
     ...cadEntityContextSources.filter(({ symbol }) =>
       ["_cad_unique", "json"].includes(symbol)
     ),
     ...cadEntityQuerySources.filter(({ symbol }) =>
-      ["_cad_parameter_snapshot", "_ENTITY_PARAMETER_GROUP"].includes(symbol)
+      [
+        "_cad_parameter_snapshot",
+        "_cad_parameter_snapshot_record",
+        "_ENTITY_PARAMETER_GROUP",
+      ].includes(symbol)
     ),
+    {
+      id: "param.inspect.cast-alias",
+      filename,
+      symbol: "_cad_cast",
+    },
   ],
   typingSources: [
     ...cadDocumentPinTypingSources,
@@ -130,14 +161,10 @@ export const cadMethod: CadMethodModule = {
     ...cadEntityParameterSnapshotTypingSources,
   ],
   buildWrapper: (input) => {
-    const { data, document } = input;
-    if (data === null || typeof data !== "object" || Array.isArray(data))
-      throw new Error("param.inspect data must be an object");
-
-    const names = modelParameterNames(input);
-    const request = JSON.stringify(
-      names === undefined ? { data, document } : { document }
-    );
+    const { document } = input;
+    const selection = parameterSelection(input);
+    const names = selection.names;
+    const collection = `design.${selection.collection}`;
     const pinDocumentType =
       document.version !== undefined && document.version !== null
         ? "_CadPinVersionDocument"
@@ -147,15 +174,12 @@ export const cadMethod: CadMethodModule = {
     const operation =
       names === undefined
         ? [
-            'data = _cad_cast("JsonObject", request["data"])',
-            "result = _param_inspect(design, data)",
+            `result: dict[str, object] = {"parameters": [_cad_parameter_snapshot(${collection}.item(index)) for index in range(${collection}.count)]}`,
           ]
         : names.length === 0
           ? ['result: dict[str, object] = {"parameters": []}']
           : [
-              `result = _param_inspect_model_names(design, _cad_cast("list[str]", json.loads(${JSON.stringify(
-                JSON.stringify(names)
-              )})))`,
+              `result = _param_inspect_names(${collection}, ${JSON.stringify(names)})`,
             ];
     const pinPlan = documentPinPlan(input);
     const app = pinPlan.conditions.documentPinNarrowNameCID
@@ -163,11 +187,11 @@ export const cadMethod: CadMethodModule = {
       : `_cad_cast("_CadPinApplication[${pinDocumentType}]", app)`;
     return [
       "import adsk.core",
-      `request = _cad_cast("dict[str, object]", json.loads(${JSON.stringify(request)}))`,
       "app = adsk.core.Application.get()",
+      `document_pin: dict[str, object] = ${JSON.stringify(document)}`,
       ...pinPlan.selectionLines({
         app,
-        pin: 'request["document"]',
+        pin: "document_pin",
       }),
       "design = _cad_document_design(doc)",
       ...operation,

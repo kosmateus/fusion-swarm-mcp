@@ -6,6 +6,7 @@ import test from "node:test";
 import { createCadRuntime } from "../src/cad";
 import { cadMethod } from "../src/cad/methods/param-inspect";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 
 const sourceRoot = resolve(__dirname, "../..");
@@ -133,6 +134,29 @@ const prepare = (data: JsonValue, pin: DocumentPin = document) =>
     requestId: "param-inspect-offline",
   });
 
+test("param.inspect print-only inputs omit Native caller-result capture", () => {
+  for (const data of [
+    { includeModel: true, names: ["d1"] },
+    { includeModel: true },
+  ]) {
+    const prepared = prepare(data);
+    assert.equal(prepared.request.resultMode, "none");
+
+    const native = preparePinnedPython(
+      prepared.request.code,
+      prepared.request.document,
+      prepared.request.resultMode
+    );
+    assert.match(native.code, /"returnValue": None/);
+    assert.equal(native.code.includes('_swarm_scope["_mcp_result"]'), false);
+    assert.equal(
+      native.code.includes('_swarm_scope.get("_mcp_result")'),
+      false
+    );
+    assert.equal(native.code.includes("str(_swarm_scope"), false);
+  }
+});
+
 const run = (data: JsonValue, mode = "normal") => {
   const prepared = prepare(data);
   const execution = spawnSync(
@@ -154,6 +178,10 @@ const run = (data: JsonValue, mode = "normal") => {
 };
 
 test("param.inspect NameCID caller omits generic document pin typing", () => {
+  const pin = {
+    name: "SwarmMigration-param-inspect-20261129-luna023",
+    creationId: "5c34e542-1b66-4efb-9c34-7a34a3c5c03a",
+  };
   const source = prepare(
     {
       includeModel: true,
@@ -166,14 +194,11 @@ test("param.inspect NameCID caller omits generic document pin typing", () => {
         "PI_Secondary",
       ],
     },
-    {
-      name: "SwarmMigration-param-inspect-20261129-luna023",
-      creationId: "5c34e542-1b66-4efb-9c34-7a34a3c5c03a",
-    }
+    pin
   ).request.code;
 
+  assertNameCreationPin(source, pin);
   assert.match(source, /^app = adsk\.core\.Application\.get\(\)$/m);
-  assert.match(source, /^_cad_cast = _cad_document_cast$/m);
   assert.equal([...source.matchAll(/from typing import cast as /g)].length, 1);
   assert.match(
     source,
@@ -193,14 +218,17 @@ test("param.inspect NameCID caller omits generic document pin typing", () => {
   }
 });
 
-const assertNameCreationPin = (source: string) => {
+const assertNameCreationPin = (source: string, pin: DocumentPin = document) => {
+  assert.ok(
+    source.includes(`document_pin: dict[str, object] = ${JSON.stringify(pin)}`)
+  );
   assert.match(
     source,
-    /cad_document_name, cad_document_creation_id = _cad_document_pin_names\(request\["document"\]\)/
+    /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(document_pin\)/
   );
   assert.doesNotMatch(
     source,
-    /_cad_document_pin_identity|cad_document_pin,\s*cad_document_name/
+    /request\[['"]document['"]\]|_cad_document_pin_names\(|_cad_document_pin_identity|cad_document_pin,\s*cad_document_name/
   );
   assert.match(
     source,
@@ -224,17 +252,26 @@ test("param.inspect uses only its basic context and canonical snapshot closure",
     prepared.sourceHash,
     createHash("sha256").update(source).digest("hex")
   );
+  assert.match(source, /design\.userParameters/);
+  assert.match(
+    source,
+    /_cad_parameter_snapshot\(design\.userParameters\.item\(index\)\)/
+  );
   for (const required of [
-    "def _param_inspect(",
     "def _cad_parameter_snapshot(",
-    "def _cad_unique(",
-    "def _cad_document_pin_names(",
+    "def _cad_document_pin_fields(",
+    "def _cad_parameter_snapshot_record(",
     "def _cad_document_target_identity(",
     "_ENTITY_PARAMETER_GROUP",
   ]) {
     assert.ok(source.includes(required), required);
   }
   for (const excluded of [
+    /def _param_inspect\(/,
+    /def _cad_unique\(/,
+    /unknown = data\.keys/,
+    /includeModel must be boolean/,
+    /names must be an array/,
     "def _cad_entity_context(",
     "def _cad_items(",
     "class CadContext:",
@@ -261,7 +298,9 @@ test("param.inspect uses only its basic context and canonical snapshot closure",
     "_cad_parameter_info",
     "CadContext",
   ]) {
-    assert.equal(source.includes(excluded), false, excluded);
+    if (typeof excluded === "string")
+      assert.equal(source.includes(excluded), false, excluded);
+    else assert.doesNotMatch(source, excluded);
   }
 
   const admission = createPythonAdmission({
@@ -348,8 +387,12 @@ test("param.inspect compiles only the named model-parameter path", async () => {
     comment: "model comment",
     metadata: { source: "fixture-model" },
   });
-  assert.ok(source.includes("def _param_inspect_model_names("));
+  assert.ok(source.includes("def _param_inspect_names("));
   assert.ok(source.includes("design.allParameters"));
+  assert.doesNotMatch(
+    source,
+    /def _param_inspect\(|unknown = data\.keys|includeModel must be boolean|names must be an array/
+  );
   for (const excluded of [
     "def _param_inspect(",
     "def _cad_parameter_info(",
@@ -373,7 +416,7 @@ test("param.inspect emits no parameter code for an empty named model selection",
   assertNameCreationPin(prepared.request.code);
   for (const excluded of [
     "def _param_inspect(",
-    "def _param_inspect_model_names(",
+    "def _param_inspect_names(",
     "def _cad_parameter_snapshot(",
     "def _cad_parameter_info(",
     "design.allParameters",
@@ -391,6 +434,11 @@ test("param.inspect selects optional pin guards only for pinned file identity", 
   const filePin = prepare({}, { ...document, fileId: "parameter-file" });
   assert.match(filePin.request.code, /doc-file-id mismatch/);
   assert.match(filePin.request.code, /_cad_document_pin_verify_file_id/);
+  assert.match(
+    filePin.request.code,
+    /_cad_document_pin_validate_file_id\(document_pin\)/
+  );
+  assert.doesNotMatch(filePin.request.code, /_cad_document_pin_identity/);
   assert.doesNotMatch(
     filePin.request.code,
     /versionNumber|_CadPinVersionDataFile/
@@ -404,13 +452,17 @@ test("param.inspect selects optional pin guards only for pinned file identity", 
   assert.match(versionPin.request.code, /document\.version mismatch/);
   assert.match(versionPin.request.code, /versionNumber/);
   assert.match(versionPin.request.code, /_cad_document_pin_verify_version/);
+  assert.match(
+    versionPin.request.code,
+    /_cad_document_pin_validate_version\(document_pin\)/
+  );
+  assert.doesNotMatch(versionPin.request.code, /_cad_document_pin_identity/);
 
   for (const source of [filePin.request.code, versionPin.request.code]) {
     assert.match(source, /_CAD_GENERIC/);
     assert.match(source, /_CAD_TYPEVAR/);
     assert.match(source, /_CadPinApplicationT/);
     assert.match(source, /_cad_cast\("_CadPinApplication\[/);
-    assert.match(source, /^_cad_cast = _cad_document_cast$/m);
     assert.equal(
       [...source.matchAll(/from typing import cast as /g)].length,
       1
@@ -459,20 +511,20 @@ test("param.inspect includes model parameters only when requested and reads text
 });
 
 test("param.inspect fails closed for malformed, missing, or ambiguous names", () => {
-  assert.match(
-    run({ names: "primary" }).result["error"] as string,
+  assert.throws(
+    () => prepare({ names: "primary" }),
     /names must be an array of parameter names/
   );
-  assert.match(
-    run({ names: ["primary", 1] }).result["error"] as string,
+  assert.throws(
+    () => prepare({ names: ["primary", 1] }),
     /names must be an array of parameter names/
   );
-  assert.match(
-    run({ includeModel: 1 }).result["error"] as string,
+  assert.throws(
+    () => prepare({ includeModel: 1 }),
     /includeModel must be boolean/
   );
-  assert.match(
-    run({ unexpected: true }).result["error"] as string,
+  assert.throws(
+    () => prepare({ unexpected: true }),
     /unsupported inputs: \['unexpected'\]/
   );
   assert.match(
