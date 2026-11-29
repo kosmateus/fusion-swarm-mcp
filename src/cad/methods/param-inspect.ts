@@ -20,8 +20,10 @@ import {
 
 const filename = "src/cad/methods/param-inspect.py";
 const wrapperRoots = ["_cad_cast", "json"];
+const documentPinPlan = (input: CadMethodBuildInput) =>
+  cadDocumentPinPlan(input.document, { narrowNameCID: true });
 const documentRoots = (input: CadMethodBuildInput): readonly string[] => [
-  ...cadDocumentPinPlan(input.document).roots,
+  ...documentPinPlan(input).roots,
   "_cad_document_design",
 ];
 const isJsonObject = (
@@ -52,7 +54,7 @@ export const cadMethod: CadMethodModule = {
     if (names.length === 0) return [...wrapperRoots, ...documentRoots(input)];
     return ["_param_inspect_model_names", ...documentRoots(input)];
   },
-  conditions: (input) => cadDocumentPinPlan(input.document).conditions,
+  conditions: (input) => documentPinPlan(input).conditions,
   definitions: [
     ...cadDocumentPinDefinitions,
     ...cadEntityContextDefinitions.filter(({ symbol }) =>
@@ -145,13 +147,16 @@ export const cadMethod: CadMethodModule = {
                 JSON.stringify(names)
               )})))`,
             ];
-    const documentPlan = cadDocumentPinPlan(document);
+    const pinPlan = documentPinPlan(input);
+    const app = pinPlan.conditions.documentPinNarrowNameCID
+      ? "app"
+      : `_cad_cast("_CadPinApplication[${pinDocumentType}]", app)`;
     return [
       "import adsk.core",
       `request = _cad_cast("dict[str, object]", json.loads(${JSON.stringify(request)}))`,
       "app = adsk.core.Application.get()",
-      ...documentPlan.selectionLines({
-        app: `_cad_cast("_CadPinApplication[${pinDocumentType}]", app)`,
+      ...pinPlan.selectionLines({
+        app,
         pin: 'request["document"]',
       }),
       "design = _cad_document_design(doc)",

@@ -153,6 +153,44 @@ const run = (data: JsonValue, mode = "normal") => {
   };
 };
 
+test("param.inspect NameCID caller omits generic document pin typing", () => {
+  const source = prepare(
+    {
+      includeModel: true,
+      names: [
+        "PI_Secondary",
+        "PI_Primary",
+        "PI_Label",
+        "d2",
+        "d1",
+        "PI_Secondary",
+      ],
+    },
+    {
+      name: "SwarmMigration-param-inspect-20261129-luna023",
+      creationId: "5c34e542-1b66-4efb-9c34-7a34a3c5c03a",
+    }
+  ).request.code;
+
+  assert.match(source, /^app = adsk\.core\.Application\.get\(\)$/m);
+  assert.match(
+    source,
+    /doc = _cad_document_target_identity\(\[app\.documents\.item\(index\) for index in range\(app\.documents\.count\)\]/
+  );
+  for (const excluded of [
+    "_CAD_GENERIC",
+    "_CAD_TYPEVAR",
+    "_CadPinDocumentT",
+    "_CadPinApplicationT",
+    "class _CadPinDocuments",
+    "class _CadPinApplication",
+    "_CadPinDocuments[",
+    "_CadPinApplication[",
+  ]) {
+    assert.equal(source.includes(excluded), false, excluded);
+  }
+});
+
 const assertNameCreationPin = (source: string) => {
   assert.match(
     source,
@@ -364,6 +402,13 @@ test("param.inspect selects optional pin guards only for pinned file identity", 
   assert.match(versionPin.request.code, /document\.version mismatch/);
   assert.match(versionPin.request.code, /versionNumber/);
   assert.match(versionPin.request.code, /_cad_document_pin_verify_version/);
+
+  for (const source of [filePin.request.code, versionPin.request.code]) {
+    assert.match(source, /_CAD_GENERIC/);
+    assert.match(source, /_CAD_TYPEVAR/);
+    assert.match(source, /_CadPinApplicationT/);
+    assert.match(source, /_cad_cast\("_CadPinApplication\[/);
+  }
 
   const admission = createPythonAdmission({
     typingRoot: resolve(sourceRoot, "runtime/python/typing"),
