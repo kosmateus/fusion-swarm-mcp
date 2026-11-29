@@ -6,6 +6,7 @@ import { serveStdio } from "../mcp";
 import { startBrokerRuntime } from "../runtime/broker";
 import { defaultQueueDirectory } from "../runtime/paths";
 import { connectBroker } from "./client";
+import { createLazyBrokerPort } from "./lazy-broker";
 import type { SourceFence } from "../runtime/source";
 
 const help = `Usage: fs-cli <command> [--directory PATH]
@@ -99,7 +100,7 @@ export const main = async (source: SourceFence) => {
           JSON.parse(await fs.readFile(argument!, "utf8")) as unknown
         )
       : undefined;
-  const broker = await connectBroker(directory);
+  const broker = createLazyBrokerPort(() => connectBroker(directory));
   if (command === "mcp") {
     await serveStdio(broker).closed;
     return;
