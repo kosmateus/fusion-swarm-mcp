@@ -7,6 +7,7 @@ import { createCadRuntime } from "../src/cad";
 import { cadMethod } from "../src/cad/methods/param-dependencies";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const sourceRoot = resolve(__dirname, "../..");
 const pin: DocumentPin = {
@@ -69,22 +70,26 @@ class Document:
         self.creationId = creation_id
         self.products = Products()
         self.activateCalls = 0
+        self.isValid = True
     def activate(self):
         self.activateCalls += 1
         raise AssertionError("param.dependencies must not activate a document")
 
 target = Document(${JSON.stringify(pin.name)}, ${JSON.stringify(pin.creationId)})
 peer = Document("Peer document", "peer-creation")
-app = types.SimpleNamespace(activeDocument=target)
+app = types.SimpleNamespace(activeDocument=target, documents=Items([target]))
 adsk.core.Application = types.SimpleNamespace(get=lambda: app)
 
 ${setup}
 
 captured = io.StringIO()
 try:
+    scope = {}
     with contextlib.redirect_stdout(captured):
-        exec(compile(${JSON.stringify(code)}, "<param-dependencies>", "exec"), {})
+        exec(compile(${JSON.stringify(code)}, "<param-dependencies>", "exec"), scope)
     outcome = {"result": json.loads(captured.getvalue())}
+    if "_mcp_result" in scope:
+        outcome["mcpResult"] = json.loads(scope["_mcp_result"])
 except Exception as error:
     outcome = {"errorType": type(error).__name__, "error": str(error)}
 outcome["activeIsPeer"] = app.activeDocument is peer
@@ -243,6 +248,59 @@ test("param.dependencies selects the matching static payload plan for each input
   assert.ok(named.request.code.includes("def _param_dependencies_named("));
   assert.ok(!named.request.code.includes("def _param_dependencies(design:"));
   assert.equal(allAgain.request.code, all.request.code);
+});
+
+test("param.dependencies omits Native caller-result lookup for all and named inputs", async () => {
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  for (const input of [{}, { name: "double" }]) {
+    const prepared = prepare(input);
+    assert.equal(prepared.request.resultMode, "none");
+
+    const native = preparePinnedPython(
+      prepared.request.code,
+      prepared.request.document,
+      prepared.request.resultMode
+    );
+    assert.doesNotMatch(native.code, /_swarm_scope\["_mcp_result"\]/);
+    assert.doesNotMatch(native.code, /_swarm_scope\.get\("_mcp_result"\)/);
+    assert.doesNotMatch(native.code, /str\(_swarm_scope/);
+    assert.match(native.code, /"returnValue": None/);
+    assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
+    await admission.check(admission.prepare(native.code));
+
+    const callerExecution = runPython(prepared.request.code);
+    assert.equal(
+      callerExecution.status,
+      0,
+      callerExecution.stdout + callerExecution.stderr
+    );
+    const nativeExecution = runPython(native.code);
+    assert.equal(
+      nativeExecution.status,
+      0,
+      nativeExecution.stdout + nativeExecution.stderr
+    );
+    const nativeResult = JSON.parse(nativeExecution.stdout) as {
+      result: unknown;
+      mcpResult: {
+        swarmSourceHash: string;
+        pid: number;
+        document: DocumentPin;
+        returnValue: null;
+      };
+    };
+    assert.deepEqual(
+      nativeResult.result,
+      JSON.parse(callerExecution.stdout).result
+    );
+    assert.equal(nativeResult.mcpResult.swarmSourceHash, native.sourceHash);
+    assert.equal(typeof nativeResult.mcpResult.pid, "number");
+    assert.ok(nativeResult.mcpResult.pid > 0);
+    assert.deepEqual(nativeResult.mcpResult.document, pin);
+    assert.equal(nativeResult.mcpResult.returnValue, null);
+  }
 });
 
 test("param.dependencies refuses a switched active document without duplicating broker file-pin checks", () => {

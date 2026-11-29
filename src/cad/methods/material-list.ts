@@ -148,6 +148,7 @@ const materialListTypingSources = [
 
 export const cadMethod: CadMethodModule = {
   operation: "material.list",
+  resultMode: "none",
   roots,
   conditions: (input) => documentPinPlan(input.document).conditions,
   definitions: [

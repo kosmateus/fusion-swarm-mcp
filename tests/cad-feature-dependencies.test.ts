@@ -7,6 +7,7 @@ import { cadMethod as featureDependenciesMethod } from "../src/cad/methods/featu
 import { cadMethod as parameterDependenciesMethod } from "../src/cad/methods/param-dependencies";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const sourceRoot = resolve(__dirname, "../..");
 const pin: DocumentPin = {
@@ -35,10 +36,60 @@ test("feature.dependencies is registered as the canonical parameter-dependency a
       .length,
     1
   );
+  assert.equal(featureDependenciesMethod.resultMode, "none");
   assert.deepEqual(
     { ...featureDependenciesMethod, operation: "param.dependencies" },
     parameterDependenciesMethod
   );
+});
+
+test("feature.dependencies sends a no-caller-result request with the pinned Native envelope", () => {
+  for (const [data, expectedCall] of [
+    [{}, "_param_dependencies(design)"],
+    [{ name: "double" }, '_param_dependencies_named(design, "double")'],
+  ] as const) {
+    const prepared = prepare("feature.dependencies", data);
+    assert.equal(prepared.request.resultMode, "none");
+    assert.equal(prepare("param.dependencies").request.resultMode, "none");
+    assert.ok(
+      prepared.request.code.includes(`print(json.dumps(${expectedCall}`)
+    );
+    assert.ok(
+      prepared.request.code.includes(
+        `if doc.name != ${JSON.stringify(pin.name)} or doc.creationId != ${JSON.stringify(pin.creationId)}:`
+      )
+    );
+
+    const native = preparePinnedPython(
+      prepared.request.code,
+      prepared.request.document,
+      prepared.request.resultMode
+    );
+    assert.equal(native.sourceHash, prepared.sourceHash);
+    assert.equal(
+      native.wireHash,
+      createHash("sha256").update(native.code).digest("hex")
+    );
+    assert.ok(
+      native.code.includes(`"swarmSourceHash": "${prepared.sourceHash}"`)
+    );
+    assert.ok(native.code.includes(`"pid": _swarm_os.getpid()`));
+    assert.ok(
+      native.code.includes(
+        `"document": {"name": ${JSON.stringify(pin.name)}, "creationId": ${JSON.stringify(pin.creationId)}}`
+      )
+    );
+    assert.ok(native.code.includes('"returnValue": None'));
+    assert.ok(native.code.includes("_swarm_document.activate()"));
+    assert.ok(
+      native.code.includes(
+        `_swarm_document.creationId != ${JSON.stringify(pin.creationId)}`
+      )
+    );
+    assert.doesNotMatch(native.code, /_swarm_scope\["_mcp_result"\]/);
+    assert.doesNotMatch(native.code, /_swarm_scope\.get\("_mcp_result"\)/);
+    assert.doesNotMatch(native.code, /str\(_swarm_scope/);
+  }
 });
 
 test("feature.dependencies reuses the minimal canonical payload for each input", () => {
