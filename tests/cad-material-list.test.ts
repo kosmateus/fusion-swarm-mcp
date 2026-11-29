@@ -36,7 +36,9 @@ class Items:
     def __init__(self, values):
         self.values = values
         self.count = len(values)
+        self.item_reads = 0
     def item(self, index):
+        self.item_reads += 1
         return self.values[index]
 
 local_materials = Items([
@@ -87,6 +89,7 @@ try:
 except Exception as error:
     outcome = {"errorType": type(error).__name__, "error": str(error)}
 outcome["activeIsPeer"] = app.activeDocument is peer
+outcome["libraryItemReads"] = app.materialLibraries.item_reads
 print(json.dumps(outcome))
 `;
 
@@ -138,9 +141,17 @@ test("material.list compiles the absolute minimum for each listing input", () =>
       createHash("sha256").update(code).digest("hex")
     );
     assert.equal(code.includes("def _cad_style_search_items("), search);
-    assert.equal(code.includes("def _cad_style_items("), true);
-    assert.equal(code.includes("def _cad_style_library_source("), usesLibrary);
+    assert.equal(
+      code.includes("def _cad_style_items("),
+      !search || !usesLibrary
+    );
+    assert.equal(
+      code.includes("def _cad_material_list_library_source("),
+      usesLibrary
+    );
+    assert.doesNotMatch(code, /def _cad_style_library_source\(/);
     assert.equal(code.includes("class _MaterialListLibrary("), usesLibrary);
+    assert.doesNotMatch(code, /_MATERIAL_LIST_PROTOCOL/);
     assert.ok(
       code.includes(`pin: dict[str, object] = ${JSON.stringify(document)}`)
     );
@@ -154,7 +165,14 @@ test("material.list compiles the absolute minimum for each listing input", () =>
       code,
       /doc = _cad_document_target_identity\(\[application\.documents\.item\(index\) for index in range\(application\.documents\.count\)\], cad_document_name, cad_document_creation_id\)/
     );
-    assert.match(code, /loaded_libraries = _cad_style_items\(libraries\)/);
+    assert.equal(
+      code.includes("loaded_libraries = _cad_style_items(libraries)"),
+      !usesLibrary
+    );
+    assert.equal(
+      [...code.matchAll(/application\.materialLibraries/g)].length,
+      1
+    );
     assert.doesNotMatch(code, /_cad_style_loaded_libraries/);
     assert.equal(
       [...code.matchAll(/\.allDocumentReferences\.count/g)].length,
@@ -173,14 +191,27 @@ test("material.list compiles the absolute minimum for each listing input", () =>
     if (!usesLibrary)
       assert.doesNotMatch(
         code,
-        /def _cad_style_library_source\(|Loaded library ID|_MaterialListLibrary/
+        /def _cad_material_list_library_source\(|Loaded library ID|_MaterialListLibrary/
       );
     if (usesLibrary) {
       assert.doesNotMatch(code, /_cad_document_design|design\.materials/);
       assert.match(
         code,
-        /_cad_document_cast\("_MaterialListLibrary", _cad_style_library_source\(libraries, "Loaded:\/Exact\?ID=AbC"\)\)\.materials/
+        /selected_library, loaded_libraries = _cad_material_list_library_source\(libraries, "Loaded:\/Exact\?ID=AbC"\)/
       );
+      assert.match(
+        code,
+        /collection = _cad_document_cast\("_MaterialListLibrary", selected_library\)\.materials/
+      );
+      const helper = code.match(
+        /def _cad_material_list_library_source\([\s\S]*?(?=\ndef |\n(?:import|pin:|application =|libraries =|selected_library,))/
+      )?.[0];
+      assert.ok(helper);
+      assert.equal(
+        [...helper.matchAll(/_cad_style_values\(collection\)/g)].length,
+        1
+      );
+      assert.doesNotMatch(code, /_cad_style_items\(libraries\)/);
     } else {
       assert.match(code, /_cad_document_design\(doc\)/);
       assert.match(
@@ -209,6 +240,7 @@ test("material.list preserves local, library, search, metadata, and read-only be
       count: 0,
     },
     activeIsPeer: true,
+    libraryItemReads: 0,
   });
 
   const searched = runPython(prepare({ search: "STRASSE" }).request.code);
@@ -226,7 +258,7 @@ test("material.list preserves local, library, search, metadata, and read-only be
 
   const library = runPython(
     prepare({ library: "Loaded:/Exact?ID=AbC" }).request.code,
-    `[${libraryFixture()}]`
+    `[${libraryFixture()}, ${libraryFixture("Loaded:Other", "foreign_materials")}]`
   );
   assert.equal(library.status, 0, library.stdout + library.stderr);
   assert.deepEqual(JSON.parse(library.stdout), {
@@ -237,11 +269,15 @@ test("material.list preserves local, library, search, metadata, and read-only be
         { id: "Vendor:Other", name: "Resin" },
       ],
       library: "Loaded:/Exact?ID=AbC",
-      libraries: [{ id: "Loaded:/Exact?ID=AbC", name: "Vendor" }],
+      libraries: [
+        { id: "Loaded:/Exact?ID=AbC", name: "Vendor" },
+        { id: "Loaded:Other", name: "Vendor" },
+      ],
       affected: [],
       count: 0,
     },
     activeIsPeer: true,
+    libraryItemReads: 2,
   });
 
   const librarySearch = runPython(
@@ -253,9 +289,18 @@ test("material.list preserves local, library, search, metadata, and read-only be
     0,
     librarySearch.stdout + librarySearch.stderr
   );
-  assert.deepEqual(JSON.parse(librarySearch.stdout).result.items, [
-    { id: "Vendor:Metal", name: "Crème Steel" },
-  ]);
+  assert.deepEqual(JSON.parse(librarySearch.stdout), {
+    result: {
+      kind: "material",
+      items: [{ id: "Vendor:Metal", name: "Crème Steel" }],
+      library: "Loaded:/Exact?ID=AbC",
+      libraries: [{ id: "Loaded:/Exact?ID=AbC", name: "Vendor" }],
+      affected: [],
+      count: 0,
+    },
+    activeIsPeer: true,
+    libraryItemReads: 1,
+  });
 });
 
 test("material.list validates inputs and resolves exactly one loaded library ID", () => {
@@ -277,6 +322,7 @@ test("material.list validates inputs and resolves exactly one loaded library ID"
     errorType: "ValueError",
     error: "Loaded library ID: expected one match, found 0",
     activeIsPeer: true,
+    libraryItemReads: 0,
   });
 
   const duplicates = runPython(

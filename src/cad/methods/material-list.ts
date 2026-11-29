@@ -15,6 +15,25 @@ import {
 
 const filename = "src/cad/methods/material-list.py";
 
+const materialListDefinitions = [
+  {
+    symbol: "_cad_material_list_library_source",
+    sourceId: "material.list.library-source",
+    dependencies: [
+      { symbol: "_cad_style_value" },
+      { symbol: "_cad_style_values" },
+    ],
+  },
+] as const;
+
+const materialListSources = [
+  {
+    id: "material.list.library-source",
+    filename,
+    symbol: "_cad_material_list_library_source",
+  },
+] as const;
+
 const documentPinPlan = (document: DocumentPin) =>
   cadDocumentPinPlan(document, {
     narrowNameCID: true,
@@ -67,9 +86,9 @@ const roots = ({ data, document }: CadMethodBuildInput): readonly string[] => {
   return [
     "_cad_style_list_result",
     "_cad_document_cast",
-    "_cad_style_items",
     ...(input.search ? ["_cad_style_search_items"] : []),
-    ...(input.library ? ["_cad_style_library_source"] : []),
+    ...(!input.search || !input.library ? ["_cad_style_items"] : []),
+    ...(input.library ? ["_cad_material_list_library_source"] : []),
     ...documentPlan.roots,
     ...(!input.library ? ["_cad_document_design"] : []),
   ];
@@ -81,7 +100,7 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
   if (!pin) throw new Error("material.list requires an exact document pin");
   const documentPlan = documentPinPlan(document);
   const collection = input.library
-    ? `_cad_document_cast("_MaterialListLibrary", _cad_style_library_source(libraries, ${JSON.stringify(input.library)})).materials`
+    ? `_cad_document_cast("_MaterialListLibrary", selected_library).materials`
     : `_cad_document_cast("_CadStyleCollection", design.materials)`;
   const library = input.library ? JSON.stringify(input.library) : "None";
   const items = input.search
@@ -97,9 +116,13 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
       app: "application",
     }),
     'libraries = _cad_document_cast("_CadStyleCollection", application.materialLibraries)',
+    ...(input.library
+      ? [
+          `selected_library, loaded_libraries = _cad_material_list_library_source(libraries, ${JSON.stringify(input.library)})`,
+        ]
+      : ["loaded_libraries = _cad_style_items(libraries)"]),
     ...(!input.library ? ["design = _cad_document_design(doc)"] : []),
     `collection = ${collection}`,
-    `loaded_libraries = _cad_style_items(libraries)`,
     `items = ${items}`,
     `print(json.dumps(_cad_style_list_result(items, ${library}, loaded_libraries, "material"), allow_nan=False))`,
     "",
@@ -115,14 +138,6 @@ const materialListTypingSources = [
     typeOnly: true,
   },
   {
-    id: "material.list.type.protocol",
-    filename,
-    symbol: "_MATERIAL_LIST_PROTOCOL",
-    importName: "typing.Protocol",
-    guard: "_MATERIAL_LIST_TYPE_CHECKING",
-    typeOnly: true,
-  },
-  {
     id: "material.list.type.library",
     filename,
     symbol: "_MaterialListLibrary",
@@ -135,8 +150,16 @@ export const cadMethod: CadMethodModule = {
   operation: "material.list",
   roots,
   conditions: (input) => documentPinPlan(input.document).conditions,
-  definitions: [...cadDocumentPinDefinitions, ...cadStyleListDefinitions],
-  sources: [...cadDocumentPinSources, ...cadStyleListSources],
+  definitions: [
+    ...cadDocumentPinDefinitions,
+    ...cadStyleListDefinitions,
+    ...materialListDefinitions,
+  ],
+  sources: [
+    ...cadDocumentPinSources,
+    ...cadStyleListSources,
+    ...materialListSources,
+  ],
   typingSources: [
     ...cadDocumentPinTypingSources,
     ...cadDocumentTypingSources.filter(
