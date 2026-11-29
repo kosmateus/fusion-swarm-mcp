@@ -13,11 +13,25 @@ import { tmpdir } from "node:os";
 import test, { after } from "node:test";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import type { DocumentPin } from "../src/contracts";
+import { createPythonAdmission } from "../src/python";
 
 const methods = loadCadMethodModules(resolve(__dirname, "../src/cad/methods"));
 assert.equal(
   methods.filter((method) => method.operation === "camera.save").length,
   1
+);
+const cameraSaveMethod = methods.find(
+  (method) => method.operation === "camera.save"
+);
+assert.ok(cameraSaveMethod);
+assert.equal(
+  new Set(cameraSaveMethod.definitions.map(({ symbol }) => symbol)).size,
+  cameraSaveMethod.definitions.length
+);
+assert.ok(
+  !cameraSaveMethod.definitions.some(
+    ({ symbol }) => symbol === "_cad_document_target"
+  )
 );
 
 test("camera.save discovery allows another registered method", () => {
@@ -77,14 +91,25 @@ const pin: DocumentPin = {
   creationId: "camera-compiler-creation",
 };
 
-const prepared = runtime.prepare({
-  operation: "camera.save",
-  data: {},
-  document: pin,
-  requestId: "camera-compiler-read",
+const prepare = (document: DocumentPin, requestId = "camera-compiler-read") =>
+  runtime.prepare({
+    operation: "camera.save",
+    data: {},
+    document,
+    requestId,
+  });
+const prepared = prepare(pin);
+const admission = createPythonAdmission({
+  typingRoot: resolve("runtime/python/typing"),
 });
 
-const runPython = (code: string, invalidDesign = false) =>
+const runPython = (
+  code: string,
+  invalidDesign = false,
+  dataFileId: string | null = null,
+  dataFileVersionNumber = 7,
+  documentPin: DocumentPin = pin
+) =>
   spawnSync(
     "python3",
     [
@@ -121,9 +146,13 @@ camera = types.SimpleNamespace(
 )
 save_calls = []
 document = types.SimpleNamespace(
-    name=${JSON.stringify(pin.name)},
-    creationId=${JSON.stringify(pin.creationId)},
-    dataFile=None,
+    name=${JSON.stringify(documentPin.name)},
+    creationId=${JSON.stringify(documentPin.creationId)},
+    dataFile=${
+      dataFileId === null
+        ? "None"
+        : `types.SimpleNamespace(id=${JSON.stringify(dataFileId)}, versionNumber=${dataFileVersionNumber})`
+    },
     allDocumentReferences=types.SimpleNamespace(count=0),
     products=types.SimpleNamespace(
         itemByProductType=lambda name: (
@@ -133,8 +162,12 @@ document = types.SimpleNamespace(
     save=lambda: save_calls.append(True),
 )
 viewport = types.SimpleNamespace(parentDocument=document, camera=camera)
+documents = [document]
 app = types.SimpleNamespace(
-    documents=[document],
+    documents=types.SimpleNamespace(
+        count=len(documents),
+        item=lambda index: documents[index],
+    ),
     activeDocument=document,
     activeViewport=viewport,
 )
@@ -154,7 +187,7 @@ assert not save_calls
     { encoding: "utf8" }
   );
 
-test("camera.save compiles its exact source closure and retains the document pin", () => {
+test("camera.save compiles a minimal name and creationId pin", async () => {
   const code = prepared.request.code;
   assert.deepEqual(prepared.request.document, pin);
   assert.equal(
@@ -165,19 +198,60 @@ test("camera.save compiles its exact source closure and retains the document pin
     "def camera_save(",
     "def _camera_active_viewport(",
     "def _camera_snapshot(",
-    "def _cad_document_target(",
+    "def _cad_document_pin_fields(",
+    "def _cad_document_target_identity(",
     "def _cad_document_design(",
     'itemByProductType("DesignProductType")',
     '"units": "cm"',
+    `cad_document_name, cad_document_creation_id = _cad_document_pin_fields(${JSON.stringify(pin)})`,
+    "doc = _cad_document_target_identity([app.documents.item(index) for index in range(app.documents.count)], cad_document_name, cad_document_creation_id)",
   ])
     assert.ok(code.includes(source), source);
   for (const unrelated of [
     "camera_restore",
     "camera_set",
     "_camera_apply",
+    "_cad_document_pin_names",
+    "_cad_document_pin_identity",
+    "request = ",
+    "json.loads(",
+    'cast("dict[str, object]"',
+    "isinstance(pin, dict)",
     "DataFileFolderProject",
+    "_cad_document_target(",
+    "cad_document_pin, cad_document_name, cad_document_creation_id",
+    "_CadApplication",
+    "_CadPinFileIdDocument",
+    "_CadPinVersionDocument",
+    "_CadPinFileDataFile",
+    "_CadPinVersionDataFile",
+    "_CadDataFile",
+    "_cad_document_pin_validate_file_id",
+    "_cad_document_pin_validate_version",
+    "_cad_document_pin_verify_file_id",
+    "_cad_document_pin_verify_version",
+    "versionNumber",
+    "document.version",
+    "Generic",
+    "TypeVar",
+    "_CAD_GENERIC",
+    "_CAD_TYPEVAR",
+    "_CadPinDocumentT",
+    "_CadPinApplicationT",
+    "class _CadPinDocuments",
+    "class _CadPinApplication",
+    "_CadPinDocuments[",
+    "_CadPinApplication[",
   ])
     assert.ok(!code.includes(unrelated), unrelated);
+  assert.doesNotMatch(code, /^from typing import cast$/m);
+  assert.match(code, /^from typing import cast as _cad_document_cast$/m);
+  assert.doesNotMatch(code, /\bcast\(/);
+  assert.ok(code.includes("app = adsk.core.Application.get()"));
+  assert.ok(code.includes(JSON.stringify(pin)));
+  assert.ok(code.includes('_cad_document_cast("adsk.core.Document", doc)'));
+  assert.ok(code.includes("camera_save(app, _cad_document_cast("));
+  await admission.check(admission.prepare(code));
 
   const execution = runPython(code);
   assert.equal(execution.status, 0, execution.stderr);
@@ -196,6 +270,213 @@ test("camera.save compiles its exact source closure and retains the document pin
       extents: [30, 12],
     },
   });
+});
+
+test("camera.save embeds an escaped host pin as an executable Python literal", async () => {
+  const escapedPin: DocumentPin = {
+    name: 'Camera "Ω" \\\nline',
+    creationId: 'camera-Ω-\\-quote"',
+  };
+  const code = prepare(escapedPin, "camera-compiler-escaped-pin").request.code;
+
+  assert.ok(
+    code.includes(`_cad_document_pin_fields(${JSON.stringify(escapedPin)})`)
+  );
+  assert.doesNotMatch(
+    code,
+    /json\.loads\(|request\s*=|cast\("dict\[str, object\]"/
+  );
+  await admission.check(admission.prepare(code));
+
+  const execution = runPython(code, false, null, 7, escapedPin);
+  assert.equal(execution.status, 0, execution.stderr);
+  assert.deepEqual(JSON.parse(execution.stdout).state.document, {
+    creationId: escapedPin.creationId,
+    name: escapedPin.name,
+    dataFileId: null,
+  });
+});
+
+test("camera.save fileId pin emits only file identity guards", async () => {
+  const filePin = { ...pin, fileId: "camera-file" };
+  const code = prepare(filePin, "camera-compiler-file-pin").request.code;
+
+  assert.match(code, /document\.fileId must be an exact identity/);
+  assert.match(code, /doc-file-id mismatch/);
+  assert.match(code, /_CadPinFileDataFile/);
+  assert.match(code, /^app = adsk\.core\.Application\.get\(\)$/m);
+  assert.match(code, /camera_save\(app, doc\)/);
+  assert.ok(
+    code.includes(
+      "app.documents.item(index) for index in range(app.documents.count)"
+    )
+  );
+  assert.doesNotMatch(code, /_cad_document_cast\("_CadPinApplication\[/);
+  assert.doesNotMatch(
+    code,
+    /_cad_document_cast\("adsk\.core\.(?:Application|Document)",/
+  );
+  assert.doesNotMatch(
+    code,
+    /_CAD_GENERIC|class _CadPinDocuments|class _CadPinApplication/
+  );
+  assert.match(code, /_CadPinApplicationT = _CAD_TYPEVAR/);
+  assert.match(code, /documents: "list\[_CadPinApplicationT\]"/);
+  assert.doesNotMatch(code, /^from typing import cast$/m);
+  assert.match(code, /^from typing import cast as _cad_document_cast$/m);
+  assert.doesNotMatch(code, /\bcast\(/);
+  assert.match(code, /pin: dict\[str, object\] = \{/);
+  assert.ok(code.includes(JSON.stringify(filePin)));
+  assert.doesNotMatch(
+    code,
+    /json\.loads\(|request\s*=|cast\("dict\[str, object\]"/
+  );
+  assert.doesNotMatch(
+    code,
+    /_cad_document_cast\("adsk\.core\.Document", doc\)/
+  );
+  assert.match(code, /_cad_document_pin_fields\(pin\)/);
+  assert.doesNotMatch(
+    code,
+    /_cad_document_pin_names|_cad_document_pin_identity/
+  );
+  assert.doesNotMatch(code, /isinstance\(pin, dict\)/);
+  for (const unrelated of [
+    "_cad_document_target(",
+    "_CadApplication",
+    "_CadPinVersionDocument",
+    "_CadPinVersionDataFile",
+    "_CadDataFile",
+    "_cad_document_pin_validate_version",
+    "_cad_document_pin_verify_version",
+    "versionNumber",
+    "document.version",
+  ])
+    assert.ok(!code.includes(unrelated), unrelated);
+  await admission.check(admission.prepare(code));
+
+  const execution = runPython(code, false, "camera-file");
+  assert.equal(execution.status, 0, execution.stderr);
+  assert.deepEqual(JSON.parse(execution.stdout), {
+    state: {
+      document: {
+        creationId: pin.creationId,
+        name: pin.name,
+        dataFileId: "camera-file",
+      },
+      eye: [8, 6, 5],
+      target: [1, 0.6, 0.5],
+      up: [0, 0, 1],
+      cameraType: "OrthographicCameraType",
+      units: "cm",
+      extents: [30, 12],
+    },
+  });
+
+  const local = runPython(code);
+  assert.equal(local.status, 0, local.stderr);
+  assert.equal(
+    JSON.parse(local.stdout).error,
+    "doc-file-id cannot be verified for document Camera compiler fixture"
+  );
+
+  const mismatch = runPython(code, false, "another-file");
+  assert.equal(mismatch.status, 0, mismatch.stderr);
+  assert.match(
+    JSON.parse(mismatch.stdout).error,
+    /doc-file-id mismatch for document Camera compiler fixture/
+  );
+});
+
+test("camera.save version pin retains exact file and version guards", async () => {
+  const versionPin = { ...pin, fileId: "camera-file", version: 7 };
+  const code = prepare(versionPin, "camera-compiler-version-pin").request.code;
+
+  assert.match(
+    code,
+    /document\.version requires a file pin and positive integer/
+  );
+  assert.match(code, /doc-file-id mismatch/);
+  assert.match(code, /document\.version mismatch/);
+  assert.match(code, /_CadPinVersionDocument/);
+  assert.match(code, /_CadPinVersionDataFile/);
+  assert.match(code, /versionNumber/);
+  assert.match(code, /^app = adsk\.core\.Application\.get\(\)$/m);
+  assert.match(code, /camera_save\(app, doc\)/);
+  assert.ok(
+    code.includes(
+      "app.documents.item(index) for index in range(app.documents.count)"
+    )
+  );
+  assert.doesNotMatch(code, /_cad_document_cast\("_CadPinApplication\[/);
+  assert.doesNotMatch(
+    code,
+    /_cad_document_cast\("adsk\.core\.(?:Application|Document)",/
+  );
+  assert.doesNotMatch(
+    code,
+    /_CAD_GENERIC|class _CadPinDocuments|class _CadPinApplication/
+  );
+  assert.match(code, /_CadPinApplicationT = _CAD_TYPEVAR/);
+  assert.match(code, /documents: "list\[_CadPinApplicationT\]"/);
+  assert.doesNotMatch(code, /^from typing import cast$/m);
+  assert.match(code, /^from typing import cast as _cad_document_cast$/m);
+  assert.doesNotMatch(code, /\bcast\(/);
+  assert.match(code, /pin: dict\[str, object\] = \{/);
+  assert.ok(code.includes(JSON.stringify(versionPin)));
+  assert.doesNotMatch(
+    code,
+    /json\.loads\(|request\s*=|cast\("dict\[str, object\]"/
+  );
+  assert.doesNotMatch(
+    code,
+    /_cad_document_cast\("adsk\.core\.Document", doc\)/
+  );
+  assert.match(code, /_cad_document_pin_fields\(pin\)/);
+  assert.doesNotMatch(
+    code,
+    /_cad_document_pin_names|_cad_document_pin_identity/
+  );
+  assert.doesNotMatch(code, /isinstance\(pin, dict\)/);
+  assert.doesNotMatch(code, /_CadApplication/);
+  assert.doesNotMatch(code, /_cad_document_target\(/);
+  await admission.check(admission.prepare(code));
+
+  const execution = runPython(code, false, "camera-file");
+  assert.equal(execution.status, 0, execution.stderr);
+  assert.deepEqual(JSON.parse(execution.stdout), {
+    state: {
+      document: {
+        creationId: pin.creationId,
+        name: pin.name,
+        dataFileId: "camera-file",
+      },
+      eye: [8, 6, 5],
+      target: [1, 0.6, 0.5],
+      up: [0, 0, 1],
+      cameraType: "OrthographicCameraType",
+      units: "cm",
+      extents: [30, 12],
+    },
+  });
+
+  const mismatch = runtime.prepare({
+    operation: "camera.save",
+    data: {},
+    document: versionPin,
+    requestId: "camera-compiler-wrong-version",
+  });
+  const invalidVersion = runPython(
+    mismatch.request.code,
+    false,
+    "camera-file",
+    8
+  );
+  assert.equal(invalidVersion.status, 0, invalidVersion.stderr);
+  assert.match(
+    JSON.parse(invalidVersion.stdout).error,
+    /document.version mismatch for document Camera compiler fixture/
+  );
 });
 
 test("camera.save enforces the DesignProductType and exact creationId guards", () => {
