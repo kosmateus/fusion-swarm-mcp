@@ -139,6 +139,7 @@ test("view.compare emits only its file-pair and exact document-pin payload", () 
     "def _cad_readonly_input_path(",
     "def _cad_readonly_input_suffix_check(",
     "def _cad_readonly_input_file(",
+    "def _cad_file_metadata_size(",
     "def _cad_file_metadata(",
     "def _cad_document_pin_fields(",
     "def _cad_document_target_identity(",
@@ -148,6 +149,7 @@ test("view.compare emits only its file-pair and exact document-pin payload", () 
     '"geometryVerified": False',
   ])
     assert.ok(code.includes(required), required);
+  assert.ok(code.includes("_cad_file_metadata_size(path, file_stat.st_size)"));
   for (const unnecessary of [
     "def _cad_readonly_input_suffix(",
     "_cad_readonly_input_suffix(",
@@ -360,7 +362,11 @@ test("view.compare selects minimum exact-document helpers for each pin shape", a
   }[] = [
     {
       pin,
-      present: ["_cad_document_pin_fields(", "_cad_document_target_identity("],
+      present: [
+        "_cad_file_metadata_size(",
+        "_cad_document_pin_fields(",
+        "_cad_document_target_identity(",
+      ],
       absent: [
         "_cad_document_pin_names(",
         "_cad_document_pin_identity(",
@@ -380,6 +386,7 @@ test("view.compare selects minimum exact-document helpers for each pin shape", a
       pin: { ...pin, fileId: "offline-file-id" },
       present: [
         "_cad_document_pin_fields(",
+        "_cad_file_metadata_size(",
         "_cad_document_pin_validate_file_id(",
         "_cad_document_pin_verify_file_id(",
         "_CadPinApplicationT",
@@ -397,6 +404,7 @@ test("view.compare selects minimum exact-document helpers for each pin shape", a
       pin: { ...pin, fileId: "offline-file-id", version: 1 },
       present: [
         "_cad_document_pin_fields(",
+        "_cad_file_metadata_size(",
         "_cad_document_pin_validate_version(",
         "_cad_document_pin_verify_version(",
         "_CadPinApplicationT",
