@@ -142,8 +142,10 @@ test("compiled animation.capabilities pins one document and emits only its minim
     "def _cad_document_target_identity(",
     "def _cad_document_design(",
     "type(manager)",
+    "type[_cad_document_fusion.AnimationManager] | type[None]",
     'getattr(manager_type, "storyboards", None)',
-    'getattr(adsk.fusion, "Storyboards", None)',
+    'getattr(_cad_document_fusion, "Storyboards", None)',
+    "_cad_document_cast",
     "_cad_document_pin_names(",
     ".documents.item(index)",
     "animationManager",
@@ -216,4 +218,144 @@ test("compiled animation.capabilities passes strict SDK Python admission", async
     typingRoot: resolve(sourceRoot, "runtime/python/typing"),
   });
   await admission.check(admission.prepare(prepare().request.code));
+});
+
+test("prepared animation.capabilities reuses its top-level imports in selected document helpers", () => {
+  const inspection = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      `
+import ast, json, sys
+
+module = ast.parse(sys.stdin.read())
+global_imports = []
+for node in module.body:
+    if isinstance(node, ast.Import):
+        global_imports.extend(
+            (alias.name, alias.asname or alias.name.split(".")[0])
+            for alias in node.names
+        )
+    elif isinstance(node, ast.ImportFrom):
+        global_imports.extend(
+            ((node.module or "") + "." + alias.name,
+             alias.asname or alias.name)
+            for alias in node.names
+        )
+
+local_imports = []
+for node in module.body:
+    if isinstance(node, ast.FunctionDef) and node.name in {
+        "_cad_document_pin_names",
+        "_cad_document_design",
+    }:
+        for child in node.body:
+            if isinstance(child, ast.Import):
+                local_imports.extend(
+                    (node.name, alias.name, alias.asname or alias.name.split(".")[0])
+                    for alias in child.names
+                )
+            elif isinstance(child, ast.ImportFrom):
+                local_imports.extend(
+                    (node.name, (child.module or "") + "." + alias.name,
+                     alias.asname or alias.name)
+                    for alias in child.names
+                )
+
+module_imports = sorted(
+    item for item in global_imports
+    if item[0] in {"adsk.fusion", "typing.cast"}
+)
+json.dump({"moduleImports": module_imports, "localImports": local_imports}, sys.stdout)
+`,
+    ],
+    {
+      input: prepare().request.code,
+      encoding: "utf8",
+    }
+  );
+  assert.equal(inspection.status, 0, inspection.stderr);
+  const result: unknown = JSON.parse(inspection.stdout);
+  assert.deepEqual(result, {
+    moduleImports: [
+      ["adsk.fusion", "_cad_document_fusion"],
+      ["typing.cast", "_cad_document_cast"],
+    ],
+    localImports: [],
+  });
+});
+
+test("prepared document-pin variants narrow NameCID and preserve file/version guards", async () => {
+  const nameCID = prepare().request.code;
+  const fileId = prepare(
+    {},
+    { ...document, fileId: "animation-capabilities-file" }
+  ).request.code;
+  const version = prepare(
+    {},
+    { ...document, fileId: "animation-capabilities-file", version: 3 }
+  ).request.code;
+
+  assert.match(nameCID, /_cad_document_pin_names\(request\["document"\]\)/);
+  assert.ok(nameCID.includes("list[_CadPinDocument]"));
+  assert.match(
+    nameCID,
+    /_cad_document_target_identity\(\[app\.documents\.item\(index\) for index in range\(app\.documents\.count\)\]/
+  );
+  assert.ok(
+    ![
+      "_CAD_GENERIC",
+      "_CAD_TYPEVAR",
+      "_CadPinApplicationT",
+      "_CadPinDocuments",
+      "_CadPinApplication",
+      "_cad_document_pin_validate_file_id",
+      "_cad_document_pin_validate_version",
+      "_cad_document_pin_verify_file_id",
+      "_cad_document_pin_verify_version",
+    ].some((unnecessary) => nameCID.includes(unnecessary))
+  );
+  assert.ok(
+    nameCID.indexOf("if not isinstance(pin, dict):") <
+      nameCID.indexOf('pin = _cad_document_cast("dict[str, object]", pin)')
+  );
+
+  for (const code of [nameCID, fileId, version]) {
+    assert.doesNotMatch(
+      code,
+      /_cad_document_pin_(?:names|identity)\(_cad_document_cast\("dict\[str, object\]", request\["document"\]\)/
+    );
+  }
+  assert.ok(fileId.includes("_cad_document_pin_validate_file_id"));
+  assert.ok(fileId.includes("_cad_document_pin_verify_file_id"));
+  assert.ok(
+    fileId.includes(
+      '_cad_document_cast("_CadPinApplication[_CadPinFileIdDocument]", app)'
+    )
+  );
+  assert.ok(!fileId.includes("_cad_document_pin_verify_version"));
+  assert.ok(version.includes("_cad_document_pin_validate_version"));
+  assert.ok(version.includes("_cad_document_pin_verify_version"));
+  assert.ok(
+    version.includes(
+      '_cad_document_cast("_CadPinApplication[_CadPinVersionDocument]", app)'
+    )
+  );
+  assert.ok(
+    version.includes(
+      "document.version requires a file pin and positive integer"
+    )
+  );
+  assert.ok(version.includes("versionNumber"));
+  assert.ok(fileId.includes("_CadPinApplicationT"));
+  assert.ok(version.includes("_CadPinApplicationT"));
+
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  for (const code of [nameCID, fileId, version])
+    await admission.check(admission.prepare(code));
 });

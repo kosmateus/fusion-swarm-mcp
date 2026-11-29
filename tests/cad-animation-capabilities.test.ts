@@ -11,6 +11,7 @@ const source = readFileSync(
 
 const harness = `
 import ast, json, sys, types
+from typing import cast as _cad_document_cast
 
 request = json.load(sys.stdin)
 tree = ast.parse(request["source"])
@@ -23,7 +24,7 @@ assignments = [
 imports = [ast.unparse(node) for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
 assert functions == ["_animation_capabilities"], functions
 assert assignments == ["_ANIMATION_LIMITATIONS"], assignments
-assert imports == ["from typing import cast", "import adsk.fusion"], imports
+assert imports == [], imports
 assert not any(isinstance(node, ast.ClassDef) for node in tree.body)
 
 calls = []
@@ -57,7 +58,10 @@ fusion.Storyboards = Storyboards
 adsk = types.ModuleType("adsk")
 adsk.fusion = fusion
 sys.modules.update({"adsk": adsk, "adsk.fusion": fusion})
-namespace = {}
+namespace = {
+    "_cad_document_cast": _cad_document_cast,
+    "_cad_document_fusion": fusion,
+}
 exec(compile(request["source"], "animation_capabilities.py", "exec"), namespace)
 capabilities = namespace["_animation_capabilities"]
 

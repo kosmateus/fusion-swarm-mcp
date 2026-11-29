@@ -1,4 +1,4 @@
-import type { JsonValue } from "../../contracts";
+import type { DocumentPin, JsonValue } from "../../contracts";
 import type { CadMethodModule } from "../types";
 import {
   cadDocumentPinDefinitions,
@@ -16,14 +16,17 @@ const acceptsNoInputs = (data: JsonValue): boolean =>
   !Array.isArray(data) &&
   Object.keys(data).length === 0;
 
+const documentPinPlan = (document: DocumentPin) =>
+  cadDocumentPinPlan(document, { narrowNameCID: true });
+
 export const cadMethod: CadMethodModule = {
   operation: "animation.capabilities",
   roots: ({ document }) => [
-    ...cadDocumentPinPlan(document).roots,
+    ...documentPinPlan(document).roots,
     "_cad_document_design",
     "_animation_capabilities",
   ],
-  conditions: ({ document }) => cadDocumentPinPlan(document).conditions,
+  conditions: ({ document }) => documentPinPlan(document).conditions,
   definitions: [
     ...cadDocumentPinDefinitions,
     {
@@ -31,23 +34,13 @@ export const cadMethod: CadMethodModule = {
       sourceId: "animation.capabilities.handler",
       dependencies: [
         { symbol: "_ANIMATION_LIMITATIONS" },
-        { symbol: "adsk" },
-        { symbol: "cast" },
+        { symbol: "_cad_document_fusion" },
+        { symbol: "_cad_document_cast" },
       ],
     },
     {
       symbol: "_ANIMATION_LIMITATIONS",
       sourceId: "animation.capabilities.limitations",
-      dependencies: [],
-    },
-    {
-      symbol: "adsk",
-      sourceId: "animation.capabilities.adsk",
-      dependencies: [],
-    },
-    {
-      symbol: "cast",
-      sourceId: "animation.capabilities.cast",
       dependencies: [],
     },
   ],
@@ -63,23 +56,11 @@ export const cadMethod: CadMethodModule = {
       filename,
       symbol: "_ANIMATION_LIMITATIONS",
     },
-    {
-      id: "animation.capabilities.adsk",
-      filename,
-      symbol: "adsk",
-      importName: "adsk.fusion",
-    },
-    {
-      id: "animation.capabilities.cast",
-      filename,
-      symbol: "cast",
-      importName: "typing.cast",
-    },
   ],
   typingSources: [
     ...cadDocumentPinTypingSources,
     ...cadDocumentTypingSources.filter(({ symbol }) =>
-      ["_CAD_FUSION", "Callable", "_CadProducts"].includes(symbol)
+      ["Callable", "_CadProducts"].includes(symbol)
     ),
   ],
   buildWrapper: ({ data, document }) => {
@@ -87,14 +68,23 @@ export const cadMethod: CadMethodModule = {
       throw new Error("animation.capabilities accepts no inputs");
 
     const request = JSON.stringify({ document });
-    const selectionLines = cadDocumentPinPlan(document).selectionLines({
-      app: 'cast("_CadPinApplication[_CadPinDocument]", app)',
-      pin: 'cast("dict[str, object]", request["document"])',
+    const pinPlan = documentPinPlan(document);
+    const documentType =
+      document.version !== undefined && document.version !== null
+        ? "_CadPinVersionDocument"
+        : document.fileId !== undefined && document.fileId !== null
+          ? "_CadPinFileIdDocument"
+          : "_CadPinDocument";
+    const selectionLines = pinPlan.selectionLines({
+      app: pinPlan.conditions.documentPinNarrowNameCID
+        ? "app"
+        : `_cad_document_cast("_CadPinApplication[${documentType}]", app)`,
+      pin: 'request["document"]',
     });
     return [
       "import adsk.core",
       "import json",
-      `request = cast("dict[str, object]", json.loads(${JSON.stringify(request)}))`,
+      `request = _cad_document_cast("dict[str, object]", json.loads(${JSON.stringify(request)}))`,
       "app = adsk.core.Application.get()",
       ...selectionLines,
       "design = _cad_document_design(doc)",

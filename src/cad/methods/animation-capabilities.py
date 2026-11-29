@@ -1,8 +1,3 @@
-from typing import cast
-
-import adsk.fusion
-
-
 _ANIMATION_LIMITATIONS = [
     "No exposed stable action-creation interface or video publishing in this supported SDK profile.",
     "Storyboard refs use document creationId and zero-based index, not name/id properties.",
@@ -12,15 +7,15 @@ _ANIMATION_LIMITATIONS = [
 
 
 def _animation_capabilities(
-    design: "adsk.fusion.Design", creation_id: str
+    design: "_cad_document_fusion.Design", creation_id: str
 ) -> dict[str, object]:
     manager = getattr(design, "animationManager", None)
-    manager_type = cast(
-        "type[adsk.fusion.AnimationManager] | type[None]", type(manager)
+    manager_type = _cad_document_cast(
+        "type[_cad_document_fusion.AnimationManager] | type[None]", type(manager)
     )
     descriptor = getattr(manager_type, "storyboards", None)
     exposed = isinstance(descriptor, property) and descriptor.fget is not None
-    boards_type = getattr(adsk.fusion, "Storyboards", None)
+    boards_type = getattr(_cad_document_fusion, "Storyboards", None)
     return {
         "available": manager is not None,
         "profile": "stable-distributed",
