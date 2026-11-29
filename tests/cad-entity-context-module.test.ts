@@ -46,6 +46,15 @@ test("basic reference source plan excludes geometric query code and passes Pytho
     assert.equal(prepared.request.code.includes(queryOnly), false, queryOnly);
   }
   assert.match(prepared.request.code, /class CadContext/);
+  assert.match(prepared.request.code, /def _cad_alias_snapshot\(/);
+  assert.match(
+    prepared.request.code,
+    /alias_snapshot = _cad_alias_snapshot\(self\.root, name\)/
+  );
+  assert.equal(
+    prepared.request.code.includes("def _cad_alias_assert_current("),
+    false
+  );
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
   });
