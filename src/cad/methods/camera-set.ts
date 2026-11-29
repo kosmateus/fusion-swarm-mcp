@@ -376,6 +376,7 @@ const buildCameraSetWrapper = (
 
 export const cadMethod: CadMethodModule = {
   operation: "camera.set",
+  resultMode: "none",
   roots: ({ document }) => [
     "_camera_set_commit",
     "_cad_document_cast",

@@ -7,6 +7,7 @@ import test from "node:test";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 type CameraSetFixture = {
   document: DocumentPin;
@@ -33,6 +34,32 @@ const prepare = (data: JsonValue, document: DocumentPin = fixture.document) =>
     document,
     requestId: "camera-set-offline",
   });
+
+test("camera.set selects a Native envelope without caller-result lookup", async () => {
+  const prepared = prepare(fixture.orthographic);
+  assert.equal(prepared.request.resultMode, "none");
+  assert.match(prepared.request.code, /print\(json\.dumps\(/);
+
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode
+  );
+  assert.doesNotMatch(
+    native.code,
+    /str\(_swarm_scope\["_mcp_result"\]\) if _swarm_scope\.get\("_mcp_result"\)/
+  );
+  assert.doesNotMatch(native.code, /_swarm_scope\.get\("_mcp_result"\)/);
+  assert.match(native.code, /"returnValue": None/);
+  assert.match(native.code, /_mcp_result = _swarm_json\.dumps\(/);
+  assert.match(native.code, /_swarm_assert_target\(\)/);
+  assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
+
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(native.code));
+});
 
 const pythonHarness = (code: string, setup = "") => `
 import contextlib, io, json, math, re, sys, types
