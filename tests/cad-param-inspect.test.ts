@@ -173,6 +173,8 @@ test("param.inspect NameCID caller omits generic document pin typing", () => {
   ).request.code;
 
   assert.match(source, /^app = adsk\.core\.Application\.get\(\)$/m);
+  assert.match(source, /^_cad_cast = _cad_document_cast$/m);
+  assert.equal([...source.matchAll(/from typing import cast as /g)].length, 1);
   assert.match(
     source,
     /doc = _cad_document_target_identity\(\[app\.documents\.item\(index\) for index in range\(app\.documents\.count\)\]/
@@ -408,6 +410,11 @@ test("param.inspect selects optional pin guards only for pinned file identity", 
     assert.match(source, /_CAD_TYPEVAR/);
     assert.match(source, /_CadPinApplicationT/);
     assert.match(source, /_cad_cast\("_CadPinApplication\[/);
+    assert.match(source, /^_cad_cast = _cad_document_cast$/m);
+    assert.equal(
+      [...source.matchAll(/from typing import cast as /g)].length,
+      1
+    );
   }
 
   const admission = createPythonAdmission({

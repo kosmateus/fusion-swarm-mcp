@@ -58,11 +58,16 @@ export const cadMethod: CadMethodModule = {
   definitions: [
     ...cadDocumentPinDefinitions,
     ...cadEntityContextDefinitions.filter(({ symbol }) =>
-      ["_cad_cast", "_cad_unique", "json"].includes(symbol)
+      ["_cad_unique", "json"].includes(symbol)
     ),
     ...cadEntityQueryDefinitions.filter(({ symbol }) =>
       ["_cad_parameter_snapshot", "_ENTITY_PARAMETER_GROUP"].includes(symbol)
     ),
+    {
+      symbol: "_cad_cast",
+      sourceId: "param.inspect.cast-alias",
+      dependencies: [{ symbol: "_cad_document_cast" }],
+    },
     {
       symbol: "_param_inspect_model_names",
       sourceId: "param.inspect.model-names",
@@ -93,8 +98,13 @@ export const cadMethod: CadMethodModule = {
       filename,
       symbol: "_param_inspect",
     },
+    {
+      id: "param.inspect.cast-alias",
+      filename,
+      symbol: "_cad_cast",
+    },
     ...cadEntityContextSources.filter(({ symbol }) =>
-      ["_cad_cast", "_cad_unique", "json"].includes(symbol)
+      ["_cad_unique", "json"].includes(symbol)
     ),
     ...cadEntityQuerySources.filter(({ symbol }) =>
       ["_cad_parameter_snapshot", "_ENTITY_PARAMETER_GROUP"].includes(symbol)

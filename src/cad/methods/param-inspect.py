@@ -1,5 +1,8 @@
 """Read parameter values and metadata from the explicitly pinned document."""
 
+_cad_cast = _cad_document_cast
+
+
 def _param_inspect_model_names(
     design: "_EntityFusionTypes.Design", names: "list[str]"
 ) -> "JsonRecord":
