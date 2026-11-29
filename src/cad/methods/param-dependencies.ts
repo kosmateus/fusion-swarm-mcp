@@ -13,6 +13,7 @@ const hasName = (
 
 export const cadMethod: CadMethodModule = {
   operation: "param.dependencies",
+  resultMode: "none",
   roots: ["cast"],
   conditions: ({ data }) => {
     const named = hasName(data);
