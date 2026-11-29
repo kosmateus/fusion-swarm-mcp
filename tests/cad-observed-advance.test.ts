@@ -367,6 +367,7 @@ test("planner-held request mutation during journal I/O cannot change admitted by
         if (key.endsWith("/intent")) {
           held.prepared.request.code = "print('foreign')";
           held.prepared.request.document.creationId = "foreign-id";
+          held.prepared.request.resultMode = "none";
         }
         return journal.read(key);
       },
@@ -376,6 +377,7 @@ test("planner-held request mutation during journal I/O cannot change admitted by
       submit: async (client, request) => {
         assert.equal(request.code, original.prepared.request.code);
         assert.deepEqual(request.document, root.input.document);
+        assert.equal(request.resultMode, original.prepared.request.resultMode);
         assert.ok(Object.isFrozen(request));
         assert.ok(Object.isFrozen(request.document));
         return f.broker.submit(client, request);
