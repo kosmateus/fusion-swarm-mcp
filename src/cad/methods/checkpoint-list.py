@@ -30,7 +30,10 @@ def checkpoint_list(data: object) -> dict[str, object]:
         if entry.is_file() and entry.suffix.lower() == ".f3d"
     ]
     return {
-        "checkpoints": [_cad_file_metadata(candidate) for candidate in candidates],
+        "checkpoints": [
+            _cad_file_metadata_size(candidate, candidate.stat().st_size)
+            for candidate in candidates
+        ],
         "limitations": [
             "Lists local F3D candidates, not authenticated provenance or cloud versions."
         ],
