@@ -132,7 +132,9 @@ export const cadMethod: CadMethodModule = {
   ],
   typingSources: [
     ...cadDocumentTypingSources,
-    ...cadEntityContextTypingSources,
+    ...cadEntityContextTypingSources.filter(
+      ({ symbol }) => symbol !== "_CAD_TYPEVAR"
+    ),
     ...cadEntityQueryTypingSources,
     {
       id: "entity.attribute.get.type.attribute-collection",

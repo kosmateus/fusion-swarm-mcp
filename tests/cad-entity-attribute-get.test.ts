@@ -121,6 +121,19 @@ test("registered method compiles its pinned basic-reference payload", () => {
     /FMCAD_COVERAGE_attribute_get_8f449d2b4f/
   );
   assert.match(prepared.request.code, /eed0494a-6d62-41c8-b9f1-d9d71d32b04d/);
+  assert.equal(
+    [
+      ...prepared.request.code.matchAll(
+        /^\s{4}from typing import TypeVar as _CAD_TYPEVAR$/gm
+      ),
+    ].length,
+    1
+  );
+  assert.match(
+    prepared.request.code,
+    /^\s{4}_CadItem = _CAD_TYPEVAR\("_CadItem"\)$/m
+  );
+  assert.doesNotMatch(prepared.request.code, /from typing import TypeVar\n/);
   assert.doesNotMatch(
     prepared.request.code,
     /_CadQueryContext|_entity_resolve_reference|entity_attribute_set|fmcad\.adapters/

@@ -120,7 +120,6 @@ export const cadMethod: CadMethodModule = {
         "Mapping",
         "Sequence",
         "TypeAlias",
-        "TypeVar",
         "_CadItem",
         "JsonValue",
         "JsonObject",

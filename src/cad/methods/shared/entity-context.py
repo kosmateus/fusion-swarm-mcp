@@ -6,7 +6,7 @@ import json
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
-from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, TypeVar, cast as _cad_cast, overload as _cad_overload
+from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, TypeVar as _CAD_TYPEVAR, cast as _cad_cast, overload as _cad_overload
 
 import adsk.core
 import adsk.fusion
@@ -15,8 +15,8 @@ JsonValue: TypeAlias = None | bool | int | float | str | Sequence["JsonValue"] |
 JsonObject: TypeAlias = dict[str, JsonValue]
 JsonRecord: TypeAlias = dict[str, JsonValue]
 CadEntity: TypeAlias = adsk.core.Base
-_CadItem = TypeVar("_CadItem")
-_CadItemCo = TypeVar("_CadItemCo", covariant=True)
+_CadItem = _CAD_TYPEVAR("_CadItem")
+_CadItemCo = _CAD_TYPEVAR("_CadItemCo", covariant=True)
 
 
 class _CadItemCollection(Protocol[_CadItemCo]):

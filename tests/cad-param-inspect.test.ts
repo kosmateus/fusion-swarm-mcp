@@ -181,7 +181,6 @@ test("param.inspect NameCID caller omits generic document pin typing", () => {
   );
   for (const excluded of [
     "_CAD_GENERIC",
-    "_CAD_TYPEVAR",
     "_CadPinDocumentT",
     "_CadPinApplicationT",
     "class _CadPinDocuments",
@@ -191,6 +190,12 @@ test("param.inspect NameCID caller omits generic document pin typing", () => {
   ]) {
     assert.equal(source.includes(excluded), false, excluded);
   }
+  assert.equal(
+    [...source.matchAll(/^\s{4}from typing import TypeVar as _CAD_TYPEVAR$/gm)]
+      .length,
+    1
+  );
+  assert.match(source, /_CadItem = _CAD_TYPEVAR\("_CadItem"\)/);
 });
 
 const assertNameCreationPin = (source: string) => {
