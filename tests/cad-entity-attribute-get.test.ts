@@ -7,6 +7,7 @@ import { createCadRuntime } from "../src/cad";
 import { entityAttributeGetReferencePlan } from "../src/cad/routing/entity-attribute-get-reference-plan";
 import { cadMethod } from "../src/cad/methods/entity-attribute-get";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const root = process.cwd();
 const source = fs.readFileSync(
@@ -103,9 +104,9 @@ const document = {
   creationId: "eed0494a-6d62-41c8-b9f1-d9d71d32b04d",
 };
 
-test("registered method compiles and strictly admits a minimal reserved-root payload", async () => {
+test("registered method compiles its pinned basic-reference payload", () => {
   const data = {
-    ref: { kind: "component", name: "root" },
+    ref: { kind: "body", token: "body-token" },
     group: "FMCAD_COVERAGE_attribute_get_8f449d2b4f",
     name: "source",
   };
@@ -119,54 +120,51 @@ test("registered method compiles and strictly admits a minimal reserved-root pay
     document,
   });
 
-  assert.equal(entityAttributeGetReferencePlan(data.ref), "root");
-  assert.match(prepared.request.code, /def entity_attribute_get_root\(/);
-  assert.match(prepared.request.code, /def _cad_document_pin_names\(/);
+  assert.equal(entityAttributeGetReferencePlan(data.ref), "basic");
+  assert.match(prepared.request.code, /def entity_attribute_get\(/);
+  assert.match(prepared.request.code, /def _cad_document_pin_fields\(/);
   assert.match(prepared.request.code, /def _cad_document_target_identity\(/);
-  assert.match(prepared.request.code, /design\.rootComponent/);
+  assert.doesNotMatch(prepared.request.code, /def _cad_document_target\(/);
   assert.match(
     prepared.request.code,
     /FMCAD_COVERAGE_attribute_get_8f449d2b4f/
   );
   assert.match(prepared.request.code, /eed0494a-6d62-41c8-b9f1-d9d71d32b04d/);
-  assert.doesNotMatch(prepared.request.code, /_CAD_TYPEVAR|_CadItem/);
-  assert.equal(
-    (
-      prepared.request.code.match(/from collections\.abc import Callable/g) ??
-      []
-    ).length,
-    1
-  );
-  assert.equal(
-    (
-      prepared.request.code.match(
-        /from typing import Protocol as _CAD_PROTOCOL/g
-      ) ?? []
-    ).length,
-    1
-  );
-  assert.equal(
-    (
-      prepared.request.code.match(
-        /from typing import cast as _cad_document_cast/g
-      ) ?? []
-    ).length,
-    1
-  );
   assert.doesNotMatch(
     prepared.request.code,
-    /from typing import Protocol(?:\n|$)|from typing import cast(?:\n|$)|(?:^|\n)\s+import adsk\.fusion(?:\n|$)/m
+    /_CadQueryContext|_entity_resolve_reference|entity_attribute_set|fmcad\.adapters/
   );
+});
+
+test("registered method compiles and strictly admits a minimal reserved-root payload", async () => {
+  const data = {
+    ref: { kind: "component", name: "root" },
+    group: "FMCAD_COVERAGE_attribute_get_8f449d2b4f",
+    name: "source",
+  };
+  const prepared = createCadRuntime({
+    sourceRoot: root,
+    methods: [cadMethod],
+  }).prepare({
+    operation: "entity.attribute.get",
+    data,
+    document,
+  });
+  const code = prepared.request.code;
+
+  assert.equal(entityAttributeGetReferencePlan(data.ref), "root");
+  assert.match(code, /def entity_attribute_get_root\(/);
+  assert.match(code, /design\.rootComponent/);
+  assert.match(code, /FMCAD_COVERAGE_attribute_get_8f449d2b4f/);
+  assert.match(code, /eed0494a-6d62-41c8-b9f1-d9d71d32b04d/);
   assert.doesNotMatch(
-    prepared.request.code,
-    /CadContext|_cad_entity_context|_CadQueryContext|_entity_resolve_reference|_cad_items|_cad_owner|_cad_kind|_cad_unique|_CadPinApplication|_CadPinFile|_CadPinVersion|versionNumber|dataFile|doc-file-id|entity_attribute_set|fmcad\.adapters/
+    code,
+    /_CAD_TYPEVAR|_CAD_GENERIC|_CadItem|_CadPinApplication|_CadPinFileIdDocument|_CadPinVersionDocument|dataFile|versionNumber|CadContext|_cad_entity_context|_CadQueryContext|_entity_resolve_reference|_cad_items|_cad_owner|_cad_kind|_cad_unique|entity_attribute_set|fmcad\.adapters/
   );
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
   });
-  const checked = await admission.check(
-    admission.prepare(prepared.request.code)
-  );
+  const checked = await admission.check(admission.prepare(code));
   assert.equal(checked.report.status, "passed");
   assert.deepEqual(checked.report.diagnostics, []);
 });
@@ -213,12 +211,25 @@ test("direct and nested alias query scenarios compile the exact pinned query wir
       requestId: `offline-${scenario.name}`,
     });
     const code = prepared.request.code;
-    const serializedInput = JSON.stringify({ data, document });
 
-    assert.ok(code.includes(JSON.stringify(serializedInput)), scenario.name);
+    assert.ok(
+      code.includes(
+        `document_pin: dict[str, object] = ${JSON.stringify(document)}`
+      ),
+      scenario.name
+    );
+    assert.ok(
+      code.includes(JSON.stringify(JSON.stringify(data))),
+      scenario.name
+    );
+    assert.doesNotMatch(
+      code,
+      /request\[['"]document['"]\]|_cad_document_pin_names\(|_cad_document_pin_identity\(/,
+      scenario.name
+    );
     assert.match(
       code,
-      /ctx = _cad_entity_query_context\(doc, design, _entity_resolve_reference\)/
+      /ctx = _cad_entity_query_context\(cast\('adsk\.core\.Document', doc\), design, _entity_resolve_reference\)/
     );
     assert.match(code, /def _entity_resolve_reference\(/);
     assert.match(code, /def _entity_query\(/);
@@ -231,53 +242,336 @@ test("direct and nested alias query scenarios compile the exact pinned query wir
   }
 });
 
+test("an exact named parameter reference compiles only its attribute-read closure", async () => {
+  const runtime = createCadRuntime({
+    sourceRoot: root,
+    methods: [cadMethod],
+  });
+  const data = {
+    ref: {
+      kind: "parameter",
+      query: { kind: "parameter", filters: { name: "model-dimension" } },
+    },
+    group: "fmcad.parameter",
+    name: "metadata",
+  };
+  const prepared = runtime.prepare({
+    operation: "entity.attribute.get",
+    data,
+    document,
+    requestId: "offline-parameter-name",
+  });
+  const code = prepared.request.code;
+
+  assert.match(code, /def _cad_parameter_by_name\(/);
+  assert.match(code, /def _cad_document_parameter_identity\(/);
+  assert.match(code, /def entity_attribute_get_parameter\(/);
+  assert.equal(code.includes("    import adsk.fusion\n"), false);
+  assert.equal(
+    (code.match(/from collections\.abc import Callable/g) ?? []).length,
+    1
+  );
+  assert.match(
+    code,
+    /parameter = _cad_parameter_by_name\(design, "model-dimension"\)/
+  );
+  assert.match(
+    code,
+    /result = entity_attribute_get_parameter\(doc, parameter, "fmcad\.parameter", "metadata"\)/
+  );
+  for (const excluded of [
+    "def entity_attribute_get(",
+    "def _attr_entity(",
+    "def _entity_query(",
+    "def _entity_resolve_reference(",
+    "def _entity_describe(",
+    "def _entity_geometry(",
+    "def _entity_frame(",
+    "def _entity_reasons(",
+    "def _entity_neighbors(",
+    "def _entity_stats(",
+    "def _entity_group_rows(",
+    "class _CadQueryContext",
+    "class CadContext",
+    "def itemsByGroup(",
+    "areaProperties",
+  ]) {
+    assert.equal(code.includes(excluded), false, excluded);
+  }
+
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  const checked = await admission.check(admission.prepare(code));
+  assert.equal(checked.report.status, "passed", JSON.stringify(checked.report));
+  assert.deepEqual(checked.report.diagnostics, []);
+
+  const guardedPins: Array<
+    typeof document & { fileId: string; version?: number }
+  > = [
+    { ...document, fileId: "parameter-file" },
+    { ...document, fileId: "parameter-file", version: 2 },
+  ];
+  for (const pin of guardedPins) {
+    const guarded = runtime.prepare({
+      operation: "entity.attribute.get",
+      data,
+      document: pin,
+      requestId: `offline-parameter-name-${pin.version ?? "file"}`,
+    }).request.code;
+    assert.ok(
+      guarded.includes(
+        `document_pin: dict[str, object] = ${JSON.stringify(pin)}`
+      )
+    );
+    assert.match(guarded, /doc-file-id mismatch/);
+    if (pin.version !== undefined) {
+      assert.match(guarded, /document\.version mismatch/);
+      assert.match(guarded, /versionNumber/);
+    }
+    const guardedCheck = await admission.check(admission.prepare(guarded));
+    assert.equal(
+      guardedCheck.report.status,
+      "passed",
+      JSON.stringify(guardedCheck.report)
+    );
+    assert.deepEqual(guardedCheck.report.diagnostics, []);
+  }
+
+  const execution = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      `
+import json, sys, types
+request = json.load(sys.stdin)
+adsk = types.ModuleType("adsk")
+adsk.__path__ = []
+core = types.ModuleType("adsk.core")
+fusion = types.ModuleType("adsk.fusion")
+class Application:
+    @staticmethod
+    def get():
+        return app
+class Design:
+    @staticmethod
+    def cast(value):
+        return value
+core.Application = Application
+core.Base = type("Base", (), {})
+fusion.Design = Design
+adsk.core, adsk.fusion = core, fusion
+sys.modules.update({"adsk": adsk, "adsk.core": core, "adsk.fusion": fusion})
+class Collection:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+    def item(self, index):
+        return self.values[index]
+class Attribute:
+    name = "metadata"
+    value = '{"fixture":"model-parameter"}'
+class Attributes:
+    def itemByName(self, group, name):
+        assert (group, name) == ("fmcad.parameter", "metadata")
+        return Attribute()
+class Parameter:
+    name = "model-dimension"
+    entityToken = "model-parameter-token"
+    def __init__(self):
+        self.attributes_reads = 0
+    @property
+    def attributes(self):
+        self.attributes_reads += 1
+        return Attributes()
+class UnrelatedParameter:
+    name = "unrelated"
+    @property
+    def attributes(self):
+        raise AssertionError("unrelated parameter attributes must not be read")
+doc = types.SimpleNamespace(
+    name=${JSON.stringify(document.name)},
+    creationId=${JSON.stringify(document.creationId)},
+    isValid=True,
+    allDocumentReferences=Collection([]),
+)
+parameter = Parameter()
+design = types.SimpleNamespace(
+    parentDocument=doc,
+    allParameters=Collection([UnrelatedParameter(), parameter]),
+)
+doc.products = types.SimpleNamespace(itemByProductType=lambda kind: design)
+app = types.SimpleNamespace(documents=Collection([doc]))
+exec(compile(request["source"], "<entity-attribute-get-parameter>", "exec"), globals())
+assert parameter.attributes_reads == 1, parameter.attributes_reads
+class MissingAttributes:
+    pass
+class NullAttributes:
+    def __init__(self):
+        self.attributes_reads = 0
+    @property
+    def attributes(self):
+        self.attributes_reads += 1
+        return None
+missing_attribute_message = "Target does not expose attributes; select a component, body, face, occurrence, or parameter"
+def assert_missing_attributes(parameter):
+    try:
+        entity_attribute_get_parameter(doc, parameter, "fmcad.parameter", "metadata")
+    except ValueError as error:
+        assert str(error) == missing_attribute_message, str(error)
+    else:
+        raise AssertionError("Expected missing-attributes ValueError")
+assert_missing_attributes(MissingAttributes())
+null_attributes = NullAttributes()
+assert_missing_attributes(null_attributes)
+assert null_attributes.attributes_reads == 1, null_attributes.attributes_reads
+`,
+    ],
+    {
+      input: JSON.stringify({ source: code }),
+      encoding: "utf8",
+    }
+  );
+  assert.equal(execution.error, undefined, execution.error?.message);
+  assert.equal(execution.status, 0, execution.stdout + execution.stderr);
+  const result = JSON.parse(execution.stdout) as Record<string, unknown>;
+  assert.deepEqual(result["resourceIdentity"], {
+    token: "model-parameter-token",
+    kind: "parameter",
+    name: "model-dimension",
+  });
+  assert.deepEqual(result["attributes"], [
+    { name: "metadata", value: '{"fixture":"model-parameter"}' },
+  ]);
+  assert.deepEqual(result["documentIdentity"], {
+    creationId: document.creationId,
+    name: document.name,
+  });
+  assert.deepEqual(result["frame"], {
+    space: "component",
+    component: { kind: "component", name: "root" },
+  });
+});
+
+test("parameter-name print-only input omits Native caller-result capture", () => {
+  const runtime = createCadRuntime({
+    sourceRoot: root,
+    methods: [cadMethod],
+  });
+  const prepared = runtime.prepare({
+    operation: "entity.attribute.get",
+    data: {
+      ref: {
+        kind: "parameter",
+        query: { kind: "parameter", filters: { name: "model-dimension" } },
+      },
+      group: "fmcad.parameter",
+      name: "metadata",
+    },
+    document,
+  });
+  assert.equal(prepared.request.resultMode, "none");
+
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode
+  );
+  assert.match(native.code, /"returnValue": None/);
+  assert.equal(native.code.includes('_swarm_scope["_mcp_result"]'), false);
+  assert.equal(native.code.includes('_swarm_scope.get("_mcp_result")'), false);
+  assert.equal(native.code.includes("str(_swarm_scope"), false);
+});
+
 test("registered method binds the exact document and read-only handler", () => {
   const wrapper = cadMethod.buildWrapper({
-    data: { ref: { kind: "component", name: "root" }, group: "coverage" },
+    data: { ref: { kind: "body", token: "body-token" }, group: "coverage" },
     document: { name: "Pinned document", creationId: "pinned-creation" },
   });
 
   assert.match(
     wrapper,
-    /document_pin = _cad_document_cast\('dict\[str, object\]', request\['document'\]\)/
+    /document_pin: dict\[str, object\] = \{"name":"Pinned document","creationId":"pinned-creation"\}/
   );
-  assert.match(wrapper, /_cad_document_pin_names\(document_pin\)/);
-  assert.match(wrapper, /_cad_document_design\(doc\)/);
-  assert.match(wrapper, /design\.parentDocument != doc/);
   assert.match(
     wrapper,
-    /entity_attribute_get_root\(doc, design\.rootComponent, request\['data'\]\)/
+    /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(document_pin\)/
   );
+  assert.match(
+    wrapper,
+    /doc = _cad_document_target_identity\(\[app\.documents\.item\(index\) for index in range\(app\.documents\.count\)\], cad_document_name, cad_document_creation_id\)/
+  );
+  assert.match(wrapper, /_cad_document_design\(doc\)/);
+  assert.match(
+    wrapper,
+    /_cad_entity_context\(cast\('adsk\.core\.Document', doc\), design\)/
+  );
+  assert.match(wrapper, /data = cast\('dict\[str, object\]', json\.loads\(/);
+  assert.match(wrapper, /entity_attribute_get\(ctx, data\)/);
   assert.match(wrapper, /allow_nan=False/);
   assert.doesNotMatch(
     wrapper,
-    /entity_attribute_set|CAD_HANDLERS|fmcad\.adapters/
+    /request\[['"]document['"]\]|entity_attribute_set|CAD_HANDLERS|fmcad\.adapters/
   );
   assert.match(wrapper, /Pinned document/);
   assert.match(wrapper, /pinned-creation/);
 });
 
-test("registered method retains the general resolver for non-root basic references", () => {
-  const data = {
-    ref: { kind: "body", token: "body-token" },
-    group: "coverage",
-  };
-  assert.equal(entityAttributeGetReferencePlan(data.ref), "basic");
-  const prepared = createCadRuntime({
+test("known document literals keep optional file and version guards", async () => {
+  const runtime = createCadRuntime({
     sourceRoot: root,
     methods: [cadMethod],
-  }).prepare({
-    operation: "entity.attribute.get",
-    data,
-    document,
   });
-  assert.match(prepared.request.code, /def entity_attribute_get\(/);
-  assert.match(prepared.request.code, /_cad_entity_context\(doc, design\)/);
-  assert.match(prepared.request.code, /class CadContext/);
-  assert.doesNotMatch(prepared.request.code, /def entity_attribute_get_root\(/);
+  const pins = [
+    {
+      document: { ...document, fileId: "attribute-file" },
+      expected: [
+        "_cad_document_pin_validate_file_id",
+        "_cad_document_pin_verify_file_id",
+      ],
+      excluded: ["_cad_document_pin_verify_version", "versionNumber"],
+    },
+    {
+      document: { ...document, fileId: "attribute-file", version: 4 },
+      expected: [
+        "_cad_document_pin_validate_version",
+        "_cad_document_pin_verify_version",
+        "versionNumber",
+      ],
+      excluded: ["_cad_document_pin_verify_file_id"],
+    },
+  ];
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+
+  for (const { document: pin, expected, excluded } of pins) {
+    const prepared = runtime.prepare({
+      operation: "entity.attribute.get",
+      data: { ref: { kind: "body", token: "body-token" }, group: "coverage" },
+      document: pin,
+    });
+    const code = prepared.request.code;
+    assert.ok(
+      code.includes(`document_pin: dict[str, object] = ${JSON.stringify(pin)}`)
+    );
+    assert.doesNotMatch(
+      code,
+      /_cad_document_pin_names\(|_cad_document_pin_identity\(|request\[['"]document['"]\]/
+    );
+    for (const required of expected)
+      assert.ok(code.includes(required), required);
+    for (const unused of excluded) assert.ok(!code.includes(unused), unused);
+    const checked = await admission.check(admission.prepare(code));
+    assert.equal(checked.report.status, "passed", JSON.stringify(pin));
+    assert.deepEqual(checked.report.diagnostics, [], JSON.stringify(pin));
+  }
 });
 
-test("entity.attribute.get reads the reserved root without the generic context", () => {
+test("entity.attribute.get reads the reserved root without a generic context", () => {
   const result = runPython(`
 collection = AttributeCollection([
     Attribute("coverage", "source", "root-value"),

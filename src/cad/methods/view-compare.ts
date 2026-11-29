@@ -47,6 +47,7 @@ const pinPlan = (input: CadMethodBuildInput) =>
 
 export const cadMethod: CadMethodModule = {
   operation: "view.compare",
+  resultMode: "none",
   roots: (input) => ["view_compare", ...pinPlan(input).roots],
   conditions: (input) => pinPlan(input).conditions,
   definitions,
