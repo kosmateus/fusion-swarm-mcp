@@ -165,6 +165,10 @@ test("public compilation selects only pin guards while retaining status metadata
 
   assert.match(nameCode, /def _cad_document_pin_names\(/);
   assert.doesNotMatch(nameCode, /_cad_document_pin_identity/);
+  assert.doesNotMatch(
+    nameCode,
+    /_CAD_GENERIC|_CAD_TYPEVAR|_CadPinDocumentT|_CadPinApplicationT|class _CadPinDocuments|class _CadPinApplication/
+  );
   assert.match(nameCode, /def _cad_document_target_identity\(/);
   assert.match(
     nameCode,
