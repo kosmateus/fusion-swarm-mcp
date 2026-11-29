@@ -429,7 +429,7 @@ export const cadDocumentPinPlan = (
   pin: DocumentPin,
   options: {
     readonly narrowNameCID?: boolean;
-    /** Internal wrapper proves its pin expression is a dictionary, not raw JSON. */
+    /** Internal wrapper guarantees a stable dictionary expression from DocumentPin. */
     readonly knownPinDictionary?: boolean;
   } = {}
 ) => {
@@ -442,7 +442,7 @@ export const cadDocumentPinPlan = (
 
   return {
     roots: [
-      ...(hasFileId || hasVersion
+      ...((hasFileId || hasVersion) && !options.knownPinDictionary
         ? ["_cad_document_pin_identity"]
         : [nameValidator]),
       "_cad_document_target_identity",
@@ -457,29 +457,34 @@ export const cadDocumentPinPlan = (
       app = "app",
       pin: pinExpression = "pin",
       document = "doc",
-    }: CadDocumentPinSelectionExpressions = {}) => [
-      ...(hasFileId || hasVersion
-        ? [
-            `cad_document_pin, cad_document_name, cad_document_creation_id = _cad_document_pin_identity(${pinExpression})`,
-          ]
-        : [
-            `cad_document_name, cad_document_creation_id = ${nameValidator}(${pinExpression})`,
-          ]),
-      ...(fileIdOnly
-        ? ["_cad_document_pin_validate_file_id(cad_document_pin)"]
-        : hasVersion
-          ? ["_cad_document_pin_validate_version(cad_document_pin)"]
-          : []),
-      `${document} = _cad_document_target_identity([${app}.documents.item(index) for index in range(${app}.documents.count)], cad_document_name, cad_document_creation_id)`,
-      ...(fileIdOnly
-        ? [
-            `_cad_document_pin_verify_file_id(${document}, cad_document_pin, cad_document_name)`,
-          ]
-        : hasVersion
+    }: CadDocumentPinSelectionExpressions = {}) => {
+      const guardedPin = options.knownPinDictionary
+        ? pinExpression
+        : "cad_document_pin";
+      return [
+        ...((hasFileId || hasVersion) && !options.knownPinDictionary
           ? [
-              `_cad_document_pin_verify_version(${document}, cad_document_pin, cad_document_name)`,
+              `cad_document_pin, cad_document_name, cad_document_creation_id = _cad_document_pin_identity(${pinExpression})`,
             ]
-          : []),
-    ],
+          : [
+              `cad_document_name, cad_document_creation_id = ${nameValidator}(${pinExpression})`,
+            ]),
+        ...(fileIdOnly
+          ? [`_cad_document_pin_validate_file_id(${guardedPin})`]
+          : hasVersion
+            ? [`_cad_document_pin_validate_version(${guardedPin})`]
+            : []),
+        `${document} = _cad_document_target_identity([${app}.documents.item(index) for index in range(${app}.documents.count)], cad_document_name, cad_document_creation_id)`,
+        ...(fileIdOnly
+          ? [
+              `_cad_document_pin_verify_file_id(${document}, ${guardedPin}, cad_document_name)`,
+            ]
+          : hasVersion
+            ? [
+                `_cad_document_pin_verify_version(${document}, ${guardedPin}, cad_document_name)`,
+              ]
+            : []),
+      ];
+    },
   };
 };

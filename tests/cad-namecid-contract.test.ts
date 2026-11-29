@@ -84,16 +84,55 @@ test("known dictionary NameCID selects only canonical field validation", async (
   await admission.check(admission.prepare(prepared.request.code));
 });
 
-test("known dictionary opt-in leaves file and version dynamic validation intact", () => {
+test("known dictionary file/version pins omit object guards but retain optional identity guards", async () => {
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
   for (const document of [
     { ...nameCID, fileId: "file-id" },
     { ...nameCID, fileId: "file-id", version: 2 },
   ]) {
-    assert.equal(
-      prepare(document, true, true).request.code,
-      prepare(document).request.code
+    const known = prepare(document, true, true).request.code;
+    assert.doesNotMatch(
+      known,
+      /def _cad_document_pin_names|def _cad_document_pin_identity|isinstance\(pin, dict\)/
+    );
+    assert.match(known, /def _cad_document_pin_fields/);
+    assert.match(
+      known,
+      document.version
+        ? /_cad_document_pin_verify_version\(doc, pin,/
+        : /_cad_document_pin_verify_file_id\(doc, pin,/
+    );
+    assert.match(
+      known,
+      document.version
+        ? /_cad_document_pin_validate_version\(pin\)/
+        : /_cad_document_pin_validate_file_id\(pin\)/
     );
     assert.match(prepare(document).request.code, /isinstance\(pin, dict\)/);
+    await admission.check(admission.prepare(known));
+  }
+});
+
+test("host DocumentPin literals preserve strings and optional file/version values without JSON parsing", () => {
+  for (const pin of [
+    nameCID,
+    {
+      name: 'Śruba "\\\n',
+      creationId: "owned-id",
+      fileId: "file-id",
+      version: 2,
+    },
+  ]) {
+    const literal = JSON.stringify(pin);
+    const result = spawnSync(
+      "python3",
+      ["-I", "-S", "-B", "-c", `import json; print(json.dumps(${literal}))`],
+      { encoding: "utf8" }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), pin);
   }
 });
 
