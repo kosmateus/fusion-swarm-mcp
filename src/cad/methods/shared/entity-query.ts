@@ -97,6 +97,29 @@ export const cadEntityQueryFacetDefinitions: readonly CadSourceDefinition[] = [
     sourceId: "shared.entity-query.geometry-type-reasons",
     dependencies: [],
   },
+  ...[
+    "_cad_direction_values",
+    "_entity_position_delta",
+    "_entity_plane_position_distance",
+    "_entity_axis_position_distance",
+    "_entity_point_position_distance",
+    "_entity_bbox_inside",
+    "_entity_bbox_intersects",
+    "_entity_level_center",
+    "_entity_level_endpoint",
+  ].map((symbol) => ({
+    symbol,
+    sourceId: `shared.entity-query.${symbol}`,
+    dependencies: (symbol === "_entity_plane_position_distance"
+      ? ["_cad_direction_values"]
+      : symbol === "_entity_axis_position_distance"
+        ? ["_cad_direction_values", "math"]
+        : symbol === "_entity_point_position_distance" ||
+            symbol === "_cad_direction_values"
+          ? ["math"]
+          : []
+    ).map((dependency) => ({ symbol: dependency })),
+  })),
 ];
 
 export const cadEntityQueryFacetSources: readonly CadSourceReference[] =
@@ -152,7 +175,11 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_cad_direction",
     sourceId: "shared.entity-query.cad-direction",
-    dependencies: [{ symbol: "math" }],
+    dependencies: [
+      { symbol: "math" },
+      { symbol: "_cad_cast" },
+      { symbol: "_cad_direction_values" },
+    ],
   },
   {
     symbol: "_cad_parameter_info",
@@ -439,6 +466,14 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
     sourceId: "shared.entity-query.entity-reasons",
     dependencies: [
       { symbol: "_entity_name_reasons" },
+      { symbol: "_entity_position_delta" },
+      { symbol: "_entity_plane_position_distance" },
+      { symbol: "_entity_axis_position_distance" },
+      { symbol: "_entity_point_position_distance" },
+      { symbol: "_entity_bbox_inside" },
+      { symbol: "_entity_bbox_intersects" },
+      { symbol: "_entity_level_center" },
+      { symbol: "_entity_level_endpoint" },
       { symbol: "_entity_geometry_type_reasons" },
       { symbol: "_ENTITY_TYPES" },
       { symbol: "_cad_cast" },
