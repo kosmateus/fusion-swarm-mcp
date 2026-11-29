@@ -24,6 +24,7 @@ const documentPinPlan = (document: DocumentPin) =>
 
 export const cadMethod: CadMethodModule = {
   operation: "animation.capabilities",
+  resultMode: "none",
   roots: ({ document }) => [
     ...documentPinPlan(document).roots,
     "_cad_document_design",
