@@ -54,10 +54,10 @@ const prepare = (
     requestId: "camera-restore-offline",
   });
 
-const wrapperRequest = (code: string): Record<string, unknown> => {
+const wrapperData = (code: string): Record<string, unknown> => {
   const line = code
     .split("\n")
-    .find((candidate) => candidate.startsWith("request = cast("));
+    .find((candidate) => candidate.startsWith("data = cast("));
   assert.ok(line);
   const start = line.indexOf("json.loads(") + "json.loads(".length;
   return JSON.parse(JSON.parse(line.slice(start, -2))) as Record<
@@ -290,6 +290,44 @@ test("camera.restore compiles only its registered closure and exact document pin
   assert.deepEqual(wrongPinOutput.events, []);
 });
 
+test("camera.restore pin literal ignores DocumentPin.toJSON additions", () => {
+  class PinWithToJSON implements DocumentPin {
+    readonly name = pin.name;
+    readonly creationId = pin.creationId;
+
+    toJSON() {
+      return {
+        name: this.name,
+        creationId: this.creationId,
+        fileId: null,
+      };
+    }
+  }
+
+  const document = new PinWithToJSON();
+  const code = prepare(snapshot, document).request.code;
+  const pinLiteral = JSON.stringify({
+    name: document.name,
+    creationId: document.creationId,
+  });
+  assert.ok(
+    code.includes(
+      `cad_document_name, cad_document_creation_id = _cad_document_pin_fields(${pinLiteral})`
+    )
+  );
+  assert.doesNotMatch(code, /"fileId":null/);
+  const result = runPython(code, "", document);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("camera.restore decodes the data object without a request envelope", () => {
+  const code = prepare().request.code;
+  assert.match(code, /^data = cast\("dict\[str, object\]", json\.loads\(/m);
+  assert.doesNotMatch(code, /request = cast\(/);
+  assert.doesNotMatch(code, /request\["data"\]/);
+  assert.deepEqual(Object.keys(wrapperData(code)), ["state"]);
+});
+
 test("camera.restore emits only the selector and typing closure for each pin", async () => {
   const admission = createPythonAdmission({
     typingRoot: path.resolve(root, "runtime/python/typing"),
@@ -360,8 +398,8 @@ test("camera.restore emits only the selector and typing closure for each pin", a
       },
       document
     ).request.code;
-    const request = wrapperRequest(code);
-    assert.deepEqual(Object.keys(request), ["data"]);
+    const data = wrapperData(code);
+    assert.deepEqual(Object.keys(data), ["state"]);
     for (const expected of [
       ...required,
       '"dataFileId": data_file.id if data_file else None',

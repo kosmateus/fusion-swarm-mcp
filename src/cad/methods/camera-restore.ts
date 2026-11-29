@@ -207,8 +207,17 @@ export const cadMethod: CadMethodModule = {
   sources,
   typingSources: cadDocumentPinTypingSources,
   buildWrapper: ({ data, document }) => {
-    const input = JSON.stringify({ data });
-    const pinLiteral = JSON.stringify(document);
+    const input = JSON.stringify(data);
+    const pinLiteral = JSON.stringify({
+      name: document.name,
+      creationId: document.creationId,
+      ...(document.fileId === undefined || document.fileId === null
+        ? {}
+        : { fileId: document.fileId }),
+      ...(document.version === undefined || document.version === null
+        ? {}
+        : { version: document.version }),
+    });
     const pinPlan = cadDocumentPinPlan(document, {
       narrowNameCID: true,
       knownPinDictionary: true,
@@ -227,7 +236,7 @@ export const cadMethod: CadMethodModule = {
       : "pin";
     return [
       "import json",
-      `request = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
+      `data = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
       "app = adsk.core.Application.get()",
       ...(pinPlan.conditions.documentPinNarrowNameCID
         ? []
@@ -236,7 +245,7 @@ export const cadMethod: CadMethodModule = {
         ? []
         : [`pin: dict[str, object] = ${pinLiteral}`]),
       ...pinPlan.selectionLines({ app: pinApp, pin: pinExpression }),
-      'print(json.dumps(camera_restore(app, cast("adsk.core.Document", doc), cast("dict[str, object]", request["data"])), allow_nan=False))',
+      'print(json.dumps(camera_restore(app, cast("adsk.core.Document", doc), data), allow_nan=False))',
       "",
     ].join("\n");
   },
