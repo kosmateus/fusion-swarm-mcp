@@ -222,30 +222,21 @@ export const cadMethod: CadMethodModule = {
       narrowNameCID: true,
       knownPinDictionary: true,
     });
-    const pinDocumentType =
-      document.version !== undefined && document.version !== null
-        ? "_CadPinVersionDocument"
-        : document.fileId !== undefined && document.fileId !== null
-          ? "_CadPinFileIdDocument"
-          : "_CadPinDocument";
-    const pinApp = pinPlan.conditions.documentPinNarrowNameCID
-      ? "app"
-      : "pin_app";
     const pinExpression = pinPlan.conditions.documentPinNarrowNameCID
       ? pinLiteral
       : "pin";
+    const documentExpression = pinPlan.conditions.documentPinNarrowNameCID
+      ? 'cast("adsk.core.Document", doc)'
+      : "doc";
     return [
       "import json",
       `data = cast("dict[str, object]", json.loads(${JSON.stringify(input)}))`,
       "app = adsk.core.Application.get()",
       ...(pinPlan.conditions.documentPinNarrowNameCID
         ? []
-        : [`pin_app = cast("_CadPinApplication[${pinDocumentType}]", app)`]),
-      ...(pinPlan.conditions.documentPinNarrowNameCID
-        ? []
         : [`pin: dict[str, object] = ${pinLiteral}`]),
-      ...pinPlan.selectionLines({ app: pinApp, pin: pinExpression }),
-      'print(json.dumps(camera_restore(app, cast("adsk.core.Document", doc), data), allow_nan=False))',
+      ...pinPlan.selectionLines({ app: "app", pin: pinExpression }),
+      `print(json.dumps(camera_restore(app, ${documentExpression}, data), allow_nan=False))`,
       "",
     ].join("\n");
   },

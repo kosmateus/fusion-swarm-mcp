@@ -357,14 +357,15 @@ test("camera.restore emits only the selector and typing closure for each pin", a
         "doc-file-id mismatch",
         "_CadPinFileDataFile",
         "_CadPinFileIdDocument",
-        'pin_app = cast("_CadPinApplication[_CadPinFileIdDocument]", app)',
+        "app = adsk.core.Application.get()",
+        "_cad_document_target_identity([app.documents.item(index) for index in range(app.documents.count)",
         `pin: dict[str, object] = ${JSON.stringify({ ...pin, fileId: "camera-file" })}`,
         "_cad_document_pin_fields(pin)",
         "_cad_document_pin_validate_file_id(pin)",
         "_cad_document_pin_verify_file_id(doc, pin, cad_document_name)",
       ],
       absent:
-        /\b(?:document\.version|versionNumber)\b|_cad_document_pin_names|_cad_document_pin_identity|_cad_document_pin_(?:validate|verify)_version|_cad_document_cast|isinstance\(pin, dict\)|_CadPinVersion|_CAD_FUSION|adsk\.fusion|request\["document"\]/,
+        /\b(?:document\.version|versionNumber)\b|pin_app = cast\("_CadPinApplication|cast\("adsk\.core\.Document", doc\)|_cad_document_pin_names|_cad_document_pin_identity|_cad_document_pin_(?:validate|verify)_version|_cad_document_cast|isinstance\(pin, dict\)|_CadPinVersion|_CAD_FUSION|adsk\.fusion|request\["document"\]/,
     },
     {
       document: { ...pin, fileId: "camera-file", version: 7 },
@@ -375,14 +376,15 @@ test("camera.restore emits only the selector and typing closure for each pin", a
         "versionNumber",
         "_CadPinVersionDataFile",
         "_CadPinVersionDocument",
-        'pin_app = cast("_CadPinApplication[_CadPinVersionDocument]", app)',
+        "app = adsk.core.Application.get()",
+        "_cad_document_target_identity([app.documents.item(index) for index in range(app.documents.count)",
         `pin: dict[str, object] = ${JSON.stringify({ ...pin, fileId: "camera-file", version: 7 })}`,
         "_cad_document_pin_fields(pin)",
         "_cad_document_pin_validate_version(pin)",
         "_cad_document_pin_verify_version(doc, pin, cad_document_name)",
       ],
       absent:
-        /_cad_document_pin_names|_cad_document_pin_identity|_cad_document_pin_(?:validate|verify)_file_id|_cad_document_cast|isinstance\(pin, dict\)|_CadPinFileIdDocument|_CAD_FUSION|adsk\.fusion|request\["document"\]/,
+        /pin_app = cast\("_CadPinApplication|cast\("adsk\.core\.Document", doc\)|_cad_document_pin_names|_cad_document_pin_identity|_cad_document_pin_(?:validate|verify)_file_id|_cad_document_cast|isinstance\(pin, dict\)|_CadPinFileIdDocument|_CAD_FUSION|adsk\.fusion|request\["document"\]/,
     },
   ];
 
