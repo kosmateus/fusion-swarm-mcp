@@ -1,7 +1,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { inspectFromCli, isCapabilityInspectionRoute } from "./capabilities";
-import { decodeCoordinatorRequest, decodeExecuteRequest } from "../contracts";
+import {
+  decodeCoordinatorRequest,
+  decodeExecuteRequest,
+  decodeOperationRequest,
+  type OperationPort,
+} from "../contracts";
 import { serveStdio } from "../mcp";
 import {
   createCoordinatorPort,
@@ -21,6 +26,7 @@ const help = `Usage: fs-cli <command> [--directory PATH]
   coordinator OPERATION --input JSON
                           Run a registered coordinator through the shared entrypoint
   execute REQUEST.json    Submit pinned Python (code, requestId, document)
+  cad REQUEST.json        Submit operation/data for host-side CAD compilation
   get REQUEST_ID          Read this CLI client's request
   cancel REQUEST_ID       Cancel without replaying execution
   status                  Read queue status
@@ -124,6 +130,7 @@ export const main = async (source: SourceFence) => {
     ![
       "mcp",
       "execute",
+      "cad",
       "get",
       "cancel",
       "status",
@@ -135,6 +142,7 @@ export const main = async (source: SourceFence) => {
     throw new Error(`Unknown command: ${command ?? ""}`);
   const needsArgument = [
     "execute",
+    "cad",
     "get",
     "cancel",
     "pause",
@@ -153,9 +161,22 @@ export const main = async (source: SourceFence) => {
           JSON.parse(await fs.readFile(argument!, "utf8")) as unknown
         )
       : undefined;
-  const broker = createLazyBrokerPort(() => connectBroker(directory));
+  const operation =
+    command === "cad"
+      ? decodeOperationRequest(
+          JSON.parse(await fs.readFile(argument!, "utf8")) as unknown
+        )
+      : undefined;
+  let connection: ReturnType<typeof connectBroker> | undefined;
+  const connect = () => (connection ??= connectBroker(directory));
+  const broker = createLazyBrokerPort(connect);
+  const operations: OperationPort = {
+    submitOperation: async (clientId, input) =>
+      (await connect()).submitOperation(clientId, input),
+  };
   if (command === "mcp") {
     await serveStdio(broker, {
+      operations,
       createCoordinatorPort: (clientId) =>
         createCoordinatorPort({
           broker,
@@ -176,6 +197,9 @@ export const main = async (source: SourceFence) => {
       : undefined;
   let result: unknown;
   switch (command) {
+    case "cad":
+      result = await operations.submitOperation(clientId, operation!);
+      break;
     case "coordinator":
       result = await coordinators!.execute(coordinatorRequest!);
       break;

@@ -142,6 +142,8 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
     resolveBrokerIpcEndpoint(directory),
     async (message) => {
       switch (message.method) {
+        case "cad-submit":
+          throw new Error("This fixture only exercises raw broker submission");
         case "status":
           return broker.status();
         case "submit":

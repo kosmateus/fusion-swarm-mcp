@@ -8,6 +8,15 @@ import {
 import * as records from "../broker/adapters/records";
 import type { BrokerEvidenceStore } from "../broker/persistence";
 import { decodeExecuteRequest } from "../contracts";
+import {
+  assertRawCadAdmissionRequest,
+  createCadAdmissionContext,
+} from "../cad/admission-context";
+import {
+  createCadRuntime,
+  loadPackagedCadMethodModules,
+} from "../cad/compiler";
+import { createCadObservationJournal } from "../cad/observed-journal";
 import { claimBrokerLifetime } from "../lifecycle";
 import { listenBrokerIpc, resolveBrokerIpcEndpoint } from "../ipc";
 import { prepareNativeRuntime } from "../native/runtime";
@@ -138,11 +147,31 @@ export const startBrokerRuntime = async (options: {
         return evidence.listReconciliations(...args);
       },
     };
+    const cad = createCadRuntime({
+      sourceRoot: root,
+      methods: loadPackagedCadMethodModules(),
+      detachTypeCheckSources: true,
+    });
+    const cadAdmission = createCadAdmissionContext({
+      buildId: source.hash,
+      journal: createCadObservationJournal(
+        path.join(directory, "cad-admission-context")
+      ),
+      compile: cad.prepare,
+      assertOwner,
+      broker: {
+        submit: async (clientId, request) => {
+          if (!createdBroker) throw new Error("CAD broker is not ready");
+          return createdBroker.submit(clientId, request);
+        },
+      },
+    });
     const executor = createNativeExecutor({
       directory,
       runtime,
       admission,
       assertOwner,
+      resolveAdmissionContext: cadAdmission.resolve,
     });
     const broker = await createBroker({
       snapshotStore: {
@@ -170,11 +199,13 @@ export const startBrokerRuntime = async (options: {
       async (message) => {
         assertOwner();
         switch (message.method) {
-          case "submit":
-            return broker.submit(
-              message.clientId,
-              decodeExecuteRequest(message.input)
-            );
+          case "cad-submit":
+            return cadAdmission.submit(message.clientId, message.input);
+          case "submit": {
+            const request = decodeExecuteRequest(message.input);
+            assertRawCadAdmissionRequest(request);
+            return broker.submit(message.clientId, request);
+          }
           case "get":
             return broker.get(message.clientId, message.input.requestId);
           case "cancel":
