@@ -77,6 +77,10 @@ test("document.clear emits the minimum file-pinned read-only and mutating caller
 
   assert.equal(inspect.request.resultMode, "none");
   assert.equal(mutate.request.resultMode, "none");
+  for (const prepared of [inspect, mutate]) {
+    assert.equal(prepared.request.activateDocument, false);
+    assert.equal(prepared.request.documentBinding, "__swarm_document__");
+  }
   assert.deepEqual(
     inspectShape.functions.filter((name) => name.startsWith("_document_clear")),
     [
@@ -117,13 +121,11 @@ test("document.clear emits the minimum file-pinned read-only and mutating caller
     assert.ok(mutateShape.classes.includes(className), className);
 
   for (const code of [inspectCode, mutateCode]) {
-    assert.match(code, /_cad_document_pin_validate_file_id/);
-    assert.match(code, /_cad_document_pin_verify_file_id/);
-    assert.match(code, /_cad_document_pin_file_id_data_file/);
     assert.doesNotMatch(
       code,
-      /_cad_document_pin_validate_version|_cad_document_pin_verify_version|_cad_document_pin_version_data_file|versionNumber/
+      /_cad_document_pin_|versionNumber|Documents\.item|pin: dict\[/
     );
+    assert.match(code, /globals\(\)\["__swarm_document__"\]/);
     assert.match(
       code,
       /document\.clear requires the exact complete, writable cloud DataFile/
@@ -158,8 +160,11 @@ test("document.clear emits the minimum file-pinned read-only and mutating caller
   );
   assert.match(inspectCode, /_document_clear_inspect\(/);
   assert.doesNotMatch(inspectCode, /_document_clear_activate\(|FMCAD_PROGRESS/);
+  assert.doesNotMatch(inspectCode, /_document_clear_core/);
+  assert.doesNotMatch(inspectCode, /Application\.get\(\)/);
   assert.match(mutateCode, /_document_clear_activate\(/);
   assert.match(mutateCode, /FMCAD_PROGRESS/);
+  assert.match(mutateCode, /_document_clear_core\.Application\.get\(\)/);
 
   const admission = createPythonAdmission({
     typingRoot: resolve(process.cwd(), "runtime/python/typing"),
@@ -172,7 +177,9 @@ test("document.clear emits the minimum file-pinned read-only and mutating caller
     const native = preparePinnedPython(
       callerCode,
       prepared.request.document,
-      prepared.request.resultMode
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding
     );
     assert.equal(native.sourceHash, callerHash);
     assert.equal(
@@ -181,6 +188,8 @@ test("document.clear emits the minimum file-pinned read-only and mutating caller
     );
     assert.ok(native.code.includes(JSON.stringify(callerCode)));
     assert.ok(native.code.includes(JSON.stringify(callerHash)));
+    assert.ok(native.code.includes('"__swarm_document__"'));
+    assert.doesNotMatch(native.code, /_swarm_document\.activate\(\)/);
     await admission.check(admission.prepare(native.code));
   }
 });

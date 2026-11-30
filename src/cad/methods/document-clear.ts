@@ -1,14 +1,29 @@
 import type { JsonValue } from "../../contracts";
 import type { CadMethodBuildInput, CadMethodModule } from "../types";
 import {
-  cadDocumentPinDefinitions,
-  cadDocumentPinPlan,
-  cadDocumentPinSources,
-  cadDocumentPinTypingSources,
+  cadDocumentDefinitions,
+  cadDocumentSources,
   cadDocumentTypingSources,
 } from "./shared/document";
 
 const filename = "src/cad/methods/document-clear.py";
+const documentDesignSymbols = new Set([
+  "_cad_document_cast",
+  "_cad_document_design",
+  "_cad_document_fusion",
+]);
+const documentDesignDefinitions = cadDocumentDefinitions.filter(({ symbol }) =>
+  documentDesignSymbols.has(symbol)
+);
+const documentDesignSources = cadDocumentSources.filter(({ symbol }) =>
+  documentDesignSymbols.has(symbol)
+);
+const documentDesignTypingSources = cadDocumentTypingSources.filter(
+  ({ symbol }) =>
+    symbol === "Callable" ||
+    symbol === "_CAD_PROTOCOL" ||
+    symbol === "_CadProducts"
+);
 
 interface DocumentClearInput {
   readonly fileId: string;
@@ -48,16 +63,6 @@ const readInput = (value: JsonValue): DocumentClearInput => {
   return { fileId, confirm: true, dryRun };
 };
 
-const pinPlan = (document: CadMethodBuildInput["document"]) =>
-  cadDocumentPinPlan(
-    {
-      name: document.name,
-      creationId: document.creationId,
-      ...(document.fileId === undefined ? {} : { fileId: document.fileId }),
-    },
-    { knownPinDictionary: true }
-  );
-
 const roots = ({ data, document }: CadMethodBuildInput): readonly string[] => {
   const input = readInput(data);
   if (document.fileId !== input.fileId)
@@ -66,12 +71,9 @@ const roots = ({ data, document }: CadMethodBuildInput): readonly string[] => {
     );
   return [
     input.dryRun ? "_document_clear_inspect" : "_document_clear",
-    "_document_clear_core",
     ...(input.dryRun ? [] : ["_document_clear_json"]),
-    "_cad_document_cast",
-    "_cad_document_fusion",
-    "_cad_document_design",
-    ...pinPlan(document).roots,
+    ...(input.dryRun ? [] : ["_document_clear_core"]),
+    ...documentDesignSymbols,
   ];
 };
 
@@ -81,25 +83,17 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
     throw new Error(
       "document.clear requires --doc-file-id to match data.fileId"
     );
-  const pinPlanForDocument = pinPlan(document);
-  const pinLiteral = JSON.stringify({
-    name: document.name,
-    creationId: document.creationId,
-    fileId: document.fileId,
-  });
   const dataLiteral = JSON.stringify(input);
   const jsonModule = input.dryRun ? "json" : "_document_clear_json";
   const handler = input.dryRun ? "_document_clear_inspect" : "_document_clear";
   const result = input.dryRun
-    ? `${handler}(doc, design, root, data, ${JSON.stringify(input.fileId)}, cad_document_name, cad_document_creation_id)`
-    : `${handler}(_cad_document_cast("_DocumentClearApplication", app), doc, design, root, data, ${JSON.stringify(input.fileId)}, cad_document_name, cad_document_creation_id)`;
+    ? `${handler}(doc, design, root, data, ${JSON.stringify(input.fileId)}, ${JSON.stringify(document.name)}, ${JSON.stringify(document.creationId)})`
+    : `${handler}(_cad_document_cast("_DocumentClearApplication", app), doc, design, root, data, ${JSON.stringify(input.fileId)}, ${JSON.stringify(document.name)}, ${JSON.stringify(document.creationId)})`;
 
   return [
     ...(input.dryRun ? ["import json"] : []),
-    "app = _document_clear_core.Application.get()",
-    `pin: dict[str, object] = _cad_document_cast("dict[str, object]", ${jsonModule}.loads(${JSON.stringify(pinLiteral)}))`,
-    ...pinPlanForDocument.selectionLines({ app: "app", pin: "pin" }),
-    'doc = _cad_document_cast("_DocumentClearObject", doc)',
+    ...(input.dryRun ? [] : ["app = _document_clear_core.Application.get()"]),
+    'doc = _cad_document_cast("_DocumentClearObject", globals()["__swarm_document__"])',
     `data = _cad_document_cast("dict[str, object]", ${jsonModule}.loads(` +
       JSON.stringify(dataLiteral) +
       "))",
@@ -113,10 +107,12 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
 export const cadMethod: CadMethodModule = {
   operation: "document.clear",
   resultMode: "none",
+  activateDocument: false,
+  documentBinding: "__swarm_document__",
   roots,
-  conditions: (input) => pinPlan(input.document).conditions,
+  conditions: {},
   definitions: [
-    ...cadDocumentPinDefinitions,
+    ...documentDesignDefinitions,
     {
       symbol: "_document_clear_type",
       sourceId: "document.clear.type",
@@ -217,7 +213,7 @@ export const cadMethod: CadMethodModule = {
     },
   ],
   sources: [
-    ...cadDocumentPinSources,
+    ...documentDesignSources,
     ...[
       ["document.clear.type", "_document_clear_type"],
       ["document.clear.items", "_document_clear_items"],
@@ -254,10 +250,7 @@ export const cadMethod: CadMethodModule = {
     },
   ],
   typingSources: (input) => [
-    ...cadDocumentPinTypingSources,
-    ...cadDocumentTypingSources.filter(
-      ({ symbol }) => symbol === "Callable" || symbol === "_CadProducts"
-    ),
+    ...documentDesignTypingSources,
     {
       id: "document.clear.type.iterable",
       filename,
