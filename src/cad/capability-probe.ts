@@ -23,8 +23,7 @@ const probeCode = (capabilityId: string, registered: boolean) =>
   [
     "import adsk.core",
     "import json",
-    "_probe_app = adsk.core.Application.get()",
-    `_mcp_result = json.dumps({"capabilityId": ${JSON.stringify(capabilityId)}, "registered": ${registered ? "True" : "False"}, "build": str(_probe_app.version)})`,
+    `_mcp_result = json.dumps({"capabilityId": ${JSON.stringify(capabilityId)}, "registered": ${registered ? "True" : "False"}, "build": str(adsk.core.Application.get().version)})`,
     "",
   ].join("\n");
 

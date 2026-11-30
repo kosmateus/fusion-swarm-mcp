@@ -18,6 +18,7 @@ import {
 } from "../src/cli/capabilities";
 import { createLocalCoordinatorPort } from "../src/composition/coordinators";
 import { createBrokerSdkProbePort } from "../src/cad/capability-probe";
+import { loadPackagedCadMethodModules } from "../src/cad/compiler";
 import { preparePinnedPython } from "../src/runtime/python";
 import { createPythonAdmission } from "../src/python";
 import { createMcpDispatcher } from "../src/mcp/dispatcher";
@@ -36,6 +37,26 @@ const sdkCapability = capabilityInventory.find(
     item.prerequisites.backend.includes("addin")
 );
 assert.ok(sdkCapability);
+
+const packagedOperations = new Set(
+  loadPackagedCadMethodModules().map(({ operation }) => operation)
+);
+const unregisteredSdkCapability = capabilityInventory.find(
+  ({ item }) =>
+    item.kind === "operation" &&
+    item.prerequisites.sdk !== "none" &&
+    item.prerequisites.backend.includes("addin") &&
+    !packagedOperations.has(item.id)
+);
+assert.ok(unregisteredSdkCapability);
+
+const expectedProbeCode = (capabilityId: string, registered: boolean) =>
+  [
+    "import adsk.core",
+    "import json",
+    `_mcp_result = json.dumps({"capabilityId": ${JSON.stringify(capabilityId)}, "registered": ${registered ? "True" : "False"}, "build": str(adsk.core.Application.get().version)})`,
+    "",
+  ].join("\n");
 
 const evidence = (
   request: Parameters<BrokerSdkProbePort["probe"]>[0],
@@ -384,6 +405,7 @@ test("public MCP probe submits one exact file pin through the ADDIN broker path"
     createHash("sha256").update(submitted!.code).digest("hex")
   );
   assert.equal(submitted!.activateDocument, false);
+  assert.equal(submitted!.code, expectedProbeCode("camera.save", true));
   assert.deepEqual(submitted!.document, {
     name: "Owned fixture",
     fileId: "owned-cloud-file",
@@ -450,16 +472,7 @@ test("broker probe port submits once, verifies source and exact target, and retu
     name: "Owned fixture",
     creationId: "owned-creation",
   });
-  assert.equal(
-    calls.submits[0]!.code,
-    [
-      "import adsk.core",
-      "import json",
-      "_probe_app = adsk.core.Application.get()",
-      '_mcp_result = json.dumps({"capabilityId": "camera.save", "registered": True, "build": str(_probe_app.version)})',
-      "",
-    ].join("\n")
-  );
+  assert.equal(calls.submits[0]!.code, expectedProbeCode("camera.save", true));
   assert.equal(result.status, "partial");
   assert.equal(result.identity, "verified");
   assert.equal(result.requestId, calls.submits[0]!.requestId);
@@ -474,6 +487,69 @@ test("broker probe port submits once, verifies source and exact target, and retu
   assert.doesNotMatch(nativePython.code, /_swarm_document\.activate\(\)/);
   assert.doesNotMatch(nativePython.code, /CAD_HANDLERS|adsk\.fusion|geometry/);
   assert.match(nativePython.code, /_swarm_document\.creationId/);
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve(process.cwd(), "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(nativePython.code));
+});
+
+test("catalogued SDK probes emit the minimum false-registration variant", async () => {
+  let submitted: ExecuteRequest | undefined;
+  const capabilityId = unregisteredSdkCapability.item.id;
+  const broker: BrokerPort = {
+    submit: async (_clientId, request) => {
+      submitted = request;
+      return {
+        id: "unregistered-probe-job",
+        requestId: request.requestId,
+        state: "succeeded",
+        sourceHash: createHash("sha256").update(request.code).digest("hex"),
+        result: {
+          stdout: "",
+          stderr: "",
+          returnValue: JSON.stringify({
+            capabilityId,
+            registered: false,
+            build: "Fusion fixture build",
+          }),
+        },
+      };
+    },
+    get: async () => assert.fail("Completed probe must not be read again"),
+    cancel: async () => assert.fail("Probe must never be cancelled"),
+    status: async () => assert.fail("Probe does not inspect queue status"),
+    control: async () => assert.fail("Probe does not control the queue"),
+  };
+  const invocation: CapabilityProbeInvocation = {
+    data: { capabilityId },
+    doc: "Owned fixture",
+    docId: "owned-creation",
+  };
+  const port = createBrokerSdkProbePort(
+    broker,
+    "owned-probe-client",
+    invocation
+  );
+  const result = await port.probe({
+    capabilityId,
+    backend: "addin",
+    document: { name: "Owned fixture", docId: "owned-creation" },
+  });
+  assert.equal(result.status, "unsupported");
+  assert.equal(result.identity, "verified");
+  assert.equal(submitted!.activateDocument, false);
+  assert.equal(submitted!.code, expectedProbeCode(capabilityId, false));
+
+  const nativePython = preparePinnedPython(
+    submitted!.code,
+    submitted!.document,
+    submitted!.resultMode,
+    submitted!.activateDocument
+  );
+  assert.doesNotMatch(
+    nativePython.code,
+    /_probe_app|_swarm_document\.activate\(\)/
+  );
   const admission = createPythonAdmission({
     typingRoot: path.resolve(process.cwd(), "runtime/python/typing"),
   });
@@ -548,6 +624,7 @@ test("unknown broker outcome is not replayed and file-ID-only uses the exact sup
     name: "Owned fixture",
     fileId: "cloud-file",
   });
+  assert.equal(submitted[1]!.code, expectedProbeCode("camera.save", true));
 
   const nativePython = preparePinnedPython(
     submitted[1]!.code,
