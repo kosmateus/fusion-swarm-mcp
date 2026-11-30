@@ -18,22 +18,40 @@ test("raw CLI rejects client typing context before broker discovery or SDK work"
   t.after(() => fs.rmSync(directory, { recursive: true }));
   const queue = path.join(directory, "must-not-start");
   const file = path.join(directory, "request.json");
-  fs.writeFileSync(file, JSON.stringify(request));
-  const result = spawnSync(
-    process.execPath,
-    [
-      path.resolve(__dirname, "../../dist/cli/index.js"),
-      "execute",
+  for (const command of ["execute", "cad"]) {
+    fs.writeFileSync(
       file,
-      "--directory",
-      queue,
-    ],
-    { encoding: "utf8", timeout: 8000 }
-  );
-  assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stderr, /unknown field/);
-  assert.equal(result.stdout, "");
-  assert.equal(fs.existsSync(queue), false);
+      JSON.stringify(
+        command === "execute"
+          ? request
+          : {
+              requestId: request.requestId,
+              operation: "document.status",
+              data: {},
+              document: request.document,
+              typeCheckPrelude: request.typeCheckPrelude,
+            }
+      )
+    );
+    const result = spawnSync(
+      process.execPath,
+      [
+        path.resolve(__dirname, "../../dist/cli/index.js"),
+        command,
+        file,
+        "--directory",
+        queue,
+      ],
+      { encoding: "utf8", timeout: 8000 }
+    );
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(
+      result.stderr,
+      /unknown field|Invalid source-free operation request/
+    );
+    assert.equal(result.stdout, "");
+    assert.equal(fs.existsSync(queue), false);
+  }
 });
 
 test("raw MCP rejects all client admission metadata before its broker port", async () => {
@@ -46,28 +64,37 @@ test("raw MCP rejects all client admission metadata before its broker port", asy
     status: unexpected,
     control: unexpected,
   };
-  const dispatch = createMcpDispatcher(broker, "host-client");
-  for (const field of [
-    "typeCheckPrelude",
-    "admissionCode",
-    "contextHash",
-    "buildId",
-  ]) {
-    const response = await dispatch({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: {
-        name: "execute_python",
-        arguments: {
-          requestId: request.requestId,
-          code: request.code,
-          document: request.document,
-          [field]: request.typeCheckPrelude,
+  const dispatch = createMcpDispatcher(
+    broker,
+    "host-client",
+    { execute: unexpected },
+    { submitOperation: unexpected }
+  );
+  for (const tool of ["execute_python", "execute_cad"]) {
+    for (const field of [
+      "typeCheckPrelude",
+      "admissionCode",
+      "contextHash",
+      "buildId",
+    ]) {
+      const response = await dispatch({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: tool,
+          arguments: {
+            requestId: request.requestId,
+            ...(tool === "execute_python"
+              ? { code: request.code }
+              : { operation: "document.status", data: {} }),
+            document: request.document,
+            [field]: request.typeCheckPrelude,
+          },
         },
-      },
-    });
-    assert.ok(response && "error" in response);
-    assert.equal(response.error.code, -32602, field);
+      });
+      assert.ok(response && "error" in response);
+      assert.equal(response.error.code, -32602, field);
+    }
   }
 });

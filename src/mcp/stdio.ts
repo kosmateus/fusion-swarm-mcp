@@ -33,7 +33,8 @@ export const serveStdio = (
   const dispatch = createMcpDispatcher(
     broker,
     clientId,
-    options.createCoordinatorPort(clientId)
+    options.createCoordinatorPort(clientId),
+    options.operations
   );
   const decoder = new JsonLineDecoder();
   const pending = new Set<Promise<void>>();

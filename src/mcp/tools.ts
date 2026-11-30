@@ -1,3 +1,37 @@
+const documentPinSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["name"],
+  anyOf: [
+    { required: ["creationId"], not: { required: ["version"] } },
+    { required: ["fileId"] },
+  ],
+  properties: {
+    name: { type: "string", minLength: 1, maxLength: 1024 },
+    creationId: { type: "string", minLength: 1, maxLength: 256 },
+    fileId: { type: "string", minLength: 1, maxLength: 1024 },
+    version: { type: "integer", minimum: 1 },
+  },
+} as const;
+
+export const cadOperationTool = {
+  name: "execute_cad",
+  description:
+    "Submit a registered CAD operation for host-side compilation and admission. Supply operation data, never Python or typing context. Use the returned requestId to read its job.",
+  inputSchema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["requestId", "operation", "data", "document"],
+    properties: {
+      requestId: { type: "string", minLength: 1, maxLength: 256 },
+      operation: { type: "string", minLength: 1, maxLength: 256 },
+      data: {},
+      document: documentPinSchema,
+      timeoutMs: { type: "integer", minimum: 1, maximum: 2_147_483_647 },
+    },
+  },
+} as const;
+
 export const tools = [
   {
     name: "fmcad_cad_capabilities_inspect",
@@ -54,21 +88,7 @@ export const tools = [
       properties: {
         requestId: { type: "string", minLength: 1, maxLength: 256 },
         code: { type: "string", minLength: 1, maxLength: 1_048_576 },
-        document: {
-          type: "object",
-          additionalProperties: false,
-          required: ["name"],
-          anyOf: [
-            { required: ["creationId"], not: { required: ["version"] } },
-            { required: ["fileId"] },
-          ],
-          properties: {
-            name: { type: "string", minLength: 1, maxLength: 1024 },
-            creationId: { type: "string", minLength: 1, maxLength: 256 },
-            fileId: { type: "string", minLength: 1, maxLength: 1024 },
-            version: { type: "integer", minimum: 1 },
-          },
-        },
+        document: documentPinSchema,
         timeoutMs: {
           type: "integer",
           minimum: 1,
