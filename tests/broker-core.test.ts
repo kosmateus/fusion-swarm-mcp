@@ -262,6 +262,72 @@ test("result mode is immutable request identity across queue persistence and res
   await restored.internal.shutdown();
 });
 
+test("background activation policy is immutable and survives queue restore", async (t) => {
+  const dir = directory(t);
+  const seen: ExecuteRequest[] = [];
+  const broker = await fileBackedBroker(
+    dir,
+    fakeExecutor({
+      prepare: async ({ request: input }) => {
+        seen.push(input);
+        return new TextEncoder().encode(input.code);
+      },
+    })
+  );
+  const original = {
+    ...request("background"),
+    activateDocument: false,
+    documentBinding: "__swarm_document__" as const,
+  };
+  const pending = broker.submit("owner", original);
+  original.activateDocument = true;
+  const accepted = await pending;
+  await waitState(broker, "owner", "background", "succeeded");
+  assert.equal(seen[0]?.activateDocument, false);
+  assert.equal(seen[0]?.documentBinding, "__swarm_document__");
+  assert.ok(Object.isFrozen(seen[0]));
+  const stored: unknown = JSON.parse(
+    fs.readFileSync(path.join(dir, "jobs", accepted.id, "request.json"), "utf8")
+  );
+  assert.ok(stored && typeof stored === "object" && "request" in stored);
+  assert.deepEqual(stored.request, {
+    ...request("background"),
+    activateDocument: false,
+    documentBinding: "__swarm_document__",
+  });
+  for (const changed of [
+    request("background"),
+    { ...request("background"), activateDocument: true },
+    { ...request("background"), activateDocument: false },
+  ]) {
+    await assert.rejects(broker.submit("owner", changed), {
+      code: "REQUEST_CONFLICT",
+    });
+  }
+  await broker.internal.shutdown();
+  const restored = await fileBackedBroker(dir, fakeExecutor());
+  assert.equal(
+    (
+      await restored.submit("owner", {
+        ...request("background"),
+        activateDocument: false,
+        documentBinding: "__swarm_document__",
+      })
+    ).id,
+    accepted.id
+  );
+  await assert.rejects(
+    restored.submit("owner", {
+      ...request("background"),
+      activateDocument: false,
+    }),
+    {
+      code: "REQUEST_CONFLICT",
+    }
+  );
+  await restored.internal.shutdown();
+});
+
 test("preparation is bounded at ten while physical execution remains single-turn", async (t) => {
   let preparing = 0;
   let maximumPreparing = 0;

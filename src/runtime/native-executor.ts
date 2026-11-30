@@ -232,7 +232,9 @@ export const createNativeExecutor = (options: {
       const wrapper = preparePinnedPython(
         input.request.code,
         input.request.document,
-        input.request.resultMode
+        input.request.resultMode,
+        input.request.activateDocument,
+        input.request.documentBinding
       );
       const certificate = await options.admission.check(
         options.admission.prepare(wrapper.code)

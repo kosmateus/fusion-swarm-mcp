@@ -39,6 +39,20 @@ An execution request contains ready-to-run Python and an exact document pin:
 }
 ```
 
+`activateDocument` defaults to `true`. Set it to `false` for explicit pinned-handle
+execution without implicit document activation; the target must remain valid and
+retain its exact name, creation ID and optional file/version pin after execution.
+Such callers must not use the active document as a substitute for their target.
+`resultMode: "none"` omits caller-result capture while preserving stdout;
+otherwise dynamic `_mcp_result` capture remains the default.
+
+With `activateDocument: false`, an explicit
+`documentBinding: "__swarm_document__"` passes that same checked target into caller
+globals, without another document lookup. A strictly typed caller can read it
+using `cast("adsk.core.Document", globals()["__swarm_document__"])`, with `cast`
+imported from `typing` and `adsk.core` imported under `TYPE_CHECKING`. Omitting the
+binding leaves caller globals unchanged.
+
 Execution uses the supported Autodesk Fusion ADDIN runtime on port 8765; no CAD
 library is loaded by the broker. After a timeout or uncertain result, inspect the
 original request with `get` rather than submitting the operation again.

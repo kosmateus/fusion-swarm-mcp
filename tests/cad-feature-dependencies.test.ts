@@ -36,11 +36,9 @@ test("feature.dependencies is registered as the canonical parameter-dependency a
       .length,
     1
   );
-  const { resultMode, ...featureDependenciesSource } =
-    featureDependenciesMethod;
-  assert.equal(resultMode, "none");
+  assert.equal(featureDependenciesMethod.resultMode, "none");
   assert.deepEqual(
-    { ...featureDependenciesSource, operation: "param.dependencies" },
+    { ...featureDependenciesMethod, operation: "param.dependencies" },
     parameterDependenciesMethod
   );
 });
@@ -52,7 +50,7 @@ test("feature.dependencies sends a no-caller-result request with the pinned Nati
   ] as const) {
     const prepared = prepare("feature.dependencies", data);
     assert.equal(prepared.request.resultMode, "none");
-    assert.equal(prepare("param.dependencies").request.resultMode, undefined);
+    assert.equal(prepare("param.dependencies").request.resultMode, "none");
     assert.ok(
       prepared.request.code.includes(`print(json.dumps(${expectedCall}`)
     );

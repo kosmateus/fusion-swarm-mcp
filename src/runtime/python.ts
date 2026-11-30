@@ -1,13 +1,17 @@
 import { createHash } from "node:crypto";
-import type { DocumentPin, ResultMode } from "../contracts";
+import type { DocumentPin, ExecuteRequest, ResultMode } from "../contracts";
 
 /** Literal caller unit stays intact, including future imports and its own globals.
  * The admission checker analyzes both the wrapper and the literal compile unit. */
 export const preparePinnedPython = (
   code: string,
   document: DocumentPin,
-  resultMode: ResultMode = "capture"
+  resultMode: ResultMode = "capture",
+  activateDocument = true,
+  documentBinding?: ExecuteRequest["documentBinding"]
 ) => {
+  if (documentBinding !== undefined && activateDocument)
+    throw new TypeError("documentBinding requires activateDocument: false");
   const sourceHash = createHash("sha256").update(code, "utf8").digest("hex");
   const returnValue =
     resultMode === "none"
@@ -18,16 +22,16 @@ export const preparePinnedPython = (
     throw new TypeError("file-only document pin requires fileId");
   const identityFilters = fileOnlyPin
     ? [
-        `    if _swarm_documents.item(i).name == ${JSON.stringify(document.name)}`,
-        `    and getattr(_swarm_documents.item(i).dataFile, "id", None) == ${JSON.stringify(document.fileId)}`,
+        `    if (_swarm_candidate := _swarm_documents.item(i)).name == ${JSON.stringify(document.name)}`,
+        `    and getattr(${document.version === undefined ? "_swarm_candidate.dataFile" : "_swarm_candidate_file := _swarm_candidate.dataFile"}, "id", None) == ${JSON.stringify(document.fileId)}`,
         ...(document.version === undefined
           ? []
           : [
-              `    and getattr(_swarm_documents.item(i).dataFile, "versionNumber", None) == ${document.version}`,
+              `    and getattr(_swarm_candidate_file, "versionNumber", None) == ${document.version}`,
             ]),
       ].join("\n")
-    : `    if _swarm_documents.item(i).name == ${JSON.stringify(document.name)}
-    and _swarm_documents.item(i).creationId == ${JSON.stringify(document.creationId)}`;
+    : `    if (_swarm_candidate := _swarm_documents.item(i)).name == ${JSON.stringify(document.name)}
+    and _swarm_candidate.creationId == ${JSON.stringify(document.creationId)}`;
   const identityChecks = fileOnlyPin
     ? `_swarm_document.name != ${JSON.stringify(document.name)} or _swarm_document.creationId != _swarm_resolved_creation_id`
     : `_swarm_document.name != ${JSON.stringify(document.name)} or _swarm_document.creationId != ${JSON.stringify(document.creationId)}`;
@@ -36,29 +40,55 @@ export const preparePinnedPython = (
     fileOnlyPin
       ? '"creationId": _swarm_resolved_creation_id'
       : `"creationId": ${JSON.stringify(document.creationId)}`,
-    ...(document.fileId === undefined
+    ...(document.fileId === undefined || !fileOnlyPin
       ? []
       : [`"fileId": ${JSON.stringify(document.fileId)}`]),
-    ...(document.version === undefined
+    ...(document.version === undefined || !fileOnlyPin
       ? []
       : [`"version": ${document.version}`]),
   ].join(", ");
-  const afterExecute = fileOnlyPin
-    ? `if not _swarm_document.isValid:
-    raise ValueError("DOCUMENT_IDENTITY_MISMATCH")
-_swarm_assert_target()`
+  const initialScope =
+    documentBinding === undefined
+      ? '{"__name__": "__main__"}'
+      : '{"__name__": "__main__", "__swarm_document__": _swarm_document}';
+  const scopeDeclaration =
+    resultMode === "none"
+      ? ""
+      : `_swarm_scope: dict[str, object] = ${initialScope}\n`;
+  const scope = resultMode === "none" ? initialScope : "_swarm_scope";
+  const activation = activateDocument
+    ? `if _swarm_app.activeDocument != _swarm_document:
+    if not _swarm_document.activate():
+        raise ValueError("DOCUMENT_ACTIVATION_FAILED")
+_swarm_assert_target()
+if _swarm_app.activeDocument != _swarm_document:
+    raise ValueError("DOCUMENT_ACTIVATION_MISMATCH")
+`
+    : "";
+  const stableTarget = fileOnlyPin || !activateDocument;
+  const postExecution = stableTarget
+    ? "_swarm_assert_target()"
     : `if _swarm_document.isValid and _swarm_document.creationId != ${JSON.stringify(document.creationId)}:
-    raise ValueError("DOCUMENT_IDENTITY_MISMATCH")${
-      document.fileId === undefined ? "" : "\n_swarm_assert_target()"
-    }`;
+    raise ValueError("DOCUMENT_IDENTITY_MISMATCH")`;
+  const validityCheck = stableTarget
+    ? '    if not _swarm_document.isValid:\n        raise ValueError("DOCUMENT_IDENTITY_MISMATCH")\n'
+    : "";
+  const documents = activateDocument
+    ? "_swarm_app = adsk.core.Application.get()\n_swarm_documents = _swarm_app.documents"
+    : "_swarm_documents = adsk.core.Application.get().documents";
+  const receipt = `_swarm_json.dumps({"swarmSourceHash": ${JSON.stringify(sourceHash)}, "pid": _swarm_os.getpid(), "document": {${receiptIdentity}}, "returnValue": ${returnValue}})`;
+  // Result coercion/serialization can execute caller-controlled callbacks.
+  // Check the stable target only after that work, before publishing success.
+  const completion = stableTarget
+    ? `_swarm_result = ${receipt}\n${postExecution}\n_mcp_result = _swarm_result`
+    : `${postExecution}\n_mcp_result = ${receipt}`;
   const source = `import adsk.core
 import os as _swarm_os
 import json as _swarm_json
 
-_swarm_app = adsk.core.Application.get()
-_swarm_documents = _swarm_app.documents
+${documents}
 _swarm_matches = [
-    _swarm_documents.item(i)
+    _swarm_candidate
     for i in range(_swarm_documents.count)
 ${identityFilters}
 ]
@@ -94,20 +124,12 @@ ${
 `
 }
 def _swarm_assert_target() -> None:
-    if ${identityChecks}:
+${validityCheck}    if ${identityChecks}:
         raise ValueError("DOCUMENT_IDENTITY_MISMATCH")
 ${document.fileId === undefined ? "" : "    _swarm_assert_file(_swarm_document.dataFile)\n"}
 _swarm_assert_target()
-if _swarm_app.activeDocument != _swarm_document:
-    if not _swarm_document.activate():
-        raise ValueError("DOCUMENT_ACTIVATION_FAILED")
-_swarm_assert_target()
-if _swarm_app.activeDocument != _swarm_document:
-    raise ValueError("DOCUMENT_ACTIVATION_MISMATCH")
-_swarm_scope: dict[str, object] = {"__name__": "__main__"}
-exec(compile(${JSON.stringify(code)}, "<swarm-caller>", "exec"), _swarm_scope)
-${afterExecute}
-_mcp_result = _swarm_json.dumps({"swarmSourceHash": ${JSON.stringify(sourceHash)}, "pid": _swarm_os.getpid(), "document": {${receiptIdentity}}, "returnValue": ${returnValue}})
+${activation}${scopeDeclaration}exec(compile(${JSON.stringify(code)}, "<swarm-caller>", "exec"), ${scope})
+${completion}
 `;
   return Object.freeze({
     code: source,

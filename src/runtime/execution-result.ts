@@ -63,14 +63,9 @@ export const decodeNativeExecution = (
     !exactIdentity(resolvedCreationId) ||
     (expected.document.creationId !== undefined &&
       resolvedCreationId !== expected.document.creationId) ||
-    (expected.document.fileId !== undefined &&
-      receiptDocument["fileId"] !== expected.document.fileId) ||
-    (expected.document.fileId === undefined &&
-      receiptDocument["fileId"] !== undefined) ||
-    (expected.document.version !== undefined &&
-      receiptDocument["version"] !== expected.document.version) ||
-    (expected.document.version === undefined &&
-      receiptDocument["version"] !== undefined) ||
+    (expected.document.creationId === undefined &&
+      (receiptDocument["fileId"] !== expected.document.fileId ||
+        receiptDocument["version"] !== expected.document.version)) ||
     !(
       receipt["returnValue"] === null ||
       typeof receipt["returnValue"] === "string"

@@ -9,6 +9,18 @@ export {
   loadPackagedCadMethodModules,
 } from "./compiler";
 export { planPayloadDependencies } from "./source-registry";
+export { advanceObservedCad } from "./observed-advance";
+export { createCadObservedBuildFence } from "./observed-build";
+export type { CadObservedBuildFence } from "./observed-build";
+export type {
+  CadObservationJournal,
+  CadObservedAdvance,
+  CadObservedPlanner,
+  CadObservedRoot,
+  CadObservedStep,
+} from "./observed-advance";
+export { createCadObservedAliasPlanner } from "./observed-alias-planner";
+export type { CadObservedAliasPreparation } from "./observed-alias-planner";
 export type {
   CadExecution,
   CadMethodBuildInput,

@@ -119,8 +119,9 @@ test("the native wrapper selects and receipt-binds a file-ID-only target", async
   );
   assert.match(
     prepared.code,
-    /getattr\(_swarm_documents\.item\(i\)\.dataFile, "id", None\) == "target-file"/
+    /getattr\(_swarm_candidate_file := _swarm_candidate\.dataFile, "id", None\) == "target-file"/
   );
+  assert.equal(prepared.code.match(/_swarm_documents\.item\(i\)/g)?.length, 1);
   assert.match(prepared.code, /versionNumber != 3/);
   assert.doesNotMatch(prepared.code, /creationId == "undefined"/);
   const admission = createPythonAdmission({
@@ -228,6 +229,37 @@ test("Native receipt proves the file pin and binds its observed creation ID", ()
         document: { name: "Target", fileId: "file-1", version: 4 },
       })
     );
+});
+
+test("file-only targets remain guarded after result coercion in both activation modes", () => {
+  for (const activateDocument of [true, false]) {
+    for (const mutation of [
+      "target.isValid = False",
+      "target.name = 'changed'",
+      "target.creationId = 'changed'",
+      "target.dataFile.id = 'changed'",
+      "target.dataFile.versionNumber = 4",
+    ]) {
+      const caller = [
+        "import adsk.core",
+        "target = adsk.core.Application.get().documents.item(2)",
+        "class Result:",
+        "    def __str__(self):",
+        `        ${mutation}`,
+        "        return 'must not publish'",
+        "_mcp_result = Result()",
+      ].join("\n");
+      const prepared = preparePinnedPython(
+        caller,
+        { name: "Target", fileId: "target-file", version: 3 },
+        "capture",
+        activateDocument
+      );
+      const result = run(prepared.code);
+      assert.notEqual(result.status, 0, mutation);
+      assert.match(result.stderr, /DOCUMENT_(IDENTITY|FILE|VERSION)_MISMATCH/);
+    }
+  }
 });
 
 test("broker target matching blocks uncertain cross-kind aliases conservatively", () => {

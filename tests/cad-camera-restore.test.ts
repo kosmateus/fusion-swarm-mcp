@@ -315,8 +315,6 @@ test("camera.restore requests no caller result and keeps its Native envelope", a
     const receiptDocument = {
       name: document.name,
       creationId: document.creationId,
-      ...(document.fileId === undefined ? {} : { fileId: document.fileId }),
-      ...(document.version === undefined ? {} : { version: document.version }),
     };
     const receiptLiteral = `{${Object.entries(receiptDocument)
       .map(([key, value]) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`)
