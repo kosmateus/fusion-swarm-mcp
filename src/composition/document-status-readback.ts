@@ -95,14 +95,15 @@ const snapshotFrom = (
 
 const statusPayload = (
   runtime: ReturnType<typeof createCadRuntime>,
-  request: DocumentStatusReadbackRequest
+  request: DocumentStatusReadbackRequest,
+  timeoutMs: number
 ) => {
   const prepared = runtime.prepare({
     operation: cadMethod.operation,
     data: {},
     document: request.document,
     requestId: request.requestId,
-    timeoutMs: READBACK_TIMEOUT_MS,
+    timeoutMs,
   });
   const decoded = decodeExecuteRequest(prepared.request);
   const native = preparePinnedPython(
@@ -138,11 +139,17 @@ export const createDocumentStatusReadbackPort = (options: {
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
   return {
-    read: async (input) => {
+    read: async (input, timeoutBudget = READBACK_TIMEOUT_MS) => {
       const request = decodeDocumentStatusReadbackRequest(input);
+      if (
+        !Number.isSafeInteger(timeoutBudget) ||
+        timeoutBudget < 1 ||
+        timeoutBudget > 120000
+      )
+        throw new TypeError("timeoutMs must be an integer in 1..120000");
       let candidate: ReturnType<typeof statusPayload>;
       try {
-        candidate = statusPayload(runtime, request);
+        candidate = statusPayload(runtime, request, timeoutBudget);
       } catch (error) {
         return {
           status: "blocked",
@@ -182,7 +189,7 @@ export const createDocumentStatusReadbackPort = (options: {
           "requestId already exists; this readback does not replay a child request"
         );
 
-      const deadline = now() + READBACK_TIMEOUT_MS;
+      const deadline = now() + timeoutBudget;
       let job;
       try {
         job = await options.broker.submit(options.clientId, decoded);

@@ -1,6 +1,7 @@
 import { executeCapabilityInspection } from "../catalog/inspect";
 import type { BrokerPort, CoordinatorPort } from "../contracts";
 import { createCoordinatorDispatcher } from "../coordinators/dispatcher";
+import { createDocumentSaveOncePort } from "./document-save-once";
 import { executeBatchValidation } from "../coordinators/batch-validation";
 import { createDocumentStatusReadbackPort } from "./document-status-readback";
 
@@ -46,9 +47,11 @@ export const createCoordinatorPort = (options: {
     clientId: options.clientId,
     sourceRoot: options.sourceRoot,
   });
+  const saveOnce = createDocumentSaveOncePort(options);
   return createCoordinatorDispatcher({
     "capabilities.inspect": capabilityHandler,
     "batch.validate": batchValidationHandler,
     "document.status.readback": (input) => statusReadback.read(input),
+    "document.save.once": (input) => saveOnce.execute(input),
   });
 };

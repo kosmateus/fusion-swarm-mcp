@@ -54,7 +54,10 @@ export type DocumentStatusReadbackResult =
     };
 
 export interface DocumentStatusReadbackPort {
-  read(input: unknown): Promise<DocumentStatusReadbackResult>;
+  read(
+    input: unknown,
+    timeoutMs?: number
+  ): Promise<DocumentStatusReadbackResult>;
 }
 
 const exactObject = (
