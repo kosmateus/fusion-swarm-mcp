@@ -185,9 +185,6 @@ class _CadJointMotionSlideDriveLimits(Protocol):
 
 class _CadJointMotionRotationDrive(Protocol):
     @property
-    def objectType(self) -> str: ...
-
-    @property
     def rotationValue(self) -> float: ...
 
     @rotationValue.setter
@@ -198,9 +195,6 @@ class _CadJointMotionRotationDrive(Protocol):
 
 
 class _CadJointMotionSlideDrive(Protocol):
-    @property
-    def objectType(self) -> str: ...
-
     @property
     def slideValue(self) -> float: ...
 

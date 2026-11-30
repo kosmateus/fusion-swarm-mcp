@@ -161,6 +161,25 @@ const admission = createPythonAdmission({
   typingRoot: path.resolve("runtime/python/typing"),
 });
 
+const assertProtocolOmitsObjectType = (
+  code: string,
+  protocolName: string
+): void => {
+  const marker = `class ${protocolName}(Protocol):`;
+  const start = code.indexOf(marker);
+  assert.notEqual(start, -1, marker);
+  const candidates = [
+    code.indexOf("\n    class ", start + marker.length),
+    code.indexOf("\ndef ", start + marker.length),
+  ].filter((index) => index >= 0);
+  const end = candidates.length ? Math.min(...candidates) : code.length;
+  assert.equal(
+    code.slice(start, end).includes("objectType"),
+    false,
+    protocolName
+  );
+};
+
 test("joint motion source semantics match the bounded historical inspect/drive contract", () => {
   const result = spawnSync(
     process.env["PYTHON"] ?? "python3",
@@ -290,6 +309,7 @@ test("prepared single-axis drives emit only their converter and execute one capt
     cadJointMotionDriveRoots(cylindrical, "rotation"),
     () => driveWrapper(["rotation"])
   );
+  assertProtocolOmitsObjectType(rotation, "_CadJointMotionRotationDrive");
   assert.match(rotation, /def _cad_joint_motion_drive_rotation\(/);
   assert.match(rotation, /def _cad_joint_motion_mutable_target\(/);
   assert.match(rotation, /def _cad_joint_motion_capture_ready\(/);
@@ -326,6 +346,7 @@ test("prepared single-axis drives emit only their converter and execute one capt
   const slide = prepare(cadJointMotionDriveRoots(cylindrical, "slide"), () =>
     driveWrapper(["slide"])
   );
+  assertProtocolOmitsObjectType(slide, "_CadJointMotionSlideDrive");
   assert.match(slide, /def _cad_joint_motion_drive_slide\(/);
   assert.match(slide, /def length\(/);
   for (const required of [
@@ -363,6 +384,8 @@ test("prepared single-axis drives emit only their converter and execute one capt
     cadJointMotionDriveRoots(cylindrical, ["rotation", "slide"]),
     () => driveWrapper(["rotation", "slide"])
   );
+  assertProtocolOmitsObjectType(combined, "_CadJointMotionRotationDrive");
+  assertProtocolOmitsObjectType(combined, "_CadJointMotionSlideDrive");
   assert.match(combined, /def _cad_joint_motion_drive_cylindrical\(/);
   assert.match(combined, /def _cad_joint_motion_drive_rotation_value\(/);
   assert.match(combined, /def _cad_joint_motion_drive_slide_value\(/);
