@@ -19,3 +19,30 @@ test("actual source graph has no cycles, unresolved imports, or boundary violati
   assert.deepEqual(graph.cycles, []);
   assert.deepEqual(findBoundaryViolations(graph.dependencies), []);
 });
+
+test("UI observation contract cannot reach host or native adapters", () => {
+  for (const target of [
+    "composition/ui-snapshot.ts",
+    "native/normal-native-runtime.ts",
+    "transport/client.ts",
+  ]) {
+    const violations = findBoundaryViolations({
+      "coordinators/ui-snapshot.ts": [target],
+      [target]: [],
+    });
+    assert.ok(
+      violations.some(
+        (entry) =>
+          entry.source === "coordinators/ui-snapshot.ts" &&
+          entry.target === target
+      )
+    );
+  }
+  assert.deepEqual(
+    findBoundaryViolations({
+      "composition/ui-snapshot.ts": ["coordinators/ui-snapshot.ts"],
+      "coordinators/ui-snapshot.ts": [],
+    }),
+    []
+  );
+});
