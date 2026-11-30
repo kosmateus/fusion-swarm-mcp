@@ -5,6 +5,7 @@ import type {
   JobView,
 } from "../../src/contracts";
 import { serveStdio } from "../../src/mcp";
+import { createLocalCoordinatorPort } from "../../src/composition/coordinators";
 
 const clientIds: string[] = [];
 
@@ -46,6 +47,8 @@ const broker: BrokerPort = {
   }),
 };
 
-void serveStdio(broker).closed.then(() => {
+void serveStdio(broker, {
+  createCoordinatorPort: () => createLocalCoordinatorPort(),
+}).closed.then(() => {
   process.stderr.write(`fake-broker-client-ids:${JSON.stringify(clientIds)}\n`);
 });

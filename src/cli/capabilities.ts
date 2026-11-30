@@ -1,4 +1,5 @@
-import { executeCapabilityInspection } from "../catalog/inspect";
+import { decodeCoordinatorRequest } from "../contracts";
+import type { CoordinatorPort, CoordinatorRequest } from "../contracts";
 
 export const isCapabilityInspectionRoute = (args: readonly string[]) => {
   const route = args[0] === "cad" ? args.slice(1) : args;
@@ -6,7 +7,9 @@ export const isCapabilityInspectionRoute = (args: readonly string[]) => {
 };
 
 /** Parse only this operation's existing CLI route and flags. */
-export const inspectFromCli = (args: readonly string[]) => {
+export const capabilityRequestFromCli = (
+  args: readonly string[]
+): CoordinatorRequest | undefined => {
   const route = args[0] === "cad" ? args.slice(1) : args;
   if (route[0] !== "capabilities" || route[1] !== "inspect")
     throw new Error("Expected capabilities inspect");
@@ -43,5 +46,16 @@ export const inspectFromCli = (args: readonly string[]) => {
     }
     input[key] = key === "data" ? JSON.parse(value) : value;
   }
-  return executeCapabilityInspection(input);
+  return decodeCoordinatorRequest({
+    operationId: "capabilities.inspect",
+    input,
+  });
+};
+
+export const inspectFromCli = async (
+  args: readonly string[],
+  coordinators: CoordinatorPort
+) => {
+  const request = capabilityRequestFromCli(args);
+  return request === undefined ? undefined : coordinators.execute(request);
 };

@@ -7,6 +7,7 @@ import type {
   ExecuteRequest,
   JobView,
 } from "../src/contracts";
+import { createLocalCoordinatorPort } from "../src/composition/coordinators";
 import {
   MCP_MAX_PENDING_REQUESTS,
   MCP_MAX_STDOUT_FRAME_BYTES,
@@ -89,7 +90,12 @@ const start = (broker: BrokerPort) => {
   const diagnostics: Buffer[] = [];
   output.on("data", (chunk: Buffer) => frames.push(Buffer.from(chunk)));
   stderr.on("data", (chunk: Buffer) => diagnostics.push(Buffer.from(chunk)));
-  const session = serveStdio(broker, { input, output, stderr });
+  const session = serveStdio(broker, {
+    input,
+    output,
+    stderr,
+    createCoordinatorPort: () => createLocalCoordinatorPort(),
+  });
   return { input, output, frames, diagnostics, session };
 };
 
@@ -226,6 +232,7 @@ test("stdio exposes broker and local catalog tools and assigns one owner per tra
     ).map((tool) => field(tool, "name")),
     [
       "fmcad_cad_capabilities_inspect",
+      "run_coordinator",
       "execute_python",
       "get_request",
       "cancel_request",
@@ -346,6 +353,35 @@ test("stdio exposes broker and local catalog tools and assigns one owner per tra
     requestId: "resume-1",
   });
   assert.equal(transport.diagnostics.length, 0);
+});
+
+test("public stdio run_coordinator routes capability inspection locally without broker calls", async () => {
+  const broker = new FakeBroker();
+  const transport = start(broker);
+  transport.input.end(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 12,
+      method: "tools/call",
+      params: {
+        name: "run_coordinator",
+        arguments: {
+          operationId: "capabilities.inspect",
+          input: { data: { query: "capabilities.inspect", limit: 1 } },
+        },
+      },
+    })}\n`
+  );
+  await transport.session.closed;
+
+  const [reply] = messages(transport.frames);
+  assert.ok(reply);
+  assert.equal(field(reply, "result", "structuredContent", "success"), true);
+  const items = field(reply, "result", "structuredContent", "items");
+  assert.ok(Array.isArray(items));
+  assert.equal(items.length, 1);
+  assert.equal(typeof field(items[0], "id"), "string");
+  assert.deepEqual(broker.calls, []);
 });
 
 test("missing execute requestId is generated and returned by the accepted job", async () => {
@@ -555,7 +591,12 @@ test("stdio waits for a write callback and handles its late stream error after E
 
   const input = new PassThrough();
   const stderr = new PassThrough();
-  const session = serveStdio(new FakeBroker(), { input, output, stderr });
+  const session = serveStdio(new FakeBroker(), {
+    input,
+    output,
+    stderr,
+    createCoordinatorPort: () => createLocalCoordinatorPort(),
+  });
   input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" })}\n`);
   await writeStarted;
   assert.equal(output.writableNeedDrain, false);
@@ -607,6 +648,7 @@ test("stdio removes writer listeners after an error when stdout disables close e
     input,
     output,
     stderr: new PassThrough(),
+    createCoordinatorPort: () => createLocalCoordinatorPort(),
   });
   input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 4, method: "ping" })}\n`);
   await writeStarted;
@@ -642,6 +684,7 @@ test("stdio waits for the callback and drain when stdout is backpressured", asyn
     input,
     output,
     stderr: new PassThrough(),
+    createCoordinatorPort: () => createLocalCoordinatorPort(),
   });
   input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" })}\n`);
   await writeStarted;
@@ -686,6 +729,7 @@ test("stdio bounds a stalled stdout write and cleans up after timeout", async (t
     input,
     output,
     stderr: new PassThrough(),
+    createCoordinatorPort: () => createLocalCoordinatorPort(),
   });
   input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "ping" })}\n`);
   await writeStarted;
