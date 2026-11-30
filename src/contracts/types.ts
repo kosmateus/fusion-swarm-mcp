@@ -40,6 +40,17 @@ export interface ExecuteRequest {
   readonly documentBinding?: "__swarm_document__";
 }
 
+/** A local operation handled by the coordinator layer, not by the CAD broker core. */
+export interface CoordinatorRequest {
+  readonly operationId: string;
+  readonly input: JsonValue;
+}
+
+/** Public callers use the same local coordinator port over MCP and CLI. */
+export interface CoordinatorPort {
+  execute(request: CoordinatorRequest): Promise<JsonValue>;
+}
+
 export type JobState =
   | "preparing"
   | "queued"
