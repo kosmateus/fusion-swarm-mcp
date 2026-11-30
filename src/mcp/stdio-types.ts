@@ -1,9 +1,10 @@
 import type { Readable, Writable } from "node:stream";
+import type { CoordinatorPort, OperationPort } from "../contracts";
 import type {
-  CoordinatorPort,
-  OperationPort,
-  ObservedOperationPort,
-} from "../contracts";
+  BrokerSdkProbePort,
+  CapabilityProbeInvocation,
+} from "../catalog/capability-probe";
+import type { ObservedOperationPort } from "../contracts";
 
 export interface McpStdioOptions {
   input?: Readable;
@@ -12,6 +13,10 @@ export interface McpStdioOptions {
   createCoordinatorPort: (clientId: string) => CoordinatorPort;
   operations?: OperationPort;
   observedOperations?: ObservedOperationPort;
+  createCapabilityProbePort?: (
+    clientId: string,
+    invocation: CapabilityProbeInvocation
+  ) => BrokerSdkProbePort;
 }
 
 export interface McpStdioSession {

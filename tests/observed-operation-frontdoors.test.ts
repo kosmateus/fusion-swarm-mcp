@@ -149,7 +149,7 @@ test("observed MCP and raw IPC reject client context before the host planner run
       },
     },
     undefined,
-    { advanceOperation: f.host.advance }
+    { observedOperations: { advanceOperation: f.host.advance } }
   );
   for (const extra of [
     { typeCheckPrelude: "untrusted" },

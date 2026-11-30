@@ -1,10 +1,9 @@
-import type { DocumentPin, JsonValue } from "../../contracts";
+import type { JsonValue } from "../../contracts";
 import type { CadMethodModule } from "../types";
 import {
-  cadDocumentPinDefinitions,
-  cadDocumentPinPlan,
-  cadDocumentPinSources,
   cadDocumentPinTypingSources,
+  cadDocumentDefinitions,
+  cadDocumentSources,
   cadDocumentTypingSources,
 } from "./shared/document";
 
@@ -16,22 +15,15 @@ const acceptsNoInputs = (data: JsonValue): boolean =>
   !Array.isArray(data) &&
   Object.keys(data).length === 0;
 
-const documentPinPlan = (document: DocumentPin) =>
-  cadDocumentPinPlan(document, {
-    narrowNameCID: true,
-    knownPinDictionary: true,
-  });
-
 export const cadMethod: CadMethodModule = {
   operation: "animation.capabilities",
-  roots: ({ document }) => [
-    ...documentPinPlan(document).roots,
-    "_cad_document_design",
-    "_animation_capabilities",
-  ],
-  conditions: ({ document }) => documentPinPlan(document).conditions,
+  resultMode: "none",
+  activateDocument: false,
+  documentBinding: "__swarm_document__",
+  roots: ["_cad_document_design", "_animation_capabilities"],
+  conditions: {},
   definitions: [
-    ...cadDocumentPinDefinitions,
+    ...cadDocumentDefinitions,
     {
       symbol: "_animation_capabilities",
       sourceId: "animation.capabilities.handler",
@@ -48,7 +40,7 @@ export const cadMethod: CadMethodModule = {
     },
   ],
   sources: [
-    ...cadDocumentPinSources,
+    ...cadDocumentSources,
     {
       id: "animation.capabilities.handler",
       filename,
@@ -61,36 +53,38 @@ export const cadMethod: CadMethodModule = {
     },
   ],
   typingSources: [
-    ...cadDocumentPinTypingSources,
+    ...cadDocumentPinTypingSources.filter(({ symbol }) =>
+      [
+        "_CAD_PROTOCOL",
+        "_CadPinDocument",
+        "_CadPinDocumentReferences",
+      ].includes(symbol)
+    ),
     ...cadDocumentTypingSources.filter(({ symbol }) =>
       ["Callable", "_CadProducts"].includes(symbol)
     ),
   ],
-  buildWrapper: ({ data, document }) => {
+  buildWrapper: ({ data }) => {
     if (!acceptsNoInputs(data))
       throw new Error("animation.capabilities accepts no inputs");
 
-    const pinLiteral = JSON.stringify(document);
-    const pinPlan = documentPinPlan(document);
-    const narrowNameCID = pinPlan.conditions.documentPinNarrowNameCID;
-    const documentType =
-      document.version !== undefined && document.version !== null
-        ? "_CadPinVersionDocument"
-        : document.fileId !== undefined && document.fileId !== null
-          ? "_CadPinFileIdDocument"
-          : "_CadPinDocument";
-    const selectionLines = pinPlan.selectionLines({
-      app: pinPlan.conditions.documentPinNarrowNameCID
-        ? "app"
-        : `_cad_document_cast("_CadPinApplication[${documentType}]", app)`,
-      pin: narrowNameCID ? pinLiteral : "pin",
-    });
     return [
-      "import adsk.core",
       "import json",
-      ...(narrowNameCID ? [] : [`pin: dict[str, object] = ${pinLiteral}`]),
-      "app = adsk.core.Application.get()",
-      ...selectionLines,
+      "if TYPE_CHECKING:",
+      '    def _read_document() -> "_CadPinDocument": ...',
+      "else:",
+      '    def _read_document() -> "_CadPinDocument":',
+      '        return globals()["__swarm_document__"]',
+      "doc = _read_document()",
+      "try:",
+      "    doc.allDocumentReferences.count",
+      "except AttributeError:",
+      "    pass",
+      "except RuntimeError as error:",
+      '    if "non-top-level document" in str(error):',
+      '        raise ValueError("Document %s: expected one match, found 0" % doc.name)',
+      '    if "Failed to get temporary file" not in str(error):',
+      "        raise",
       "design = _cad_document_design(doc)",
       "print(json.dumps(_animation_capabilities(design, doc.creationId), allow_nan=False))",
       "",

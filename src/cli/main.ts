@@ -1,6 +1,14 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { inspectFromCli, isCapabilityInspectionRoute } from "./capabilities";
+import {
+  capabilityProbeFromCli,
+  inspectFromCli,
+  isCapabilityInspectionRoute,
+  isCapabilityProbeRoute,
+} from "./capabilities";
+import { capabilityInventory } from "../catalog/inventory";
+import { executeCapabilityProbe } from "../catalog/capability-probe";
+import { createBrokerSdkProbePort } from "../cad/capability-probe";
 import {
   decodeCoordinatorRequest,
   decodeExecuteRequest,
@@ -26,6 +34,7 @@ const help = `Usage: fs-cli <command> [--directory PATH]
   capabilities inspect    Search catalog metadata offline [--data JSON] [--json]
   coordinator OPERATION --input JSON
                           Run a registered coordinator through the shared entrypoint
+  capabilities probe     Request one read-only Fusion SDK capability probe through the broker
   execute REQUEST.json    Submit pinned Python (code, requestId, document)
   cad REQUEST.json        Submit operation/data for host-side CAD compilation
   cad-advance REQUEST.json Advance a registered host-owned observed CAD plan
@@ -37,6 +46,7 @@ const help = `Usage: fs-cli <command> [--directory PATH]
 
 Broker commands connect to the shared broker, starting it when needed.
 Capability inspection stays local without connecting to the broker.
+Capability probe submits one read-only SDK observation through the broker.
 Execution request JSON requires document.name and an exact creationId or fileId.
 `;
 
@@ -68,6 +78,30 @@ const coordinatorRequestFromCli = (args: readonly string[]) => {
   return decodeCoordinatorRequest({ operationId, input });
 };
 
+const writeCapabilityProbe = async (
+  args: readonly string[],
+  configuredDirectory = defaultQueueDirectory()
+): Promise<void> => {
+  const parsed = capabilityProbeFromCli(args);
+  if (!parsed) {
+    process.stdout.write(help);
+    return;
+  }
+  const directory =
+    parsed.directory === undefined
+      ? configuredDirectory
+      : path.resolve(parsed.directory);
+  const broker = createLazyBrokerPort(() => connectBroker(directory));
+  const clientId = `fs-cli:${process.getuid?.() ?? "local"}`;
+  const result = await executeCapabilityProbe(
+    capabilityInventory,
+    parsed.invocation,
+    (target) => createBrokerSdkProbePort(broker, clientId, target)
+  );
+  process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+  process.exitCode = result.success ? 0 : 1;
+};
+
 export const main = async (source: SourceFence) => {
   source.assert();
   const args = process.argv.slice(2);
@@ -76,6 +110,10 @@ export const main = async (source: SourceFence) => {
     return;
   }
   // Parse local option values before interpreting global-looking tokens.
+  if (isCapabilityProbeRoute(args)) {
+    await writeCapabilityProbe(args);
+    return;
+  }
   if (isCapabilityInspectionRoute(args)) {
     await writeCapabilityInspection(args);
     return;
@@ -91,6 +129,10 @@ export const main = async (source: SourceFence) => {
   }
   if (isCapabilityInspectionRoute(args)) {
     await writeCapabilityInspection(args);
+    return;
+  }
+  if (isCapabilityProbeRoute(args)) {
+    await writeCapabilityProbe(args, directory);
     return;
   }
   if (args.includes("--help") || args.includes("-h")) {
@@ -192,6 +234,8 @@ export const main = async (source: SourceFence) => {
           clientId,
           sourceRoot: path.resolve(__dirname, "../.."),
         }),
+      createCapabilityProbePort: (probeClientId, invocation) =>
+        createBrokerSdkProbePort(broker, probeClientId, invocation),
     }).closed;
     return;
   }

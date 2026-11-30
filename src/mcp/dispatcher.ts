@@ -12,6 +12,11 @@ import {
   type OperationRequest,
   type ObservedOperationPort,
 } from "../contracts";
+import {
+  executeCapabilityProbe,
+  type CapabilityProbePortFactory,
+} from "../catalog/capability-probe";
+import { capabilityInventory } from "../catalog/inventory";
 import { errorResponse, isObject, type JsonObject } from "./jsonrpc";
 import { MCP_PROTOCOL_VERSIONS } from "./constants";
 import type { JsonRpcRequest, JsonRpcResponse, McpDispatcher } from "./types";
@@ -69,7 +74,10 @@ export const createMcpDispatcher = (
   clientId: string,
   coordinators: CoordinatorPort,
   operations?: OperationPort,
-  observedOperations?: ObservedOperationPort
+  options: {
+    readonly createCapabilityProbePort?: CapabilityProbePortFactory;
+    readonly observedOperations?: ObservedOperationPort;
+  } = {}
 ): McpDispatcher => {
   if (!clientId.trim()) throw new TypeError("clientId must be nonempty");
 
@@ -125,7 +133,9 @@ export const createMcpDispatcher = (
               tools: [
                 ...tools,
                 ...(operations ? [cadOperationTool] : []),
-                ...(observedOperations ? [observedCadOperationTool] : []),
+                ...(options.observedOperations
+                  ? [observedCadOperationTool]
+                  : []),
               ],
             },
           };
@@ -145,7 +155,7 @@ export const createMcpDispatcher = (
 
           switch (params["name"]) {
             case "advance_cad": {
-              if (!observedOperations)
+              if (!options.observedOperations)
                 return invalid("Unknown tool: advance_cad");
               let operation: OperationRequest;
               try {
@@ -155,10 +165,11 @@ export const createMcpDispatcher = (
                   error instanceof Error ? error.message : "Invalid operation"
                 );
               }
-              const advanced = await observedOperations.advanceOperation(
-                clientId,
-                operation
-              );
+              const advanced =
+                await options.observedOperations.advanceOperation(
+                  clientId,
+                  operation
+                );
               value = advanced;
               isError =
                 advanced.state === "needs_reconciliation" ||
@@ -234,6 +245,29 @@ export const createMcpDispatcher = (
                 if (error instanceof TypeError) return invalid(message);
                 throw error;
               }
+              break;
+            }
+            case "fmcad_cad_capabilities_probe": {
+              try {
+                value = await executeCapabilityProbe(
+                  capabilityInventory,
+                  args,
+                  options.createCapabilityProbePort
+                );
+              } catch (error) {
+                return invalid(
+                  error instanceof Error
+                    ? error.message
+                    : "Invalid capability probe invocation"
+                );
+              }
+              isError = true;
+              if (
+                isObject(value) &&
+                isObject(value["result"]) &&
+                typeof value["result"]["requestId"] === "string"
+              )
+                requestIdForFailure = value["result"]["requestId"];
               break;
             }
             case "execute_python": {

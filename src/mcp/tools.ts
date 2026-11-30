@@ -41,6 +41,36 @@ export const observedCadOperationTool = {
 
 export const tools = [
   {
+    name: "fmcad_cad_capabilities_probe",
+    description:
+      "Request one read-only Fusion SDK capability observation through the shared broker for a catalogued operation and exact document pin.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["data", "doc"],
+      anyOf: [{ required: ["docId"] }, { required: ["docFileId"] }],
+      properties: {
+        data: {
+          type: "object",
+          additionalProperties: false,
+          required: ["capabilityId"],
+          properties: {
+            capabilityId: {
+              type: "string",
+              minLength: 1,
+              maxLength: 128,
+              pattern: "^[a-z][a-z0-9_.-]{0,127}$",
+            },
+          },
+        },
+        doc: { type: "string", minLength: 1, maxLength: 1024 },
+        docId: { type: "string", minLength: 1, maxLength: 256 },
+        docFileId: { type: "string", minLength: 1, maxLength: 1024 },
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "fmcad_cad_capabilities_inspect",
     description:
       "Search the registered fmcad operation catalog and cad-v1 helpers offline, with prerequisites, limitations and catalog examples.",

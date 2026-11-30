@@ -30,12 +30,24 @@ export const serveStdio = (
   const output: Writable = options.output ?? process.stdout;
   const stderr = options.stderr ?? process.stderr;
   const clientId = randomUUID();
+  const coordinators = options.createCoordinatorPort(clientId);
+  const createCapabilityProbePort = options.createCapabilityProbePort;
   const dispatch = createMcpDispatcher(
     broker,
     clientId,
-    options.createCoordinatorPort(clientId),
+    coordinators,
     options.operations,
-    options.observedOperations
+    {
+      ...(options.observedOperations
+        ? { observedOperations: options.observedOperations }
+        : {}),
+      ...(createCapabilityProbePort
+        ? {
+            createCapabilityProbePort: (invocation) =>
+              createCapabilityProbePort(clientId, invocation),
+          }
+        : {}),
+    }
   );
   const decoder = new JsonLineDecoder();
   const pending = new Set<Promise<void>>();

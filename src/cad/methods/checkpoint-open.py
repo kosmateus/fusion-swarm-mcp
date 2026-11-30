@@ -16,25 +16,24 @@ def checkpoint_open(
             "Installed Fusion lacks createFusionArchiveImportOptions; "
             "update Fusion or import using the UI"
         )
-    options_result = cast(
-        "object | None", manager.createFusionArchiveImportOptions(str(path))
+    options = cast(
+        "adsk.core.FusionArchiveImportOptions | None",
+        manager.createFusionArchiveImportOptions(str(path)),
     )
-    if options_result is None or options_result is False:
+    if not options:
         raise RuntimeError(
             "Create import options failed; inspect the document for partial changes"
         )
-    options = cast("adsk.core.ImportOptions", options_result)
-    imported_result = cast(
-        "object | None", manager.importToNewDocument(options)
+    imported_document = cast(
+        "adsk.core.Document | None", manager.importToNewDocument(options)
     )
-    if imported_result is None or imported_result is False:
+    if not imported_document:
         raise RuntimeError(
             "Import to new document failed; inspect the document for partial changes"
         )
 
-    imported_document = cast("adsk.core.Document", imported_result)
     try:
-        data_file = cast("adsk.core.DataFile | None", source_document.dataFile)
+        data_file = source_document.dataFile
     except RuntimeError as error:
         if (
             type(error) is not RuntimeError
