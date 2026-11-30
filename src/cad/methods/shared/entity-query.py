@@ -74,11 +74,31 @@ def _cad_direction_values(values: "Sequence[int | float]") -> list[float]:
 def _cad_parameter_snapshot(parameter: '_EntityFusionTypes.Parameter') -> 'JsonRecord':
     attribute = _cad_cast('_EntityCoreTypes.Attribute | None', parameter.attributes.itemByName(_ENTITY_PARAMETER_GROUP, 'metadata'))
     is_text = parameter.unit.lower() == 'text'
-    return {'name': parameter.name, 'expression': parameter.expression, 'unit': parameter.unit,
-            'value': parameter.textValue if is_text else parameter.value,
-            'valueType': 'text' if is_text else 'numeric',
-            'valueUnits': None if is_text else 'Fusion internal units (cm, rad, kg, s)',
-            'comment': parameter.comment, 'metadata': _cad_cast('JsonValue', json.loads(attribute.value)) if attribute else {}}
+    return _cad_parameter_snapshot_record(
+        parameter.name, parameter.expression, parameter.unit,
+        parameter.textValue if is_text else parameter.value,
+        'text' if is_text else 'numeric',
+        None if is_text else 'Fusion internal units (cm, rad, kg, s)',
+        parameter.comment, attribute)
+
+
+def _cad_parameter_numeric_snapshot(parameter: '_EntityFusionTypes.Parameter') -> 'JsonRecord':
+    attribute = _cad_cast('_EntityCoreTypes.Attribute | None', parameter.attributes.itemByName(_ENTITY_PARAMETER_GROUP, 'metadata'))
+    unit = parameter.unit
+    return _cad_parameter_snapshot_record(
+        parameter.name, parameter.expression, unit, parameter.value,
+        'numeric', 'Fusion internal units (cm, rad, kg, s)',
+        parameter.comment, attribute)
+
+
+def _cad_parameter_snapshot_record(name: 'str', expression: 'str', unit: 'str',
+                                   value: 'JsonValue', value_type: 'str',
+                                   value_units: 'str | None', comment: 'str',
+                                   attribute: '_EntityCoreTypes.Attribute | None') -> 'JsonRecord':
+    return {'name': name, 'expression': expression, 'unit': unit,
+            'value': value, 'valueType': value_type, 'valueUnits': value_units,
+            'comment': comment,
+            'metadata': _cad_cast('JsonValue', json.loads(attribute.value)) if attribute else {}}
 
 
 def _cad_parameter_info(ctx: 'CadContext', parameter: 'adsk.fusion.Parameter') -> 'JsonRecord':
@@ -1093,32 +1113,8 @@ def _entity_reasons(ctx: "CadContext", entity: "adsk.core.Base", row: "JsonRecor
     return reasons
 
 
-def _entity_metric_stats(values: "Sequence[int | float | None]", units: str) -> dict[str, int | float | str | None]:
-    known = [v for v in values if v is not None]
-    return {'count': len(known), 'missing': len(values) - len(known), 'units': units,
-            'min': min(known) if known else None, 'max': max(known) if known else None,
-            'sum': sum(known) if known else None, 'mean': sum(known) / len(known) if known else None}
-
-
 def _entity_stats(rows: "Sequence[JsonRecord]") -> "JsonRecord":
-    result: JsonRecord = {}
-    for key, units in (('radius', 'cm'), ('length', 'cm'), ('area', 'cm^2'), ('volume', 'cm^3')):
-        values: list[int | float | None] = []
-        for row in rows:
-            geometry_value = row.get('geometry')
-            geometry = _entity_geometry(geometry_value)
-            if key == 'radius':
-                raw = geometry.get('radius')
-            else:
-                metric_value = row.get(key)
-                metric = _entity_quantity(metric_value, key) if metric_value is not None else None
-                raw = metric.get('value') if metric is not None else None
-            if raw is None:
-                values.append(None)
-            else:
-                values.append(raw)
-        result[key] = _entity_metric_stats(values, units)
-    return result
+    return _entity_statistics(rows)
 
 
 def _entity_group_rows(rows: "Sequence[JsonRecord]", group_by: "Sequence[str]",

@@ -63,13 +63,21 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       typeof method.roots === "function"
         ? method.roots(buildInput)
         : method.roots;
+    const typingSources =
+      typeof method.typingSources === "function"
+        ? method.typingSources(buildInput)
+        : method.typingSources;
     const sourcePlan = {
-      ...method,
+      operation: method.operation,
+      definitions: method.definitions,
+      sources: method.sources,
+      buildWrapper: method.buildWrapper,
       roots: [...roots],
       conditions:
         typeof method.conditions === "function"
           ? method.conditions(buildInput)
           : method.conditions,
+      ...(typingSources === undefined ? {} : { typingSources }),
     };
     const wrapperSource = method.buildWrapper(buildInput);
     if (typeof wrapperSource !== "string" || !wrapperSource.trim())
