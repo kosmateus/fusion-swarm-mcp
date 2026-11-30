@@ -28,6 +28,51 @@ const density: CadStylePropertyShape = {
   valueObjectTypePresent: false,
 };
 
+const label: CadStylePropertyShape = {
+  ...density,
+  id: "label",
+  name: "Label",
+  type: "StringProperty",
+  pythonClass: "StringProperty",
+  objectType: "adsk::core::StringProperty",
+  units: false,
+  valueShape: "string",
+  valueClass: "builtins.str",
+};
+
+test("exact SDK identity guards omit sibling cast dispatch and prefix data", () => {
+  // Autodesk's Property/StringProperty contracts identify the actual concrete
+  // type by objectType; these property types derive directly from Property.
+  // https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_Property.htm
+  // https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_StringProperty.htm
+  const plan = cadStylePropertyCollectionPlan([density, label]);
+  const code = plan.code("_copied_properties");
+  assert.ok(!plan.roots.includes("_cad_style_property_type"));
+  assert.doesNotMatch(
+    code,
+    /_cad_style_property_type\(|expected_type_names|type_prefixes|IntegerProperty|BooleanProperty|ChoiceProperty/
+  );
+  assert.match(code, /_cad_style_property_class != expected_python_class/);
+  assert.match(code, /_cad_style_property_object_type != expected_object_type/);
+});
+
+test("non-exact SDK observations retain only their canonical first-match prefix", () => {
+  const unusual = {
+    ...label,
+    pythonClass: "DerivedStringProperty",
+    objectType: "vendor::DerivedStringProperty",
+  };
+  const plan = cadStylePropertyCollectionPlan([density, unusual]);
+  assert.ok(plan.roots.includes("_cad_style_property_type"));
+  const code = plan.code("_copied_properties");
+  assert.match(
+    code,
+    /_cad_style_property_type\(property, \("FloatProperty", "IntegerProperty", "BooleanProperty", "StringProperty"\)\)/
+  );
+  assert.doesNotMatch(code, /type_prefixes|expected_type_names|ChoiceProperty/);
+  assert.equal(code.match(/if _cad_style_property_type\(/g)?.length, 1);
+});
+
 test("captured style collection selects shape/value guards without resource lookup", () => {
   const plan = cadStylePropertyCollectionPlan([density]);
   const code = plan.code("_copied_properties");
@@ -52,7 +97,7 @@ test("actual prepared collection payload is strictly admitted without ownership 
   const admission = createPythonAdmission({
     typingRoot: path.join(sourceRoot, "runtime/python/typing"),
   });
-  for (const shapes of [[], [density]]) {
+  for (const shapes of [[], [density], [density, label]]) {
     const plan = cadStylePropertyCollectionPlan(shapes);
     const runtime = createCadRuntime({
       sourceRoot,
@@ -103,13 +148,22 @@ test("actual prepared collection payload is strictly admitted without ownership 
       [],
       prepared.typeCheckPrelude
     );
-    await admission.check(admission.prepare(pinned.admissionCode));
+    await admission
+      .check(admission.prepare(pinned.admissionCode))
+      .catch((error: unknown) => {
+        throw new Error(JSON.stringify(error), { cause: error });
+      });
     assert.doesNotMatch(
       code,
       /owned_resource|itemByProductType|materialProperties|def _cad_style_property_shape|def _cad_style_property_value_shape/
     );
     if (!shapes.length)
       assert.doesNotMatch(code, /\bimport\b|\bfor\b|_cad_cast/);
+    else
+      assert.doesNotMatch(
+        code,
+        /def _cad_style_property_type|_cad_style_property_type_prefixes|expected_type_names/
+      );
   }
 });
 
@@ -125,7 +179,7 @@ test("collection projection rejects changed ordered identity, capabilities and p
       "-B",
       "-c",
       `
-import json, math
+import json, math, types
 class FloatProperty:
     id = "density"
     name = "Density"
@@ -141,6 +195,9 @@ class FloatProperty:
         self.reads = 0
         self.amount = 7.8
         self.final_amount = 7.8
+    @staticmethod
+    def cast(value):
+        return value if isinstance(value, FloatProperty) else None
 class Collection:
     def __init__(self, prop): self.prop = prop
     @property
@@ -155,6 +212,7 @@ def execute(prop):
         "_cad_style_property_type": lambda prop, names: type(prop).__name__,
         "_cad_style_property_float_units": lambda prop: prop.units,
         "_style_math": math,
+        "adsk": types.SimpleNamespace(core=types.SimpleNamespace(FloatProperty=FloatProperty)),
     }
     exec(${JSON.stringify(code)}, scope)
     return scope["_cad_style_property_snapshots"]
