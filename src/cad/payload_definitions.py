@@ -220,9 +220,21 @@ def specialize_annotations(source, plan, canonical_source):
     typevars = {alias.asname or alias.name for n in ast.walk(canonical)
                 if isinstance(n, ast.ImportFrom) and n.module == 'typing' and n.level == 0
                 for alias in n.names if alias.name == 'TypeVar'}
-    canonical_typevars = {alias.asname or alias.name for n in canonical.body
+    type_checking_names = {alias.asname or alias.name for n in canonical.body
+                           if isinstance(n, ast.ImportFrom) and n.module == 'typing' and n.level == 0
+                           for alias in n.names if alias.name == 'TYPE_CHECKING'}
+    canonical_typevar_scope = list(canonical.body)
+    for statement in canonical.body:
+        if (isinstance(statement, ast.If) and isinstance(statement.test, ast.Name)
+                and statement.test.id in type_checking_names):
+            canonical_typevar_scope.extend(statement.body)
+    canonical_typevars = {alias.asname or alias.name for n in canonical_typevar_scope
                           if isinstance(n, ast.ImportFrom) and n.module == 'typing' and n.level == 0
                           for alias in n.names if alias.name == 'TypeVar'}
+    canonical_bindings = {}
+    for statement in canonical_typevar_scope:
+        for name in bindings(statement):
+            canonical_bindings[name] = canonical_bindings.get(name, 0) + 1
     for binding in plan:
         if not isinstance(binding, dict):
             raise ValueError('Invalid annotation binding')
@@ -232,9 +244,10 @@ def specialize_annotations(source, plan, canonical_source):
             {'kind'} if specialization is not None else set())
         if (set(binding) != expected_keys or not isinstance(symbol, str)
                 or not isinstance(replacement, str) or not symbol.isidentifier()
-                or symbol in replacements or specialization not in (None, 'concrete')):
+                or symbol in replacements or specialization not in (
+                    None, 'concrete', 'concreteBound')):
             raise ValueError('Invalid annotation binding')
-        if specialization == 'concrete':
+        if specialization in ('concrete', 'concreteBound'):
             try:
                 expression = ast.parse(replacement, mode='eval').body
             except SyntaxError:
@@ -249,7 +262,10 @@ def specialize_annotations(source, plan, canonical_source):
                 raise ValueError('Concrete annotation must be a simple type name')
         elif not replacement.isidentifier() or symbol == replacement:
             raise ValueError('Invalid annotation binding')
-        canonical_statements = canonical.body if specialization == 'concrete' else ast.walk(canonical)
+        canonical_statements = (
+            canonical_typevar_scope if specialization == 'concreteBound'
+            else canonical.body if specialization == 'concrete'
+            else ast.walk(canonical))
         declarations = [n for n in canonical_statements if isinstance(n, ast.Assign)
                         and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
                         and n.targets[0].id == symbol]
@@ -257,13 +273,34 @@ def specialize_annotations(source, plan, canonical_source):
             raise ValueError('Expected one canonical TypeVar declaration')
         value = declarations[0].value
         if (not isinstance(value, ast.Call) or not isinstance(value.func, ast.Name)
-                or value.func.id not in (canonical_typevars if specialization == 'concrete' else typevars)
+                or value.func.id not in (
+                    canonical_typevars
+                    if specialization in ('concrete', 'concreteBound')
+                    else typevars)
                 or len(value.args) != 1
                 or not isinstance(value.args[0], ast.Constant) or value.args[0].value != symbol):
             raise ValueError('Annotation binding must use the canonical TypeVar declaration')
         if specialization == 'concrete':
             if value.keywords:
                 raise ValueError('Concrete annotation requires an unbound TypeVar')
+        elif specialization == 'concreteBound':
+            bounds = [kw for kw in value.keywords if kw.arg == 'bound']
+            variance = [kw for kw in value.keywords
+                        if kw.arg in ('covariant', 'contravariant')]
+            if (len(bounds) != 1 or not isinstance(bounds[0].value, ast.Name)
+                    or len(variance) > 1
+                    or any(kw.arg not in ('bound', 'covariant', 'contravariant')
+                           for kw in value.keywords)
+                    or any(not isinstance(kw.value, ast.Constant)
+                           or not isinstance(kw.value.value, bool)
+                           for kw in variance)):
+                raise ValueError(
+                    'Concrete bounded annotation requires one named bound TypeVar')
+            bound_name = bounds[0].value.id
+            if (bound_name == symbol
+                    or canonical_bindings.get(bound_name) != 1):
+                raise ValueError(
+                    'Concrete bounded annotation requires one canonical named bound')
         elif len([kw for kw in value.keywords if kw.arg == 'bound'
                   and isinstance(kw.value, ast.Name) and kw.value.id == replacement]) != 1:
             raise ValueError('Annotation binding must use the canonical TypeVar bound')
