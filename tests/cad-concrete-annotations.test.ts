@@ -415,6 +415,19 @@ test("concrete annotation plans reject invalid type expressions and noncanonical
       ],
       source: canonicalSource.replace(
         '_CadItem = TypeVar("_CadItem")',
+        '_CadItem = TypeVar("_CadItem", bound=_MissingProtocol)'
+      ),
+    },
+    {
+      plan: [
+        {
+          symbol: "_CadItem",
+          replacement: "adsk.fusion.BRepBody",
+          kind: "concreteBound",
+        },
+      ],
+      source: canonicalSource.replace(
+        '_CadItem = TypeVar("_CadItem")',
         '_CadItem = TypeVar("_CadItem", bound=list[int])'
       ),
     },

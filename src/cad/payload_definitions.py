@@ -231,6 +231,10 @@ def specialize_annotations(source, plan, canonical_source):
     canonical_typevars = {alias.asname or alias.name for n in canonical_typevar_scope
                           if isinstance(n, ast.ImportFrom) and n.module == 'typing' and n.level == 0
                           for alias in n.names if alias.name == 'TypeVar'}
+    canonical_bindings = {}
+    for statement in canonical_typevar_scope:
+        for name in bindings(statement):
+            canonical_bindings[name] = canonical_bindings.get(name, 0) + 1
     for binding in plan:
         if not isinstance(binding, dict):
             raise ValueError('Invalid annotation binding')
@@ -292,6 +296,11 @@ def specialize_annotations(source, plan, canonical_source):
                            for kw in variance)):
                 raise ValueError(
                     'Concrete bounded annotation requires one named bound TypeVar')
+            bound_name = bounds[0].value.id
+            if (bound_name == symbol
+                    or canonical_bindings.get(bound_name) != 1):
+                raise ValueError(
+                    'Concrete bounded annotation requires one canonical named bound')
         elif len([kw for kw in value.keywords if kw.arg == 'bound'
                   and isinstance(kw.value, ast.Name) and kw.value.id == replacement]) != 1:
             raise ValueError('Annotation binding must use the canonical TypeVar bound')
