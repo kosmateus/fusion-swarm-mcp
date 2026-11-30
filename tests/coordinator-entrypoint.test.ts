@@ -274,8 +274,13 @@ test("document status readback uses a minimal exact-target payload and preserves
   assert.equal(executeRequest.resultMode, "none");
   assert.equal(executeRequest.activateDocument, false);
   assert.equal(executeRequest.documentBinding, "__swarm_document__");
-  assert.match(executeRequest.code, /def _document_readback_status/);
+  assert.match(executeRequest.code, /def _document_readback_status\(\)/);
   assert.match(executeRequest.code, /__swarm_document__/);
+  assert.match(executeRequest.code, /doc = __swarm_document__/);
+  assert.doesNotMatch(
+    executeRequest.code,
+    /typing(?:\.cast| import cast)|_document_readback_cast/
+  );
   assert.doesNotMatch(
     executeRequest.code,
     /_document_snapshot|_document_data_file|saveAs?\s*\(|\.activate\s*\(|adsk\.fusion/
@@ -324,6 +329,22 @@ test("readback payload passes strict Python admission and does not activate or m
     prepared.request.resultMode,
     prepared.request.activateDocument,
     prepared.request.documentBinding
+  );
+  assert.match(
+    prepared.request.code,
+    /__swarm_document__: adsk\.core\.Document/
+  );
+  assert.match(
+    prepared.request.code,
+    /if\s+TYPE_CHECKING:\n\s+import\s+adsk\.core\n\s+__swarm_document__:\s*adsk\.core\.Document/
+  );
+  assert.doesNotMatch(
+    prepared.request.code,
+    /typing(?:\.cast| import cast)|_document_readback_cast/
+  );
+  assert.doesNotMatch(
+    native.code,
+    /typing(?:\.cast| import cast)|_document_readback_cast|activeDocument/
   );
   const admission = createPythonAdmission({
     typingRoot: resolve(process.cwd(), "runtime/python/typing"),

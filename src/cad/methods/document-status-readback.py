@@ -2,9 +2,11 @@ from typing import TYPE_CHECKING as _DOCUMENT_STATUS_TYPE_CHECKING
 
 if _DOCUMENT_STATUS_TYPE_CHECKING:
     import adsk.core
+    __swarm_document__: adsk.core.Document
 
 
-def _document_readback_status(doc: "adsk.core.Document") -> dict[str, object]:
+def _document_readback_status() -> dict[str, object]:
+    doc = __swarm_document__
     saved = doc.isSaved
     file = doc.dataFile if saved else None
     folder = file.parentFolder if file else None

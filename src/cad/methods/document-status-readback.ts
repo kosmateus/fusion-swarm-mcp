@@ -36,6 +36,13 @@ export const cadMethod: CadMethodModule = {
       guard: "_DOCUMENT_STATUS_TYPE_CHECKING",
       typeOnly: true,
     },
+    {
+      id: "document.status.readback.document-binding",
+      filename,
+      symbol: "__swarm_document__",
+      guard: "_DOCUMENT_STATUS_TYPE_CHECKING",
+      typeOnly: true,
+    },
   ],
   buildWrapper: ({ data, document }) => {
     if (
@@ -54,9 +61,7 @@ export const cadMethod: CadMethodModule = {
 
     return [
       "import json",
-      "from typing import cast as _document_readback_cast",
-      'doc = _document_readback_cast("adsk.core.Document", globals()["__swarm_document__"])',
-      "print(json.dumps(_document_readback_status(doc)))",
+      "print(json.dumps(_document_readback_status()))",
       "",
     ].join("\n");
   },
