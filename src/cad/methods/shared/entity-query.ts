@@ -833,7 +833,7 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
     dependencies: [
       { symbol: "_cad_cast" },
       { symbol: "_cad_unique" },
-      { symbol: "_entity_fields" },
+      { symbol: "_entity_input_keys" },
       { symbol: "_entity_json_object" },
       { symbol: "json" },
     ],

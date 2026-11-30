@@ -129,8 +129,11 @@ export const discoverCadReferenceObservations = (
           visit(frame[key], key);
       const filters = query["filters"];
       const adjacency = record(filters) ? filters["adjacency"] : undefined;
-      if (record(adjacency) && Array.isArray(adjacency["refs"]))
-        for (const ref of adjacency["refs"]) visit(ref);
+      if (record(adjacency) && Array.isArray(adjacency["refs"])) {
+        const adjacentKind =
+          typeof adjacency["kind"] === "string" ? adjacency["kind"] : undefined;
+        for (const ref of adjacency["refs"]) visit(ref, adjacentKind);
+      }
       return;
     }
     // Scope resolution happens even for token/name/root references.

@@ -2008,7 +2008,7 @@ def _entity_resolve_reference_impl(
         query_resolver: "Callable[..., tuple[list[adsk.core.Base], JsonRecord]]"
         ) -> "adsk.core.Base":
     """Single-reference adapter for existing assignment/measurement/check consumers."""
-    _entity_fields(ref, ('query',), ('kind',))
+    _entity_input_keys(ref, ('query',), ('kind',))
     if not isinstance(ref['query'], dict):
         raise ValueError('Reference query must be an object')
     query = _entity_json_object(ref['query'], 'Reference query')

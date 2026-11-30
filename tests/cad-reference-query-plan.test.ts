@@ -72,13 +72,12 @@ test("name reference query prepares only the name filter closure and passes stri
   const prepared = prepare(query);
   const required = [
     "def _entity_resolve_reference_impl",
-    "def _reference_query_filter_name",
-    "def _reference_query_filter_name_reasons",
     "def _reference_query_query_for_plan",
     "def _reference_query_resolve_for_plan",
     "def _reference_query_filter_values_for_plan",
     "def _entity_name_filter",
     "def _entity_name_reasons",
+    "def _entity_input_keys",
   ];
   const excluded = [
     "def _entity_resolve_reference(",
@@ -92,6 +91,10 @@ test("name reference query prepares only the name filter closure and passes stri
     "def _reference_query_filter_fields",
     "def _reference_query_filter_radius_reasons",
     "def _reference_query_filter_adjacency_reasons",
+    "def _reference_query_filter_name(",
+    "def _reference_query_filter_name_reasons(",
+    "def _entity_fields(",
+    "for key in ('confirm', 'overwrite', 'unique', 'replace', 'includeModel')",
   ];
   assertPayload(prepared.request.code, required, excluded);
 
@@ -99,8 +102,8 @@ test("name reference query prepares only the name filter closure and passes stri
     prepared.request.code,
     `
 print(json.dumps([
-    _reference_query_filter_name_reasons("Bracket", "Bracket"),
-    _reference_query_filter_name_reasons("Other", "Bracket"),
+    _entity_name_reasons("Bracket", "Bracket"),
+    _entity_name_reasons("Other", "Bracket"),
 ]))
 `
   );
@@ -167,6 +170,77 @@ except ValueError as error:
 `
     ),
     "Reference query nesting exceeds 16 levels"
+  );
+});
+
+test("a non-face expected kind is the default runtime kind when omitted", async () => {
+  const prepared = preparePlan(
+    cadReferenceQueryPlan({ filters: { name: "Expected sketch" } }, "sketch")
+  );
+  await admission.check(admission.prepare(prepared.request.code));
+
+  assert.deepEqual(
+    runPayload(
+      prepared.request.code,
+      `
+class Collection:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+    def item(self, index):
+        return self.values[index]
+class Component:
+    sketches = Collection([
+        type("Sketch", (), {"name": "Expected sketch", "isValid": True})(),
+    ])
+component = Component()
+class Context:
+    component = component
+    occurrence = None
+    def assert_identity(self):
+        return None
+    def _proxy(self, entity, _occurrence):
+        return entity
+ctx = Context()
+_, result = _reference_query_query_for_plan(
+    ctx, {"filters": {"name": "Expected sketch"}})
+print(json.dumps([result["success"], result["count"], result["candidateCount"]]))
+`
+    ),
+    [true, 1, 1]
+  );
+});
+
+test("a planned unique field retains its boolean validation without the generic field loop", async () => {
+  const prepared = prepare({
+    kind: "body",
+    filters: { name: "Target body" },
+    unique: "invalid",
+  });
+  assert.ok(
+    prepared.request.code.includes(
+      "if 'unique' in data and type(data['unique']) is not bool:"
+    )
+  );
+  assert.equal(
+    prepared.request.code.includes(
+      "for key in ('confirm', 'overwrite', 'unique', 'replace', 'includeModel')"
+    ),
+    false
+  );
+  await admission.check(admission.prepare(prepared.request.code));
+  assert.equal(
+    runPayload(
+      prepared.request.code,
+      `
+try:
+    _reference_query_query_for_plan(
+        None, {"kind": "body", "filters": {"name": "Target body"}, "unique": "invalid"})
+except ValueError as error:
+    print(json.dumps(str(error)))
+`
+    ),
+    "unique must be boolean"
   );
 });
 
@@ -242,6 +316,59 @@ print(json.dumps([item.name for item in candidates]))
 `
     ),
     ["Housing", "Bracket"]
+  );
+});
+
+test("a root sketch name query enumerates the selected member without forwarding layers", async () => {
+  const plan = cadReferenceQueryPlan({
+    kind: "sketch",
+    filters: { name: "Target sketch" },
+  });
+  const prepared = preparePlan(plan);
+  assertPayload(
+    prepared.request.code,
+    [
+      "def _reference_query_scope_root",
+      "for entity in _cad_items(component.sketches)",
+      "_cad_context_proxy(ctx, entity, occurrence)",
+    ],
+    [
+      "def _reference_query_select",
+      "def _reference_query_candidates_single",
+      "def _reference_query_candidates_member",
+      "_target:",
+    ]
+  );
+  await admission.check(admission.prepare(prepared.request.code));
+
+  assert.deepEqual(
+    runPayload(
+      prepared.request.code,
+      `
+class Collection:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+    def item(self, index):
+        return self.values[index]
+sketch = type("Sketch", (), {"name": "Target sketch", "isValid": True})()
+component = type("Component", (), {
+    "sketches": Collection([sketch]),
+})()
+class Context:
+    component = component
+    occurrence = None
+    def assert_identity(self):
+        return None
+    def _proxy(self, entity, _occurrence):
+        return entity
+ctx = Context()
+matches, result = _reference_query_query_for_plan(
+    ctx, {"kind": "sketch", "filters": {"name": "Target sketch"}})
+print(json.dumps([matches[0].name, result["success"], result["count"]]))
+`
+    ),
+    ["Target sketch", true, 1]
   );
 });
 
@@ -413,7 +540,7 @@ test("each filter key selects its validators and predicates without the full que
         "_reference_query_filter_adjacency_fields",
         "_reference_query_filter_adjacency_reasons",
         "_entity_neighbors",
-        "_reference_query_filter_name_reasons",
+        "_entity_name_reasons",
       ],
       absent: [
         "_entity_query",
@@ -530,6 +657,63 @@ print(json.dumps([
 `
     ),
     ["face", "Inner", 1, true]
+  );
+});
+
+test("an adjacency edge query ref inherits its kind during alias planning", async () => {
+  const plans = cadObservedReferenceQueryPlans(
+    {
+      query: {
+        kind: "edge",
+        filters: {
+          adjacency: {
+            kind: "edge",
+            filters: { name: "Adjacent" },
+            refs: [{ query: { filters: { name: "Target edge" } } }],
+          },
+        },
+      },
+    },
+    {}
+  );
+  const edgePlan = plans[1]!;
+  assert.equal(edgePlan.queryKind, "edge");
+  assert.equal(
+    edgePlan.candidateSymbol,
+    "_reference_query_topology_candidates"
+  );
+
+  const prepared = preparePlan(edgePlan);
+  await admission.check(admission.prepare(prepared.request.code));
+  assert.deepEqual(
+    runPayload(
+      prepared.request.code,
+      `
+class Collection:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+    def item(self, index):
+        return self.values[index]
+edge = type("Edge", (), {"name": "Target edge", "isValid": True})()
+body = type("Body", (), {"edges": Collection([edge])})()
+component = type("Component", (), {
+    "bRepBodies": Collection([body]),
+})()
+class Context:
+    component = component
+    occurrence = None
+    def assert_identity(self):
+        return None
+    def _proxy(self, entity, _occurrence):
+        return entity
+ctx = Context()
+_, result = _reference_query_query_for_plan(
+    ctx, {"filters": {"name": "Target edge"}})
+print(json.dumps([result["success"], result["count"], result["candidateCount"]]))
+`
+    ),
+    [true, 1, 1]
   );
 });
 
@@ -739,7 +923,7 @@ historical = oracle.MODULE["_entity_filters"](context, raw)
 expected = oracle.MODULE["_entity_reasons"](
     context, context.short, row, historical, "context")
 actual = {
-    "name": _reference_query_filter_name(planned["name"]),
+    "name": _entity_name_filter(planned["name"]),
     "attributes": _reference_query_filter_attributes(planned["attributes"]),
     "geometry": _reference_query_filter_geometry_expected(
         planned["geometry"], planned["geometry"]),
@@ -759,7 +943,7 @@ geometry = row["geometry"]
 box = row["boundingBox"]
 actual_reasons = []
 actual_reasons.extend(
-    _reference_query_filter_name_reasons(row.get("name"), actual["name"]))
+    _entity_name_reasons(row.get("name"), actual["name"]))
 actual_reasons.extend(
     _reference_query_filter_attributes_reasons(
         context.short, actual["attributes"]))
@@ -798,8 +982,8 @@ print(json.dumps({"historical": expected, "planned": actual_reasons}))
   const changedName = runPayload(
     prepared.request.code,
     `
-actual = _reference_query_filter_name("missing")
-print(json.dumps(_reference_query_filter_name_reasons("short", actual)))
+actual = _entity_name_filter("missing")
+print(json.dumps(_entity_name_reasons("short", actual)))
 `
   );
   assert.deepEqual(changedName, ["name"]);

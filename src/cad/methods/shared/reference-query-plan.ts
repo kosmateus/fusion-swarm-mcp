@@ -154,8 +154,8 @@ const filterSymbols: Readonly<
     validator: "_reference_query_filter_angle_tolerance",
   },
   name: {
-    validator: "_reference_query_filter_name",
-    predicate: "_reference_query_filter_name_reasons",
+    validator: "_entity_name_filter",
+    predicate: "_entity_name_reasons",
   },
   attributes: {
     validator: "_reference_query_filter_attributes",
@@ -490,19 +490,27 @@ const planForQuery = (
         : query["instances"] === true
           ? "_reference_query_candidates_instances"
           : "_reference_query_candidates_single";
+  const directRootSketchCandidate =
+    candidateSymbol === "_reference_query_candidates_member" &&
+    candidate.argument === "sketches" &&
+    scopeSymbol === "_reference_query_scope_root" &&
+    candidateRunnerSymbol === "_reference_query_candidates_single";
   if (!componentSelection) {
+    if (directRootSketchCandidate)
+      roots.push("_cad_context_proxy", "_cad_items");
+    else roots.push(candidateSymbol);
     roots.push(
-      candidateSymbol,
       scopeSymbol,
       "_entity_resolve_reference_impl",
-      "_entity_fields",
+      "_entity_input_keys",
       "_entity_in",
       "_entity_json_object",
       "_cad_cast",
       "_reference_query_assert_identity",
       "_reference_query_validate_kind"
     );
-    if (candidateRunnerSymbol) roots.push(candidateRunnerSymbol);
+    if (candidateRunnerSymbol && !directRootSketchCandidate)
+      roots.push(candidateRunnerSymbol);
     addStepRoots(roots, referenceSteps);
     addReasonRoots(roots, referenceSteps, queryKind);
     if (hasFilter(referenceSteps, ["axis", "position", "bbox", "level"])) {
@@ -691,9 +699,7 @@ const normalizeFilterSteps = (
         );
         break;
       case "name":
-        lines.push(
-          `${indent}${target} = _reference_query_filter_name(${input})`
-        );
+        lines.push(`${indent}${target} = ${step.validatorSymbol}(${input})`);
         break;
       case "attributes":
         lines.push(
@@ -755,8 +761,10 @@ const reasonSteps = (
       case "angleTolerance":
         break;
       case "name":
+        if (!step.predicateSymbol)
+          throw new Error("Name filter has no selected predicate.");
         lines.push(
-          `${indent}reasons.extend(_reference_query_filter_name_reasons(getattr(entity, 'name', None), _cad_cast('str', ${filter})))`
+          `${indent}reasons.extend(${step.predicateSymbol}(getattr(entity, 'name', None), _cad_cast('str', ${filter})))`
         );
         break;
       case "attributes":
@@ -866,7 +874,7 @@ export const cadReferenceQueryFilterCallbacksSource = (
   const normalize = [
     'def _reference_query_filter_values_for_plan(ctx: object, data: "JsonObject") -> "JsonObject":',
     "    filters = _entity_json_object(data.get('filters', {}), 'filters')",
-    `    _entity_fields(filters, required=${pythonTuple(filterSteps.map(({ key }) => key))})`,
+    `    _entity_input_keys(filters, required=${pythonTuple(filterSteps.map(({ key }) => key))})`,
     "    normalized: dict[str, object] = {}",
   ];
   normalizeFilterSteps(normalize, filterSteps, "filters", "normalized", "    ");
@@ -884,7 +892,7 @@ export const cadReferenceQueryFilterCallbacksSource = (
       'def _reference_query_filter_adjacency_for_plan(ctx: object, value: "JsonValue") -> "JsonObject":',
       "    kind, adjacency = _reference_query_filter_adjacency_fields(value)",
       "    nested = _reference_query_filter_nested_adjacency(adjacency.get('filters', {}))",
-      `    _entity_fields(nested, required=${pythonTuple((adjacency.nested ?? []).map(({ key }) => key))})`,
+      `    _entity_input_keys(nested, required=${pythonTuple((adjacency.nested ?? []).map(({ key }) => key))})`,
       "    normalized: dict[str, object] = {}"
     );
     normalizeFilterSteps(
@@ -971,7 +979,7 @@ export const cadReferenceQueryResolverSource = (
     cadReferenceQueryFilterCallbacksSource(plan).trimEnd(),
     "",
     'def _reference_query_query_for_plan(ctx: object, data: "JsonObject") -> "tuple[list[adsk.core.Base], JsonRecord]":',
-    `    _entity_fields(data, optional=${pythonTuple(plan.queryFields)})`,
+    `    _entity_input_keys(data, optional=${pythonTuple(plan.queryFields)})`,
   ];
   if (plan.queryFields.includes("schemaVersion")) {
     lines.push(
@@ -985,6 +993,11 @@ export const cadReferenceQueryResolverSource = (
       "        raise ValueError('instances must be boolean')"
     );
   }
+  if (plan.queryFields.includes("unique"))
+    lines.push(
+      "    if 'unique' in data and type(data['unique']) is not bool:",
+      "        raise ValueError('unique must be boolean')"
+    );
   if (
     plan.queryFields.includes("unique") &&
     plan.queryFields.includes("expect")
@@ -1028,7 +1041,7 @@ export const cadReferenceQueryResolverSource = (
   }
   lines.push(
     "    _reference_query_assert_identity(ctx)",
-    `    _reference_query_validate_kind(data.get('kind', 'face'), ${pythonLiteral(plan.queryKind)})`
+    `    _reference_query_validate_kind(data.get('kind', ${pythonLiteral(plan.queryKind)}), ${pythonLiteral(plan.queryKind)})`
   );
   lines.push(
     "    candidates = _reference_query_candidates_for_plan(ctx, data)",
@@ -1123,6 +1136,21 @@ export const cadReferenceQueryCandidateResolverSource = (
     );
   } else {
     throw new Error("Unsupported reference query scope symbol.");
+  }
+
+  if (
+    plan.candidateSymbol === "_reference_query_candidates_member" &&
+    plan.candidateArgument === "sketches" &&
+    plan.scopeSymbol === "_reference_query_scope_root" &&
+    plan.candidateRunnerSymbol === "_reference_query_candidates_single"
+  ) {
+    lines.push(
+      "    return [",
+      "        _cad_context_proxy(ctx, entity, occurrence)",
+      "        for entity in _cad_items(component.sketches)",
+      "    ]"
+    );
+    return lines.join("\n") + "\n";
   }
 
   if (plan.candidateArgument !== undefined) {
