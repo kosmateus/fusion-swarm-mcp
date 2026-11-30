@@ -65,7 +65,7 @@ export const tools = [
   {
     name: "run_coordinator",
     description:
-      "Run a registered local coordinator, such as capabilities.inspect or document.status.readback. Read-only child status uses the shared broker without document activation or save.",
+      "Run a registered local coordinator such as capabilities.inspect, document.status.readback, or the receipt-bound document.save.once operation. document.save.once can submit at most one authorized save for the exact pinned open document.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -75,7 +75,6 @@ export const tools = [
         input: { type: "object" },
       },
     },
-    annotations: { readOnlyHint: true },
   },
   {
     name: "execute_python",
