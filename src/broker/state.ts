@@ -112,15 +112,11 @@ export const sameTarget = (
     return leftCreationId === rightCreationId;
 
   // Without a verified alias, a cross-kind UNKNOWN must block conservatively.
+  // An unresolved attempt may have changed its file pin (for example SaveAs),
+  // so a different file ID cannot establish a different creation identity.
   return (
-    (left.creationId === undefined &&
-      left.fileId !== undefined &&
-      right.creationId !== undefined &&
-      right.fileId === undefined) ||
-    (right.creationId === undefined &&
-      right.fileId !== undefined &&
-      left.creationId !== undefined &&
-      left.fileId === undefined)
+    (leftCreationId === undefined && rightCreationId !== undefined) ||
+    (rightCreationId === undefined && leftCreationId !== undefined)
   );
 };
 

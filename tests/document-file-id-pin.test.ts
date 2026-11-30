@@ -263,6 +263,28 @@ test("file-only targets remain guarded after result coercion in both activation 
 });
 
 test("broker target matching blocks uncertain cross-kind aliases conservatively", () => {
+  for (const unresolved of [
+    { name: "Before SaveAs", creationId: "creation-1", fileId: "file-1" },
+    { name: "Before SaveAs", fileId: "file-1" },
+  ]) {
+    assert.equal(
+      sameTarget(
+        unresolved,
+        { name: "After SaveAs", fileId: "file-2" },
+        "creation-1"
+      ),
+      true
+    );
+    assert.equal(
+      sameTarget(
+        { name: "After SaveAs", fileId: "file-2" },
+        unresolved,
+        undefined,
+        "creation-1"
+      ),
+      true
+    );
+  }
   assert.equal(
     sameTarget(
       { name: "First", fileId: "file-1" },
