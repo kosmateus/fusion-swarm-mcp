@@ -77,10 +77,9 @@ const buildWrapper = ({ data }: CadMethodBuildInput): string => {
   assertEmptyInput(data);
   return [
     "import json",
-    "from typing import cast",
     "if TYPE_CHECKING:",
     "    import adsk.core",
-    'doc = cast("adsk.core.Document", globals()["__swarm_document__"])',
+    'doc = _cad_document_cast("adsk.core.Document", globals()["__swarm_document__"])',
     "design = _cad_document_design(doc)",
     `print(json.dumps(_assembly_parts(doc, design, ${JSON.stringify(data)}), allow_nan=False))`,
     "",

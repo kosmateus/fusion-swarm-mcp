@@ -226,8 +226,18 @@ test("compiled caller consumes the exact non-activating Native document binding"
   );
   assert.match(
     prepared.request.code,
-    /cast\("adsk\.core\.Document", globals\(\)\["__swarm_document__"\]\)/
+    /_cad_document_cast\("adsk\.core\.Document", globals\(\)\["__swarm_document__"\]\)/
   );
+  assert.equal(
+    (
+      prepared.request.code.match(
+        /^from typing import cast as _cad_document_cast$/gm
+      ) ?? []
+    ).length,
+    1
+  );
+  assert.doesNotMatch(prepared.request.code, /^from typing import cast$/m);
+  assert.doesNotMatch(native.code, /from typing import cast\\n/);
   assert.match(prepared.request.code, /_cad_document_design/);
   assert.match(prepared.request.code, /def _assembly_parts\(/);
   assert.match(
