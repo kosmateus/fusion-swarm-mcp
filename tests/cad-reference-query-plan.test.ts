@@ -177,6 +177,7 @@ test("a body name query selects only its body candidate and query scope path", (
   });
   assert.equal(plan.candidateSymbol, "_reference_query_candidates_body");
   assert.equal(plan.scopeSymbol, "_reference_query_scope_root");
+  assert.equal(plan.frameValue, undefined);
   assert.equal(
     plan.candidateRunnerSymbol,
     "_reference_query_candidates_single"
@@ -202,6 +203,9 @@ test("a body name query selects only its body candidate and query scope path", (
       "def _entity_neighbors",
       "def _reference_query_candidates_face",
       "def _reference_query_candidates_feature",
+      "def _entity_frame(",
+      "def _entity_frame_target(",
+      "def _reference_query_frame_matrix_for_plan(",
       "allOccurrences",
       "component.features",
       "component.sketches",
@@ -633,7 +637,7 @@ print(json.dumps([
 });
 
 test("a concrete edge spatial query uses only the context-frame bounds path", async () => {
-  const prepared = prepare({
+  const plan = cadReferenceQueryPlan({
     kind: "edge",
     filters: {
       position: [1, 1, 1],
@@ -641,6 +645,8 @@ test("a concrete edge spatial query uses only the context-frame bounds path", as
       level: { axis: "z", value: 1 },
     },
   });
+  assert.equal(plan.frameValue, "context");
+  const prepared = preparePlan(plan);
   assertPayload(
     prepared.request.code,
     [

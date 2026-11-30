@@ -59,7 +59,7 @@ export interface CadReferenceQueryPlan {
   readonly queryRunnerSymbol: "_reference_query_query_for_plan";
   readonly queryKind: unknown;
   readonly queryFields: readonly string[];
-  readonly frameValue: unknown;
+  readonly frameValue?: unknown;
   readonly candidateSymbol: string;
   readonly scopeSymbol: string;
   readonly candidateRunnerSymbol?: string;
@@ -455,7 +455,11 @@ const planForQuery = (
       ...(query["unique"] === true ? [] : ["expect"]),
     ]),
   ];
-  const frameValue = Object.hasOwn(query, "frame") ? query["frame"] : "context";
+  const frameValue = Object.hasOwn(query, "frame")
+    ? query["frame"]
+    : hasFilter(referenceSteps, ["axis", "position", "bbox", "level"])
+      ? "context"
+      : undefined;
   const candidate = candidateFor(queryKind, targetScopeKind);
   const candidateSymbol =
     componentSelection?.candidateSymbol ??
