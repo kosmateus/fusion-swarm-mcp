@@ -331,6 +331,33 @@ test("Native exclusion preparation fails closed for invalid or inapplicable cons
   );
 });
 
+test("observed creation identity rejects empty and whitespace without redundant stripping", () => {
+  const prepared = preparePinnedPython(
+    'print("CALLER_RAN")',
+    { name: "Target", fileId: "target-file" },
+    "none",
+    false
+  );
+  assert.doesNotMatch(prepared.code, /_swarm_resolved_creation_id\.strip\(/);
+  for (const identity of [
+    "",
+    " ",
+    "\t",
+    "\n",
+    "id with space",
+    "-invalid",
+    "x".repeat(257),
+  ]) {
+    const result = run(
+      prepared.code,
+      `\napp.documents.items[2].creationId = ${JSON.stringify(identity)}\n`
+    );
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /DOCUMENT_IDENTITY_MISMATCH/);
+    assert.equal(result.stdout, "");
+  }
+});
+
 test("broker target matching blocks uncertain cross-kind aliases conservatively", () => {
   assert.equal(
     sameTarget(

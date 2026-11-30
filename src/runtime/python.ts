@@ -126,7 +126,7 @@ ${
   fileOnlyPin
     ? `_swarm_resolved_creation_id = _swarm_document.creationId
 if (
-    not _swarm_resolved_creation_id.strip()
+    not _swarm_resolved_creation_id
     or len(_swarm_resolved_creation_id) > 256
     or any(character.isspace() for character in _swarm_resolved_creation_id)
     or _swarm_resolved_creation_id.startswith("-")
