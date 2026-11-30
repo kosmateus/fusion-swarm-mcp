@@ -40,13 +40,9 @@ def _pose_delete_write_index(
 def pose_delete(
     attributes: "adsk.core.Attributes",
     name: str,
-    confirm: bool,
     document_name: str,
     creation_id: str,
 ) -> dict[str, object]:
-    if confirm is not True:
-        raise ValueError("This operation requires confirm: true")
-
     index = _pose_delete_read_index(attributes)
     if name not in index:
         raise ValueError("No saved pose named " + name)

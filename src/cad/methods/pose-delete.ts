@@ -61,7 +61,6 @@ const isRecord = (
 
 interface PoseDeleteInput {
   readonly name: string;
-  readonly confirm: true;
 }
 
 const readInput = (data: JsonValue): PoseDeleteInput => {
@@ -89,7 +88,7 @@ const readInput = (data: JsonValue): PoseDeleteInput => {
   if (typeof confirm !== "boolean") throw new Error("confirm must be boolean");
   if (confirm !== true)
     throw new Error("This operation requires confirm: true");
-  return { name, confirm };
+  return { name };
 };
 
 const poseDeleteTypingSources = [
@@ -134,13 +133,13 @@ export const cadMethod: CadMethodModule = {
       'doc = _cad_document_cast("adsk.core.Document", globals()["__swarm_document__"])',
       "design = _cad_document_design(doc)",
       'root = _cad_document_cast("object", design.rootComponent)',
-      "if root is None or not hasattr(root, 'attributes'):",
+      "if root is None:",
       "    raise ValueError('Pose manifest requires root-component attributes')",
-      'attributes_value = _cad_document_cast("object", getattr(root, "attributes"))',
+      'attributes_value = _cad_document_cast("object", getattr(root, "attributes", None))',
       "if attributes_value is None:",
       "    raise ValueError('Pose manifest requires root-component attributes')",
       'attributes = _cad_document_cast("adsk.core.Attributes", attributes_value)',
-      `print(_pose_delete_json.dumps(pose_delete(attributes, ${JSON.stringify(input.name)}, ${input.confirm ? "True" : "False"}, doc.name, doc.creationId), allow_nan=False))`,
+      `print(_pose_delete_json.dumps(pose_delete(attributes, ${JSON.stringify(input.name)}, doc.name, doc.creationId), allow_nan=False))`,
       "",
     ].join("\n");
   },

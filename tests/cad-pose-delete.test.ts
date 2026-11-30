@@ -40,7 +40,8 @@ const prepare = (
 const pythonHarness = (
   code: string,
   initialIndex?: string,
-  addResult: "attribute" | "none" | "false" = "attribute"
+  addResult: "attribute" | "none" | "false" = "attribute",
+  rootAttributes: "value" | "none" | "missing" = "value"
 ) => String.raw`
 import contextlib, io, json, sys, types
 
@@ -76,7 +77,21 @@ class Attributes:
 
 raw_index = ${initialIndex === undefined ? "None" : JSON.stringify(initialIndex)}
 attributes = Attributes(raw_index, ${JSON.stringify(addResult)})
-root = types.SimpleNamespace(attributes=attributes)
+class Root:
+    def __init__(self, value, mode):
+        self.value = value
+        self.mode = mode
+        self.attribute_reads = 0
+    @property
+    def attributes(self):
+        self.attribute_reads += 1
+        if self.mode == "missing":
+            raise AttributeError("attributes")
+        if self.mode == "none":
+            return None
+        return self.value
+
+root = Root(attributes, ${JSON.stringify(rootAttributes)})
 design = types.SimpleNamespace(rootComponent=root)
 adsk.fusion.Design = types.SimpleNamespace(
     cast=lambda value: value if value is design else None
@@ -119,6 +134,7 @@ try:
     outcome = {"result": json.loads(captured.getvalue())}
 except Exception as error:
     outcome = {"errorType": type(error).__name__, "error": str(error)}
+outcome["rootAttributeReads"] = root.attribute_reads
 outcome["indexReads"] = attributes.reads
 outcome["indexWrites"] = attributes.writes
 outcome["docIsBoundTarget"] = caller_globals.get("doc") is target
@@ -136,11 +152,18 @@ print(json.dumps(outcome))
 const runPython = (
   code: string,
   initialIndex?: string,
-  addResult: "attribute" | "none" | "false" = "attribute"
+  addResult: "attribute" | "none" | "false" = "attribute",
+  rootAttributes: "value" | "none" | "missing" = "value"
 ) => {
   const result = spawnSync(
     process.env["PYTHON"] ?? "python3",
-    ["-I", "-S", "-B", "-c", pythonHarness(code, initialIndex, addResult)],
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      pythonHarness(code, initialIndex, addResult, rootAttributes),
+    ],
     { encoding: "utf8", timeout: 15_000, maxBuffer: 1024 * 1024 }
   );
   assert.equal(result.error, undefined, result.error?.message);
@@ -149,6 +172,7 @@ const runPython = (
     readonly result?: Record<string, unknown>;
     readonly errorType?: string;
     readonly error?: string;
+    readonly rootAttributeReads: number;
     readonly docIsBoundTarget: boolean;
     readonly documentReads: number;
     readonly indexReads: readonly (readonly string[])[];
@@ -210,14 +234,14 @@ test("pose.delete emits the minimal input-specific closure and no-result Native 
     );
     assert.match(
       code,
-      /print\(_pose_delete_json\.dumps\(pose_delete\(attributes, "TargetPose", True, doc\.name, doc\.creationId\), allow_nan=False\)\)/
+      /print\(_pose_delete_json\.dumps\(pose_delete\(attributes, "TargetPose", doc\.name, doc\.creationId\), allow_nan=False\)\)/
     );
     assert.doesNotMatch(code, /print\(json\.dumps\(/);
 
     assert.match(code, /def _pose_delete_read_index\(/);
     assert.match(code, /def _pose_delete_write_index\(/);
     assert.match(code, /def pose_delete\(/);
-    assert.match(code, /if confirm is not True:/);
+    assert.doesNotMatch(code, /\bconfirm\b/);
     assert.match(code, /No saved pose named /);
     assert.match(code, /Pose manifest requires root-component attributes/);
     assert.match(code, /design\.rootComponent/);
@@ -225,6 +249,11 @@ test("pose.delete emits the minimal input-specific closure and no-result Native 
       code,
       /root = _cad_document_cast\("object", design\.rootComponent\)/
     );
+    assert.equal(
+      (code.match(/getattr\(root, "attributes", None\)/g) ?? []).length,
+      1
+    );
+    assert.doesNotMatch(code, /hasattr\(root, ['"]attributes['"]\)/);
     assert.doesNotMatch(code, /root_value|root = root_value/);
     assert.match(code, /attributes\.add\(/);
     assert.doesNotMatch(
@@ -270,6 +299,26 @@ test("pose.delete emits the minimal input-specific closure and no-result Native 
       "passed",
       JSON.stringify(certificate.report)
     );
+  }
+});
+
+test("pose.delete reads root attributes once and rejects missing or None attributes", () => {
+  const code = prepare().request.code;
+  const index = JSON.stringify({ TargetPose: { revision: 1 } });
+  const present = runPython(code, index);
+  assert.equal(present.error, undefined);
+  assert.equal(present.rootAttributeReads, 1);
+
+  for (const rootAttributes of ["none", "missing"] as const) {
+    const absent = runPython(code, index, "attribute", rootAttributes);
+    assert.equal(absent.errorType, "ValueError");
+    assert.equal(
+      absent.error,
+      "Pose manifest requires root-component attributes"
+    );
+    assert.equal(absent.rootAttributeReads, 1);
+    assert.deepEqual(absent.indexReads, []);
+    assert.deepEqual(absent.indexWrites, []);
   }
 });
 
