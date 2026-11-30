@@ -800,7 +800,7 @@ test(
 );
 
 test(
-  "client exposes only the typed broker operations and receives host client identity from its port call",
+  "client exposes only typed broker and source-free operation ports with host client identity",
   { skip: process.platform === "win32", timeout: 10_000 },
   async (t) => {
     const dir = directory(t);
@@ -835,6 +835,7 @@ test(
       "get",
       "status",
       "submit",
+      "submitOperation",
     ]);
     await client.get("trusted-host-client", "request-1");
     assert.deepEqual(received, [

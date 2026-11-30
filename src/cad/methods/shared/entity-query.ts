@@ -241,7 +241,7 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
     dependencies: [
       { symbol: "_ENTITY_PARAMETER_GROUP" },
       { symbol: "_cad_cast" },
-      { symbol: "_cad_parameter_snapshot_record" },
+      { symbol: "json" },
     ],
   },
   {

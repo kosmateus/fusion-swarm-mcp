@@ -620,4 +620,166 @@ test("real checker → private journal → Native protocol → Python → bound 
   } finally {
     fs.fsyncSync = fsync;
   }
+
+  assert.equal(executor.targetExclusionGuard, "creation-id-v1");
+  for (const excludedCid of ["target-b", "target-a"]) {
+    const fileRequest = {
+      requestId: `file-exclusion-${excludedCid}`,
+      code: 'print("FILE_CALLER_RAN")',
+      document: { name: "target-b", fileId: "file-target-b" },
+      activateDocument: false,
+    };
+    const fileInput = {
+      jobId: fileRequest.requestId,
+      request: fileRequest,
+      hashes: {
+        sourceHash: createHash("sha256").update(fileRequest.code).digest("hex"),
+        inputHash: createHash("sha256")
+          .update(JSON.stringify(fileRequest))
+          .digest("hex"),
+      },
+    };
+    const sourceBytes = await executor.prepare(fileInput);
+    const outcome = await executor.execute({
+      jobId: fileInput.jobId,
+      requestId: fileRequest.requestId,
+      document: fileRequest.document,
+      hashes: fileInput.hashes,
+      sourceBytes,
+      attempt: 1,
+      attemptId: randomUUID(),
+      quarantinedCreationIds: [excludedCid],
+    });
+    const emitted = nativePayloads.at(-1)!;
+    assert.match(emitted, /DOCUMENT_QUARANTINED/);
+    const record = JSON.parse(
+      fs.readFileSync(
+        path.join(
+          directory,
+          "native-execution",
+          `${createHash("sha256").update(fileInput.jobId).digest("hex")}.json`
+        ),
+        "utf8"
+      )
+    );
+    assert.deepEqual(record.quarantinedCreationIds, [excludedCid]);
+    assert.deepEqual(record.hashes, fileInput.hashes);
+    assert.equal(
+      record.wireHash,
+      createHash("sha256").update(emitted).digest("hex")
+    );
+    if (excludedCid === "target-b") {
+      assert.equal(outcome.kind, "failed");
+      assert.doesNotMatch(JSON.stringify(outcome), /FILE_CALLER_RAN/);
+    } else {
+      assert.equal(outcome.kind, "completed", JSON.stringify(outcome));
+      if (outcome.kind === "completed")
+        assert.deepEqual(outcome.result, {
+          stdout: "FILE_CALLER_RAN\n",
+          stderr: "",
+          returnValue: null,
+        });
+    }
+  }
+
+  const contextPrelude = [
+    "from typing import TYPE_CHECKING, Protocol",
+    "if TYPE_CHECKING:",
+    "    import adsk.core",
+    "    class HostSelectedType(Protocol):",
+    "        @property",
+    "        def name(self) -> str: ...",
+    "",
+  ].join("\n");
+  const contextual = createNativeExecutor({
+    directory,
+    runtime,
+    admission,
+    client,
+    assertOwner: () => {},
+    resolveAdmissionContext: async () => ({
+      buildId: "a".repeat(64),
+      contextHash: createHash("sha256").update(contextPrelude).digest("hex"),
+      operationInputHash: "c".repeat(64),
+      typeCheckPrelude: contextPrelude,
+    }),
+  });
+  const contextRequest = {
+    requestId: "host-typing-context",
+    document: { name: "target-b", fileId: "file-target-b" },
+    activateDocument: false,
+    documentBinding: "__swarm_document__" as const,
+    resultMode: "none" as const,
+    code: [
+      '__swarm_document__: "adsk.core.Document"',
+      'def selected_name(value: "HostSelectedType") -> str:',
+      "    return value.name",
+      "def run() -> None:",
+      "    print(selected_name(__swarm_document__))",
+      "run()",
+      "",
+    ].join("\n"),
+  };
+  const contextInput = {
+    jobId: contextRequest.requestId,
+    request: contextRequest,
+    hashes: {
+      inputHash: createHash("sha256")
+        .update(JSON.stringify(contextRequest))
+        .digest("hex"),
+      sourceHash: createHash("sha256")
+        .update(contextRequest.code)
+        .digest("hex"),
+    },
+  };
+  const contextBytes = await contextual.prepare(contextInput);
+  const contextualOutcome = await contextual.execute({
+    jobId: contextInput.jobId,
+    requestId: contextRequest.requestId,
+    document: contextRequest.document,
+    sourceBytes: contextBytes,
+    hashes: contextInput.hashes,
+    attempt: 1,
+    attemptId: randomUUID(),
+    quarantinedCreationIds: ["target-a"],
+  });
+  assert.equal(
+    contextualOutcome.kind,
+    "completed",
+    JSON.stringify(contextualOutcome)
+  );
+  if (contextualOutcome.kind === "completed")
+    assert.deepEqual(contextualOutcome.result, {
+      stdout: "target-b\n",
+      stderr: "",
+      returnValue: null,
+    });
+  const contextWire = nativePayloads.at(-1)!;
+  assert.doesNotMatch(
+    contextWire,
+    /class HostSelectedType|import TYPE_CHECKING/
+  );
+  const contextRecord = JSON.parse(
+    fs.readFileSync(
+      path.join(
+        directory,
+        "native-execution",
+        `${createHash("sha256").update(contextInput.jobId).digest("hex")}.json`
+      ),
+      "utf8"
+    )
+  );
+  assert.equal(
+    contextRecord.admissionContext.contextHash,
+    createHash("sha256").update(contextPrelude).digest("hex")
+  );
+  assert.equal(
+    contextRecord.admissionContext.operationInputHash,
+    "c".repeat(64)
+  );
+  assert.equal(
+    contextRecord.wireHash,
+    createHash("sha256").update(contextWire).digest("hex")
+  );
+  assert.notEqual(contextRecord.admissionHash, contextRecord.wireHash);
 });

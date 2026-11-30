@@ -5,6 +5,13 @@ import { decodeAdmissionJson } from "../native/admission-json";
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
+const exactIdentity = (value: unknown): value is string =>
+  typeof value === "string" &&
+  value.trim().length > 0 &&
+  value.length <= 256 &&
+  !/\s/.test(value) &&
+  !value.startsWith("-");
+
 /** Native execute_python protocol, not arbitrary stdout interpreted as a receipt. */
 export const decodeNativeExecution = (
   result: Record<string, unknown>,
@@ -44,13 +51,21 @@ export const decodeNativeExecution = (
   )
     throw new Error("Native execution success has no bound receipt");
   const receipt = decodeAdmissionJson(payload["return_value"]);
+  const receiptDocument =
+    object(receipt) && object(receipt["document"]) ? receipt["document"] : null;
+  const resolvedCreationId = receiptDocument?.["creationId"];
   if (
     !object(receipt) ||
     receipt["swarmSourceHash"] !== expected.sourceHash ||
     receipt["pid"] !== expected.pid ||
-    !object(receipt["document"]) ||
-    receipt["document"]["name"] !== expected.document.name ||
-    receipt["document"]["creationId"] !== expected.document.creationId ||
+    !receiptDocument ||
+    receiptDocument["name"] !== expected.document.name ||
+    !exactIdentity(resolvedCreationId) ||
+    (expected.document.creationId !== undefined &&
+      resolvedCreationId !== expected.document.creationId) ||
+    (expected.document.creationId === undefined &&
+      (receiptDocument["fileId"] !== expected.document.fileId ||
+        receiptDocument["version"] !== expected.document.version)) ||
     !(
       receipt["returnValue"] === null ||
       typeof receipt["returnValue"] === "string"
@@ -66,5 +81,6 @@ export const decodeNativeExecution = (
       stderr: payload["stderr"],
       returnValue: receipt["returnValue"],
     },
+    resolvedCreationId,
   };
 };

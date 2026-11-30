@@ -7,6 +7,7 @@ import type {
   ExecutionOutcome,
   ExecutorPort,
   PhysicalTurn,
+  PrepareRequest,
   RecoveryRequest,
   TerminalExecution,
 } from "../broker/executor";
@@ -21,6 +22,7 @@ import type {
 import { preparePinnedPython } from "./python";
 import { decodeNativeExecution } from "./execution-result";
 import { createWireCapture } from "./wire-capture";
+import type { ExecuteRequest } from "../contracts";
 
 interface ExecutionRecord {
   version: 1;
@@ -32,6 +34,13 @@ interface ExecutionRecord {
   document: DispatchRequest["document"];
   binding: PhysicalTurnBinding;
   wireHash: string;
+  admissionHash?: string;
+  admissionContext?: {
+    readonly buildId: string;
+    readonly contextHash: string;
+    readonly operationInputHash?: string;
+  };
+  quarantinedCreationIds?: readonly string[];
   outcome?: TerminalExecution;
   notDispatched?: true;
 }
@@ -68,6 +77,15 @@ export const createNativeExecutor = (options: {
   admission: ReturnType<typeof createPythonAdmission>;
   assertOwner(): void;
   client?: ReturnType<typeof createNativeMcpClient>;
+  resolveAdmissionContext?: (input: PrepareRequest) => Promise<
+    | {
+        readonly buildId: string;
+        readonly contextHash: string;
+        readonly operationInputHash?: string;
+        readonly typeCheckPrelude?: string;
+      }
+    | undefined
+  >;
 }): ExecutorPort & { needsPhysicalRefresh(): boolean } => {
   const directory = path.join(options.directory, "native-execution");
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -90,12 +108,20 @@ export const createNativeExecutor = (options: {
     string,
     {
       code: string;
+      admissionCode: string;
+      admissionContext?: {
+        readonly buildId: string;
+        readonly contextHash: string;
+        readonly operationInputHash?: string;
+      };
+      typeCheckPrelude?: string;
       sourceHash: string;
       wireHash: string;
       certificate: PythonAdmissionCertificate;
       requestId: string;
       inputHash: string;
       document: DispatchRequest["document"];
+      request: ExecuteRequest;
     }
   >();
   const client =
@@ -223,30 +249,58 @@ export const createNativeExecutor = (options: {
   };
 
   return {
+    targetExclusionGuard: "creation-id-v1",
     needsPhysicalRefresh: () => pendingPhysicalTurn && !dispatching,
     prepare: async (input) => {
       options.assertOwner();
       const source = Buffer.from(input.request.code, "utf8");
       if (hash(source) !== input.hashes.sourceHash)
         throw new Error("Submitted Python source hash changed");
+      const context = await options.resolveAdmissionContext?.(input);
+      options.assertOwner();
+      if (
+        context &&
+        (!/^[a-f0-9]{64}$/.test(context.buildId) ||
+          context.contextHash !== hash(context.typeCheckPrelude ?? "") ||
+          (context.operationInputHash !== undefined &&
+            !/^[a-f0-9]{64}$/.test(context.operationInputHash)))
+      )
+        throw new Error("Trusted Python admission context hash changed");
       const wrapper = preparePinnedPython(
         input.request.code,
         input.request.document,
         input.request.resultMode,
         input.request.activateDocument,
-        input.request.documentBinding
+        input.request.documentBinding,
+        [],
+        context?.typeCheckPrelude
       );
       const certificate = await options.admission.check(
-        options.admission.prepare(wrapper.code)
+        options.admission.prepare(wrapper.admissionCode)
       );
       options.assertOwner();
-      certificate.fence(wrapper.code);
+      certificate.fence(wrapper.admissionCode);
       prepared.set(input.jobId, {
         ...wrapper,
+        ...(context === undefined
+          ? {}
+          : {
+              admissionContext: {
+                buildId: context.buildId,
+                contextHash: context.contextHash,
+                ...(context.operationInputHash === undefined
+                  ? {}
+                  : { operationInputHash: context.operationInputHash }),
+              },
+              ...(context.typeCheckPrelude === undefined
+                ? {}
+                : { typeCheckPrelude: context.typeCheckPrelude }),
+            }),
         certificate,
         requestId: input.request.requestId,
         inputHash: input.hashes.inputHash,
         document: structuredClone(input.request.document),
+        request: structuredClone(input.request),
       });
       return source;
     },
@@ -257,7 +311,7 @@ export const createNativeExecutor = (options: {
         throw new Error("Native executor already has an SDK dispatch");
       dispatching = true;
       try {
-        const item = prepared.get(input.jobId);
+        let item = prepared.get(input.jobId);
         if (
           !item ||
           item.sourceHash !== input.hashes.sourceHash ||
@@ -274,6 +328,29 @@ export const createNativeExecutor = (options: {
           throw new Error(
             "Native executor has not proven the preceding SDK turn released"
           );
+        // Exclusions belong to this physical turn, not the earlier preparation.
+        // Admit the exact final bytes again before any Native intent or SDK call.
+        const quarantinedCreationIds = Object.freeze([
+          ...(input.quarantinedCreationIds ?? []),
+        ]);
+        if (quarantinedCreationIds.length > 0) {
+          const wrapper = preparePinnedPython(
+            item.request.code,
+            item.request.document,
+            item.request.resultMode,
+            item.request.activateDocument,
+            item.request.documentBinding,
+            quarantinedCreationIds,
+            item.typeCheckPrelude
+          );
+          const certificate = await options.admission.check(
+            options.admission.prepare(wrapper.admissionCode)
+          );
+          options.assertOwner();
+          certificate.fence(wrapper.admissionCode);
+          item = { ...item, ...wrapper, certificate };
+        }
+        const checked = item;
         const binding = runtime.physical.bindPhysicalTurn({
           physicalRequestId: attempt.attemptId,
           documentSelector: input.document,
@@ -286,9 +363,23 @@ export const createNativeExecutor = (options: {
           hashes: structuredClone(input.hashes),
           document: structuredClone(input.document),
           binding,
-          wireHash: item.wireHash,
+          wireHash: checked.wireHash,
+          ...(checked.admissionContext === undefined
+            ? {}
+            : {
+                admissionContext: checked.admissionContext,
+                admissionHash: hash(checked.admissionCode),
+              }),
+          ...(quarantinedCreationIds.length === 0
+            ? {}
+            : { quarantinedCreationIds }),
         };
-        item.certificate.fence(item.code);
+        const fence = () => {
+          checked.certificate.fence(checked.admissionCode);
+          if (hash(checked.code) !== checked.wireHash)
+            throw new Error("Native checked wire bytes changed");
+        };
+        fence();
         options.assertOwner();
         prepared.delete(input.jobId);
         let intentWritten = false;
@@ -300,11 +391,11 @@ export const createNativeExecutor = (options: {
             () =>
               client.execute(
                 input.jobId,
-                item.code,
+                checked.code,
                 input.timeoutMs ?? 125_000,
                 () => {
                   options.assertOwner();
-                  item.certificate.fence(item.code);
+                  fence();
                   durable(recordFile(input.jobId), record, true);
                   durable(activeFile, { jobId: input.jobId });
                   outstanding = record;
@@ -317,7 +408,7 @@ export const createNativeExecutor = (options: {
               "Native transport skipped its final dispatch fence"
             );
           const decoded = decodeNativeExecution(response, {
-            sourceHash: item.sourceHash,
+            sourceHash: checked.sourceHash,
             document: input.document,
             pid: runtime.info().physicalRuntime.pid,
           });
@@ -365,6 +456,10 @@ export const createNativeExecutor = (options: {
           reason:
             "Native execution lacks a bound terminal result or SDK release",
           turn,
+          ...(outcome?.kind === "completed" &&
+          outcome.resolvedCreationId !== undefined
+            ? { resolvedCreationId: outcome.resolvedCreationId }
+            : {}),
         };
       } finally {
         dispatching = false;
@@ -396,7 +491,15 @@ export const createNativeExecutor = (options: {
           outcome: record.outcome,
           turn,
         };
-      return { ...input, kind: "unresolved", turn };
+      return {
+        ...input,
+        kind: "unresolved",
+        turn,
+        ...(record.outcome?.kind === "completed" &&
+        record.outcome.resolvedCreationId !== undefined
+          ? { resolvedCreationId: record.outcome.resolvedCreationId }
+          : {}),
+      };
     },
   };
 };

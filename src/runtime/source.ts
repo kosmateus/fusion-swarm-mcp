@@ -9,7 +9,7 @@ const fingerprint = (root: string): string => {
   const hash = createHash("sha256");
   let files = 0;
   let bytes = 0;
-  const visit = (file: string) => {
+  const visit = (file: string, pythonOnly = false) => {
     const relative = path.relative(root, file).split(path.sep).join("/");
     // SDK snapshots are produced during startup and have their own exact-byte
     // admission fence. They are not the executable build being pinned here.
@@ -24,11 +24,12 @@ const fingerprint = (root: string): string => {
       throw new Error("Runtime resources must not be symlinks");
     if (stat.isDirectory()) {
       for (const name of fs.readdirSync(file).sort())
-        visit(path.join(file, name));
+        visit(path.join(file, name), pythonOnly);
       return;
     }
     if (!stat.isFile())
       throw new Error("Runtime resource must be a regular file");
+    if (pythonOnly && !file.endsWith(".py")) return;
     if (file.endsWith(".d.ts") || file.endsWith(".map")) return;
     if (++files > 4096 || (bytes += stat.size) > 32 * 1024 * 1024)
       throw new Error("Executable resource inventory exceeds its bounds");
@@ -40,6 +41,9 @@ const fingerprint = (root: string): string => {
   visit(path.join(root, "dist"));
   const runtime = path.join(root, "runtime");
   if (fs.existsSync(runtime)) visit(runtime);
+  // Host-side CAD compilation reads these Python resources, not only dist JS.
+  const cadSources = path.join(root, "src/cad");
+  if (fs.existsSync(cadSources)) visit(cadSources, true);
   const bootstrap = path.join(root, "scripts/sdk");
   if (fs.existsSync(bootstrap)) visit(bootstrap);
   return hash.digest("hex");

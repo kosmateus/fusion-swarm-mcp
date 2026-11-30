@@ -9,12 +9,23 @@ export type JsonValue =
 export type ResultMode = "capture" | "none";
 
 /** A target pin, not permission to select another document after admission. */
-export interface DocumentPin {
-  readonly name: string;
-  readonly creationId: string;
-  readonly fileId?: string;
-  readonly version?: number;
-}
+export type DocumentPin = { readonly name: string } & (
+  | {
+      readonly creationId: string;
+      readonly fileId?: never;
+      readonly version?: never;
+    }
+  | {
+      readonly creationId: string;
+      readonly fileId: string;
+      readonly version?: number;
+    }
+  | {
+      readonly creationId?: never;
+      readonly fileId: string;
+      readonly version?: number;
+    }
+);
 
 export interface ExecuteRequest {
   readonly requestId: string;
@@ -27,6 +38,17 @@ export interface ExecuteRequest {
   readonly activateDocument?: boolean;
   /** Explicit globals key for the checked target handle; requires background execution. */
   readonly documentBinding?: "__swarm_document__";
+}
+
+/** A local operation handled by the coordinator layer, not by the CAD broker core. */
+export interface CoordinatorRequest {
+  readonly operationId: string;
+  readonly input: JsonValue;
+}
+
+/** Public callers use the same local coordinator port over MCP and CLI. */
+export interface CoordinatorPort {
+  execute(request: CoordinatorRequest): Promise<JsonValue>;
 }
 
 export type JobState =
