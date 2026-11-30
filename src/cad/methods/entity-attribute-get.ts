@@ -11,6 +11,7 @@ import {
 import {
   cadEntityContextDefinitions,
   cadEntityContextSources,
+  cadEntityContextMethodProjection,
   cadEntityContextTypingSources,
   cadEntityQueryContextDefinitions,
   cadEntityQueryContextSources,
@@ -111,6 +112,16 @@ const documentTypingSources = [
     ["Callable", "_CadProducts"].includes(symbol)
   ),
 ];
+const cadContextProjection = cadEntityContextMethodProjection([
+  "resolve",
+  "ref",
+]);
+const attributeCollectionTypingSource = {
+  id: "entity.attribute.get.type.attribute-collection",
+  filename,
+  symbol: "_AttributeCollection",
+  typeOnly: true,
+} as const;
 
 const referencePlan = (input: CadMethodBuildInput): EntityAttributeGetPlan => {
   if (parameterNameInput(input)) return "parameter-name";
@@ -268,25 +279,63 @@ export const cadMethod: CadMethodModule = {
     ...cadEntityQuerySources,
     ...attributeSources,
   ],
-  typingSources: (input) =>
-    referencePlan(input) === "parameter-name"
+  selectSourcePlan: (input) => {
+    const plan = referencePlan(input);
+    return {
+      definitions: [
+        ...cadDocumentPinDefinitions,
+        ...(plan === "basic"
+          ? cadContextProjection.definitions
+          : plan === "query"
+            ? cadEntityContextDefinitions
+            : cadEntityContextDefinitions.filter(
+                ({ symbol }) => symbol === "json"
+              )),
+        ...cadEntityQueryContextDefinitions,
+        ...cadEntityQueryDefinitions,
+        ...attributeDefinitions,
+      ],
+      sources: [
+        ...cadDocumentPinSources,
+        ...(plan === "basic"
+          ? cadContextProjection.sources
+          : plan === "query"
+            ? cadEntityContextSources
+            : cadEntityContextSources.filter(
+                ({ symbol }) => symbol === "json"
+              )),
+        ...cadEntityQueryContextSources,
+        ...cadEntityQuerySources,
+        ...attributeSources,
+      ],
+    };
+  },
+  typingSources: (input) => {
+    const plan = referencePlan(input);
+    if (plan === "basic") return [];
+    if (plan === "parameter-name")
+      return [
+        ...documentTypingSources,
+        ...parameterProtocolTypingSources,
+        ...parameterAttributeTypingSources,
+      ];
+    return [
+      ...documentTypingSources,
+      ...cadEntityContextTypingSources,
+      ...cadEntityQueryTypingSources,
+      ...parameterAttributeTypingSources,
+      attributeCollectionTypingSource,
+    ];
+  },
+  typeCheckSources: (input) =>
+    referencePlan(input) === "basic"
       ? [
           ...documentTypingSources,
-          ...parameterProtocolTypingSources,
+          ...cadContextProjection.typeCheckSources,
           ...parameterAttributeTypingSources,
+          attributeCollectionTypingSource,
         ]
-      : [
-          ...documentTypingSources,
-          ...cadEntityContextTypingSources,
-          ...cadEntityQueryTypingSources,
-          ...parameterAttributeTypingSources,
-          {
-            id: "entity.attribute.get.type.attribute-collection",
-            filename,
-            symbol: "_AttributeCollection",
-            typeOnly: true,
-          },
-        ],
+      : [],
   buildWrapper: (input) => {
     const plan = referencePlan(input);
     if (plan !== "parameter-name")

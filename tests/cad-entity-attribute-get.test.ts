@@ -98,7 +98,42 @@ const document = {
   creationId: "eed0494a-6d62-41c8-b9f1-d9d71d32b04d",
 };
 
-test("registered method compiles its pinned basic-reference payload", () => {
+const basicPayloadSnapshot = JSON.parse(
+  fs.readFileSync(
+    path.join(
+      root,
+      "tests/fixtures/cad-entity-attribute-get-basic-payload.snapshot.json"
+    ),
+    "utf8"
+  )
+) as {
+  readonly byteLength: number;
+  readonly sourceHash: string;
+  readonly cadContextMethods: readonly string[];
+};
+
+const classMethods = (code: string, className: string): readonly string[] => {
+  const inspected = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      [
+        "import ast, json, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        `cls = next(node for node in ast.walk(tree) if isinstance(node, ast.ClassDef) and node.name == ${JSON.stringify(className)})`,
+        "print(json.dumps([node.name for node in cls.body if isinstance(node, ast.FunctionDef)]))",
+      ].join("\n"),
+    ],
+    { encoding: "utf8", input: code }
+  );
+  assert.equal(inspected.status, 0, inspected.stderr);
+  return JSON.parse(inspected.stdout) as string[];
+};
+
+test("registered method compiles its pinned projected basic-reference payload", async () => {
   const data = {
     ref: { kind: "component", name: "root" },
     group: "FMCAD_COVERAGE_attribute_get_8f449d2b4f",
@@ -107,6 +142,7 @@ test("registered method compiles its pinned basic-reference payload", () => {
   const runtime = createCadRuntime({
     sourceRoot: root,
     methods: [cadMethod],
+    detachTypeCheckSources: true,
   });
   const prepared = runtime.prepare({
     operation: "entity.attribute.get",
@@ -115,6 +151,11 @@ test("registered method compiles its pinned basic-reference payload", () => {
   });
 
   assert.equal(entityAttributeGetReferencePlan(data.ref), "basic");
+  assert.equal(
+    Buffer.byteLength(prepared.request.code),
+    basicPayloadSnapshot.byteLength
+  );
+  assert.equal(prepared.sourceHash, basicPayloadSnapshot.sourceHash);
   assert.match(prepared.request.code, /def entity_attribute_get\(/);
   assert.match(prepared.request.code, /def _cad_document_pin_fields\(/);
   assert.match(prepared.request.code, /def _cad_document_target_identity\(/);
@@ -128,6 +169,34 @@ test("registered method compiles its pinned basic-reference payload", () => {
     prepared.request.code,
     /_CadQueryContext|_entity_resolve_reference|entity_attribute_set|fmcad\.adapters/
   );
+  assert.deepEqual(
+    classMethods(prepared.request.code, "CadContext"),
+    basicPayloadSnapshot.cadContextMethods
+  );
+  assert.doesNotMatch(prepared.request.code, /if TYPE_CHECKING:/);
+  assert.ok(prepared.typeCheckPrelude);
+  assert.deepEqual(
+    classMethods(prepared.typeCheckPrelude, "CadContextRuntimeInterface"),
+    ["resolve"]
+  );
+
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding,
+    [],
+    prepared.typeCheckPrelude
+  );
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  const checked = await admission.check(
+    admission.prepare(native.admissionCode)
+  );
+  assert.equal(checked.report.status, "passed");
+  assert.deepEqual(checked.report.diagnostics, []);
 });
 
 test("direct and nested alias query scenarios compile the exact pinned query wire", async () => {
