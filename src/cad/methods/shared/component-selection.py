@@ -43,6 +43,10 @@ _COMPONENT_FILTER_FIELDS = (
 _COMPONENT_GEOMETRY_INVALID: tuple[str, ...] = ()
 
 
+def _component_scope_root(ctx: "CadContext") -> tuple["JsonObject", "adsk.fusion.Component", "adsk.fusion.Occurrence | None"]:
+    return {}, ctx.root, None
+
+
 def _component_scope(ctx: "CadContext", data: "JsonObject") -> tuple["JsonObject", "adsk.fusion.Component", "adsk.fusion.Occurrence | None"]:
     scope = _entity_json_object(data.get('scope', {}), 'scope')
     _entity_fields(scope, optional=('component', 'occurrence'))

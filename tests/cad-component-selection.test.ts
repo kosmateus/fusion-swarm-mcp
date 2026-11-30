@@ -14,10 +14,15 @@ const document = {
 
 const preparedCode = (
   query: JsonValue,
-  body: readonly string[],
+  body:
+    | readonly string[]
+    | ((
+        plan: ReturnType<typeof cadComponentSelectionPlan>
+      ) => readonly string[]),
   extraRoots: readonly string[] = []
 ) => {
   const plan = cadComponentSelectionPlan(query);
+  const statements = typeof body === "function" ? body(plan) : body;
   const runtime = createCadRuntime({
     sourceRoot: process.cwd(),
     methods: [
@@ -28,7 +33,7 @@ const preparedCode = (
         definitions: plan.definitions,
         sources: plan.sources,
         typingSources: plan.typingSources,
-        buildWrapper: () => [...body, ""].join("\n"),
+        buildWrapper: () => [...statements, ""].join("\n"),
       },
     ],
   });
@@ -79,7 +84,6 @@ test("name-only component plan emits selection and name predicates, not snapshot
     "        self.root = _cad_cast('adsk.fusion.Component', Component('root'))",
     "        self.components = _cad_cast('list[CadEntity]', [self.root, Component('Source'), Component('Other')])",
     "    def assert_identity(self) -> None: return None",
-    "    def _scope(self, data: 'JsonObject') -> 'tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None]': return self.root, None",
     "    def _entities(self, kind: 'str | None', _component: 'adsk.fusion.Component | None' = None, _occurrence: 'adsk.fusion.Occurrence | None' = None) -> 'Sequence[CadEntity]':",
     "        assert kind == 'component'",
     "        return self.components",
@@ -92,8 +96,8 @@ test("name-only component plan emits selection and name predicates, not snapshot
     "filters = _component_filter_fields(query.get('filters', {}))",
     "normalized = _component_filter_values(filters, [('name', _entity_name_filter)])",
     "tolerance, angle_tolerance = _component_tolerance_values(context, filters)",
-    "scope, component, occurrence = _component_scope(context, query)",
-    "frame = _component_query_frame(query)",
+    "scope, component, occurrence = _component_scope_root(context)",
+    "assert scope == {} and component is context.root and occurrence is None",
     "_component_query_identity(context)",
     "candidates = _component_global_candidates(context, component, occurrence)",
     "matches = _component_matches(candidates, [lambda entity: _entity_name_reasons(getattr(entity, 'name', None), _cad_cast('str', normalized['name']))])",
@@ -104,16 +108,18 @@ test("name-only component plan emits selection and name predicates, not snapshot
   ]);
 
   assert.equal(plan.candidateSymbol, "_component_global_candidates");
+  assert.equal(plan.scopeSymbol, "_component_scope_root");
+  assert.equal(plan.frameSymbol, undefined);
+  assert.equal(plan.frameValue, "context");
   assert.deepEqual(plan.filterKeys, ["name"]);
   for (const required of [
-    "def _component_scope(",
+    "def _component_scope_root(",
     "def _component_global_candidates(",
     "def _component_matches(",
     "def _component_filter_fields(",
     "def _component_filter_values(",
     "def _component_query_fields(",
     "def _component_query_identity(",
-    "def _component_query_frame(",
     "def _component_tolerance_values(",
     "def _entity_name_filter(",
     "def _entity_name_reasons(",
@@ -121,6 +127,16 @@ test("name-only component plan emits selection and name predicates, not snapshot
   ]) {
     assert.ok(code.includes(required), required);
   }
+  for (const excluded of [
+    "def _component_scope(",
+    "def _cad_context_scope(",
+    "def _component_query_frame(",
+    "_component_query_frame(",
+  ]) {
+    assert.equal(code.includes(excluded), false, excluded);
+  }
+  assert.doesNotMatch(code, /^\s+def _scope\(/m);
+  assert.doesNotMatch(code, /getattr\(ctx, ['"]_scope['"]\)/);
   for (const excluded of [
     "def _entity_query(",
     "def _entity_describe(",
@@ -175,8 +191,10 @@ test("candidate plan selects only the scope and instance path used by the query"
   });
 
   assert.equal(global.candidateSymbol, "_component_global_candidates");
+  assert.equal(global.scopeSymbol, "_component_scope_root");
   assert.equal(instances.candidateSymbol, "_component_instance_candidates");
   assert.equal(scoped.candidateSymbol, "_component_scoped_candidate");
+  assert.equal(scoped.scopeSymbol, "_component_scope");
   assert.equal(targeted.scopeSymbol, "_component_scope_target");
   assert.equal(targeted.candidateSymbol, "_component_target_single_candidate");
   assert.equal(
@@ -230,7 +248,57 @@ test("candidate plan selects only the scope and instance path used by the query"
   }
 });
 
+test("an explicit empty scope keeps its validator and scope resolver", async () => {
+  const query = { kind: "component", scope: {} };
+  const { plan, code } = preparedCode(query, [
+    "class Component: pass",
+    "component = Component()",
+    "class Context:",
+    "    root = component",
+    "    def assert_identity(self) -> None: return None",
+    "    def _scope(self, data: 'JsonObject'):",
+    "        assert data == {}",
+    "        return component, None",
+    "    def length(self, expression: object) -> float: return 0.001",
+    "    def angle(self, expression: object) -> float: return 0.01",
+    "context = _cad_cast('CadContext', Context())",
+    "query = _cad_cast('JsonObject', {'kind': 'component', 'scope': {}})",
+    "scope, resolved, occurrence = _component_scope(context, query)",
+    "assert scope == {} and resolved is component and occurrence is None",
+    "print('EXPLICIT_EMPTY_SCOPE_VALIDATED')",
+  ]);
+
+  assert.equal(plan.scopeSymbol, "_component_scope");
+  assert.match(code, /def _component_scope\(/);
+  assert.match(code, /def _cad_context_scope\(/);
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(code));
+  const execution = runPython(code);
+  assert.equal(execution.status, 0, execution.stderr);
+  assert.match(execution.stdout, /EXPLICIT_EMPTY_SCOPE_VALIDATED/);
+});
+
 test("frame and nested-adjacency plans select only concrete resolver capabilities", async () => {
+  const defaultContextFrame = preparedCode(
+    {
+      kind: "component",
+      filters: {
+        bbox: {
+          min: ["0 cm", "0 cm", "0 cm"],
+          max: ["1 cm", "1 cm", "1 cm"],
+        },
+      },
+    },
+    ["print('DEFAULT_CONTEXT_FRAME')"]
+  );
+  assert.equal(defaultContextFrame.plan.frameSymbol, undefined);
+  assert.equal(defaultContextFrame.plan.frameValue, "context");
+  assert.equal(defaultContextFrame.plan.boundsSymbol, "_component_bounds");
+  assert.match(defaultContextFrame.code, /def _component_bounds\(/);
+  assert.doesNotMatch(defaultContextFrame.code, /def _component_query_frame\(/);
+
   const rootFrame = preparedCode(
     {
       kind: "component",
@@ -287,14 +355,27 @@ test("frame and nested-adjacency plans select only concrete resolver capabilitie
   assert.doesNotMatch(sketchFrame.code, /def _component_frame_datum_target\(/);
   assert.doesNotMatch(sketchFrame.code, /def _entity_frame_target\(/);
 
-  const invalidFrame = preparedCode({ kind: "component", frame: "unknown" }, [
-    "print('INVALID_FRAME_PLAN')",
-  ]);
+  const invalidFrame = preparedCode(
+    { kind: "component", frame: "unknown" },
+    (plan) => [
+      "query = _cad_cast('JsonObject', {'kind': 'component', 'frame': 'unknown'})",
+      `frame = ${plan.frameSymbol}(query)`,
+      "try:",
+      "    _component_frame_invalid_name(_cad_cast('CadContext', object()), frame)",
+      "except ValueError as error:",
+      "    assert str(error) == 'frame must be context, component, root, or a frame descriptor'",
+      "else:",
+      "    raise AssertionError('invalid explicit frame accepted')",
+      "print('INVALID_FRAME_REJECTED')",
+    ]
+  );
   assert.equal(
     invalidFrame.plan.frameTargetSymbol,
     "_component_frame_invalid_name"
   );
+  assert.equal(invalidFrame.plan.frameSymbol, "_component_query_frame");
   assert.match(invalidFrame.code, /def _component_frame_invalid_name\(/);
+  assert.match(invalidFrame.code, /def _component_query_frame\(/);
   assert.doesNotMatch(invalidFrame.code, /def _entity_frame_target\(/);
 
   const adjacencyWithoutRefs = preparedCode(
@@ -341,11 +422,16 @@ test("frame and nested-adjacency plans select only concrete resolver capabilitie
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
   });
+  await admission.check(admission.prepare(defaultContextFrame.code));
   await admission.check(admission.prepare(rootFrame.code));
   await admission.check(admission.prepare(datumFrame.code));
   await admission.check(admission.prepare(sketchFrame.code));
+  await admission.check(admission.prepare(invalidFrame.code));
   await admission.check(admission.prepare(adjacencyWithoutRefs.code));
   await admission.check(admission.prepare(adjacencyWithRefs.code));
+  const invalidFrameExecution = runPython(invalidFrame.code);
+  assert.equal(invalidFrameExecution.status, 0, invalidFrameExecution.stderr);
+  assert.match(invalidFrameExecution.stdout, /INVALID_FRAME_REJECTED/);
 });
 
 test("specialized component frame targets match the frozen resolver", () => {
@@ -481,7 +567,7 @@ test("component candidates match frozen global, scoped, and instance paths", () 
         : `${selector}(context, component, occurrence)`;
     const { plan, code } = preparedCode(
       query,
-      [
+      (plan) => [
         "import json",
         "class Component:",
         "    def __init__(self, name: str) -> None:",
@@ -516,7 +602,9 @@ test("component candidates match frozen global, scoped, and instance paths", () 
         "    def resolve(self, ref: object, kind: 'str | None' = None) -> 'CadEntity': raise AssertionError('unexpected resolution')",
         "context = _cad_cast('CadContext', Context())",
         `query = _cad_cast('JsonObject', json.loads(${JSON.stringify(input)}))`,
-        "scope, component, occurrence = _component_scope(context, query)",
+        plan.scopeSymbol === "_component_scope_root"
+          ? `scope, component, occurrence = ${plan.scopeSymbol}(context)`
+          : `scope, component, occurrence = ${plan.scopeSymbol}(context, query)`,
         `selected = ${selection}`,
         "frozen = _entity_candidates(context, query)",
         `assert [entity.name for entity in selected] == ${JSON.stringify(expected)}`,

@@ -34,6 +34,11 @@ const componentDefinitions: readonly CadSourceDefinition[] = [
     dependencies: [],
   },
   {
+    symbol: "_component_scope_root",
+    sourceId: sourceId("_component_scope_root"),
+    dependencies: [],
+  },
+  {
     symbol: "_component_scope",
     sourceId: sourceId("_component_scope"),
     dependencies: [
@@ -377,7 +382,8 @@ export interface CadComponentSelectionPlan {
   readonly postFilterSteps: readonly CadComponentFilterStep[];
   readonly expectSymbol: string;
   readonly defaultExpect: number | { readonly min: number };
-  readonly frameSymbol: "_component_query_frame";
+  readonly frameSymbol?: "_component_query_frame";
+  readonly frameValue?: "context";
   readonly frameTargetSymbol?:
     | "_component_frame_scope_target"
     | "_component_frame_datum_target"
@@ -553,7 +559,13 @@ const typingSourcesFor = (
   frameTargetSymbol: CadComponentSelectionPlan["frameTargetSymbol"],
   boundsSymbol: CadComponentSelectionPlan["boundsSymbol"]
 ): readonly CadSourceReference[] => {
-  const members = new Set(["assert_identity", "_scope", "length", "angle"]);
+  const members = new Set(["assert_identity", "length", "angle"]);
+  if (scopeSymbol === "_component_scope_root") members.add("root");
+  if (
+    scopeSymbol === "_component_scope" ||
+    scopeSymbol === "_component_scope_target"
+  )
+    members.add("_scope");
   if (candidateSymbol === "_component_global_candidates")
     members.add("_entities");
   if (
@@ -652,9 +664,15 @@ export const cadComponentSelectionPlan = (
     Object.hasOwn(query, "component") ||
     Object.hasOwn(query, "occurrence");
   const instances = query["instances"] === true;
+  const hasScopeInput =
+    Object.hasOwn(query, "scope") ||
+    Object.hasOwn(query, "component") ||
+    Object.hasOwn(query, "occurrence");
   const scopeSymbol = hasTargetScope
     ? "_component_scope_target"
-    : "_component_scope";
+    : hasScopeInput
+      ? "_component_scope"
+      : "_component_scope_root";
   const candidateSymbol = hasTargetScope
     ? instances
       ? "_component_target_instance_candidates"
@@ -686,8 +704,10 @@ export const cadComponentSelectionPlan = (
       ? 1
       : { min: 0 };
   const expectSymbol = entityCountIntervalSourceSymbol(expected);
-  const frame = Object.hasOwn(query, "frame") ? query["frame"] : "context";
-  const frameTargetSymbol = frameTargetFor(frame);
+  const hasFrame = Object.hasOwn(query, "frame");
+  const frame = hasFrame ? query["frame"] : "context";
+  const frameSymbol = hasFrame ? "_component_query_frame" : undefined;
+  const frameTargetSymbol = hasFrame ? frameTargetFor(frame) : undefined;
   const spatialFilter = filterSteps.some(({ key }) =>
     ["position", "bbox", "level"].includes(key)
   );
@@ -703,7 +723,6 @@ export const cadComponentSelectionPlan = (
     candidateSymbol,
     "_component_query_fields",
     "_component_query_identity",
-    "_component_query_frame",
     "_component_filter_fields",
     "_component_tolerance_values",
     "_ENTITY_QUERY_FIELDS",
@@ -712,6 +731,7 @@ export const cadComponentSelectionPlan = (
     expectSymbol,
   ];
 
+  if (frameSymbol) roots.push(frameSymbol);
   if (filterSteps.length) roots.push("_component_filter_values");
   if (filterSteps.some(({ predicateSymbol }) => predicateSymbol))
     roots.push("_component_matches");
@@ -782,7 +802,8 @@ export const cadComponentSelectionPlan = (
     postFilterSteps,
     expectSymbol,
     defaultExpect: query["unique"] === true ? 1 : { min: 0 },
-    frameSymbol: "_component_query_frame",
+    ...(frameSymbol === undefined ? {} : { frameSymbol }),
+    ...(hasFrame ? {} : { frameValue: "context" as const }),
     ...(frameTargetSymbol === undefined ? {} : { frameTargetSymbol }),
     ...(boundsSymbol === undefined ? {} : { boundsSymbol }),
     identityGuardSymbol: "_component_query_identity",
