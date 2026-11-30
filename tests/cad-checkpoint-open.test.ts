@@ -108,14 +108,20 @@ class ImportManager:
         self.activeAtImport = None
     def createFusionArchiveImportOptions(self, path):
         calls.append(["options", path])
-        if payload.get("optionsResult") == "none":
+        result = payload.get("optionsResult")
+        if result == "none":
             return None
+        if result == "false":
+            return False
         return {"path": path}
     def importToNewDocument(self, options):
         calls.append(["import", options["path"]])
         self.activeAtImport = app.activeDocument
-        if payload.get("importResult") == "none":
+        result = payload.get("importResult")
+        if result == "none":
             return None
+        if result == "false":
+            return False
         app.documents.values.append(imported)
         app.activeDocument = imported
         return imported
@@ -231,6 +237,30 @@ print(json.dumps({
   };
 };
 
+const assertMinimalHandlerCasts = (code: string) => {
+  const { handler } = inspectPayload(code);
+  assert.equal(handler.match(/\bcast\(/g)?.length, 2, handler);
+  assert.match(
+    handler,
+    /options = cast\(['"]adsk\.core\.FusionArchiveImportOptions \| None['"], manager\.createFusionArchiveImportOptions\(str\(path\)\)\)/
+  );
+  assert.match(
+    handler,
+    /imported_document = cast\(['"]adsk\.core\.Document \| None['"], manager\.importToNewDocument\(options\)\)/
+  );
+  assert.match(handler, /data_file = source_document\.dataFile/);
+  assert.match(handler, /if not options:/);
+  assert.match(handler, /if not imported_document:/);
+  for (const unnecessary of [
+    "object | None",
+    'cast("adsk.core.ImportOptions"',
+    'cast("adsk.core.Document", imported_result)',
+    'cast("adsk.core.DataFile | None"',
+  ]) {
+    assert.ok(!handler.includes(unnecessary), `${unnecessary}\n${handler}`);
+  }
+};
+
 const inspectCompiledCaller = (nativeCode: string) => {
   const inspected = spawnSync(
     "python3",
@@ -321,6 +351,7 @@ test("checkpoint.open prepares an absolute-minimum F3D import and passes strict 
   const prepared = prepare({ path: "/tmp/checkpoint.f3d" });
   const code = prepared.request.code;
   const payload = inspectPayload(code);
+  assertMinimalHandlerCasts(code);
 
   assert.equal(prepared.operation, "checkpoint.open");
   assert.deepEqual(prepared.request.document, document);
@@ -434,6 +465,7 @@ test("checkpoint.open selects Native resultMode none and keeps the receipt envel
 
     const embeddedCaller = inspectCompiledCaller(native.code);
     assert.equal(embeddedCaller, prepared.request.code);
+    assertMinimalHandlerCasts(embeddedCaller);
     const callerPayload = inspectPayload(embeddedCaller);
     assert.deepEqual(callerPayload.protocols, {});
     assert.doesNotMatch(
@@ -876,38 +908,40 @@ test("checkpoint.open verifies file and version pins before importing", () => {
   }
 });
 
-test("checkpoint.open treats null SDK results as failure without claiming an import", () => {
+test("checkpoint.open treats null and False SDK results as failure without claiming an import", () => {
   const directory = mkdtempSync(join(tmpdir(), "checkpoint-open-"));
   const path = join(directory, "checkpoint.f3d");
   writeFileSync(path, "fixture archive bytes");
   try {
-    for (const [option, expectedCalls, message] of [
-      ["optionsResult", [["options", path]], "Create import options failed"],
-      [
-        "importResult",
+    for (const result of ["none", "false"] as const) {
+      for (const [option, expectedCalls, message] of [
+        ["optionsResult", [["options", path]], "Create import options failed"],
         [
-          ["options", path],
-          ["import", path],
+          "importResult",
+          [
+            ["options", path],
+            ["import", path],
+          ],
+          "Import to new document failed",
         ],
-        "Import to new document failed",
-      ],
-    ] as const) {
-      const execution = runPython(prepare({ path }).request.code, {
-        [option]: "none",
-      });
-      assert.equal(execution.error, undefined, execution.error?.message);
-      assert.equal(execution.status, 0, execution.stderr);
-      const observed = JSON.parse(execution.stdout) as {
-        error: string;
-        calls: string[][];
-        source: Record<string, unknown>;
-        documentCount: number;
-      };
-      assert.ok(observed.error.includes(message), observed.error);
-      assert.deepEqual(observed.calls, expectedCalls);
-      assert.equal(observed.documentCount, 2);
-      assert.equal(observed.source["saveCalls"], 0);
-      assert.equal(observed.source["closeCalls"], 0);
+      ] as const) {
+        const execution = runPython(prepare({ path }).request.code, {
+          [option]: result,
+        });
+        assert.equal(execution.error, undefined, execution.error?.message);
+        assert.equal(execution.status, 0, execution.stderr);
+        const observed = JSON.parse(execution.stdout) as {
+          error: string;
+          calls: string[][];
+          source: Record<string, unknown>;
+          documentCount: number;
+        };
+        assert.ok(observed.error.includes(message), observed.error);
+        assert.deepEqual(observed.calls, expectedCalls);
+        assert.equal(observed.documentCount, 2);
+        assert.equal(observed.source["saveCalls"], 0);
+        assert.equal(observed.source["closeCalls"], 0);
+      }
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });
