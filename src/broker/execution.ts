@@ -34,6 +34,7 @@ export interface BrokerExecutionServices {
   ): Hold;
   releasePhysical(owner: Grant | Hold, commitState: BrokerState): void;
   isQuarantined(document: StoredJob["document"]): boolean;
+  quarantineCreationIds(document: StoredJob["document"]): readonly string[];
   denyQuarantined(job: StoredJob): BrokerState;
   recordNotStarted(job: StoredJob, outcome: JsonValue): Partial<StoredJob>;
   persistResponse(
@@ -186,6 +187,11 @@ export const createBrokerExecution = (
         hash(JSON.stringify(request)) !== original.hashes.inputHash
       )
         fail("SOURCE_HASH_MISMATCH", "Accepted source changed before dispatch");
+      const quarantinedCreationIds = services.quarantineCreationIds(
+        original.document
+      );
+      const exclusions =
+        quarantinedCreationIds.length === 0 ? {} : { quarantinedCreationIds };
       services.createDispatch(jobId, sequence, {
         version: 1,
         jobId,
@@ -195,6 +201,7 @@ export const createBrokerExecution = (
         document: original.document,
         hashes: original.hashes,
         at: Date.now(),
+        ...exclusions,
       });
       services.commit(services.updateJob(jobId, { state: "sending" }));
       const raw = await services.executor.execute({
@@ -205,6 +212,7 @@ export const createBrokerExecution = (
         document: original.document,
         sourceBytes: Uint8Array.from(preparedProgram.sourceBytes),
         hashes: original.hashes,
+        ...exclusions,
         ...(request.timeoutMs === undefined
           ? {}
           : { timeoutMs: request.timeoutMs }),

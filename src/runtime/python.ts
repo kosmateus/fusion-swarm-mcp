@@ -8,7 +8,8 @@ export const preparePinnedPython = (
   document: DocumentPin,
   resultMode: ResultMode = "capture",
   activateDocument = true,
-  documentBinding?: ExecuteRequest["documentBinding"]
+  documentBinding?: ExecuteRequest["documentBinding"],
+  quarantinedCreationIds: readonly string[] = []
 ) => {
   if (documentBinding !== undefined && activateDocument)
     throw new TypeError("documentBinding requires activateDocument: false");
@@ -20,6 +21,32 @@ export const preparePinnedPython = (
   const fileOnlyPin = document.creationId === undefined;
   if (fileOnlyPin && document.fileId === undefined)
     throw new TypeError("file-only document pin requires fileId");
+  if (
+    quarantinedCreationIds.length > 0 &&
+    (!fileOnlyPin ||
+      quarantinedCreationIds.some(
+        (id) =>
+          typeof id !== "string" ||
+          id.length === 0 ||
+          id.length > 256 ||
+          /\s/.test(id) ||
+          id.startsWith("-")
+      ))
+  )
+    throw new TypeError(
+      "quarantine exclusions require file-only pins and exact creation IDs"
+    );
+  const quarantineGuard =
+    quarantinedCreationIds.length === 0
+      ? ""
+      : `if _swarm_resolved_creation_id in (${[
+          ...new Set(quarantinedCreationIds),
+        ]
+          .sort()
+          .map((id) => JSON.stringify(id))
+          .join(", ")},):
+    raise ValueError("DOCUMENT_QUARANTINED")
+`;
   const identityFilters = fileOnlyPin
     ? [
         `    if (_swarm_candidate := _swarm_documents.item(i)).name == ${JSON.stringify(document.name)}`,
@@ -105,6 +132,7 @@ if (
     or _swarm_resolved_creation_id.startswith("-")
 ):
     raise ValueError("DOCUMENT_IDENTITY_MISMATCH")
+${quarantineGuard}
 `
     : ""
 }

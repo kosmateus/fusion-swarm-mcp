@@ -20,6 +20,8 @@ export interface DispatchRequest {
   readonly sourceBytes: Uint8Array;
   readonly hashes: BrokerHashes;
   readonly timeoutMs?: number;
+  /** Must be checked against the resolved target before activation or caller code. */
+  readonly quarantinedCreationIds?: readonly string[];
 }
 
 export type PhysicalTurn =
@@ -92,6 +94,8 @@ export type Reconciliation =
 
 /** Host-owned operations for preparation, dispatch, and physical-turn evidence. */
 export interface ExecutorPort {
+  /** Opt-in promise to enforce every dispatch exclusion before any target mutation. */
+  readonly targetExclusionGuard?: "creation-id-v1";
   prepare(input: PrepareRequest): Promise<Uint8Array>;
   execute(input: DispatchRequest): Promise<ExecutionOutcome>;
   recover(): Promise<PhysicalTurn>;

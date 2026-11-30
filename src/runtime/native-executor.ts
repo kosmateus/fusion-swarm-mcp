@@ -21,6 +21,7 @@ import type {
 import { preparePinnedPython } from "./python";
 import { decodeNativeExecution } from "./execution-result";
 import { createWireCapture } from "./wire-capture";
+import type { ExecuteRequest } from "../contracts";
 
 interface ExecutionRecord {
   version: 1;
@@ -32,6 +33,7 @@ interface ExecutionRecord {
   document: DispatchRequest["document"];
   binding: PhysicalTurnBinding;
   wireHash: string;
+  quarantinedCreationIds?: readonly string[];
   outcome?: TerminalExecution;
   notDispatched?: true;
 }
@@ -96,6 +98,7 @@ export const createNativeExecutor = (options: {
       requestId: string;
       inputHash: string;
       document: DispatchRequest["document"];
+      request: ExecuteRequest;
     }
   >();
   const client =
@@ -223,6 +226,7 @@ export const createNativeExecutor = (options: {
   };
 
   return {
+    targetExclusionGuard: "creation-id-v1",
     needsPhysicalRefresh: () => pendingPhysicalTurn && !dispatching,
     prepare: async (input) => {
       options.assertOwner();
@@ -247,6 +251,7 @@ export const createNativeExecutor = (options: {
         requestId: input.request.requestId,
         inputHash: input.hashes.inputHash,
         document: structuredClone(input.request.document),
+        request: structuredClone(input.request),
       });
       return source;
     },
@@ -257,7 +262,7 @@ export const createNativeExecutor = (options: {
         throw new Error("Native executor already has an SDK dispatch");
       dispatching = true;
       try {
-        const item = prepared.get(input.jobId);
+        let item = prepared.get(input.jobId);
         if (
           !item ||
           item.sourceHash !== input.hashes.sourceHash ||
@@ -274,6 +279,28 @@ export const createNativeExecutor = (options: {
           throw new Error(
             "Native executor has not proven the preceding SDK turn released"
           );
+        // Exclusions belong to this physical turn, not the earlier preparation.
+        // Admit the exact final bytes again before any Native intent or SDK call.
+        const quarantinedCreationIds = Object.freeze([
+          ...(input.quarantinedCreationIds ?? []),
+        ]);
+        if (quarantinedCreationIds.length > 0) {
+          const wrapper = preparePinnedPython(
+            item.request.code,
+            item.request.document,
+            item.request.resultMode,
+            item.request.activateDocument,
+            item.request.documentBinding,
+            quarantinedCreationIds
+          );
+          const certificate = await options.admission.check(
+            options.admission.prepare(wrapper.code)
+          );
+          options.assertOwner();
+          certificate.fence(wrapper.code);
+          item = { ...item, ...wrapper, certificate };
+        }
+        const checked = item;
         const binding = runtime.physical.bindPhysicalTurn({
           physicalRequestId: attempt.attemptId,
           documentSelector: input.document,
@@ -286,9 +313,12 @@ export const createNativeExecutor = (options: {
           hashes: structuredClone(input.hashes),
           document: structuredClone(input.document),
           binding,
-          wireHash: item.wireHash,
+          wireHash: checked.wireHash,
+          ...(quarantinedCreationIds.length === 0
+            ? {}
+            : { quarantinedCreationIds }),
         };
-        item.certificate.fence(item.code);
+        checked.certificate.fence(checked.code);
         options.assertOwner();
         prepared.delete(input.jobId);
         let intentWritten = false;
@@ -300,11 +330,11 @@ export const createNativeExecutor = (options: {
             () =>
               client.execute(
                 input.jobId,
-                item.code,
+                checked.code,
                 input.timeoutMs ?? 125_000,
                 () => {
                   options.assertOwner();
-                  item.certificate.fence(item.code);
+                  checked.certificate.fence(checked.code);
                   durable(recordFile(input.jobId), record, true);
                   durable(activeFile, { jobId: input.jobId });
                   outstanding = record;
@@ -317,7 +347,7 @@ export const createNativeExecutor = (options: {
               "Native transport skipped its final dispatch fence"
             );
           const decoded = decodeNativeExecution(response, {
-            sourceHash: item.sourceHash,
+            sourceHash: checked.sourceHash,
             document: input.document,
             pid: runtime.info().physicalRuntime.pid,
           });

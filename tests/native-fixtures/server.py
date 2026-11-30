@@ -13,11 +13,17 @@ config_file = pathlib.Path(sys.argv[1])
 turns = {}
 
 
+class DataFile:
+    def __init__(self, file_id):
+        self.id = file_id
+        self.versionNumber = 1
+
+
 class Document:
     def __init__(self, name):
         self.name = name
         self.creationId = name
-        self.dataFile = None
+        self.dataFile = DataFile("file-" + name)
         self.isValid = True
 
     def activate(self):
@@ -43,6 +49,7 @@ app = types.SimpleNamespace(documents=Documents(), activeDocument=None)
 adsk = types.ModuleType("adsk")
 adsk.core = types.ModuleType("adsk.core")
 adsk.core.Application = Application
+adsk.core.DataFile = DataFile
 sys.modules["adsk"] = adsk
 sys.modules["adsk.core"] = adsk.core
 

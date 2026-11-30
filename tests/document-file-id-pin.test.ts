@@ -262,7 +262,83 @@ test("file-only targets remain guarded after result coercion in both activation 
   }
 });
 
+test("file-only Native exclusion guards reject before activation or caller execution", async () => {
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve(__dirname, "../../runtime/python/typing"),
+  });
+  for (const activateDocument of [true, false]) {
+    const blocked = preparePinnedPython(
+      'print("CALLER_RAN")',
+      { name: "Target", fileId: "target-file" },
+      "none",
+      activateDocument,
+      undefined,
+      ["target-creation"]
+    );
+    await admission.check(admission.prepare(blocked.code));
+    const result = run(
+      blocked.code,
+      '\nDocument.activate = lambda self: print("ACTIVATION_RAN")\n'
+    );
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /DOCUMENT_QUARANTINED/);
+    assert.equal(result.stdout, "");
+
+    const allowed = preparePinnedPython(
+      'print("CALLER_RAN")',
+      { name: "Target", fileId: "target-file" },
+      "none",
+      activateDocument,
+      undefined,
+      ["peer-creation", "peer-creation"]
+    );
+    const passed = run(allowed.code);
+    assert.equal(passed.status, 0, passed.stderr);
+    assert.match(passed.stdout, /CALLER_RAN/);
+    assert.match(
+      allowed.code,
+      /_swarm_resolved_creation_id in \("peer-creation",\):/
+    );
+  }
+});
+
+test("Native exclusion preparation fails closed for invalid or inapplicable constraints", () => {
+  for (const id of ["", "-invalid", "has space", "x".repeat(257)]) {
+    assert.throws(() =>
+      preparePinnedPython(
+        "",
+        { name: "Target", fileId: "target-file" },
+        "none",
+        true,
+        undefined,
+        [id]
+      )
+    );
+  }
+  assert.throws(() =>
+    preparePinnedPython(
+      "",
+      { name: "Target", creationId: "target-creation" },
+      "none",
+      true,
+      undefined,
+      ["peer-creation"]
+    )
+  );
+  assert.doesNotMatch(
+    preparePinnedPython("", { name: "Target", fileId: "target-file" }).code,
+    /DOCUMENT_QUARANTINED/
+  );
+});
+
 test("broker target matching blocks uncertain cross-kind aliases conservatively", () => {
+  assert.equal(
+    sameTarget(
+      { name: "Before SaveAs", fileId: "file-1" },
+      { name: "After SaveAs", fileId: "file-2" }
+    ),
+    true
+  );
   for (const unresolved of [
     { name: "Before SaveAs", creationId: "creation-1", fileId: "file-1" },
     { name: "Before SaveAs", fileId: "file-1" },

@@ -211,10 +211,35 @@ export const createBroker = async (
   };
 
   const isQuarantined = (document: DocumentPin): boolean => {
-    return [...quarantined.values()].some((entry) =>
-      sameTarget(entry.document, document, entry.resolvedCreationId)
-    );
+    return [...quarantined.values()].some((entry) => {
+      if (!sameTarget(entry.document, document, entry.resolvedCreationId))
+        return false;
+      // Only an opt-in executor may resolve an uncertain file/CID pair.
+      // Definite file matches and UNKNOWNs without a known CID still fail closed.
+      return !(
+        options.executor.targetExclusionGuard === "creation-id-v1" &&
+        document.creationId === undefined &&
+        (entry.document.creationId ?? entry.resolvedCreationId) !== undefined &&
+        entry.document.fileId !== document.fileId
+      );
+    });
   };
+  const quarantineCreationIds = (document: DocumentPin): readonly string[] =>
+    Object.freeze(
+      document.creationId !== undefined ||
+        options.executor.targetExclusionGuard !== "creation-id-v1"
+        ? []
+        : [
+            ...new Set(
+              [...quarantined.values()]
+                .map(
+                  (entry) =>
+                    entry.document.creationId ?? entry.resolvedCreationId
+                )
+                .filter((id): id is string => id !== undefined)
+            ),
+          ].sort()
+    );
 
   const clearQuarantine = (jobId: string): void => {
     quarantined.delete(jobId);
@@ -301,6 +326,7 @@ export const createBroker = async (
       holdPhysical,
       releasePhysical,
       isQuarantined,
+      quarantineCreationIds,
       denyQuarantined,
       recordNotStarted,
       persistResponse,
