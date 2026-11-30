@@ -3,7 +3,134 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
+import { createCadRuntime, loadCadMethodModules } from "../src/cad/compiler";
+import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
+
+const sourceRoot = resolve(__dirname, "../..");
+const methodDirectory = resolve(__dirname, "../src/cad/methods");
+const document: DocumentPin = {
+  name: "History recompute offline fixture",
+  creationId: "history-recompute-offline",
+};
+
+const runtime = () => {
+  const method = loadCadMethodModules(methodDirectory).find(
+    ({ operation }) => operation === "history.recompute"
+  );
+  if (!method) throw new Error("history.recompute is not registered");
+  return createCadRuntime({ sourceRoot, methods: [method] });
+};
+
+const prepare = (data: JsonValue = {}) =>
+  runtime().prepare({
+    operation: "history.recompute",
+    data,
+    document,
+    requestId: "history-recompute-offline-request",
+  });
+
+const prepareWire = () => {
+  const prepared = prepare();
+  const wire = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding
+  );
+  return { prepared, wire };
+};
+
+test("history.recompute is registered as a public CAD method", () => {
+  const methods = loadCadMethodModules(methodDirectory);
+  const method = methods.find(
+    ({ operation }) => operation === "history.recompute"
+  );
+  assert.ok(method);
+  assert.equal(method.resultMode, "none");
+  assert.equal(method.activateDocument, false);
+  assert.equal(method.documentBinding, "__swarm_document__");
+});
+
+test("history.recompute rejects every input not declared by its empty contract", () => {
+  for (const data of [
+    null,
+    [],
+    false,
+    { scope: "root" },
+  ] satisfies JsonValue[]) {
+    assert.throws(
+      () => prepare(data),
+      /history\.recompute data must be an empty object/
+    );
+  }
+});
+
+test("prepared public caller contains only the exact recompute and root-health closure", () => {
+  const { prepared, wire } = prepareWire();
+  assert.equal(prepared.request.resultMode, "none");
+  assert.equal(prepared.request.activateDocument, false);
+  assert.equal(prepared.request.documentBinding, "__swarm_document__");
+  assert.equal(wire.sourceHash, prepared.sourceHash);
+  assert.match(prepared.request.code, /design\.computeAll\(\)/);
+  assert.match(
+    prepared.request.code,
+    /_cad_root_history_health_report\(design, True\)/
+  );
+  assert.doesNotMatch(prepared.request.code, /_assembly_history/);
+
+  const shape = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-c",
+      `import ast, json, sys
+tree = ast.parse(sys.stdin.read())
+functions = sorted(
+    node.name for node in ast.walk(tree)
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+)
+classes = sorted(
+    node.name for node in ast.walk(tree)
+    if isinstance(node, ast.ClassDef)
+)
+imports = sorted(
+    ast.unparse(node) for node in tree.body
+    if isinstance(node, (ast.Import, ast.ImportFrom))
+)
+print(json.dumps({"functions": functions, "classes": classes, "imports": imports}))
+`,
+    ],
+    { encoding: "utf8", input: prepared.request.code }
+  );
+  assert.equal(shape.status, 0, shape.stderr);
+  assert.deepEqual(JSON.parse(shape.stdout), {
+    functions: [
+      "_cad_document_design",
+      "_cad_root_history_health_items",
+      "_cad_root_history_health_key",
+      "_cad_root_history_health_kind",
+      "_cad_root_history_health_measure",
+      "_cad_root_history_health_owner",
+      "_cad_root_history_health_passed",
+      "_cad_root_history_health_ref",
+      "_cad_root_history_health_report",
+      "_cad_root_history_health_state_name",
+      "_history_recompute",
+      "itemByProductType",
+      "walk",
+    ],
+    classes: ["_CadProducts"],
+    imports: [
+      "from typing import TYPE_CHECKING",
+      "from typing import cast as _cad_document_cast",
+      "import adsk.fusion as _cad_document_fusion",
+      "import json",
+    ].sort(),
+  });
+});
 
 test("historical recompute oracle retains the exact frozen function sources", () => {
   const run = spawnSync(
@@ -31,12 +158,13 @@ assert not expected
   assert.equal(run.status, 0, run.stderr);
 });
 
-test("narrow compute phase passes strict SDK admission", async () => {
-  const source = readFileSync("src/cad/methods/history-recompute.py", "utf8");
+test("prepared public operation passes strict SDK admission", async () => {
+  const { prepared, wire } = prepareWire();
   const admission = createPythonAdmission({
-    typingRoot: resolve("runtime/python/typing"),
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
   });
-  await admission.check(admission.prepare("import adsk.fusion\n" + source));
+  await admission.check(admission.prepare(prepared.request.code));
+  await admission.check(admission.prepare(wire.code));
 });
 
 test("recompute preserves historical exact failure semantics and precedes health readback", () => {
@@ -44,7 +172,10 @@ test("recompute preserves historical exact failure semantics and precedes health
     "tests/fixtures/cad-history-recompute-oracle.py",
     "utf8"
   );
-  const source = readFileSync("src/cad/methods/history-recompute.py", "utf8");
+  const source = readFileSync(
+    resolve(sourceRoot, "src/cad/methods/history-recompute.py"),
+    "utf8"
+  );
   const run = spawnSync(
     "python3",
     [
@@ -53,7 +184,7 @@ test("recompute preserves historical exact failure semantics and precedes health
       `import types
 historical = {}
 exec(${JSON.stringify(oracle)}, historical)
-candidate = {}
+candidate = {"_cad_document_cast": lambda _type, value: value}
 exec(${JSON.stringify(source)}, candidate)
 for returned in [True, False, None, 0, "", []]:
     results = []
@@ -97,4 +228,144 @@ assert trace == ["compute"]
     { encoding: "utf8" }
   );
   assert.equal(run.status, 0, run.stderr);
+});
+
+test("public recompute executes before health readback and fails closed on unsafe results", () => {
+  const { prepared } = prepareWire();
+  const run = (computeResult: boolean | null, wrongParent = false) => {
+    const result = spawnSync(
+      "python3",
+      [
+        "-I",
+        "-c",
+        `import contextlib, io, json, sys, types
+request = json.load(sys.stdin)
+trace = []
+adsk = types.ModuleType("adsk")
+adsk.__path__ = []
+fusion = types.ModuleType("adsk.fusion")
+fusion.FeatureHealthStates = types.SimpleNamespace(
+    HealthyFeatureHealthState=0,
+    WarningFeatureHealthState=1,
+    ErrorFeatureHealthState=2,
+    SuppressedFeatureHealthState=3,
+)
+sys.modules["adsk"] = adsk
+sys.modules["adsk.fusion"] = fusion
+adsk.fusion = fusion
+
+class Root:
+    objectType = "adsk::fusion::Component"
+    name = "root"
+    entityToken = "root-token"
+    nativeObject = None
+    assemblyContext = None
+
+class Timeline:
+    count = 0
+    markerPosition = 4
+    def item(self, index):
+        raise AssertionError("unexpected timeline item")
+
+class Design:
+    rootComponent = Root()
+    def __init__(self):
+        self.parentDocument = object() if request["wrongParent"] else doc
+        self._timeline = Timeline()
+    @property
+    def timeline(self):
+        if trace != ["compute"]:
+            raise AssertionError("health was read before recompute")
+        trace.append("health-read")
+        return self._timeline
+    def computeAll(self):
+        trace.append("compute")
+        return request["computeResult"]
+
+class DesignApi:
+    @staticmethod
+    def cast(value):
+        return value if value is design else None
+fusion.Design = DesignApi
+
+class Products:
+    def itemByProductType(self, product_type):
+        assert product_type == "DesignProductType"
+        return design
+
+class Document:
+    name = "History recompute offline fixture"
+    creationId = "history-recompute-offline"
+    products = Products()
+
+doc = Document()
+design = Design()
+namespace = {"__swarm_document__": doc}
+stdout = io.StringIO()
+failure = None
+try:
+    with contextlib.redirect_stdout(stdout):
+        exec(request["code"], namespace)
+except Exception as error:
+    failure = {"type": type(error).__name__, "message": str(error)}
+json.dump(
+    {"error": failure, "stdout": stdout.getvalue(), "trace": trace},
+    sys.stdout,
+)
+`,
+      ],
+      {
+        encoding: "utf8",
+        input: JSON.stringify({
+          code: prepared.request.code,
+          computeResult,
+          wrongParent,
+        }),
+      }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout) as {
+      error: { type: string; message: string } | null;
+      stdout: string;
+      trace: string[];
+    };
+  };
+
+  const success = run(true);
+  assert.equal(success.error, null);
+  assert.deepEqual(success.trace, ["compute", "health-read"]);
+  const report = JSON.parse(success.stdout) as Record<string, unknown>;
+  assert.equal(report["recomputed"], true);
+  assert.equal(report["healthy"], true);
+  assert.equal(report["status"], "pass");
+  assert.deepEqual(report, {
+    timeline: [],
+    markerPosition: 4,
+    recomputed: true,
+    healthy: true,
+    status: "pass",
+    recursive: true,
+    scope: { root: { kind: "component", name: "root" } },
+    allowSuppressed: [],
+    coverage: { visitedLeaves: 0, unknownLeaves: 0, unvisitedChildren: 0 },
+  });
+
+  for (const computeResult of [false, null]) {
+    const failure = run(computeResult);
+    assert.deepEqual(failure.trace, ["compute"]);
+    assert.equal(failure.stdout, "");
+    assert.deepEqual(failure.error, {
+      type: "RuntimeError",
+      message:
+        "Recompute design failed; inspect the document for partial changes",
+    });
+  }
+
+  const wrongOwner = run(true, true);
+  assert.deepEqual(wrongOwner.trace, []);
+  assert.equal(wrongOwner.stdout, "");
+  assert.deepEqual(wrongOwner.error, {
+    type: "RuntimeError",
+    message: "Design no longer belongs to the pinned document",
+  });
 });
