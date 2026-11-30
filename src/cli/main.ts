@@ -33,6 +33,18 @@ const writeCapabilityInspection = (args: readonly string[]): void => {
   );
 };
 
+const decodePublicExecuteRequest = (
+  input: unknown
+): ReturnType<typeof decodeExecuteRequest> => {
+  if (
+    typeof input === "object" &&
+    input !== null &&
+    Object.hasOwn(input, "typeCheckPrelude")
+  )
+    throw new TypeError("typeCheckPrelude is an internal admission field");
+  return decodeExecuteRequest(input);
+};
+
 export const main = async (source: SourceFence) => {
   source.assert();
   const args = process.argv.slice(2);
@@ -112,7 +124,7 @@ export const main = async (source: SourceFence) => {
   // Input is validated before startup; malformed calls cannot cause SDK work.
   const request =
     command === "execute"
-      ? decodeExecuteRequest(
+      ? decodePublicExecuteRequest(
           JSON.parse(await fs.readFile(argument!, "utf8")) as unknown
         )
       : undefined;

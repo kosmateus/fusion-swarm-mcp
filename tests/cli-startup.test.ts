@@ -55,6 +55,35 @@ test("public CLI rejects invalid execution input before autostart or creating a 
   assert.equal(result.stdout, "");
   assert.match(result.stderr, /creationId/);
   assert.equal(fs.existsSync(directory), false);
+
+  fs.writeFileSync(
+    request,
+    JSON.stringify({
+      requestId: "internal-context",
+      code: "print('must not run')",
+      document: { name: "Target", creationId: "creation-1" },
+      typeCheckPrelude:
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    pass\n",
+    })
+  );
+  const internal = spawnSync(
+    process.execPath,
+    [
+      path.resolve(__dirname, "../../dist/cli/index.js"),
+      "execute",
+      request,
+      "--directory",
+      directory,
+    ],
+    { encoding: "utf8", timeout: 5000 }
+  );
+  assert.equal(internal.status, 1);
+  assert.equal(internal.stdout, "");
+  assert.match(
+    internal.stderr,
+    /typeCheckPrelude is an internal admission field/
+  );
+  assert.equal(fs.existsSync(directory), false);
 });
 
 test("public fs-cli MCP initialize and tools/list run to EOF without broker startup", (t) => {
