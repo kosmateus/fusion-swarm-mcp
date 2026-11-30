@@ -23,7 +23,7 @@ const probeCode = (capabilityId: string, registered: boolean) =>
   [
     "import adsk.core",
     "import json",
-    `print(json.dumps({"capabilityId": ${JSON.stringify(capabilityId)}, "registered": ${registered ? "True" : "False"}, "build": str(adsk.core.Application.get().version)}))`,
+    `print(json.dumps({"capabilityId": ${JSON.stringify(capabilityId)}, "registered": ${registered ? "True" : "False"}, "build": adsk.core.Application.get().version}))`,
     "",
   ].join("\n");
 
