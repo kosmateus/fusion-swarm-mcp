@@ -9,6 +9,8 @@ jobs:
   bootstrap:
     name: CI gate
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,4 +18,6 @@ jobs:
           node-version: 24.15.0
       - run: npm ci
       - run: npm run bootstrap:python
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - run: npm run quality
