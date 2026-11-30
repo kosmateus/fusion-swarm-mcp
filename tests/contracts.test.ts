@@ -40,6 +40,22 @@ test("result mode is validated, hash-bound, and absent requests retain legacy by
   assert.throws(() => decodeExecuteRequest({ ...request, resultMode: null }));
 });
 
+test("internal type-check context is bounded and retained for admission", () => {
+  const typeCheckPrelude =
+    "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    class _PayloadType: ...\n";
+  const accepted = decodeExecuteRequest({ ...request, typeCheckPrelude });
+  assert.equal(accepted.typeCheckPrelude, typeCheckPrelude);
+  assert.throws(() =>
+    decodeExecuteRequest({ ...request, typeCheckPrelude: "  " })
+  );
+  assert.throws(() =>
+    decodeExecuteRequest({
+      ...request,
+      typeCheckPrelude: "x".repeat(1_048_577),
+    })
+  );
+});
+
 test("invalid or incomplete target pins and budgets are rejected", () => {
   for (const invalid of [
     { ...request, document: {} },

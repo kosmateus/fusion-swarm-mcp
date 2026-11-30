@@ -253,6 +253,13 @@ test("stdio exposes broker and local catalog tools and assigns one owner per tra
     field(executeTool, "inputSchema", "properties", "documentBinding", "enum"),
     ["__swarm_document__"]
   );
+  assert.equal(
+    Object.hasOwn(
+      field(executeTool, "inputSchema", "properties") as object,
+      "typeCheckPrelude"
+    ),
+    false
+  );
 
   const executeResult = replies.find((reply) => reply["id"] === 4);
   assert.equal(
@@ -346,6 +353,51 @@ test("stdio exposes broker and local catalog tools and assigns one owner per tra
     requestId: "resume-1",
   });
   assert.equal(transport.diagnostics.length, 0);
+});
+
+test("public execute_python rejects the internal type-check admission context", async () => {
+  const broker = new FakeBroker();
+  const transport = start(broker);
+  const requests = [
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "test-client", version: "1" },
+      },
+    },
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+    {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "execute_python",
+        arguments: {
+          code: "print('must not submit')",
+          document: { name: "Target", creationId: "creation-1" },
+          typeCheckPrelude:
+            "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    # pyright: ignore[reportUnknownVariableType]\n    pass\n",
+        },
+      },
+    },
+  ];
+
+  transport.input.end(
+    `${requests.map((request) => JSON.stringify(request)).join("\n")}\n`
+  );
+  await transport.session.closed;
+
+  const replies = messages(transport.frames);
+  assert.equal(replies.length, 2);
+  assert.equal(
+    broker.calls.some((call) => call.method === "submit"),
+    false
+  );
+  assert.equal(field(replies[1], "error", "code"), -32602);
 });
 
 test("missing execute requestId is generated and returned by the accepted job", async () => {

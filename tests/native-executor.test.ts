@@ -278,7 +278,13 @@ test("real checker → private journal → Native protocol → Python → bound 
     resultMode: "none" as const,
     activateDocument: false,
     documentBinding: "__swarm_document__" as const,
-    buildWrapper: () => 'print("CAD_RESULT_MODE_NONE")\n',
+    buildWrapper: () =>
+      [
+        'def _admission_type_probe(value: "_CadAdmissionOnly") -> "_CadAdmissionOnly":',
+        "    return value",
+        'print("CAD_RESULT_MODE_NONE")',
+        "",
+      ].join("\n"),
   };
   const cadRuntime = createCadRuntime({
     sourceRoot: path.resolve(__dirname, "../.."),
@@ -293,21 +299,24 @@ test("real checker → private journal → Native protocol → Python → bound 
   assert.equal(Reflect.get(cadPrepared.request, "resultMode"), "none");
   assert.equal(cadPrepared.request.activateDocument, false);
   assert.equal(cadPrepared.request.documentBinding, "__swarm_document__");
+  const noneRequest = {
+    ...cadPrepared.request,
+    typeCheckPrelude:
+      "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    class _CadAdmissionOnly: ...\n",
+  };
   const noneInput = {
     jobId: "cad-result-mode-none",
-    request: cadPrepared.request,
+    request: noneRequest,
     hashes: {
-      sourceHash: createHash("sha256")
-        .update(cadPrepared.request.code)
-        .digest("hex"),
+      sourceHash: createHash("sha256").update(noneRequest.code).digest("hex"),
       inputHash: createHash("sha256")
-        .update(JSON.stringify(cadPrepared.request))
+        .update(JSON.stringify(noneRequest))
         .digest("hex"),
     },
   };
   const noneBytes = await executor.prepare(noneInput);
   const changedModeRequest = {
-    ...cadPrepared.request,
+    ...noneRequest,
     resultMode: "capture" as const,
   };
   const changedModeHash = createHash("sha256")
@@ -334,7 +343,7 @@ test("real checker → private journal → Native protocol → Python → bound 
     "A changed result mode is fenced before Native dispatch"
   );
   const changedActivationHash = createHash("sha256")
-    .update(JSON.stringify({ ...cadPrepared.request, activateDocument: true }))
+    .update(JSON.stringify({ ...noneRequest, activateDocument: true }))
     .digest("hex");
   await assert.rejects(
     executor.execute({
@@ -350,9 +359,7 @@ test("real checker → private journal → Native protocol → Python → bound 
   );
   assert.equal(calls, 2, "A changed activation policy never reaches Native");
   const changedBindingHash = createHash("sha256")
-    .update(
-      JSON.stringify({ ...cadPrepared.request, documentBinding: undefined })
-    )
+    .update(JSON.stringify({ ...noneRequest, documentBinding: undefined }))
     .digest("hex");
   await assert.rejects(
     executor.execute({
@@ -392,6 +399,12 @@ test("real checker → private journal → Native protocol → Python → bound 
   assert.doesNotMatch(noneWire, /_swarm_scope\.get\("_mcp_result"\)/);
   assert.doesNotMatch(noneWire, /str\(_swarm_scope/);
   assert.match(noneWire, /"returnValue": None/);
+  assert.doesNotMatch(noneWire, /TYPE_CHECKING|class _CadAdmissionOnly/);
+  assert.ok(
+    noneWire.includes(
+      createHash("sha256").update(noneRequest.code).digest("hex")
+    )
+  );
   assert.match(noneWire, /_swarm_result = _swarm_json\.dumps/);
   assert.match(
     noneWire,

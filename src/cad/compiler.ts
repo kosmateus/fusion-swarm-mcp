@@ -63,34 +63,43 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       typeof method.roots === "function"
         ? method.roots(buildInput)
         : method.roots;
-    const typingSources =
-      typeof method.typingSources === "function"
-        ? method.typingSources(buildInput)
-        : method.typingSources;
+    const {
+      typingSources: methodTypingSources,
+      typeCheckSources: methodTypeCheckSources,
+      ...methodPlan
+    } = method;
     const sourcePlan = {
-      operation: method.operation,
-      definitions: method.definitions,
-      sources: method.sources,
-      buildWrapper: method.buildWrapper,
+      ...methodPlan,
       roots: [...roots],
       conditions:
         typeof method.conditions === "function"
           ? method.conditions(buildInput)
           : method.conditions,
-      ...(typingSources === undefined ? {} : { typingSources }),
     };
     const wrapperSource = method.buildWrapper(buildInput);
     if (typeof wrapperSource !== "string" || !wrapperSource.trim())
       throw new Error(
         `CAD method returned an empty wrapper: ${input.operation}`
       );
-    const sources = prepareRegisteredCadSources(
+    const typingSources =
+      typeof methodTypingSources === "function"
+        ? methodTypingSources(buildInput)
+        : methodTypingSources;
+    const typeCheckSources =
+      typeof methodTypeCheckSources === "function"
+        ? methodTypeCheckSources(buildInput)
+        : methodTypeCheckSources;
+    const registeredSources = prepareRegisteredCadSources(
       options.sourceRoot,
-      sourcePlan,
+      {
+        ...sourcePlan,
+        ...(typingSources === undefined ? {} : { typingSources }),
+        ...(typeCheckSources === undefined ? {} : { typeCheckSources }),
+      },
       wrapperSource
     );
     const artifact = preparePythonArtifact([
-      ...sources,
+      ...registeredSources.sources,
       wrapperUnit(wrapperSource),
     ]);
     const request = decodeExecuteRequest({
@@ -107,6 +116,9 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       ...(method.documentBinding === undefined
         ? {}
         : { documentBinding: method.documentBinding }),
+      ...(registeredSources.typeCheckPrelude === undefined
+        ? {}
+        : { typeCheckPrelude: registeredSources.typeCheckPrelude }),
     });
     return Object.freeze({
       operation: input.operation,

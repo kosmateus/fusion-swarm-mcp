@@ -185,70 +185,88 @@ export const prepareRegisteredCadSources = (
   sourceRoot: string,
   method: CadSourcePlan,
   wrapperSource: string
-): readonly SourceInput[] => {
+): {
+  readonly sources: readonly SourceInput[];
+  readonly typeCheckPrelude?: string;
+} => {
   const canonicalRoot = realpathSync(sourceRoot);
   const extractor = resolveSourcePath(
     canonicalRoot,
     "src/cad/payload_definitions.py"
   );
   const units = [...resolveCadSourceClosure(canonicalRoot, method)];
-  const typingReferences = method.typingSources ?? [];
-  if (!typingReferences.length) return units;
-
-  const typing = loadCadSourceDefinitions(
-    canonicalRoot,
-    typingReferences.map((reference) => ({ ...reference, typeOnly: true }))
-  );
-  const encoded = JSON.stringify({
-    typingClosure: true,
-    runtime: [...units.map((unit) => unit.source), wrapperSource],
-    types: typing.map((unit, index) => ({
-      symbol: typingReferences[index]!.symbol,
-      source: unit.source,
-    })),
-  });
-  const selection = spawnSync("python3", ["-I", "-S", "-B", extractor], {
-    input: encoded,
-    encoding: "utf8",
-    timeout: 30000,
-    maxBuffer: Math.max(1024 * 1024, Buffer.byteLength(encoded) * 2),
-  });
-  if (selection.error || selection.status !== 0)
-    throw new Error(
-      "CAD typing closure failed: " +
-        (selection.error?.message ?? selection.stderr)
+  const selectTyping = (
+    references: readonly CadSourceReference[]
+  ): readonly SourceInput[] => {
+    if (!references.length) return [];
+    const typing = loadCadSourceDefinitions(
+      canonicalRoot,
+      references.map((reference) => ({ ...reference, typeOnly: true }))
     );
-  const indices: unknown = JSON.parse(selection.stdout);
-  if (
-    !Array.isArray(indices) ||
-    indices.some(
-      (index) => !Number.isInteger(index) || index < 0 || index >= typing.length
-    ) ||
-    new Set(indices).size !== indices.length
-  )
-    throw new Error("Invalid CAD typing closure");
-  if (!indices.length) return units;
-  const declaration = indices
-    .map((index: number) => typing[index]!)
-    .map((unit) =>
-      unit.source
-        .trimEnd()
-        .split("\n")
-        .map((line) => (line ? `    ${line}` : ""))
-        .join("\n")
+    const encoded = JSON.stringify({
+      typingClosure: true,
+      runtime: [...units.map((unit) => unit.source), wrapperSource],
+      types: typing.map((unit, index) => ({
+        symbol: references[index]!.symbol,
+        source: unit.source,
+      })),
+    });
+    const selection = spawnSync("python3", ["-I", "-S", "-B", extractor], {
+      input: encoded,
+      encoding: "utf8",
+      timeout: 30000,
+      maxBuffer: Math.max(1024 * 1024, Buffer.byteLength(encoded) * 2),
+    });
+    if (selection.error || selection.status !== 0)
+      throw new Error(
+        "CAD typing closure failed: " +
+          (selection.error?.message ?? selection.stderr)
+      );
+    const indices: unknown = JSON.parse(selection.stdout);
+    if (
+      !Array.isArray(indices) ||
+      indices.some(
+        (index) =>
+          !Number.isInteger(index) || index < 0 || index >= typing.length
+      ) ||
+      new Set(indices).size !== indices.length
     )
-    .join("\n");
-  const firstDefinition = units.findIndex(
-    (unit) => !/^(import |from )/.test(unit.source)
-  );
-  units.splice(firstDefinition < 0 ? units.length : firstDefinition, 0, {
-    id: "cad.registered-types",
-    filename: "<cad-registered-types>",
-    role: "runtime",
-    source:
+      throw new Error("Invalid CAD typing closure");
+    return indices.map((index: number) => typing[index]!);
+  };
+  const prelude = (typing: readonly SourceInput[]): string | undefined => {
+    if (!typing.length) return undefined;
+    const declaration = typing
+      .map((unit) =>
+        unit.source
+          .trimEnd()
+          .split("\n")
+          .map((line) => (line ? `    ${line}` : ""))
+          .join("\n")
+      )
+      .join("\n");
+    return (
       "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n" +
       declaration +
-      "\n",
-  });
-  return units;
+      "\n"
+    );
+  };
+
+  const runtimeTyping = prelude(selectTyping(method.typingSources ?? []));
+  if (runtimeTyping) {
+    const firstDefinition = units.findIndex(
+      (unit) => !/^(import |from )/.test(unit.source)
+    );
+    units.splice(firstDefinition < 0 ? units.length : firstDefinition, 0, {
+      id: "cad.registered-types",
+      filename: "<cad-registered-types>",
+      role: "runtime",
+      source: runtimeTyping,
+    });
+  }
+  const typeCheckPrelude = prelude(selectTyping(method.typeCheckSources ?? []));
+  return {
+    sources: units,
+    ...(typeCheckPrelude === undefined ? {} : { typeCheckPrelude }),
+  };
 };

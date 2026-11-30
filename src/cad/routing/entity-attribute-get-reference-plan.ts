@@ -1,6 +1,6 @@
 type Data = Record<string, unknown>;
 
-export type EntityAttributeGetReferencePlan = "basic" | "query";
+export type EntityAttributeGetReferencePlan = "root" | "basic" | "query";
 
 const record = (value: unknown): value is Data =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -85,5 +85,9 @@ const requiresQuery = (reference: unknown): boolean => {
  */
 export const entityAttributeGetReferencePlan = (
   reference: unknown
-): EntityAttributeGetReferencePlan =>
-  requiresQuery(reference) ? "query" : "basic";
+): EntityAttributeGetReferencePlan => {
+  const foundQueries: Data[] = [];
+  queries(reference, foundQueries);
+  if (callback(reference, foundQueries.length > 0) === "root") return "root";
+  return requiresQuery(reference) ? "query" : "basic";
+};

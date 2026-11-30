@@ -2,9 +2,7 @@ import type { CadMethodBuildInput, CadMethodModule } from "../types";
 import type { JsonValue } from "../../contracts";
 import {
   cadDocumentPinDefinitions,
-  cadDocumentPinPlan,
   cadDocumentPinSources,
-  cadDocumentPinTypingSources,
   cadDocumentTypingSources,
 } from "./shared/document";
 import {
@@ -20,15 +18,7 @@ import {
 
 const filename = "src/cad/methods/param-inspect.py";
 const wrapperRoots = ["json"];
-const documentPinPlan = (input: CadMethodBuildInput) =>
-  cadDocumentPinPlan(input.document, {
-    narrowNameCID: true,
-    knownPinDictionary: true,
-  });
-const documentRoots = (input: CadMethodBuildInput): readonly string[] => [
-  ...documentPinPlan(input).roots,
-  "_cad_document_design",
-];
+const documentRoots = (): readonly string[] => ["_cad_document_design"];
 const isJsonObject = (
   value: JsonValue
 ): value is { readonly [key: string]: JsonValue } =>
@@ -73,25 +63,17 @@ const parameterSelection = (input: CadMethodBuildInput): ParameterSelection => {
 export const cadMethod: CadMethodModule = {
   operation: "param.inspect",
   resultMode: "none",
+  activateDocument: false,
+  documentBinding: "__swarm_document__",
   roots: (input) => {
     const selection = parameterSelection(input);
     if (selection.names === undefined)
-      return [
-        "_cad_parameter_snapshot",
-        ...wrapperRoots,
-        ...documentRoots(input),
-      ];
+      return ["_cad_parameter_snapshot", ...wrapperRoots, ...documentRoots()];
     if (selection.names.length === 0)
-      return [
-        ...wrapperRoots,
-        ...(documentPinPlan(input).conditions.documentPinNarrowNameCID
-          ? []
-          : ["_cad_cast"]),
-        ...documentRoots(input),
-      ];
-    return ["_param_inspect_names", ...wrapperRoots, ...documentRoots(input)];
+      return [...wrapperRoots, ...documentRoots()];
+    return ["_param_inspect_names", ...wrapperRoots, ...documentRoots()];
   },
-  conditions: (input) => documentPinPlan(input).conditions,
+  conditions: {},
   definitions: [
     ...cadDocumentPinDefinitions,
     ...cadEntityContextDefinitions.filter(({ symbol }) =>
@@ -141,36 +123,27 @@ export const cadMethod: CadMethodModule = {
       symbol: "_cad_cast",
     },
   ],
-  typingSources: [
-    ...cadDocumentPinTypingSources,
+  typeCheckSources: [
     ...cadDocumentTypingSources.filter(({ symbol }) =>
-      ["_CAD_FUSION", "Callable", "_CadProducts"].includes(symbol)
+      ["_CAD_PROTOCOL", "Callable", "_CadProducts"].includes(symbol)
     ),
     ...cadEntityContextTypingSources.filter(({ symbol }) =>
       [
+        "_CAD_TYPEVAR",
         "Mapping",
         "Sequence",
         "TypeAlias",
-        "TypeVar",
         "_CadItem",
         "JsonValue",
-        "JsonObject",
         "JsonRecord",
       ].includes(symbol)
     ),
     ...cadEntityParameterSnapshotTypingSources,
   ],
   buildWrapper: (input) => {
-    const { document } = input;
     const selection = parameterSelection(input);
     const names = selection.names;
     const collection = `design.${selection.collection}`;
-    const pinDocumentType =
-      document.version !== undefined && document.version !== null
-        ? "_CadPinVersionDocument"
-        : document.fileId !== undefined && document.fileId !== null
-          ? "_CadPinFileIdDocument"
-          : "_CadPinDocument";
     const operation =
       names === undefined
         ? [
@@ -181,18 +154,8 @@ export const cadMethod: CadMethodModule = {
           : [
               `result = _param_inspect_names(${collection}, ${JSON.stringify(names)})`,
             ];
-    const pinPlan = documentPinPlan(input);
-    const app = pinPlan.conditions.documentPinNarrowNameCID
-      ? "app"
-      : `_cad_cast("_CadPinApplication[${pinDocumentType}]", app)`;
     return [
-      "import adsk.core",
-      "app = adsk.core.Application.get()",
-      `document_pin: dict[str, object] = ${JSON.stringify(document)}`,
-      ...pinPlan.selectionLines({
-        app,
-        pin: "document_pin",
-      }),
+      'doc = _cad_document_cast("object", globals()["__swarm_document__"])',
       "design = _cad_document_design(doc)",
       ...operation,
       "print(json.dumps(result, allow_nan=False))",

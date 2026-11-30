@@ -2,11 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { entityAttributeGetReferencePlan as plan } from "../src/cad/routing/entity-attribute-get-reference-plan";
 
-test("root, origins, and root-only scopes use the basic plan", () => {
+test("reserved-root references use the root-only plan", () => {
   for (const reference of [
     "root",
     { name: "root" },
     { kind: "component", name: "root" },
+  ]) {
+    assert.equal(plan(reference), "root", JSON.stringify(reference));
+  }
+});
+
+test("origins and root-only scopes use the basic plan", () => {
+  for (const reference of [
     "origin",
     { kind: "plane", name: "XY" },
     { kind: "body", token: "body-token", component: "root" },

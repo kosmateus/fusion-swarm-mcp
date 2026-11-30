@@ -90,6 +90,7 @@ export const createNativeExecutor = (options: {
     string,
     {
       code: string;
+      admissionCode: string;
       sourceHash: string;
       wireHash: string;
       certificate: PythonAdmissionCertificate;
@@ -234,13 +235,14 @@ export const createNativeExecutor = (options: {
         input.request.document,
         input.request.resultMode,
         input.request.activateDocument,
-        input.request.documentBinding
+        input.request.documentBinding,
+        input.request.typeCheckPrelude
       );
       const certificate = await options.admission.check(
-        options.admission.prepare(wrapper.code)
+        options.admission.prepare(wrapper.admissionCode)
       );
       options.assertOwner();
-      certificate.fence(wrapper.code);
+      certificate.fence(wrapper.admissionCode);
       prepared.set(input.jobId, {
         ...wrapper,
         certificate,
@@ -261,6 +263,7 @@ export const createNativeExecutor = (options: {
         if (
           !item ||
           item.sourceHash !== input.hashes.sourceHash ||
+          hash(item.code) !== item.wireHash ||
           hash(input.sourceBytes) !== input.hashes.sourceHash ||
           item.inputHash !== input.hashes.inputHash ||
           item.requestId !== input.requestId ||
@@ -288,7 +291,7 @@ export const createNativeExecutor = (options: {
           binding,
           wireHash: item.wireHash,
         };
-        item.certificate.fence(item.code);
+        item.certificate.fence(item.admissionCode);
         options.assertOwner();
         prepared.delete(input.jobId);
         let intentWritten = false;
@@ -304,7 +307,7 @@ export const createNativeExecutor = (options: {
                 input.timeoutMs ?? 125_000,
                 () => {
                   options.assertOwner();
-                  item.certificate.fence(item.code);
+                  item.certificate.fence(item.admissionCode);
                   durable(recordFile(input.jobId), record, true);
                   durable(activeFile, { jobId: input.jobId });
                   outstanding = record;
