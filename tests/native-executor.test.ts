@@ -392,7 +392,11 @@ test("real checker → private journal → Native protocol → Python → bound 
   assert.doesNotMatch(noneWire, /_swarm_scope\.get\("_mcp_result"\)/);
   assert.doesNotMatch(noneWire, /str\(_swarm_scope/);
   assert.match(noneWire, /"returnValue": None/);
-  assert.match(noneWire, /_mcp_result = _swarm_json\.dumps/);
+  assert.match(noneWire, /_swarm_result = _swarm_json\.dumps/);
+  assert.match(
+    noneWire,
+    /_swarm_assert_target\(\)\n_mcp_result = _swarm_result\n$/
+  );
   const noneRecord = JSON.parse(
     fs.readFileSync(
       path.join(

@@ -45,6 +45,12 @@ if _swarm_app.activeDocument != _swarm_document:
   const documents = activateDocument
     ? "_swarm_app = adsk.core.Application.get()\n_swarm_documents = _swarm_app.documents"
     : "_swarm_documents = adsk.core.Application.get().documents";
+  const receipt = `_swarm_json.dumps({"swarmSourceHash": ${JSON.stringify(sourceHash)}, "pid": _swarm_os.getpid(), "document": {"name": ${JSON.stringify(document.name)}, "creationId": ${JSON.stringify(document.creationId)}}, "returnValue": ${returnValue}})`;
+  // Result coercion/serialization can execute caller-controlled callbacks.
+  // Check the background target only after that work, before publishing success.
+  const completion = activateDocument
+    ? `${postExecution}\n_mcp_result = ${receipt}`
+    : `_swarm_result = ${receipt}\n${postExecution}\n_mcp_result = _swarm_result`;
   const source = `import adsk.core
 import os as _swarm_os
 import json as _swarm_json
@@ -81,8 +87,7 @@ ${validityCheck}    if _swarm_document.name != ${JSON.stringify(document.name)} 
 ${document.fileId === undefined ? "" : "    _swarm_assert_file(_swarm_document.dataFile)\n"}
 _swarm_assert_target()
 ${activation}${scopeDeclaration}exec(compile(${JSON.stringify(code)}, "<swarm-caller>", "exec"), ${scope})
-${postExecution}
-_mcp_result = _swarm_json.dumps({"swarmSourceHash": ${JSON.stringify(sourceHash)}, "pid": _swarm_os.getpid(), "document": {"name": ${JSON.stringify(document.name)}, "creationId": ${JSON.stringify(document.creationId)}}, "returnValue": ${returnValue}})
+${completion}
 `;
   return Object.freeze({
     code: source,

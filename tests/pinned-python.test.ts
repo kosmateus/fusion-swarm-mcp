@@ -131,6 +131,109 @@ print(_mcp_result)
   );
 });
 
+test("background postguard runs after caller-result coercion, before publishing a receipt", async () => {
+  const caller = [
+    "from typing import TYPE_CHECKING, cast",
+    "if TYPE_CHECKING:",
+    "    import adsk.core",
+    'doc = cast("adsk.core.Document", globals()["__swarm_document__"])',
+    "class Result:",
+    "    def __str__(self) -> str:",
+    "        doc.close(False)",
+    '        return "closed during result conversion"',
+    'globals()["_" + "mcp_result"] = Result()',
+    "",
+  ].join("\n");
+  const admission = createPythonAdmission({
+    typingRoot: resolve(__dirname, "../../runtime/python/typing"),
+  });
+  for (const mode of ["capture", "none"] as const) {
+    const prepared = preparePinnedPython(
+      caller,
+      { name: "target", creationId: "target" },
+      mode,
+      false,
+      "__swarm_document__"
+    );
+    await admission.check(admission.prepare(prepared.code));
+    const child = spawnSync(
+      "python3",
+      [
+        "-I",
+        "-c",
+        sdk +
+          prepared.code +
+          (mode === "none"
+            ? "\nassert app.documents.items[1].isValid\n"
+            : "\n") +
+          "print(_mcp_result)\n",
+      ],
+      { encoding: "utf8" }
+    );
+    if (mode === "capture") {
+      assert.notEqual(child.status, 0);
+      assert.match(child.stderr, /DOCUMENT_IDENTITY_MISMATCH/);
+      assert.equal(child.stdout, "");
+    } else {
+      assert.equal(child.status, 0, child.stderr);
+      assert.equal(JSON.parse(child.stdout).returnValue, null);
+    }
+  }
+});
+
+test("background serialization callbacks cannot publish a receipt for an invalid target", async () => {
+  const caller = [
+    "from typing import TYPE_CHECKING, cast",
+    "if TYPE_CHECKING:",
+    "    import adsk.core",
+    "import json",
+    'doc = cast("adsk.core.Document", globals()["__swarm_document__"])',
+    "def serialize(*_args: object, **_kwargs: object) -> str:",
+    "    doc.close(False)",
+    '    return "{}"',
+    "json.dumps = serialize",
+    "",
+  ].join("\n");
+  const admission = createPythonAdmission({
+    typingRoot: resolve(__dirname, "../../runtime/python/typing"),
+  });
+  for (const mode of ["capture", "none"] as const) {
+    const prepared = preparePinnedPython(
+      caller,
+      { name: "target", creationId: "target" },
+      mode,
+      false,
+      "__swarm_document__"
+    );
+    await admission.check(admission.prepare(prepared.code));
+    const child = spawnSync(
+      "python3",
+      [
+        "-I",
+        "-c",
+        sdk +
+          "\ntry:\n" +
+          prepared.code
+            .split("\n")
+            .map((line) => "    " + line)
+            .join("\n") +
+          `
+except ValueError as error:
+    assert str(error) == "DOCUMENT_IDENTITY_MISMATCH"
+    assert "_mcp_result" not in globals()
+    assert not app.documents.items[1].isValid
+    print("refused-before-receipt")
+else:
+    raise AssertionError("serialization invalidated the target without refusal")
+`,
+      ],
+      { encoding: "utf8" }
+    );
+    assert.equal(child.status, 0, child.stderr);
+    assert.equal(child.stdout.trim(), "refused-before-receipt");
+  }
+});
+
 test("each pinned document candidate is fetched once for both identities and the match", () => {
   for (const optional of [
     {},
