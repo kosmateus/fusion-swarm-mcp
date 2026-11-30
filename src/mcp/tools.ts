@@ -56,6 +56,13 @@ export const tools = [
           maximum: 2_147_483_647,
         },
         resultMode: { type: "string", enum: ["capture", "none"] },
+        activateDocument: { type: "boolean" },
+        documentBinding: {
+          type: "string",
+          enum: ["__swarm_document__"],
+          description:
+            "Pass the checked target handle in caller globals; requires activateDocument: false.",
+        },
       },
     },
   },
