@@ -67,6 +67,10 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       typeof method.typingSources === "function"
         ? method.typingSources(buildInput)
         : method.typingSources;
+    const typeCheckSources =
+      typeof method.typeCheckSources === "function"
+        ? method.typeCheckSources(buildInput)
+        : method.typeCheckSources;
     const sourcePlan = {
       operation: method.operation,
       definitions: method.definitions,
@@ -78,6 +82,7 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
           ? method.conditions(buildInput)
           : method.conditions,
       ...(typingSources === undefined ? {} : { typingSources }),
+      ...(typeCheckSources === undefined ? {} : { typeCheckSources }),
     };
     const wrapperSource = method.buildWrapper(buildInput);
     if (typeof wrapperSource !== "string" || !wrapperSource.trim())
@@ -87,10 +92,11 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
     const sources = prepareRegisteredCadSources(
       options.sourceRoot,
       sourcePlan,
-      wrapperSource
+      wrapperSource,
+      options.detachTypeCheckSources
     );
     const artifact = preparePythonArtifact([
-      ...sources,
+      ...sources.sources,
       wrapperUnit(wrapperSource),
     ]);
     const request = decodeExecuteRequest({
@@ -113,6 +119,9 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       request,
       artifact,
       sourceHash: artifact.sha256,
+      ...(sources.typeCheckPrelude === undefined
+        ? {}
+        : { typeCheckPrelude: sources.typeCheckPrelude }),
     });
   };
 
@@ -124,6 +133,10 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       input: CadOperationInput
     ): Promise<CadExecution> => {
       const prepared = prepare(input);
+      if (prepared.typeCheckPrelude !== undefined)
+        throw new Error(
+          "This CAD operation requires host-side compilation and admission."
+        );
       const job = await broker.submit(clientId, prepared.request);
       return Object.freeze({ ...prepared, job });
     },

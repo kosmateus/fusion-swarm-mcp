@@ -2,15 +2,24 @@ import { randomUUID } from "node:crypto";
 import {
   decodeCoordinatorRequest,
   decodeExecuteRequest,
+  decodeOperationRequest,
+  hostOperationRequestId,
   type BrokerPort,
   type CoordinatorPort,
   type ExecuteRequest,
   type JobView,
+  type OperationPort,
+  type OperationRequest,
 } from "../contracts";
+import {
+  executeCapabilityProbe,
+  type CapabilityProbePortFactory,
+} from "../catalog/capability-probe";
+import { capabilityInventory } from "../catalog/inventory";
 import { errorResponse, isObject, type JsonObject } from "./jsonrpc";
 import { MCP_PROTOCOL_VERSIONS } from "./constants";
 import type { JsonRpcRequest, JsonRpcResponse, McpDispatcher } from "./types";
-import { tools } from "./tools";
+import { cadOperationTool, tools } from "./tools";
 
 class RpcFault extends Error {
   constructor(
@@ -62,7 +71,11 @@ const terminalFailure = (job: JobView): boolean =>
 export const createMcpDispatcher = (
   broker: BrokerPort,
   clientId: string,
-  coordinators: CoordinatorPort
+  coordinators: CoordinatorPort,
+  operations?: OperationPort,
+  options: {
+    readonly createCapabilityProbePort?: CapabilityProbePortFactory;
+  } = {}
 ): McpDispatcher => {
   if (!clientId.trim()) throw new TypeError("clientId must be nonempty");
 
@@ -111,7 +124,13 @@ export const createMcpDispatcher = (
         case "ping":
           return { jsonrpc: "2.0", id, result: {} };
         case "tools/list":
-          return { jsonrpc: "2.0", id, result: { tools } };
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              tools: operations ? [...tools, cadOperationTool] : tools,
+            },
+          };
         case "tools/call": {
           const params = exactObject(
             request.params,
@@ -127,6 +146,25 @@ export const createMcpDispatcher = (
           let isError = false;
 
           switch (params["name"]) {
+            case "execute_cad": {
+              if (!operations) return invalid("Unknown tool: execute_cad");
+              let operation: OperationRequest;
+              try {
+                operation = decodeOperationRequest(args);
+              } catch (error) {
+                return invalid(
+                  error instanceof Error ? error.message : "Invalid operation"
+                );
+              }
+              requestIdForFailure = hostOperationRequestId(
+                clientId,
+                operation.requestId
+              );
+              const job = await operations.submitOperation(clientId, operation);
+              value = job;
+              isError = terminalFailure(job);
+              break;
+            }
             case "fmcad_cad_capabilities_inspect": {
               try {
                 const invocation = decodeCoordinatorRequest({
@@ -177,6 +215,29 @@ export const createMcpDispatcher = (
                 if (error instanceof TypeError) return invalid(message);
                 throw error;
               }
+              break;
+            }
+            case "fmcad_cad_capabilities_probe": {
+              try {
+                value = await executeCapabilityProbe(
+                  capabilityInventory,
+                  args,
+                  options.createCapabilityProbePort
+                );
+              } catch (error) {
+                return invalid(
+                  error instanceof Error
+                    ? error.message
+                    : "Invalid capability probe invocation"
+                );
+              }
+              isError = true;
+              if (
+                isObject(value) &&
+                isObject(value["result"]) &&
+                typeof value["result"]["requestId"] === "string"
+              )
+                requestIdForFailure = value["result"]["requestId"];
               break;
             }
             case "execute_python": {
