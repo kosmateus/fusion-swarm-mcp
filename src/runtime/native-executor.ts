@@ -7,6 +7,7 @@ import type {
   ExecutionOutcome,
   ExecutorPort,
   PhysicalTurn,
+  PrepareRequest,
   RecoveryRequest,
   TerminalExecution,
 } from "../broker/executor";
@@ -33,6 +34,12 @@ interface ExecutionRecord {
   document: DispatchRequest["document"];
   binding: PhysicalTurnBinding;
   wireHash: string;
+  admissionHash?: string;
+  admissionContext?: {
+    readonly buildId: string;
+    readonly contextHash: string;
+    readonly operationInputHash?: string;
+  };
   quarantinedCreationIds?: readonly string[];
   outcome?: TerminalExecution;
   notDispatched?: true;
@@ -70,6 +77,15 @@ export const createNativeExecutor = (options: {
   admission: ReturnType<typeof createPythonAdmission>;
   assertOwner(): void;
   client?: ReturnType<typeof createNativeMcpClient>;
+  resolveAdmissionContext?: (input: PrepareRequest) => Promise<
+    | {
+        readonly buildId: string;
+        readonly contextHash: string;
+        readonly operationInputHash?: string;
+        readonly typeCheckPrelude?: string;
+      }
+    | undefined
+  >;
 }): ExecutorPort & { needsPhysicalRefresh(): boolean } => {
   const directory = path.join(options.directory, "native-execution");
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -92,6 +108,13 @@ export const createNativeExecutor = (options: {
     string,
     {
       code: string;
+      admissionCode: string;
+      admissionContext?: {
+        readonly buildId: string;
+        readonly contextHash: string;
+        readonly operationInputHash?: string;
+      };
+      typeCheckPrelude?: string;
       sourceHash: string;
       wireHash: string;
       certificate: PythonAdmissionCertificate;
@@ -233,20 +256,46 @@ export const createNativeExecutor = (options: {
       const source = Buffer.from(input.request.code, "utf8");
       if (hash(source) !== input.hashes.sourceHash)
         throw new Error("Submitted Python source hash changed");
+      const context = await options.resolveAdmissionContext?.(input);
+      options.assertOwner();
+      if (
+        context &&
+        (!/^[a-f0-9]{64}$/.test(context.buildId) ||
+          context.contextHash !== hash(context.typeCheckPrelude ?? "") ||
+          (context.operationInputHash !== undefined &&
+            !/^[a-f0-9]{64}$/.test(context.operationInputHash)))
+      )
+        throw new Error("Trusted Python admission context hash changed");
       const wrapper = preparePinnedPython(
         input.request.code,
         input.request.document,
         input.request.resultMode,
         input.request.activateDocument,
-        input.request.documentBinding
+        input.request.documentBinding,
+        [],
+        context?.typeCheckPrelude
       );
       const certificate = await options.admission.check(
-        options.admission.prepare(wrapper.code)
+        options.admission.prepare(wrapper.admissionCode)
       );
       options.assertOwner();
-      certificate.fence(wrapper.code);
+      certificate.fence(wrapper.admissionCode);
       prepared.set(input.jobId, {
         ...wrapper,
+        ...(context === undefined
+          ? {}
+          : {
+              admissionContext: {
+                buildId: context.buildId,
+                contextHash: context.contextHash,
+                ...(context.operationInputHash === undefined
+                  ? {}
+                  : { operationInputHash: context.operationInputHash }),
+              },
+              ...(context.typeCheckPrelude === undefined
+                ? {}
+                : { typeCheckPrelude: context.typeCheckPrelude }),
+            }),
         certificate,
         requestId: input.request.requestId,
         inputHash: input.hashes.inputHash,
@@ -291,13 +340,14 @@ export const createNativeExecutor = (options: {
             item.request.resultMode,
             item.request.activateDocument,
             item.request.documentBinding,
-            quarantinedCreationIds
+            quarantinedCreationIds,
+            item.typeCheckPrelude
           );
           const certificate = await options.admission.check(
-            options.admission.prepare(wrapper.code)
+            options.admission.prepare(wrapper.admissionCode)
           );
           options.assertOwner();
-          certificate.fence(wrapper.code);
+          certificate.fence(wrapper.admissionCode);
           item = { ...item, ...wrapper, certificate };
         }
         const checked = item;
@@ -314,11 +364,22 @@ export const createNativeExecutor = (options: {
           document: structuredClone(input.document),
           binding,
           wireHash: checked.wireHash,
+          ...(checked.admissionContext === undefined
+            ? {}
+            : {
+                admissionContext: checked.admissionContext,
+                admissionHash: hash(checked.admissionCode),
+              }),
           ...(quarantinedCreationIds.length === 0
             ? {}
             : { quarantinedCreationIds }),
         };
-        checked.certificate.fence(checked.code);
+        const fence = () => {
+          checked.certificate.fence(checked.admissionCode);
+          if (hash(checked.code) !== checked.wireHash)
+            throw new Error("Native checked wire bytes changed");
+        };
+        fence();
         options.assertOwner();
         prepared.delete(input.jobId);
         let intentWritten = false;
@@ -334,7 +395,7 @@ export const createNativeExecutor = (options: {
                 input.timeoutMs ?? 125_000,
                 () => {
                   options.assertOwner();
-                  checked.certificate.fence(checked.code);
+                  fence();
                   durable(recordFile(input.jobId), record, true);
                   durable(activeFile, { jobId: input.jobId });
                   outstanding = record;

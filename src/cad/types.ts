@@ -60,17 +60,21 @@ export interface CadMethodModule {
   readonly typingSources?:
     | readonly CadSourceReference[]
     | ((input: CadMethodBuildInput) => readonly CadSourceReference[]);
+  readonly typeCheckSources?:
+    | readonly CadSourceReference[]
+    | ((input: CadMethodBuildInput) => readonly CadSourceReference[]);
   readonly buildWrapper: (input: CadMethodBuildInput) => string;
 }
 
 /** A method whose request-dependent roots and conditions are already resolved. */
 export type CadSourcePlan = Omit<
   CadMethodModule,
-  "conditions" | "roots" | "typingSources"
+  "conditions" | "roots" | "typingSources" | "typeCheckSources"
 > & {
   readonly roots: readonly string[];
   readonly conditions: Readonly<Record<string, boolean>>;
   readonly typingSources?: readonly CadSourceReference[];
+  readonly typeCheckSources?: readonly CadSourceReference[];
 };
 
 export interface CadOperationInput {
@@ -86,6 +90,8 @@ export interface PreparedCadOperation {
   readonly request: ExecuteRequest;
   readonly artifact: PreparedPythonArtifact;
   readonly sourceHash: string;
+  /** Host-only declarations; never a public ExecuteRequest field. */
+  readonly typeCheckPrelude?: string;
 }
 
 export interface CadExecution extends PreparedCadOperation {
@@ -104,4 +110,6 @@ export interface CadRuntime {
 export interface CadRuntimeOptions {
   readonly sourceRoot: string;
   readonly methods: readonly CadMethodModule[];
+  /** Host admission only; legacy callers retain self-contained typing guards. */
+  readonly detachTypeCheckSources?: boolean;
 }
