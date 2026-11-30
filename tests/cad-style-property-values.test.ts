@@ -9,7 +9,167 @@ import {
   cadStylePropertyValuePlan,
   cadStylePropertyValueSources,
   cadStylePropertyValueTypingSources,
+  cadStylePropertyInfoPlan,
+  decodeCadStylePropertyShapes,
 } from "../src/cad/methods/shared/style-properties";
+
+test("property result fields follow the bound observation without generic branches", () => {
+  const base = {
+    id: "density",
+    type: "FloatProperty",
+    pythonClass: "FloatProperty",
+    objectType: "adsk::core::FloatProperty",
+    units: true,
+    texture: true,
+    limits: true,
+    valueShape: "number",
+    valueClass: "builtins.float",
+    valueObjectType: null,
+  };
+  const numeric = cadStylePropertyInfoPlan(base);
+  assert.deepEqual(numeric.roots, ["_cad_style_property_float_units"]);
+  assert.equal(numeric.propertyType, "adsk.core.FloatProperty");
+  assert.equal(
+    numeric.project("prop", "value"),
+    '{"id": prop.id, "name": prop.name, "isReadOnly": prop.isReadOnly, "type": "FloatProperty", "units": _cad_style_property_float_units(prop), "value": value, "hasConnectedTexture": prop.hasConnectedTexture, "hasLimits": prop.hasLimits}'
+  );
+  assert.throws(() => numeric.project("prop"), /expression is required/);
+  const string = cadStylePropertyInfoPlan({
+    ...base,
+    type: "StringProperty",
+    units: false,
+    texture: false,
+    limits: false,
+    valueShape: "string",
+    valueClass: "builtins.str",
+  });
+  assert.deepEqual(string.roots, []);
+  assert.doesNotMatch(
+    string.project("prop", "value"),
+    /units|Texture|Limits|hasattr|isinstance/
+  );
+  const noValue = cadStylePropertyInfoPlan({
+    ...base,
+    type: "Property",
+    units: false,
+    texture: false,
+    limits: false,
+    valueShape: null,
+    valueClass: null,
+  });
+  assert.deepEqual(noValue.roots, []);
+  assert.doesNotMatch(noValue.project("prop"), /value|units|Texture|Limits/);
+});
+
+test("prepared SDK property results admit only selected fields and units helper", async () => {
+  const sourceRoot = path.resolve(__dirname, "../..");
+  const admission = createPythonAdmission({
+    typingRoot: path.join(sourceRoot, "runtime/python/typing"),
+  });
+  for (const type of ["FloatProperty", "StringProperty"]) {
+    const numeric = type === "FloatProperty";
+    const plan = cadStylePropertyInfoPlan({
+      id: "observed-id",
+      type,
+      pythonClass: type,
+      objectType: `adsk::core::${type}`,
+      units: numeric,
+      texture: numeric,
+      limits: numeric,
+      valueShape: numeric ? "number" : "string",
+      valueClass: numeric ? "builtins.float" : "builtins.str",
+      valueObjectType: null,
+    });
+    const runtime = createCadRuntime({
+      sourceRoot,
+      methods: [
+        {
+          operation: "fixture.style-property-info",
+          roots: () => [...plan.roots, "adsk"],
+          conditions: {},
+          definitions: cadStylePropertyValueDefinitions,
+          sources: cadStylePropertyValueSources,
+          typingSources: cadStylePropertyValueTypingSources,
+          buildWrapper: () =>
+            [
+              `def selected_property(prop: "${plan.propertyType}") -> object:`,
+              `    return ${plan.project("prop", "prop.value")}`,
+              "",
+            ].join("\n"),
+        },
+      ],
+    });
+    const prepared = runtime.prepare({
+      operation: "fixture.style-property-info",
+      data: {},
+      document: { name: "Property fields", creationId: "property-fields" },
+    });
+    const code = prepared.request.code;
+    await admission.check(admission.prepare(code));
+    assert.doesNotMatch(
+      code,
+      /def _cad_style_property_shape|def _cad_style_property_type|hasattr|isinstance|Protocol|import math/
+    );
+    if (numeric) {
+      assert.match(code, /def _cad_style_property_float_units/);
+      assert.doesNotMatch(code, /def _cad_style_property_units\(/);
+    } else {
+      assert.doesNotMatch(
+        code,
+        /units|hasConnectedTexture|hasLimits|FloatProperty/
+      );
+    }
+  }
+});
+
+test("property observation decoding is exact, detached and rejects ambiguous IDs", () => {
+  const property = {
+    id: "density",
+    type: "FloatProperty",
+    pythonClass: "FloatProperty",
+    objectType: "adsk::core::FloatProperty",
+    units: true,
+    texture: false,
+    limits: true,
+    valueShape: "number",
+    valueClass: "builtins.float",
+    valueObjectType: null,
+  };
+  const decoded = decodeCadStylePropertyShapes([property]);
+  assert.deepEqual(decoded, [property]);
+  assert.ok(Object.isFrozen(decoded));
+  assert.ok(Object.isFrozen(decoded[0]));
+  property.id = "changed-after-decoding";
+  assert.equal(decoded[0]?.id, "density");
+  assert.deepEqual(decodeCadStylePropertyShapes([]), []);
+  for (const input of [
+    null,
+    {},
+    [null],
+    [property, property],
+    [{ ...property, units: "true" }],
+    [{ ...property, type: "UnknownProperty" }],
+    [{ ...property, valueShape: "whole-engine" }],
+    [{ ...property, valueShape: null }],
+    [{ ...property, valueClass: null }],
+    [{ ...property, unexpected: true }],
+  ])
+    assert.throws(
+      () => decodeCadStylePropertyShapes(input),
+      /Invalid observed/
+    );
+  assert.equal(
+    decodeCadStylePropertyShapes([
+      {
+        ...property,
+        valueShape: null,
+        valueClass: null,
+        valueObjectType: null,
+      },
+    ])[0]?.valueShape,
+    null
+  );
+});
 
 test("actual prepared projection excludes observation and unrelated value helpers", async () => {
   const admission = createPythonAdmission({
@@ -118,6 +278,50 @@ test("observed value plans select only the required projection", () => {
     );
 });
 
+test("observed SDK classes omit structural protocols and unused fallback branches", async () => {
+  const sourceRoot = path.resolve(__dirname, "../..");
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve(sourceRoot, "runtime/python/typing"),
+  });
+  for (const [shape, valueClass, symbol] of [
+    ["color", "adsk.core.Color", "_cad_style_property_sdk_color"],
+    ["Point3D", "adsk.core.Point3D", "_cad_style_property_sdk_point"],
+    ["Vector3D", "adsk.core.Vector3D", "_cad_style_property_sdk_vector"],
+  ]) {
+    const plan = cadStylePropertyValuePlan(shape, valueClass);
+    assert.deepEqual(plan.roots, [symbol]);
+    const runtime = createCadRuntime({
+      sourceRoot,
+      methods: [
+        {
+          operation: "fixture.sdk-style-value",
+          roots: plan.roots,
+          conditions: {},
+          definitions: cadStylePropertyValueDefinitions,
+          sources: cadStylePropertyValueSources,
+          typingSources: cadStylePropertyValueTypingSources,
+          buildWrapper: () =>
+            `from typing import cast\nvalue = cast("${valueClass}", object())\n_mcp_result = ${plan.project("value")}\n`,
+        },
+      ],
+    });
+    const prepared = runtime.prepare({
+      operation: "fixture.sdk-style-value",
+      data: {},
+      document: { name: "SDK value", creationId: "sdk-value" },
+    });
+    assert.doesNotMatch(
+      prepared.request.code,
+      /Protocol|_CadStyleProperty|getattr|value_shape/
+    );
+    await admission.check(admission.prepare(prepared.request.code));
+  }
+  assert.throws(
+    () => cadStylePropertyValuePlan("named", "adsk.core.Color"),
+    /class and shape disagree/
+  );
+});
+
 test("observation classifier has its own admitted source closure", async () => {
   const sourceRoot = path.resolve(__dirname, "../..");
   const runtime = createCadRuntime({
@@ -143,6 +347,41 @@ test("observation classifier has its own admitted source closure", async () => {
   assert.doesNotMatch(
     prepared.request.code,
     /def _cad_style_property_(?:color|xyz|named|units|type)\(|adsk/
+  );
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve(sourceRoot, "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(prepared.request.code));
+});
+
+test("actual property observation is independently typed without serializer helpers", async () => {
+  const sourceRoot = path.resolve(__dirname, "../..");
+  const runtime = createCadRuntime({
+    sourceRoot,
+    methods: [
+      {
+        operation: "fixture.style-property-observation",
+        roots: ["_cad_style_property_shape"],
+        conditions: {},
+        definitions: cadStylePropertyValueDefinitions,
+        sources: cadStylePropertyValueSources,
+        typingSources: cadStylePropertyValueTypingSources,
+        buildWrapper: () =>
+          '_mcp_result = _cad_style_property_shape(_cad_cast("adsk.core.Property", object()))\n',
+      },
+    ],
+  });
+  const prepared = runtime.prepare({
+    operation: "fixture.style-property-observation",
+    data: {},
+    document: {
+      name: "Property observation",
+      creationId: "property-observation",
+    },
+  });
+  assert.doesNotMatch(
+    prepared.request.code,
+    /def _cad_style_property_(?:color|xyz|named|units)\(/
   );
   const admission = createPythonAdmission({
     typingRoot: path.resolve(sourceRoot, "runtime/python/typing"),
@@ -183,6 +422,13 @@ class Representation:
     def __str__(self):
         return "opaque historical value"
 
+class ColorMetadataTrap:
+    red, green, blue = 1, 2, 3
+
+    @property
+    def objectType(self):
+        raise RuntimeError("Color projection must not inspect objectType")
+
 # Hybrid objects deliberately exercise precedence, not just disjoint SDK types.
 cases = [
     (None, "null"),
@@ -201,6 +447,7 @@ cases = [
     (Box(objectType="adsk::core::Other", name="choice", value=7), "named"),
     (Box(name="choice", value=7), "named"),
     (Box(objectType="adsk::core::Other"), "repr"),
+    (ColorMetadataTrap(), "color"),
 ]
 for value, expected in cases:
     actual = namespace["_cad_style_property_value_shape"](value)
@@ -235,6 +482,40 @@ class BrokenUnits:
 
 assert namespace["_cad_style_property_units"](Box(units="cm")) == "cm"
 assert namespace["_cad_style_property_units"](BrokenUnits()) == "unknown"
+assert namespace["_cad_style_property_float_units"](BrokenUnits()) == "unknown"
+for value, symbol in [
+    (Box(red=1, green=2, blue=3, opacity=4), "_cad_style_property_sdk_color"),
+    (Box(objectType="adsk::core::Point3D", x=1, y=2, z=3), "_cad_style_property_sdk_point"),
+    (Box(objectType="adsk::core::Vector3D", x=1, y=2, z=3), "_cad_style_property_sdk_vector"),
+]:
+    assert namespace[symbol](value) == namespace["_style_prop_value"](value)
+
+class NumericProperty(BrokenUnits):
+    id = "numeric-property"
+    objectType = "adsk::core::FloatProperty"
+    matches = ["FloatProperty"]
+    value = 1.5
+    hasLimits = False
+
+shape = namespace["_cad_style_property_shape"](NumericProperty())
+assert shape == {
+    "id": "numeric-property",
+    "type": "FloatProperty",
+    "pythonClass": "NumericProperty",
+    "objectType": "adsk::core::FloatProperty",
+    "units": True,
+    "texture": False,
+    "limits": True,
+    "valueShape": "number",
+    "valueClass": "builtins.float",
+    "valueObjectType": None,
+}
+without_value = Box(id="absent", matches=[], objectType="adsk::core::Property")
+null_value = Box(id="null", matches=[], objectType="adsk::core::Property", value=None)
+assert namespace["_cad_style_property_shape"](without_value)["valueShape"] is None
+assert namespace["_cad_style_property_shape"](null_value)["valueShape"] == "null"
+color_value = Box(id="color", matches=[], objectType="adsk::core::Property", value=ColorMetadataTrap())
+assert namespace["_cad_style_property_shape"](color_value)["valueObjectType"] is None
 print(len(cases))
 `,
       root,
@@ -242,5 +523,5 @@ print(len(cases))
     { encoding: "utf8" }
   );
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.trim(), "16");
+  assert.equal(result.stdout.trim(), "17");
 });

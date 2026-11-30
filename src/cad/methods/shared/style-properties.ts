@@ -8,13 +8,140 @@ const filename = "src/cad/methods/shared/style-properties.py";
 const sourceId = (symbol: string): string =>
   `shared.style-properties.${symbol}`;
 
+export interface CadStylePropertyShape {
+  readonly id: string;
+  readonly type: string;
+  readonly pythonClass: string;
+  readonly objectType: string;
+  readonly units: boolean;
+  readonly texture: boolean;
+  readonly limits: boolean;
+  readonly valueShape: string | null;
+  readonly valueClass: string | null;
+  readonly valueObjectType: string | null;
+}
+
+const propertyTypes = new Set([
+  "Property",
+  "FloatProperty",
+  "IntegerProperty",
+  "BooleanProperty",
+  "StringProperty",
+  "ColorProperty",
+  "ChoiceProperty",
+  "AppearanceTextureProperty",
+]);
+const valueShapes = new Set([
+  "null",
+  "color",
+  "Point3D",
+  "Vector3D",
+  "boolean",
+  "number",
+  "string",
+  "named",
+  "repr",
+]);
+
+/** Decode only broker-bound observation output, never a client shape assertion. */
+export const decodeCadStylePropertyShapes = (
+  value: unknown
+): readonly CadStylePropertyShape[] => {
+  const invalid = (): never => {
+    throw new Error("Invalid observed style property shape.");
+  };
+  if (!Array.isArray(value)) return invalid();
+  const ids = new Set<string>();
+  return Object.freeze(
+    value.map((item: unknown): CadStylePropertyShape => {
+      if (item === null || typeof item !== "object" || Array.isArray(item))
+        return invalid();
+      const fields = item as Record<string, unknown>;
+      const keys = [
+        "id",
+        "type",
+        "pythonClass",
+        "objectType",
+        "units",
+        "texture",
+        "limits",
+        "valueShape",
+        "valueClass",
+        "valueObjectType",
+      ];
+      if (
+        Object.keys(fields).length !== keys.length ||
+        keys.some((key) => !Object.hasOwn(fields, key))
+      )
+        return invalid();
+      const {
+        id,
+        type,
+        pythonClass,
+        objectType,
+        units,
+        texture,
+        limits,
+        valueShape,
+        valueClass,
+        valueObjectType,
+      } = fields;
+      if (
+        typeof id !== "string" ||
+        !id ||
+        ids.has(id) ||
+        typeof type !== "string" ||
+        !propertyTypes.has(type) ||
+        typeof pythonClass !== "string" ||
+        !pythonClass ||
+        typeof objectType !== "string" ||
+        !objectType ||
+        typeof units !== "boolean" ||
+        typeof texture !== "boolean" ||
+        typeof limits !== "boolean" ||
+        (valueShape !== null &&
+          (typeof valueShape !== "string" || !valueShapes.has(valueShape))) ||
+        (valueClass !== null &&
+          (typeof valueClass !== "string" || !valueClass)) ||
+        (valueObjectType !== null && typeof valueObjectType !== "string") ||
+        (valueShape === null &&
+          (valueClass !== null || valueObjectType !== null)) ||
+        (valueShape !== null && valueClass === null)
+      )
+        return invalid();
+      ids.add(id);
+      return Object.freeze({
+        id,
+        type,
+        pythonClass,
+        objectType,
+        units,
+        texture,
+        limits,
+        valueShape,
+        valueClass,
+        valueObjectType,
+      });
+    })
+  );
+};
+
 const dependencies: Readonly<Record<string, readonly string[]>> = {
   _cad_style_property_color: [],
+  _cad_style_property_sdk_color: ["adsk"],
+  _cad_style_property_sdk_point: ["adsk"],
+  _cad_style_property_sdk_vector: ["adsk"],
   _cad_style_property_xyz: [],
   _cad_style_property_named: [],
   _cad_style_property_value_shape: ["_cad_cast", "_style_math"],
   _cad_style_property_type: ["_cad_cast", "adsk"],
   _cad_style_property_units: [],
+  _cad_style_property_float_units: ["adsk"],
+  _cad_style_property_shape: [
+    "_cad_cast",
+    "_cad_style_property_type",
+    "_cad_style_property_value_shape",
+  ],
   adsk: [],
   _style_math: [],
 };
@@ -57,6 +184,7 @@ export const cadStylePropertyValueTypingSources: readonly CadSourceReference[] =
       "_CadStylePropertyXYZ",
       "_CadStylePropertyCaster",
       "_CadStylePropertyUnits",
+      "_CadStylePropertyValue",
     ].map((symbol) => ({
       id: sourceId(`typing.${symbol}`),
       filename,
@@ -71,11 +199,26 @@ export const cadStylePropertyValueTypingSources: readonly CadSourceReference[] =
  * input or permission to infer a copied resource's shape from its source.
  */
 export const cadStylePropertyValuePlan = (
-  shape: unknown
+  shape: unknown,
+  valueClass?: string
 ): {
   readonly roots: readonly string[];
   readonly project: (value: string) => string;
 } => {
+  const sdkValueClasses: Readonly<Record<string, readonly [string, string]>> = {
+    "adsk.core.Color": ["color", "_cad_style_property_sdk_color"],
+    "adsk.core.Point3D": ["Point3D", "_cad_style_property_sdk_point"],
+    "adsk.core.Vector3D": ["Vector3D", "_cad_style_property_sdk_vector"],
+  };
+  const sdk =
+    valueClass !== undefined && Object.hasOwn(sdkValueClasses, valueClass)
+      ? sdkValueClasses[valueClass]
+      : undefined;
+  if (sdk !== undefined) {
+    if (shape !== sdk[0])
+      throw new Error("Observed SDK value class and shape disagree.");
+    return { roots: [sdk[1]], project: (value) => `${sdk[1]}(${value})` };
+  }
   switch (shape) {
     case "null":
     case "boolean":
@@ -104,4 +247,50 @@ export const cadStylePropertyValuePlan = (
     default:
       throw new Error("Unsupported observed style property value shape.");
   }
+};
+
+/**
+ * Select the historical result fields after the method has checked resource,
+ * collection and property identity against its bound observation. The supplied
+ * expressions must already have the observed SDK property/value types.
+ */
+export const cadStylePropertyInfoPlan = (
+  observation: CadStylePropertyShape
+): {
+  readonly roots: readonly string[];
+  readonly propertyType: string;
+  readonly project: (property: string, value?: string) => string;
+} => {
+  const shape = decodeCadStylePropertyShapes([observation])[0]!;
+  const value =
+    shape.valueShape === null
+      ? undefined
+      : cadStylePropertyValuePlan(
+          shape.valueShape,
+          shape.valueClass ?? undefined
+        );
+  const units =
+    shape.type === "FloatProperty"
+      ? "_cad_style_property_float_units"
+      : "_cad_style_property_units";
+  return {
+    roots: [...(value?.roots ?? []), ...(shape.units ? [units] : [])],
+    propertyType: `adsk.core.${shape.type}`,
+    project: (property, observedValue) => {
+      if (value && observedValue === undefined)
+        throw new Error("Observed property value expression is required.");
+      return `{${[
+        `"id": ${property}.id`,
+        `"name": ${property}.name`,
+        `"isReadOnly": ${property}.isReadOnly`,
+        `"type": ${JSON.stringify(shape.type)}`,
+        ...(shape.units ? [`"units": ${units}(${property})`] : []),
+        ...(value ? [`"value": ${value.project(observedValue!)}`] : []),
+        ...(shape.texture
+          ? [`"hasConnectedTexture": ${property}.hasConnectedTexture`]
+          : []),
+        ...(shape.limits ? [`"hasLimits": ${property}.hasLimits`] : []),
+      ].join(", ")}}`;
+    },
+  };
 };

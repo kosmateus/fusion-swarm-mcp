@@ -12,6 +12,10 @@ if _CAD_STYLE_PROPERTY_TYPE_CHECKING:
         @property
         def units(self) -> str: ...
 
+    class _CadStylePropertyValue(_CAD_STYLE_PROPERTY_PROTOCOL):
+        @property
+        def value(self) -> object: ...
+
     class _CadStylePropertyColor(_CAD_STYLE_PROPERTY_PROTOCOL):
         @property
         def red(self) -> int: ...
@@ -53,6 +57,18 @@ def _cad_style_property_color(value: "_CadStylePropertyColor") -> dict[str, list
             int(getattr(value, "opacity", 255)),
         ]
     }
+
+
+def _cad_style_property_sdk_color(value: "adsk.core.Color") -> dict[str, list[int]]:
+    return {"color": [int(value.red), int(value.green), int(value.blue), int(value.opacity)]}
+
+
+def _cad_style_property_sdk_point(value: "adsk.core.Point3D") -> dict[str, object]:
+    return {"type": "Point3D", "xyz": [float(value.x), float(value.y), float(value.z)]}
+
+
+def _cad_style_property_sdk_vector(value: "adsk.core.Vector3D") -> dict[str, object]:
+    return {"type": "Vector3D", "xyz": [float(value.x), float(value.y), float(value.z)]}
 
 
 def _cad_style_property_xyz(
@@ -110,3 +126,35 @@ def _cad_style_property_units(prop: "_CadStylePropertyUnits") -> str:
         return prop.units
     except Exception:
         return "unknown"
+
+
+def _cad_style_property_float_units(prop: "adsk.core.FloatProperty") -> str:
+    try:
+        return prop.units
+    except Exception:
+        return "unknown"
+
+
+def _cad_style_property_shape(prop: "adsk.core.Property") -> dict[str, object]:
+    shape: dict[str, object] = {
+        "id": prop.id,
+        "type": _cad_style_property_type(prop),
+        "pythonClass": type(prop).__name__,
+        "objectType": prop.objectType,
+        "units": hasattr(type(prop), "units"),
+        "texture": False,
+        "limits": False,
+        "valueShape": None,
+        "valueClass": None,
+        "valueObjectType": None,
+    }
+    if hasattr(prop, "value"):
+        value = _cad_cast("_CadStylePropertyValue", prop).value
+        value_shape = _cad_style_property_value_shape(value)
+        shape["valueShape"] = value_shape
+        shape["valueClass"] = type(value).__module__ + "." + type(value).__qualname__
+        if value_shape != "color" and hasattr(value, "objectType"):
+            shape["valueObjectType"] = _cad_cast("_CadStylePropertyTyped", value).objectType
+    shape["texture"] = hasattr(prop, "hasConnectedTexture")
+    shape["limits"] = hasattr(prop, "hasLimits")
+    return shape
