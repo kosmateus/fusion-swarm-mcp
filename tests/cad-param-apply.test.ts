@@ -275,6 +275,65 @@ test("param.apply selects payload helpers from explicit overwrite and confirm in
   );
 });
 
+test("param.apply omits unitless handling for dimensioned inputs and imports cast once", () => {
+  const parameters = [{ name: "size", expression: "2 mm", unit: "mm" }];
+  const dimensionedInputs: JsonValue[] = [
+    { parameters },
+    { parameters, overwrite: true },
+    { parameters, overwrite: true, confirm: true },
+  ];
+  for (const input of dimensionedInputs) {
+    const code = prepare(input).request.code;
+    assert.ok(!code.includes("def _param_apply_expression_input_unitless("));
+    assert.ok(
+      !code.includes('if unit == "" and type(expression) in (int, float):')
+    );
+    assert.ok(!code.includes("Unitless value must be finite"));
+    assert.ok(!code.includes("def _param_apply_expression_unitless("));
+    assert.ok(!code.includes("def _param_apply_expression_flexible("));
+    assert.ok(!code.includes('requested_units = units or "cm/cm"'));
+    assert.deepEqual(code.match(/^from typing import cast.*$/gm) ?? [], [
+      "from typing import cast as _cad_document_cast",
+    ]);
+    assert.match(code, /^_cad_cast = _cad_document_cast$/m);
+    assert.doesNotMatch(code, /^from typing import cast as _cad_cast$/m);
+  }
+
+  const unitless = prepare({
+    parameters: [{ name: "count", expression: 4, unit: "" }],
+  }).request.code;
+  assert.ok(unitless.includes("def _param_apply_expression_input_unitless("));
+  assert.ok(unitless.includes("if type(expression) in (int, float):"));
+  assert.ok(unitless.includes("def _param_apply_expression_unitless("));
+  assert.ok(!unitless.includes("def _param_apply_expression_flexible("));
+  assert.ok(!unitless.includes("_param_apply_expression_require_dimensions("));
+  assert.deepEqual(unitless.match(/^from typing import cast.*$/gm) ?? [], [
+    "from typing import cast as _cad_document_cast",
+  ]);
+  const execution = runPython(unitless);
+  assert.equal(execution.status, 0, execution.stdout + execution.stderr);
+  assert.equal(
+    JSON.parse(execution.stdout).result.parameters[0].expression,
+    "4"
+  );
+
+  const unitlessString = prepare({
+    parameters: [{ name: "count", expression: "4", unit: "" }],
+  }).request.code;
+  assert.ok(
+    !unitlessString.includes("def _param_apply_expression_input_unitless(")
+  );
+  assert.ok(unitlessString.includes("def _param_apply_expression_unitless("));
+
+  const inferredUnit = prepare({
+    parameters: [{ name: "count", expression: "4" }],
+  }).request.code;
+  assert.ok(inferredUnit.includes("def _param_apply_expression_flexible("));
+  assert.ok(
+    !inferredUnit.includes("def _param_apply_expression_input_flexible(")
+  );
+});
+
 test("param.apply selects only the document-pin branches required by the pin", () => {
   const data = {
     parameters: [{ name: "size", expression: "1 mm", unit: "mm" }],
@@ -786,6 +845,15 @@ test("param.apply prepared Python passes strict SDK admission", async () => {
     data,
     { ...data, overwrite: true },
     { ...data, overwrite: true, confirm: true },
+    { parameters: [{ name: "count", expression: 4, unit: "" }] },
+    { parameters: [{ name: "count", expression: "4" }] },
+    {
+      parameters: [
+        { name: "size", expression: "2 mm", unit: "mm" },
+        { name: "count", expression: 4, unit: "" },
+      ],
+    },
+    { parameters: [{ name: "count", expression: 4 }] },
   ];
   const documents: DocumentPin[] = [
     pin,

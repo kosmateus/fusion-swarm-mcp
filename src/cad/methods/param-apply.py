@@ -3,10 +3,11 @@
 import json
 import math
 import re
-from typing import cast
+
+_cad_cast = _cad_document_cast
 
 def _param_apply_items(collection: object) -> list[object]:
-    count = cast("int", getattr(collection, "count"))
+    count = _cad_document_cast("int", getattr(collection, "count"))
     return [getattr(collection, "item")(index) for index in range(count)]
 
 
@@ -18,16 +19,8 @@ def _param_apply_require_result(result: object, operation: str) -> object:
     return result
 
 
-def _param_apply_expression(
-    manager: "adsk.core.UnitsManager",
-    expression: object,
-    units: str,
-    unitless: bool = False,
-) -> tuple[str, float]:
-    if not isinstance(expression, str) or not expression.strip():
-        raise ValueError("Dimension expressions must be nonempty strings with units or parameter references")
-    expression = expression.strip()
-    words = cast(
+def _param_apply_expression_require_dimensions(expression: str) -> None:
+    words = _cad_document_cast(
         "list[str]",
         re.findall(
             r"[A-Za-z_][A-Za-z_0-9]*",
@@ -60,10 +53,66 @@ def _param_apply_expression(
         "log",
         "ln",
     }
-    if not unitless and not any(word not in constants for word in words):
+    if not any(word not in constants for word in words):
         raise ValueError(
             "Explicit units or a parameter reference are required: " + expression
         )
+
+
+def _param_apply_expression(
+    manager: "adsk.core.UnitsManager",
+    expression: object,
+    units: str,
+) -> tuple[str, float]:
+    if not isinstance(expression, str) or not expression.strip():
+        raise ValueError("Dimension expressions must be nonempty strings with units or parameter references")
+    expression = expression.strip()
+    _param_apply_expression_require_dimensions(expression)
+    if not manager.isValidExpression(expression, units):
+        raise ValueError(
+            "Invalid or incompatible expression %r for units %r"
+            % (expression, units)
+        )
+    if manager.isValidExpression(expression, "cm/cm"):
+        raise ValueError(
+            "Dimensionless expression cannot implicitly acquire units: " + expression
+        )
+    value = manager.evaluateExpression(expression, units)
+    if not math.isfinite(value):
+        raise ValueError("Expression evaluated to a non-finite value: " + expression)
+    return expression, value
+
+
+def _param_apply_expression_unitless(
+    manager: "adsk.core.UnitsManager",
+    expression: object,
+    _units: str,
+) -> tuple[str, float]:
+    if not isinstance(expression, str) or not expression.strip():
+        raise ValueError("Dimension expressions must be nonempty strings with units or parameter references")
+    expression = expression.strip()
+    requested_units = "cm/cm"
+    if not manager.isValidExpression(expression, requested_units):
+        raise ValueError(
+            "Invalid or incompatible expression %r for units %r"
+            % (expression, "")
+        )
+    value = manager.evaluateExpression(expression, requested_units)
+    if not math.isfinite(value):
+        raise ValueError("Expression evaluated to a non-finite value: " + expression)
+    return expression, value
+
+
+def _param_apply_expression_flexible(
+    manager: "adsk.core.UnitsManager",
+    expression: object,
+    units: str,
+) -> tuple[str, float]:
+    if not isinstance(expression, str) or not expression.strip():
+        raise ValueError("Dimension expressions must be nonempty strings with units or parameter references")
+    expression = expression.strip()
+    if units:
+        _param_apply_expression_require_dimensions(expression)
     requested_units = units or "cm/cm"
     if not manager.isValidExpression(expression, requested_units):
         raise ValueError(
@@ -80,25 +129,65 @@ def _param_apply_expression(
     return expression, value
 
 
+def _param_apply_expression_input(
+    expression: object, _unit: str
+) -> str:
+    if not isinstance(expression, str) or not expression.strip():
+        raise ValueError(
+            "Parameter expression must be a nonempty string; only unitless values may be numeric"
+        )
+    return expression.strip()
+
+
+def _param_apply_expression_input_unitless(
+    expression: object, _unit: str
+) -> str:
+    if type(expression) in (int, float):
+        if not math.isfinite(_cad_document_cast("int | float", expression)):
+            raise ValueError("Unitless value must be finite")
+        expression = str(expression)
+    if not isinstance(expression, str) or not expression.strip():
+        raise ValueError(
+            "Parameter expression must be a nonempty string; only unitless values may be numeric"
+        )
+    return expression.strip()
+
+
+def _param_apply_expression_input_flexible(
+    expression: object, unit: str
+) -> str:
+    if unit == "" and type(expression) in (int, float):
+        if not math.isfinite(_cad_document_cast("int | float", expression)):
+            raise ValueError("Unitless value must be finite")
+        expression = str(expression)
+    if not isinstance(expression, str) or not expression.strip():
+        raise ValueError(
+            "Parameter expression must be a nonempty string; only unitless values may be numeric"
+        )
+    return expression.strip()
+
+
 def _param_apply_plan(
-    design: "adsk.fusion.Design", data: object
+    design: "adsk.fusion.Design",
+    data: object,
+    prepare_expression: "Callable[[object, str], str]",
 ) -> tuple[
     dict[str, dict[str, object]], dict[str, "adsk.fusion.Parameter"]
 ]:
     if not isinstance(data, dict):
         raise TypeError("Operation data must be an object")
-    data = cast("dict[str, object]", data)
+    data = _cad_document_cast("dict[str, object]", data)
     if "parameters" not in data:
         raise ValueError("Missing inputs: ['parameters']; unsupported inputs: []")
     specifications = data["parameters"]
     if not isinstance(specifications, list) or not specifications:
         raise ValueError("parameters must be a nonempty array")
-    specifications = cast("list[object]", specifications)
-    all_parameters = cast(
+    specifications = _cad_document_cast("list[object]", specifications)
+    all_parameters = _cad_document_cast(
         "list[adsk.fusion.Parameter]",
         _param_apply_items(design.allParameters),
     )
-    user_parameter_items = cast(
+    user_parameter_items = _cad_document_cast(
         "list[adsk.fusion.Parameter]",
         _param_apply_items(design.userParameters),
     )
@@ -110,7 +199,9 @@ def _param_apply_plan(
             raise ValueError(
                 "Parameter entries accept name, expression, unit, comment, metadata only"
             )
-        specification = cast("dict[str, object]", specification_value)
+        specification = _cad_document_cast(
+            "dict[str, object]", specification_value
+        )
         if set(specification) - {
             "name",
             "expression",
@@ -143,25 +234,17 @@ def _param_apply_plan(
         if old and unit != old.unit:
             raise ValueError("Changing parameter unit is unsupported: " + name)
         previous = _cad_parameter_numeric_snapshot(old) if old else {}
-        expression = specification.get("expression")
-        if unit == "" and type(expression) in (int, float):
-            if not math.isfinite(cast("int | float", expression)):
-                raise ValueError("Unitless value must be finite")
-            expression = str(expression)
-        if not isinstance(expression, str) or not expression.strip():
-            raise ValueError(
-                "Parameter expression must be a nonempty string; only unitless values may be numeric"
-            )
+        expression = prepare_expression(specification.get("expression"), unit)
         comment = specification.get("comment", previous.get("comment", ""))
         metadata = dict(
-            cast("dict[str, object]", previous.get("metadata", {}))
+            _cad_document_cast("dict[str, object]", previous.get("metadata", {}))
         )
         additions = specification.get("metadata", {})
         if not isinstance(comment, str) or not isinstance(additions, dict):
             raise ValueError(
                 "comment must be text; metadata accepts protected, source, tolerance only"
             )
-        additions = cast("dict[str, object]", additions)
+        additions = _cad_document_cast("dict[str, object]", additions)
         if set(additions) - {"protected", "source", "tolerance"}:
             raise ValueError(
                 "comment must be text; metadata accepts protected, source, tolerance only"
@@ -201,7 +284,7 @@ def _param_apply_expand(
     }
     expressions.update(
         {
-            name: cast("str", specification["expression"])
+            name: _cad_document_cast("str", specification["expression"])
             for name, specification in pending.items()
         }
     )
@@ -262,8 +345,12 @@ def _param_apply_require_confirm(
             specification["old"] is not None
             and specification["changed"]
         ):
-            previous = cast("dict[str, object]", specification["previous"])
-            metadata = cast("dict[str, object]", previous["metadata"])
+            previous = _cad_document_cast(
+                "dict[str, object]", specification["previous"]
+            )
+            metadata = _cad_document_cast(
+                "dict[str, object]", previous["metadata"]
+            )
             if metadata.get("protected") is True:
                 raise ValueError("This operation requires confirm: true")
 
@@ -271,18 +358,20 @@ def _param_apply_require_confirm(
 def _param_apply_validate(
     design: "adsk.fusion.Design",
     plan: tuple[dict[str, dict[str, object]], dict[str, str], list[str]],
+    expression_validator: "Callable[[adsk.core.UnitsManager, object, str], tuple[str, float]]",
 ) -> None:
     pending, expanded, order = plan
     for name in order:
         specification = pending[name]
-        unit = cast("str", specification["unit"])
-        _param_apply_expression(
+        unit = _cad_document_cast("str", specification["unit"])
+        expression_validator(
             design.unitsManager,
             expanded[name],
             unit,
-            specification["unit"] == "",
         )
-        tolerance = cast("dict[str, object]", specification["metadata"]).get(
+        tolerance = _cad_document_cast(
+            "dict[str, object]", specification["metadata"]
+        ).get(
             "tolerance"
         )
         if tolerance is not None:
@@ -291,11 +380,10 @@ def _param_apply_validate(
                     "metadata.tolerance must be a nonnegative expression in parameter units"
                 )
             if (
-                _param_apply_expression(
+                expression_validator(
                     design.unitsManager,
                     tolerance,
                     unit,
-                    specification["unit"] == "",
                 )[1]
                 < 0
             ):
@@ -305,17 +393,17 @@ def _param_apply_validate(
 def _param_apply_create(
     design: "adsk.fusion.Design", specification: dict[str, object]
 ) -> "adsk.fusion.Parameter":
-    name = cast("str", specification["name"])
-    return cast(
+    name = _cad_document_cast("str", specification["name"])
+    return _cad_document_cast(
         "adsk.fusion.Parameter",
         _param_apply_require_result(
             design.userParameters.add(
                 name,
                 adsk.core.ValueInput.createByString(
-                    cast("str", specification["expression"])
+                    _cad_document_cast("str", specification["expression"])
                 ),
-                cast("str", specification["unit"]),
-                cast("str", specification["comment"]),
+                _cad_document_cast("str", specification["unit"]),
+                _cad_document_cast("str", specification["comment"]),
             ),
             "Create parameter " + name,
         ),
@@ -325,13 +413,15 @@ def _param_apply_create(
 def _param_apply_upsert(
     design: "adsk.fusion.Design", specification: dict[str, object]
 ) -> "adsk.fusion.Parameter":
-    parameter = cast(
+    parameter = _cad_document_cast(
         "adsk.fusion.Parameter | None", specification["old"]
     )
     if parameter is None:
         return _param_apply_create(design, specification)
-    parameter.expression = cast("str", specification["expression"])
-    parameter.comment = cast("str", specification["comment"])
+    parameter.expression = _cad_document_cast(
+        "str", specification["expression"]
+    )
+    parameter.comment = _cad_document_cast("str", specification["comment"])
     return parameter
 
 
@@ -339,7 +429,9 @@ def _param_apply_parameter_result(
     parameter: "adsk.fusion.Parameter", specification: dict[str, object]
 ) -> dict[str, object]:
     if specification["changed"]:
-        metadata = cast("dict[str, object]", specification["metadata"])
+        metadata = _cad_document_cast(
+            "dict[str, object]", specification["metadata"]
+        )
         if metadata:
             _param_apply_require_result(
                 parameter.attributes.add(
@@ -367,6 +459,8 @@ def _param_apply_write(
         if specification["changed"]:
             parameter = write_parameter(design, specification)
         else:
-            parameter = cast("adsk.fusion.Parameter", specification["old"])
+            parameter = _cad_document_cast(
+                "adsk.fusion.Parameter", specification["old"]
+            )
         result.append(_param_apply_parameter_result(parameter, specification))
     return {"parameters": result, "prevalidated": True, "atomic": False}

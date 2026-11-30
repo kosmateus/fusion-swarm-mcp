@@ -25,6 +25,64 @@ const isRecord = (
 ): value is { readonly [key: string]: JsonValue } =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
+type ParamApplyExpressionMode = "dimensioned" | "unitless" | "flexible";
+
+const expressionMode = (data: JsonValue): ParamApplyExpressionMode => {
+  if (
+    !isRecord(data) ||
+    !Array.isArray(data["parameters"]) ||
+    !data["parameters"].length
+  )
+    return "dimensioned";
+  let dimensioned = true;
+  let unitless = true;
+  for (const parameter of data["parameters"]) {
+    if (!isRecord(parameter)) return "flexible";
+    if (!Object.hasOwn(parameter, "unit")) {
+      dimensioned = false;
+      unitless = false;
+    } else if (typeof parameter["unit"] !== "string") {
+      dimensioned = false;
+      unitless = false;
+    } else if (parameter["unit"] === "") {
+      dimensioned = false;
+    } else {
+      unitless = false;
+    }
+  }
+  if (dimensioned) return "dimensioned";
+  if (unitless) return "unitless";
+  return "flexible";
+};
+
+const hasNumericExpression = (data: JsonValue): boolean =>
+  isRecord(data) &&
+  Array.isArray(data["parameters"]) &&
+  data["parameters"].some(
+    (parameter) =>
+      isRecord(parameter) && typeof parameter["expression"] === "number"
+  );
+
+const expressionInputSource = (data: JsonValue): string => {
+  const mode = expressionMode(data);
+  if (mode === "unitless" && hasNumericExpression(data))
+    return "_param_apply_expression_input_unitless";
+  if (mode === "flexible" && hasNumericExpression(data))
+    return "_param_apply_expression_input_flexible";
+  return "_param_apply_expression_input";
+};
+
+const expressionValidatorSource = (data: JsonValue): string => {
+  switch (expressionMode(data)) {
+    case "dimensioned":
+      return "_param_apply_expression";
+    case "unitless":
+      return "_param_apply_expression_unitless";
+    case "flexible":
+      return "_param_apply_expression_flexible";
+  }
+};
+
 const applyMode = (data: JsonValue) => {
   if (!isRecord(data))
     return {
@@ -64,6 +122,24 @@ const parameterSnapshotContextTypingSources: readonly CadSourceReference[] =
     )
   );
 
+const paramApplyEntityContextDefinitions = [
+  ...cadEntityContextDefinitions.filter(({ symbol }) => symbol !== "_cad_cast"),
+  {
+    symbol: "_cad_cast",
+    sourceId: "param.apply.cast-alias",
+    dependencies: [{ symbol: "_cad_document_cast" }],
+  },
+];
+
+const paramApplyEntityContextSources = [
+  ...cadEntityContextSources.filter(({ symbol }) => symbol !== "_cad_cast"),
+  {
+    id: "param.apply.cast-alias",
+    filename,
+    symbol: "_cad_cast",
+  },
+];
+
 export const cadMethod: CadMethodModule = {
   operation: "param.apply",
   roots: ({ data, document }) => {
@@ -77,6 +153,8 @@ export const cadMethod: CadMethodModule = {
       "_param_apply_expand",
       "_param_apply_validate",
       "_param_apply_write",
+      expressionInputSource(data),
+      expressionValidatorSource(data),
       ...(mode.guard ? [mode.guard] : []),
       mode.writer,
       ...documentPinPlan.roots,
@@ -86,7 +164,7 @@ export const cadMethod: CadMethodModule = {
     cadDocumentPinPlan(document, { narrowNameCID: true }).conditions,
   definitions: [
     ...cadDocumentPinDefinitions,
-    ...cadEntityContextDefinitions,
+    ...paramApplyEntityContextDefinitions,
     ...cadEntityQueryDefinitions,
     {
       symbol: "_param_apply_plan",
@@ -94,20 +172,19 @@ export const cadMethod: CadMethodModule = {
       dependencies: [
         { symbol: "_param_apply_items" },
         { symbol: "_cad_parameter_numeric_snapshot" },
-        { symbol: "cast" },
-        { symbol: "math" },
+        { symbol: "_cad_document_cast" },
         { symbol: "re" },
       ],
     },
     {
       symbol: "_param_apply_expand",
       sourceId: "param.apply.expand",
-      dependencies: [{ symbol: "cast" }, { symbol: "re" }],
+      dependencies: [{ symbol: "_cad_document_cast" }, { symbol: "re" }],
     },
     {
       symbol: "_param_apply_validate",
       sourceId: "param.apply.validate",
-      dependencies: [{ symbol: "_param_apply_expression" }, { symbol: "cast" }],
+      dependencies: [{ symbol: "_cad_document_cast" }],
     },
     {
       symbol: "_param_apply_reject_existing",
@@ -117,14 +194,14 @@ export const cadMethod: CadMethodModule = {
     {
       symbol: "_param_apply_require_confirm",
       sourceId: "param.apply.require-confirm",
-      dependencies: [{ symbol: "cast" }],
+      dependencies: [{ symbol: "_cad_document_cast" }],
     },
     {
       symbol: "_param_apply_write",
       sourceId: "param.apply.write",
       dependencies: [
         { symbol: "_param_apply_parameter_result" },
-        { symbol: "cast" },
+        { symbol: "_cad_document_cast" },
       ],
     },
     {
@@ -132,13 +209,16 @@ export const cadMethod: CadMethodModule = {
       sourceId: "param.apply.create",
       dependencies: [
         { symbol: "_param_apply_require_result" },
-        { symbol: "cast" },
+        { symbol: "_cad_document_cast" },
       ],
     },
     {
       symbol: "_param_apply_upsert",
       sourceId: "param.apply.upsert",
-      dependencies: [{ symbol: "_param_apply_create" }, { symbol: "cast" }],
+      dependencies: [
+        { symbol: "_param_apply_create" },
+        { symbol: "_cad_document_cast" },
+      ],
     },
     {
       symbol: "_param_apply_parameter_result",
@@ -147,14 +227,14 @@ export const cadMethod: CadMethodModule = {
         { symbol: "_cad_parameter_numeric_snapshot" },
         { symbol: "_ENTITY_PARAMETER_GROUP" },
         { symbol: "_param_apply_require_result" },
-        { symbol: "cast" },
+        { symbol: "_cad_document_cast" },
         { symbol: "json" },
       ],
     },
     {
       symbol: "_param_apply_items",
       sourceId: "param.apply.items",
-      dependencies: [{ symbol: "cast" }],
+      dependencies: [{ symbol: "_cad_document_cast" }],
     },
     {
       symbol: "_param_apply_require_result",
@@ -164,15 +244,52 @@ export const cadMethod: CadMethodModule = {
     {
       symbol: "_param_apply_expression",
       sourceId: "param.apply.expression",
-      dependencies: [{ symbol: "cast" }, { symbol: "math" }, { symbol: "re" }],
+      dependencies: [
+        { symbol: "_param_apply_expression_require_dimensions" },
+        { symbol: "math" },
+        { symbol: "re" },
+      ],
     },
-    { symbol: "cast", sourceId: "param.apply.cast", dependencies: [] },
+    {
+      symbol: "_param_apply_expression_unitless",
+      sourceId: "param.apply.expression-unitless",
+      dependencies: [{ symbol: "math" }],
+    },
+    {
+      symbol: "_param_apply_expression_flexible",
+      sourceId: "param.apply.expression-flexible",
+      dependencies: [
+        { symbol: "_param_apply_expression_require_dimensions" },
+        { symbol: "math" },
+        { symbol: "re" },
+      ],
+    },
+    {
+      symbol: "_param_apply_expression_require_dimensions",
+      sourceId: "param.apply.expression-require-dimensions",
+      dependencies: [{ symbol: "_cad_document_cast" }, { symbol: "re" }],
+    },
+    {
+      symbol: "_param_apply_expression_input",
+      sourceId: "param.apply.expression-input",
+      dependencies: [],
+    },
+    {
+      symbol: "_param_apply_expression_input_unitless",
+      sourceId: "param.apply.expression-input-unitless",
+      dependencies: [{ symbol: "_cad_document_cast" }, { symbol: "math" }],
+    },
+    {
+      symbol: "_param_apply_expression_input_flexible",
+      sourceId: "param.apply.expression-input-flexible",
+      dependencies: [{ symbol: "_cad_document_cast" }, { symbol: "math" }],
+    },
     { symbol: "math", sourceId: "param.apply.math", dependencies: [] },
     { symbol: "re", sourceId: "param.apply.re", dependencies: [] },
   ],
   sources: [
     ...cadDocumentPinSources,
-    ...cadEntityContextSources,
+    ...paramApplyEntityContextSources,
     ...cadEntityQuerySources,
     {
       id: "param.apply.plan",
@@ -183,6 +300,41 @@ export const cadMethod: CadMethodModule = {
       id: "param.apply.validate",
       filename,
       symbol: "_param_apply_validate",
+    },
+    {
+      id: "param.apply.expression-input",
+      filename,
+      symbol: "_param_apply_expression_input",
+    },
+    {
+      id: "param.apply.expression-input-unitless",
+      filename,
+      symbol: "_param_apply_expression_input_unitless",
+    },
+    {
+      id: "param.apply.expression-input-flexible",
+      filename,
+      symbol: "_param_apply_expression_input_flexible",
+    },
+    {
+      id: "param.apply.expression",
+      filename,
+      symbol: "_param_apply_expression",
+    },
+    {
+      id: "param.apply.expression-unitless",
+      filename,
+      symbol: "_param_apply_expression_unitless",
+    },
+    {
+      id: "param.apply.expression-flexible",
+      filename,
+      symbol: "_param_apply_expression_flexible",
+    },
+    {
+      id: "param.apply.expression-require-dimensions",
+      filename,
+      symbol: "_param_apply_expression_require_dimensions",
     },
     {
       id: "param.apply.expand",
@@ -230,17 +382,6 @@ export const cadMethod: CadMethodModule = {
       symbol: "_param_apply_require_result",
     },
     {
-      id: "param.apply.expression",
-      filename,
-      symbol: "_param_apply_expression",
-    },
-    {
-      id: "param.apply.cast",
-      filename,
-      symbol: "cast",
-      importName: "typing.cast",
-    },
-    {
       id: "param.apply.math",
       filename,
       symbol: "math",
@@ -276,22 +417,25 @@ export const cadMethod: CadMethodModule = {
     if (serializedPin === undefined)
       throw new Error("param.apply document pin must be JSON serializable");
 
+    const prepareExpression = expressionInputSource(data);
+    const expressionValidator = expressionValidatorSource(data);
+
     return [
       "import adsk.core",
       "import adsk.fusion",
       "app = adsk.core.Application.get()",
-      `pin = cast("dict[str, object]", json.loads(${JSON.stringify(serializedPin)}))`,
+      `pin = _cad_document_cast("dict[str, object]", json.loads(${JSON.stringify(serializedPin)}))`,
       ...documentPinPlan.selectionLines({
         app: "app",
         pin: "pin",
         document: "doc",
       }),
       "design = _cad_document_design(doc)",
-      `data = cast("object", json.loads(${JSON.stringify(serializedData)}))`,
-      "parameter_plan = _param_apply_plan(design, data)",
+      `data = _cad_document_cast("object", json.loads(${JSON.stringify(serializedData)}))`,
+      `parameter_plan = _param_apply_plan(design, data, ${prepareExpression})`,
       ...(mode.guard ? [`${mode.guard}(parameter_plan)`] : []),
       "parameter_plan = _param_apply_expand(design, parameter_plan)",
-      "_param_apply_validate(design, parameter_plan)",
+      `_param_apply_validate(design, parameter_plan, ${expressionValidator})`,
       `print(json.dumps(_param_apply_write(design, parameter_plan, ${mode.writer}), allow_nan=False))`,
       "",
     ].join("\n");
