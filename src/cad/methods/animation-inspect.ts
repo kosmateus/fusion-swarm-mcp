@@ -1,21 +1,8 @@
-import type { DocumentPin, JsonValue } from "../../contracts";
+import type { JsonValue } from "../../contracts";
 import type { CadMethodModule } from "../types";
-import {
-  cadDocumentPinDefinitions,
-  cadDocumentPinPlan,
-  cadDocumentPinSources,
-  cadDocumentPinTypingSources,
-  cadDocumentTypingSources,
-} from "./shared/document";
 
 const filename = "src/cad/methods/animation-inspect.py";
 const capabilityFilename = "src/cad/methods/animation-capabilities.py";
-
-const documentPinPlan = (document: DocumentPin) =>
-  cadDocumentPinPlan(document, {
-    narrowNameCID: true,
-    knownPinDictionary: true,
-  });
 
 const isJsonObject = (
   value: JsonValue
@@ -61,22 +48,15 @@ const storyboardReference = (
 export const cadMethod: CadMethodModule = {
   operation: "animation.inspect",
   resultMode: "none",
-  roots: ({ document }) => [
-    ...documentPinPlan(document).roots,
-    "_cad_document_design",
-    "_animation_inspect",
-  ],
-  conditions: ({ document }) => documentPinPlan(document).conditions,
+  activateDocument: false,
+  documentBinding: "__swarm_document__",
+  roots: ["_animation_inspect"],
+  conditions: {},
   definitions: [
-    ...cadDocumentPinDefinitions,
     {
       symbol: "_animation_inspect",
       sourceId: "animation.inspect.handler",
-      dependencies: [
-        { symbol: "_ANIMATION_LIMITATIONS" },
-        { symbol: "_cad_document_cast" },
-        { symbol: "_cad_document_fusion" },
-      ],
+      dependencies: [{ symbol: "_ANIMATION_LIMITATIONS" }],
     },
     {
       symbol: "_ANIMATION_LIMITATIONS",
@@ -85,7 +65,6 @@ export const cadMethod: CadMethodModule = {
     },
   ],
   sources: [
-    ...cadDocumentPinSources,
     {
       id: "animation.inspect.handler",
       filename,
@@ -98,10 +77,22 @@ export const cadMethod: CadMethodModule = {
     },
   ],
   typingSources: [
-    ...cadDocumentPinTypingSources,
-    ...cadDocumentTypingSources.filter(({ symbol }) =>
-      ["Callable", "_CadProducts"].includes(symbol)
-    ),
+    {
+      id: "animation.inspect.type.adsk-core",
+      filename,
+      symbol: "adsk",
+      importName: "adsk.core",
+      guard: "_ANIMATION_INSPECT_TYPE_CHECKING",
+      typeOnly: true,
+    },
+    {
+      id: "animation.inspect.type.adsk-fusion",
+      filename,
+      symbol: "adsk",
+      importName: "adsk.fusion",
+      guard: "_ANIMATION_INSPECT_TYPE_CHECKING",
+      typeOnly: true,
+    },
   ],
   buildWrapper: ({ data, document }) => {
     const storyboard = storyboardReference(data);
@@ -110,32 +101,13 @@ export const cadMethod: CadMethodModule = {
         "animation.inspect storyboard document must match the target document"
       );
 
-    const pinPlan = documentPinPlan(document);
-    const narrowNameCID = pinPlan.conditions.documentPinNarrowNameCID === true;
-    const documentType =
-      document.version !== undefined && document.version !== null
-        ? "_CadPinVersionDocument"
-        : document.fileId !== undefined && document.fileId !== null
-          ? "_CadPinFileIdDocument"
-          : "_CadPinDocument";
-    const selectionLines = pinPlan.selectionLines({
-      app: narrowNameCID
-        ? "app"
-        : `_cad_document_cast("_CadPinApplication[${documentType}]", app)`,
-      pin: narrowNameCID ? JSON.stringify(document) : "pin",
-    });
-
     return [
+      "from typing import cast",
       "import adsk.core",
+      "import adsk.fusion",
       "import json",
-      ...(narrowNameCID ? [] : ["from typing import cast"]),
-      ...(narrowNameCID
-        ? []
-        : [`pin: dict[str, object] = ${JSON.stringify(document)}`]),
-      "app = adsk.core.Application.get()",
-      ...selectionLines,
-      "design = _cad_document_design(doc)",
-      `print(json.dumps(_animation_inspect(design, doc.creationId, ${storyboard.index}), allow_nan=False))`,
+      'doc = cast("adsk.core.Document", globals()["__swarm_document__"])',
+      `print(json.dumps(_animation_inspect(doc, ${storyboard.index}), allow_nan=False))`,
       "",
     ].join("\n");
   },

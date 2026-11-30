@@ -36,7 +36,7 @@ const inspectPayload = (code: string) =>
     encoding: "utf8",
   });
 
-test("prepared animation.inspect payload has only the pinned document and storyboard-read closure", () => {
+test("prepared animation.inspect payload uses only the checked document handle and storyboard-read closure", () => {
   const prepared = prepare();
   const repeat = prepare();
   assert.equal(prepared.request.code, repeat.request.code);
@@ -46,74 +46,10 @@ test("prepared animation.inspect payload has only the pinned document and storyb
     createHash("sha256").update(prepared.request.code).digest("hex")
   );
   assert.deepEqual(prepared.request.document, document);
+  assert.equal(prepared.request.activateDocument, false);
+  assert.equal(prepared.request.documentBinding, "__swarm_document__");
 
-  const inspection = inspectPayload(prepared.request.code);
-  assert.equal(inspection.status, 0, inspection.stderr);
-  assert.deepEqual(JSON.parse(inspection.stdout), {
-    functions: [
-      "_animation_inspect",
-      "_cad_document_design",
-      "_cad_document_pin_fields",
-      "_cad_document_target_identity",
-    ],
-    assignments: [
-      "_ANIMATION_LIMITATIONS",
-      "app",
-      "cad_document_creation_id",
-      "cad_document_name",
-      "design",
-      "doc",
-    ],
-    moduleGuards: ["TYPE_CHECKING"],
-    handlerNestedDefinitions: [],
-    classes: ["_CadPinDocument", "_CadPinDocumentReferences", "_CadProducts"],
-    classMethods: {
-      _CadPinDocument: ["allDocumentReferences", "creationId", "name"],
-      _CadPinDocumentReferences: ["count"],
-      _CadProducts: ["itemByProductType"],
-    },
-    imports: [
-      "from collections.abc import Callable",
-      "from typing import Protocol as _CAD_PROTOCOL",
-      "from typing import TYPE_CHECKING",
-      "from typing import cast as _cad_document_cast",
-      "import adsk.core",
-      "import adsk.fusion as _cad_document_fusion",
-      "import json",
-    ],
-    handlerBranches: [
-      "'assetRoot' not in str(error)",
-      "board is None",
-      "index >= boards.count",
-      "manager is None",
-      "not manager.isAnimationWorkspaceActive",
-    ],
-    handlerCalls: [
-      "RuntimeError",
-      "ValueError",
-      "_cad_document_cast",
-      "boards.item",
-      "callable",
-      "getattr",
-      "isinstance",
-      "str",
-      "type",
-    ],
-    handlerAttributes: [
-      "boards.count",
-      "boards.item",
-      "descriptor.fset",
-      "manager.isAnimationWorkspaceActive",
-      "manager.storyboards",
-    ],
-    limitations: [
-      "No exposed stable action-creation interface or video publishing in this supported SDK profile.",
-      "Storyboard refs use document creationId and zero-based index, not name/id properties.",
-      "Indices are not persistent after reorder, insertion or deletion; relist before use.",
-      "Playback returns started, not completed; no stop method is assumed.",
-    ],
-  });
-
+  const code = prepared.request.code;
   for (const unnecessary of [
     "def _animation_native(",
     "def _animation_list(",
@@ -125,215 +61,95 @@ test("prepared animation.inspect payload has only the pinned document and storyb
     "manager.activate",
     "board.activate(",
     "board.play(",
-    "def _cad_document_target(",
-    "def _cad_document_pin_identity(",
-    "def _cad_document_pin_validate_file_id(",
-    "def _cad_document_pin_validate_version(",
-    "def _cad_document_pin_verify_file_id(",
-    "def _cad_document_pin_verify_version(",
-    "class _CadPinFileDataFile(",
-    "class _CadPinVersionDataFile(",
-    "class _CadPinApplication(",
-    "class _CadPinDocuments(",
-    "from fmcad",
+    "_cad_document_pin_",
+    "_cad_document_target_identity",
+    "Application.get",
+    "activeDocument",
+    "_swarm_scope",
+    ".activate()",
+    "_CadPinDocument",
+    "_CadProducts",
   ])
-    assert.ok(!prepared.request.code.includes(unnecessary), unnecessary);
-});
+    assert.ok(!code.includes(unnecessary), unnecessary);
 
-test("document pin variants include only the corresponding identity guards", async () => {
-  const fileIdPin = { ...document, fileId: "animation-inspect-file" };
-  const versionPin = {
-    ...fileIdPin,
-    version: 3,
-  };
-  const cases = [
-    {
-      pin: document,
-      required: ["_cad_document_pin_fields", "_cad_document_target_identity"],
-      absent: ["fileId", "versionNumber"],
-      functions: [
-        "_animation_inspect",
-        "_cad_document_design",
-        "_cad_document_pin_fields",
-        "_cad_document_target_identity",
-      ],
-      classes: ["_CadPinDocument", "_CadPinDocumentReferences", "_CadProducts"],
-      classMethods: {
-        _CadPinDocument: ["allDocumentReferences", "creationId", "name"],
-        _CadPinDocumentReferences: ["count"],
-        _CadProducts: ["itemByProductType"],
-      },
-      imports: [
-        "from collections.abc import Callable",
-        "from typing import Protocol as _CAD_PROTOCOL",
-        "from typing import TYPE_CHECKING",
-        "from typing import cast as _cad_document_cast",
-        "import adsk.core",
-        "import adsk.fusion as _cad_document_fusion",
-        "import json",
-      ],
-    },
-    {
-      pin: fileIdPin,
-      required: [
-        "_cad_document_pin_validate_file_id",
-        "_cad_document_pin_verify_file_id",
-        "data_file.id",
-      ],
-      absent: [
-        "_cad_document_pin_validate_version",
-        "_cad_document_pin_verify_version",
-        "versionNumber",
-      ],
-      functions: [
-        "_animation_inspect",
-        "_cad_document_design",
-        "_cad_document_pin_fields",
-        "_cad_document_pin_file_id_data_file",
-        "_cad_document_pin_validate_file_id",
-        "_cad_document_pin_verify_file_id",
-        "_cad_document_target_identity",
-      ],
-      classes: [
-        "_CadPinApplication",
-        "_CadPinDocument",
-        "_CadPinDocumentReferences",
-        "_CadPinDocuments",
-        "_CadPinFileDataFile",
-        "_CadPinFileIdDocument",
-        "_CadProducts",
-      ],
-      classMethods: {
-        _CadPinApplication: ["documents"],
-        _CadPinDocument: ["allDocumentReferences", "creationId", "name"],
-        _CadPinDocumentReferences: ["count"],
-        _CadPinDocuments: ["count", "item"],
-        _CadPinFileDataFile: ["id"],
-        _CadPinFileIdDocument: ["dataFile"],
-        _CadProducts: ["itemByProductType"],
-      },
-      imports: [
-        "from collections.abc import Callable",
-        "from typing import Generic as _CAD_GENERIC",
-        "from typing import Protocol as _CAD_PROTOCOL",
-        "from typing import TYPE_CHECKING",
-        "from typing import TypeVar as _CAD_TYPEVAR",
-        "from typing import cast",
-        "from typing import cast as _cad_document_cast",
-        "import adsk.core",
-        "import adsk.fusion as _cad_document_fusion",
-        "import json",
-      ],
-    },
-    {
-      pin: versionPin,
-      required: [
-        "_cad_document_pin_validate_version",
-        "_cad_document_pin_verify_version",
-        "versionNumber",
-      ],
-      absent: [
-        "_cad_document_pin_validate_file_id",
-        "_cad_document_pin_verify_file_id",
-      ],
-      functions: [
-        "_animation_inspect",
-        "_cad_document_design",
-        "_cad_document_pin_fields",
-        "_cad_document_pin_validate_version",
-        "_cad_document_pin_verify_version",
-        "_cad_document_pin_version_data_file",
-        "_cad_document_target_identity",
-      ],
-      classes: [
-        "_CadPinApplication",
-        "_CadPinDocument",
-        "_CadPinDocumentReferences",
-        "_CadPinDocuments",
-        "_CadPinFileDataFile",
-        "_CadPinVersionDataFile",
-        "_CadPinVersionDocument",
-        "_CadProducts",
-      ],
-      classMethods: {
-        _CadPinApplication: ["documents"],
-        _CadPinDocument: ["allDocumentReferences", "creationId", "name"],
-        _CadPinDocumentReferences: ["count"],
-        _CadPinDocuments: ["count", "item"],
-        _CadPinFileDataFile: ["id"],
-        _CadPinVersionDataFile: ["versionNumber"],
-        _CadPinVersionDocument: ["dataFile"],
-        _CadProducts: ["itemByProductType"],
-      },
-      imports: [
-        "from collections.abc import Callable",
-        "from typing import Generic as _CAD_GENERIC",
-        "from typing import Protocol as _CAD_PROTOCOL",
-        "from typing import TYPE_CHECKING",
-        "from typing import TypeVar as _CAD_TYPEVAR",
-        "from typing import cast",
-        "from typing import cast as _cad_document_cast",
-        "import adsk.core",
-        "import adsk.fusion as _cad_document_fusion",
-        "import json",
-      ],
-    },
-  ] as const;
-
-  const admission = createPythonAdmission({
-    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
-  });
-  for (const { pin, required, absent } of cases) {
-    const code = prepare(pin).request.code;
-    for (const symbol of required) assert.ok(code.includes(symbol), symbol);
-    for (const symbol of absent) assert.ok(!code.includes(symbol), symbol);
-    const inspection = inspectPayload(code);
-    assert.equal(inspection.status, 0, inspection.stderr);
-    const closure = JSON.parse(inspection.stdout);
-    const { functions, classes, classMethods, imports } = cases.find(
-      (entry) => entry.pin === pin
-    )!;
-    assert.deepEqual(closure.functions, functions);
-    assert.deepEqual(closure.classes, classes);
-    assert.deepEqual(closure.classMethods, classMethods);
-    assert.deepEqual(closure.imports, imports);
-    assert.deepEqual(closure.assignments, [
-      "_ANIMATION_LIMITATIONS",
-      "app",
-      "cad_document_creation_id",
-      "cad_document_name",
-      "design",
-      "doc",
-      ...(pin.fileId === undefined ? [] : ["pin"]),
-    ]);
-    assert.deepEqual(closure.moduleGuards, ["TYPE_CHECKING"]);
-    assert.deepEqual(closure.handlerNestedDefinitions, []);
-    assert.deepEqual(closure.handlerBranches, [
+  const inspection = inspectPayload(code);
+  assert.equal(inspection.status, 0, inspection.stderr);
+  assert.deepEqual(JSON.parse(inspection.stdout), {
+    functions: ["_animation_inspect"],
+    assignments: ["_ANIMATION_LIMITATIONS", "doc"],
+    moduleGuards: ["TYPE_CHECKING"],
+    handlerNestedDefinitions: [],
+    classes: [],
+    classMethods: {},
+    imports: [
+      "from typing import TYPE_CHECKING",
+      "from typing import cast",
+      "import adsk.core",
+      "import adsk.core",
+      "import adsk.fusion",
+      "import adsk.fusion",
+      "import json",
+    ],
+    handlerBranches: [
       "'assetRoot' not in str(error)",
       "board is None",
+      "design is None",
       "index >= boards.count",
       "manager is None",
       "not manager.isAnimationWorkspaceActive",
-    ]);
-    assert.deepEqual(closure.handlerCalls, [
+    ],
+    handlerCalls: [
       "RuntimeError",
       "ValueError",
-      "_cad_document_cast",
       "boards.item",
       "callable",
+      "cast",
+      "document.products.itemByProductType",
       "getattr",
+      "getattr(adsk.fusion.Design, 'cast')",
       "isinstance",
       "str",
       "type",
-    ]);
-    assert.deepEqual(closure.handlerAttributes, [
+    ],
+    handlerAttributes: [
+      "adsk.fusion",
+      "adsk.fusion.Design",
       "boards.count",
       "boards.item",
       "descriptor.fset",
+      "document.creationId",
+      "document.name",
+      "document.products",
+      "document.products.itemByProductType",
       "manager.isAnimationWorkspaceActive",
       "manager.storyboards",
-    ]);
-    await admission.check(admission.prepare(code));
+    ],
+    limitations: [
+      "No exposed stable action-creation interface or video publishing in this supported SDK profile.",
+      "Storyboard refs use document creationId and zero-based index, not name/id properties.",
+      "Indices are not persistent after reorder, insertion or deletion; relist before use.",
+      "Playback returns started, not completed; no stop method is assumed.",
+    ],
+  });
+});
+
+test("document pin variants use the same minimal checked-handle caller and pass strict admission", async () => {
+  const fileIdPin = { ...document, fileId: "animation-inspect-file" };
+  const versionPin = { ...fileIdPin, version: 3 };
+  const pins = [document, fileIdPin, versionPin];
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  let caller: string | undefined;
+
+  for (const pin of pins) {
+    const prepared = prepare(pin);
+    assert.deepEqual(prepared.request.document, pin);
+    assert.equal(prepared.request.activateDocument, false);
+    assert.equal(prepared.request.documentBinding, "__swarm_document__");
+    if (caller === undefined) caller = prepared.request.code;
+    else assert.equal(prepared.request.code, caller);
+    await admission.check(admission.prepare(prepared.request.code));
   }
 });
 

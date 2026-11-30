@@ -40,7 +40,10 @@ test("animation.inspect is discovered as one independent CAD method", () => {
 });
 
 test("animation.inspect omits Native caller-result capture", () => {
-  assert.equal(prepare().request.resultMode, "none");
+  const request = prepare().request;
+  assert.equal(request.resultMode, "none");
+  assert.equal(request.activateDocument, false);
+  assert.equal(request.documentBinding, "__swarm_document__");
 });
 
 test("prepared animation.inspect reads only its storyboard without activating it", () => {
@@ -66,8 +69,16 @@ test("prepared animation.inspect reads only its storyboard without activating it
       ],
     },
     error: null,
-    calls: ["workspace-active", "storyboards-getter", "count", "item:0"],
+    calls: [
+      "products",
+      "design-cast",
+      "workspace-active",
+      "storyboards-getter",
+      "count",
+      "item:0",
+    ],
     mutations: [],
+    focusUnchanged: true,
   });
 });
 
@@ -103,8 +114,9 @@ test("inactive and uninitialized storyboard access fail without activation", () 
     result: null,
     error:
       "ValueError: Storyboard access requires an active Animation workspace; run animation.workspace with confirm:true explicitly, then retry",
-    calls: ["workspace-active"],
+    calls: ["products", "design-cast", "workspace-active"],
     mutations: [],
+    focusUnchanged: true,
   });
 
   const uninitialized = executePrepared(code, "asset-root");
@@ -113,20 +125,38 @@ test("inactive and uninitialized storyboard access fail without activation", () 
     result: null,
     error:
       "RuntimeError: Storyboard data is not initialized (assetRoot); run animation.workspace with confirm:true explicitly, then retry. assetRoot",
-    calls: ["workspace-active", "storyboards-getter"],
+    calls: [
+      "products",
+      "design-cast",
+      "workspace-active",
+      "storyboards-getter",
+    ],
     mutations: [],
+    focusUnchanged: true,
   });
 });
 
 test("missing manager, non-initialization SDK errors and empty items fail closed", () => {
   const code = prepare().request.code;
+  const missingDesign = executePrepared(code, "missing-design");
+  assert.equal(missingDesign.status, 0, missingDesign.stderr);
+  assert.deepEqual(JSON.parse(missingDesign.stdout), {
+    result: null,
+    error:
+      "ValueError: Document has no Fusion Design product: Animation inspect offline fixture",
+    calls: ["products", "design-cast"],
+    mutations: [],
+    focusUnchanged: true,
+  });
+
   const missingManager = executePrepared(code, "missing-manager");
   assert.equal(missingManager.status, 0, missingManager.stderr);
   assert.deepEqual(JSON.parse(missingManager.stdout), {
     result: null,
     error: "ValueError: Installed API does not expose Design.animationManager",
-    calls: [],
+    calls: ["products", "design-cast"],
     mutations: [],
+    focusUnchanged: true,
   });
 
   const collectionError = executePrepared(code, "storyboards-error");
@@ -134,8 +164,14 @@ test("missing manager, non-initialization SDK errors and empty items fail closed
   assert.deepEqual(JSON.parse(collectionError.stdout), {
     result: null,
     error: "RuntimeError: unrelated SDK failure",
-    calls: ["workspace-active", "storyboards-getter"],
+    calls: [
+      "products",
+      "design-cast",
+      "workspace-active",
+      "storyboards-getter",
+    ],
     mutations: [],
+    focusUnchanged: true,
   });
 
   const emptyItem = executePrepared(code, "missing-board");
@@ -144,8 +180,16 @@ test("missing manager, non-initialization SDK errors and empty items fail closed
     result: null,
     error:
       "RuntimeError: Read storyboard failed; inspect the document for partial changes",
-    calls: ["workspace-active", "storyboards-getter", "count", "item:0"],
+    calls: [
+      "products",
+      "design-cast",
+      "workspace-active",
+      "storyboards-getter",
+      "count",
+      "item:0",
+    ],
     mutations: [],
+    focusUnchanged: true,
   });
 });
 
@@ -158,6 +202,8 @@ test("selector index is used for bounded read and invalid current indices fail",
   assert.equal(selected.status, 0, selected.stderr);
   assert.equal(JSON.parse(selected.stdout).result.ref.index, 1);
   assert.ok(JSON.parse(selected.stdout).calls.includes("item:1"));
+  assert.equal(JSON.parse(selected.stdout).focusUnchanged, true);
+  assert.deepEqual(JSON.parse(selected.stdout).mutations, []);
 
   for (const index of [2, Number.MAX_SAFE_INTEGER + 1]) {
     const outOfRange = executePrepared(
@@ -172,6 +218,8 @@ test("selector index is used for bounded read and invalid current indices fail",
       "ValueError: Storyboard index out of range; relist storyboards"
     );
     assert.ok(!observed.calls.some((call: string) => call.startsWith("item:")));
+    assert.equal(observed.focusUnchanged, true);
+    assert.deepEqual(observed.mutations, []);
   }
 });
 
@@ -182,17 +230,6 @@ request = json.load(sys.stdin)
 calls = []
 mutations = []
 scenario = request.get("scenario", "valid")
-
-class References:
-    count = 0
-
-class Documents:
-    def __init__(self, items):
-        self.items = items
-        self.count = len(items)
-
-    def item(self, index):
-        return self.items[index]
 
 class Board:
     def __init__(self, index):
@@ -255,29 +292,29 @@ class Design:
 
     @staticmethod
     def cast(product):
+        calls.append("design-cast")
+        if scenario == "missing-design":
+            return None
         return product
 
+class Products:
+    def itemByProductType(self, product_type):
+        calls.append("products")
+        assert product_type == "DesignProductType"
+        return Design()
+
 class Document:
-    def __init__(self, name, creation_id, top_level=True):
+    def __init__(self, name, creation_id):
         self.name = name
         self.creationId = creation_id
-        self.top_level = top_level
-        self.products = types.SimpleNamespace(
-            itemByProductType=lambda product_type: Design()
-        )
-
-    @property
-    def allDocumentReferences(self):
-        if not self.top_level:
-            raise RuntimeError("non-top-level document")
-        return References()
+        self.products = Products()
 
 target = Document(request["document"]["name"], request["document"]["creationId"])
-child = Document(target.name, "nested-document", top_level=False)
-app = types.SimpleNamespace(documents=Documents([child, target]))
+peer = Document(target.name, "same-name-different-document")
+app = types.SimpleNamespace(activeDocument=peer)
 boards = Boards()
 core = types.ModuleType("adsk.core")
-core.Application = type("Application", (), {"get": staticmethod(lambda: app)})
+core.Application = type("Application", (), {"get": staticmethod(lambda: calls.append("application-get"))})
 fusion = types.ModuleType("adsk.fusion")
 fusion.Design = Design
 adsk = types.ModuleType("adsk")
@@ -288,11 +325,20 @@ sys.modules.update({"adsk": adsk, "adsk.core": core, "adsk.fusion": fusion})
 output = io.StringIO()
 try:
     with contextlib.redirect_stdout(output):
-        exec(compile(request["code"], "<animation-inspect>", "exec"), {"__name__": "__main__"})
+        exec(
+            compile(request["code"], "<animation-inspect>", "exec"),
+            {"__name__": "__main__", "__swarm_document__": target},
+        )
     result = json.loads(output.getvalue())
     error = None
 except Exception as exception:
     result = None
     error = type(exception).__name__ + ": " + str(exception)
-print(json.dumps({"result": result, "error": error, "calls": calls, "mutations": mutations}, allow_nan=False))
+print(json.dumps({
+    "result": result,
+    "error": error,
+    "calls": calls,
+    "mutations": mutations,
+    "focusUnchanged": app.activeDocument is peer,
+}, allow_nan=False))
 `;

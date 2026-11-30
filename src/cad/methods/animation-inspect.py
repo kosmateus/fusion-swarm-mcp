@@ -1,10 +1,27 @@
+from typing import TYPE_CHECKING as _ANIMATION_INSPECT_TYPE_CHECKING
+
+
+if _ANIMATION_INSPECT_TYPE_CHECKING:
+    import adsk.core
+    import adsk.fusion
+
+
 def _animation_inspect(
-    design: "_cad_document_fusion.Design",
-    creation_id: str,
+    document: "adsk.core.Document",
     index: int,
 ) -> dict[str, object]:
-    manager = _cad_document_cast(
-        "_cad_document_fusion.AnimationManager | None",
+    design = cast(
+        "adsk.fusion.Design | None",
+        getattr(adsk.fusion.Design, "cast")(
+            document.products.itemByProductType("DesignProductType")
+        ),
+    )
+    if design is None:
+        raise ValueError(
+            "Document has no Fusion Design product: " + document.name
+        )
+    manager = cast(
+        "adsk.fusion.AnimationManager | None",
         getattr(design, "animationManager", None),
     )
     if manager is None:
@@ -26,9 +43,7 @@ def _animation_inspect(
 
     if index >= boards.count:
         raise ValueError("Storyboard index out of range; relist storyboards")
-    board = _cad_document_cast(
-        "_cad_document_fusion.Storyboard | None", boards.item(index)
-    )
+    board = cast("adsk.fusion.Storyboard | None", boards.item(index))
     if board is None:
         raise RuntimeError(
             "Read storyboard failed; inspect the document for partial changes"
@@ -36,7 +51,7 @@ def _animation_inspect(
 
     descriptor = getattr(type(board), "playheadPosition", None)
     return {
-        "ref": {"document": creation_id, "index": index},
+        "ref": {"document": document.creationId, "index": index},
         "isActive": getattr(board, "isActive", None),
         "end": getattr(board, "end", None),
         "playheadPosition": getattr(board, "playheadPosition", None),
