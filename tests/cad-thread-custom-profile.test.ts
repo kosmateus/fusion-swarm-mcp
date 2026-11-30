@@ -68,13 +68,17 @@ import base64, math, re, sys, types
 class UnitsManager:
     def isValidExpression(self, expression, units):
         if units == "cm/cm":
-            return False
+            return expression == "dimensionless_parameter"
+        if expression in ("thread_major", "dimensionless_parameter"):
+            return units == "cm"
         match = re.fullmatch(r"\\s*\\d+(?:\\.\\d+)?\\s*(mm|cm|deg)\\s*", expression)
         return match is not None and (
             units == "cm" and match.group(1) in ("mm", "cm")
             or units == "rad" and match.group(1) == "deg"
         )
     def evaluateExpression(self, expression, units):
+        if expression == "thread_major":
+            return 1.0
         match = re.fullmatch(r"\\s*(\\d+(?:\\.\\d+)?)\\s*(mm|cm|deg)\\s*", expression)
         if match is None:
             raise ValueError("unsupported fixture expression")
@@ -148,6 +152,14 @@ test("thread.custom-profile rejects invalid contract fields before payload creat
     assert.throws(() => prepare(invalid), Error);
   }
   assert.throws(
+    () => prepare({ ...basic, majorDiameter: "0 mm" }),
+    /majorDiameter and pitch must be positive/
+  );
+  assert.throws(
+    () => prepare({ ...basic, minorDiameter: "11 mm" }),
+    /minor < pitchDiameter < major/
+  );
+  assert.throws(
     () => prepare({ ...basic, schemaVersion: 2 }),
     /schemaVersion:1 and frame:component/
   );
@@ -162,13 +174,12 @@ test("base profile emits only the required expressions and preserves unresolved 
   );
   assert.equal(prepared.request.resultMode, "none");
   for (const required of [
-    "def _thread_expression(",
     "def _cad_document_pin_fields(",
     "def _cad_document_target_identity(",
     "def _cad_document_design(",
     'itemByProductType("DesignProductType")',
-    'major = _thread_expression(design, request["majorDiameter"], "cm") * 10.0',
-    'pitch = _thread_expression(design, request["pitch"], "cm") * 10.0',
+    "major = 10.0",
+    "pitch = 1.5",
     "minor = major - 1.226869 * pitch",
     "pitch_diameter = major - 0.649519 * pitch",
     "starts = None",
@@ -179,20 +190,27 @@ test("base profile emits only the required expressions and preserves unresolved 
     '"leadDefinition": "lead = starts * pitch; turns-per-length is a separate quantity (1/lead)"',
   ])
     assert.ok(code.includes(required), required);
-  assert.ok(
-    code.includes(
-      `json.loads(${JSON.stringify(JSON.stringify({ majorDiameter: "10 mm", pitch: "1.5 mm" }))})`
-    )
-  );
+  assert.ok(!code.includes("request = _cad_document_cast"));
 
   for (const unnecessary of [
+    "def _thread_expression(",
     "def _thread_starts(",
+    "design = _cad_document_design(doc)",
+    "import re as _thread_re",
+    "_thread_re.",
+    "import math as _thread_math",
+    "_thread_math.isfinite",
+    'request["majorDiameter"]',
+    'request["pitch"]',
     'request["minorDiameter"]',
     'request["pitchDiameter"]',
     'request["flankAngle"]',
     'request["length"]',
     'request["runout"]',
     'request["clearance"]',
+    "if major <= 0",
+    "if pitch <= 0",
+    "if minor <= 0",
     "thread_catalog",
     "thread_pair_check",
     "_ISO_METRIC_COARSE",
@@ -213,7 +231,7 @@ test("base profile emits only the required expressions and preserves unresolved 
   assert.doesNotMatch(native.code, /_swarm_scope\.get\("_mcp_result"\)/);
   assert.doesNotMatch(
     native.code,
-    /thread_catalog|thread_pair_check|class CadContext/
+    /thread_catalog|thread_pair_check|class CadContext|_thread_expression|_thread_starts|_thread_math|_thread_re/
   );
   await admission.check(admission.prepare(native.code));
 
@@ -258,6 +276,53 @@ test("base profile emits only the required expressions and preserves unresolved 
   });
 });
 
+test("parameter expressions retain only SDK unit and finite-value checks", async () => {
+  const data = { ...basic, majorDiameter: "thread_major" };
+  const code = prepare(data).request.code;
+  for (const required of [
+    "def _thread_expression(",
+    'major = _thread_expression(design, request["majorDiameter"], "cm") * 10.0',
+    "manager.isValidExpression(expression, units)",
+    'manager.isValidExpression(expression, "cm/cm")',
+    "_thread_math.isfinite(value)",
+    "if major <= 0:",
+    "if minor <= 0 or minor >= major",
+  ])
+    assert.ok(code.includes(required), required);
+  assert.doesNotMatch(code, /if pitch <= 0:/);
+  for (const unnecessary of [
+    "import re as _thread_re",
+    "_thread_re.",
+    "constants = {",
+    "def _thread_starts(",
+    'request["pitch"]',
+    'request["starts"]',
+  ])
+    assert.ok(!code.includes(unnecessary), unnecessary);
+
+  await admission.check(
+    admission.prepare(preparePinnedPython(code, document, "none").code)
+  );
+  const native = preparePinnedPython(code, document, "none").code;
+  assert.match(native, /manager\.isValidExpression\(expression, units\)/);
+  assert.doesNotMatch(native, /_thread_re|constants = \{|_thread_starts/);
+  const execution = runPython(code);
+  assert.equal(execution.status, 0, execution.stderr);
+  const result = JSON.parse(execution.stdout) as {
+    profile: { majorDiameter: { value: number }; pitch: { value: number } };
+  };
+  assert.equal(result.profile.majorDiameter.value, 10);
+  assert.equal(result.profile.pitch.value, 1.5);
+
+  const dimensionless = runPython(
+    prepare({ ...basic, majorDiameter: "dimensionless_parameter" }).request.code
+  );
+  assert.match(
+    dimensionless.stdout,
+    /Dimensionless expression cannot implicitly acquire units/
+  );
+});
+
 test("each profile option includes only its selected calculation", async () => {
   const variants: Array<{
     data: ProfileData;
@@ -267,13 +332,15 @@ test("each profile option includes only its selected calculation", async () => {
     {
       data: { ...basic, minorDiameter: "8.2 mm", starts: 2 },
       present: [
-        'request["minorDiameter"]',
+        "minor = 8.2",
         "pitch_diameter = (major + minor) / 2.0",
-        "def _thread_starts(",
         "lead = starts * pitch",
         '"status": "pass"',
       ],
       absent: [
+        "def _thread_expression(",
+        "def _thread_starts(",
+        'request["minorDiameter"]',
         'request["pitchDiameter"]',
         "0.649519 * pitch",
         'request["flankAngle"]',
@@ -288,15 +355,19 @@ test("each profile option includes only its selected calculation", async () => {
         length: "20 mm",
       },
       present: [
-        'request["pitchDiameter"]',
+        "pitch_diameter = 9.1",
         "minor = 2.0 * pitch_diameter - major",
-        'request["flankAngle"], "rad"',
-        'request["length"], "cm"',
+        "flank_angle = 0.7853981633974483",
+        'length = {"value": 20.0, "units": "mm"}',
       ],
       absent: [
+        "def _thread_expression(",
         'request["minorDiameter"]',
         "1.226869 * pitch",
         "def _thread_starts(",
+        'request["pitchDiameter"]',
+        'request["flankAngle"]',
+        'request["length"]',
         'request["runout"]',
         'request["clearance"]',
       ],
@@ -311,17 +382,22 @@ test("each profile option includes only its selected calculation", async () => {
         clearance: "0.2 mm",
       },
       present: [
-        "def _thread_starts(",
+        "starts = 3",
+        "lead = starts * pitch",
         'hand = "left"',
         'root_shape = "rounded"',
-        'request["runout"], "cm"',
-        'request["clearance"], "cm"',
+        "runout = 1.0",
+        "clearance = 0.2",
       ],
       absent: [
+        "def _thread_expression(",
+        "def _thread_starts(",
         'request["minorDiameter"]',
         'request["pitchDiameter"]',
         'request["flankAngle"]',
         'request["length"]',
+        'request["runout"]',
+        'request["clearance"]',
       ],
     },
     {
@@ -337,16 +413,23 @@ test("each profile option includes only its selected calculation", async () => {
         clearance: "0.1 mm",
       },
       present: [
-        'request["minorDiameter"]',
-        "def _thread_starts(",
-        'request["flankAngle"], "rad"',
-        'request["length"], "cm"',
-        'request["runout"], "cm"',
-        'request["clearance"], "cm"',
+        "minor = 8.16",
+        "starts = 2",
+        "flank_angle = 1.0471975511965976",
+        'length = {"value": 12.0, "units": "mm"}',
+        "runout = 0.5",
+        "clearance = 0.1",
         'hand = "left"',
         'root_shape = "rounded"',
       ],
       absent: [
+        "def _thread_expression(",
+        "def _thread_starts(",
+        'request["minorDiameter"]',
+        'request["flankAngle"]',
+        'request["length"]',
+        'request["runout"]',
+        'request["clearance"]',
         'request["pitchDiameter"]',
         "1.226869 * pitch",
         "0.649519 * pitch",
@@ -364,9 +447,13 @@ test("each profile option includes only its selected calculation", async () => {
       assert.ok(code.includes(source), source);
     for (const source of variant.absent)
       assert.ok(!code.includes(source), source);
-    await admission.check(
-      admission.prepare(preparePinnedPython(code, document, "capture").code)
+    assert.doesNotMatch(code, /if major <= 0|if pitch <= 0|if minor <= 0/);
+    const native = preparePinnedPython(code, document, "none").code;
+    assert.doesNotMatch(
+      native,
+      /def _thread_expression|_thread_starts|_thread_math|_thread_re/
     );
+    await admission.check(admission.prepare(native));
   }
 
   const example = variants[0]!;
@@ -483,12 +570,13 @@ test("each profile option includes only its selected calculation", async () => {
 });
 
 test("dimension expressions and exact pinned document identity fail closed", async () => {
-  const unitless = prepare({ ...basic, majorDiameter: "10" }).request.code;
-  const rejectedUnitless = runPython(unitless);
-  assert.equal(rejectedUnitless.status, 0, rejectedUnitless.stderr);
-  assert.match(
-    rejectedUnitless.stdout,
-    /Explicit units or a parameter reference are required: 10/
+  assert.throws(
+    () => prepare({ ...basic, majorDiameter: "10" }),
+    /Explicit units or a parameter reference are required/
+  );
+  assert.throws(
+    () => prepare({ ...basic, majorDiameter: "pi" }),
+    /Explicit units or a parameter reference are required/
   );
 
   const wrongPin: DocumentPin = {
@@ -514,9 +602,7 @@ test("dimension expressions and exact pinned document identity fail closed", asy
     /versionNumber|_cad_document_pin_verify_version/
   );
   await admission.check(
-    admission.prepare(
-      preparePinnedPython(filePinnedCode, filePin, "capture").code
-    )
+    admission.prepare(preparePinnedPython(filePinnedCode, filePin, "none").code)
   );
   const verifiedFile = runPython(filePinnedCode, filePin);
   assert.equal(verifiedFile.status, 0, verifiedFile.stderr);
@@ -531,7 +617,7 @@ test("dimension expressions and exact pinned document identity fail closed", asy
   assert.match(versionPinnedCode, /versionNumber/);
   await admission.check(
     admission.prepare(
-      preparePinnedPython(versionPinnedCode, versionPin, "capture").code
+      preparePinnedPython(versionPinnedCode, versionPin, "none").code
     )
   );
   const verifiedVersion = runPython(versionPinnedCode, versionPin);
@@ -549,9 +635,6 @@ test("selected source roots are independent of the registry's transitive closure
       : method.conditions
   );
   assert.deepEqual(symbols, [
-    "_thread_math",
-    "_thread_re",
-    "_thread_expression",
     "_cad_document_cast",
     "_cad_document_fusion",
     "_cad_document_design",

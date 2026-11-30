@@ -27,6 +27,9 @@ const allowedFields = [
 type ProfileInput = Record<string, JsonValue>;
 type ProfileOptions = {
   readonly data: ProfileInput;
+  readonly staticExpressions: Partial<Record<ProfileExpressionField, number>>;
+  readonly dynamicExpressions: readonly ProfileExpressionField[];
+  readonly checkDiameterOrderAtRuntime: boolean;
   readonly hasMinorDiameter: boolean;
   readonly hasPitchDiameter: boolean;
   readonly hasStarts: boolean;
@@ -34,6 +37,83 @@ type ProfileOptions = {
   readonly hasLength: boolean;
   readonly hasRunout: boolean;
   readonly hasClearance: boolean;
+};
+type ProfileExpressionField =
+  | "majorDiameter"
+  | "minorDiameter"
+  | "pitchDiameter"
+  | "pitch"
+  | "flankAngle"
+  | "length"
+  | "runout"
+  | "clearance";
+type ExpressionDimension = "length" | "angle";
+
+const expressionFields: readonly [
+  ProfileExpressionField,
+  ExpressionDimension,
+][] = [
+  ["majorDiameter", "length"],
+  ["pitch", "length"],
+  ["minorDiameter", "length"],
+  ["pitchDiameter", "length"],
+  ["flankAngle", "angle"],
+  ["length", "length"],
+  ["runout", "length"],
+  ["clearance", "length"],
+];
+const expressionConstants = new Set([
+  "pi",
+  "PI",
+  "e",
+  "sin",
+  "cos",
+  "tan",
+  "asin",
+  "acos",
+  "atan",
+  "atan2",
+  "sqrt",
+  "abs",
+  "min",
+  "max",
+  "floor",
+  "ceil",
+  "round",
+  "exp",
+  "log",
+  "ln",
+]);
+
+const staticExpressionValue = (
+  expression: string,
+  dimension: ExpressionDimension
+): number | undefined => {
+  const match =
+    /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(mm|cm|rad|deg)$/.exec(
+      expression.trim()
+    );
+  if (!match) return undefined;
+
+  const value = Number(match[1]);
+  const unit = match[2]!.toLowerCase();
+  let result: number | undefined;
+  if (dimension === "length" && unit === "mm") result = value;
+  else if (dimension === "length" && unit === "cm") result = value * 10.0;
+  else if (dimension === "angle" && unit === "rad") result = value;
+  else if (dimension === "angle" && unit === "deg")
+    result = (value * Math.PI) / 180.0;
+  if (result === undefined) return undefined;
+  if (!Number.isFinite(result))
+    throw new Error(
+      `Expression evaluated to a non-finite value: ${expression.trim()}`
+    );
+  return result;
+};
+
+const pythonNumber = (value: number) => {
+  const literal = JSON.stringify(value);
+  return /[.eE]/.test(literal) ? literal : `${literal}.0`;
 };
 
 const isRecord = (value: JsonValue): value is ProfileInput =>
@@ -55,20 +135,25 @@ const profileOptions = (value: JsonValue): ProfileOptions => {
       "thread.custom-profile requires schemaVersion:1 and frame:component"
     );
 
-  const expressionFields = [
-    "majorDiameter",
-    "pitch",
-    "minorDiameter",
-    "pitchDiameter",
-    "flankAngle",
-    "length",
-    "runout",
-    "clearance",
-  ] as const;
-  for (const field of expressionFields) {
+  const staticExpressions: Partial<Record<ProfileExpressionField, number>> = {};
+  const dynamicExpressions: ProfileExpressionField[] = [];
+  for (const [field, dimension] of expressionFields) {
     if (!(field in value)) continue;
-    if (typeof value[field] !== "string" || !value[field].trim())
+    const expression = value[field];
+    if (typeof expression !== "string" || !expression.trim())
       throw new Error(`${field} requires a nonempty expression`);
+    const trimmed = expression.trim();
+    const staticValue = staticExpressionValue(trimmed, dimension);
+    if (staticValue !== undefined) {
+      staticExpressions[field] = staticValue;
+      continue;
+    }
+    const words = trimmed.match(/[A-Za-z_][A-Za-z_0-9]*/g) ?? [];
+    if (!words.some((word) => !expressionConstants.has(word)))
+      throw new Error(
+        `Explicit units or a parameter reference are required: ${trimmed}`
+      );
+    dynamicExpressions.push(field);
   }
   if (typeof value["majorDiameter"] !== "string")
     throw new Error("majorDiameter requires a length expression");
@@ -79,6 +164,43 @@ const profileOptions = (value: JsonValue): ProfileOptions => {
   const hasPitchDiameter = "pitchDiameter" in value;
   if (hasMinorDiameter && hasPitchDiameter)
     throw new Error("supply minorDiameter or pitchDiameter, not both");
+  const major = staticExpressions["majorDiameter"];
+  const pitch = staticExpressions["pitch"];
+  if (major !== undefined && major <= 0)
+    throw new Error("custom profile majorDiameter and pitch must be positive");
+  if (pitch !== undefined && pitch <= 0)
+    throw new Error("custom profile majorDiameter and pitch must be positive");
+  const minor = hasMinorDiameter
+    ? staticExpressions["minorDiameter"]
+    : hasPitchDiameter
+      ? major !== undefined && staticExpressions["pitchDiameter"] !== undefined
+        ? 2.0 * staticExpressions["pitchDiameter"] - major
+        : undefined
+      : major !== undefined && pitch !== undefined
+        ? major - 1.226869 * pitch
+        : undefined;
+  const pitchDiameter = hasMinorDiameter
+    ? major !== undefined && minor !== undefined
+      ? (major + minor) / 2.0
+      : undefined
+    : hasPitchDiameter
+      ? staticExpressions["pitchDiameter"]
+      : major !== undefined && pitch !== undefined
+        ? major - 0.649519 * pitch
+        : undefined;
+  const checkDiameterOrderAtRuntime =
+    major === undefined || minor === undefined || pitchDiameter === undefined;
+  if (
+    major !== undefined &&
+    minor !== undefined &&
+    pitchDiameter !== undefined &&
+    (minor <= 0 ||
+      minor >= major ||
+      !(minor < pitchDiameter && pitchDiameter < major))
+  )
+    throw new Error(
+      "custom profile diameters must satisfy minor < pitchDiameter < major"
+    );
   if (
     "starts" in value &&
     (typeof value["starts"] !== "number" ||
@@ -98,6 +220,9 @@ const profileOptions = (value: JsonValue): ProfileOptions => {
 
   return {
     data: value,
+    staticExpressions,
+    dynamicExpressions,
+    checkDiameterOrderAtRuntime,
     hasMinorDiameter,
     hasPitchDiameter,
     hasStarts: "starts" in value,
@@ -126,44 +251,57 @@ const pythonString = (value: string) => JSON.stringify(value);
 const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
   const plan = profileOptions(data);
   const pinPlan = profilePinPlan(document);
-  const requestFields = [
-    "majorDiameter",
-    "pitch",
-    ...(plan.hasMinorDiameter ? ["minorDiameter"] : []),
-    ...(plan.hasPitchDiameter ? ["pitchDiameter"] : []),
-    ...(plan.hasStarts ? ["starts"] : []),
-    ...(plan.hasFlankAngle ? ["flankAngle"] : []),
-    ...(plan.hasLength ? ["length"] : []),
-    ...(plan.hasRunout ? ["runout"] : []),
-    ...(plan.hasClearance ? ["clearance"] : []),
-  ];
   const requestData: ProfileInput = {};
-  for (const field of requestFields) {
+  for (const field of plan.dynamicExpressions) {
     const value = plan.data[field];
-    if (value !== undefined) requestData[field] = value;
+    if (typeof value === "string") requestData[field] = value.trim();
   }
-  const request = JSON.stringify(requestData);
+  const expressionValue = (
+    field: ProfileExpressionField,
+    units: string,
+    scale: string
+  ) => {
+    const value = plan.staticExpressions[field];
+    if (value !== undefined) return pythonNumber(value);
+    const evaluated = `_thread_expression(design, request[${pythonString(field)}], ${pythonString(units)})`;
+    return scale === "1.0" ? evaluated : `${evaluated} * ${scale}`;
+  };
   const lines = [
     "import json",
-    `request = _cad_document_cast("dict[str, object]", json.loads(${pythonString(request)}))`,
     "app = adsk.core.Application.get()",
     `pin: dict[str, object] = ${JSON.stringify(document)}`,
     ...pinPlan.selectionLines({ app: "app", pin: "pin" }),
-    "design = _cad_document_design(doc)",
-    'major = _thread_expression(design, request["majorDiameter"], "cm") * 10.0',
-    'pitch = _thread_expression(design, request["pitch"], "cm") * 10.0',
-    "if major <= 0 or pitch <= 0:",
-    '    raise ValueError("custom profile majorDiameter and pitch must be positive")',
+    plan.dynamicExpressions.length
+      ? "design = _cad_document_design(doc)"
+      : "_cad_document_design(doc)",
+    ...(plan.dynamicExpressions.length
+      ? [
+          `request = _cad_document_cast("dict[str, str]", json.loads(${pythonString(JSON.stringify(requestData))}))`,
+        ]
+      : []),
+    `major = ${expressionValue("majorDiameter", "cm", "10.0")}`,
+    `pitch = ${expressionValue("pitch", "cm", "10.0")}`,
   ];
+  const nonpositiveChecks = [
+    ...(plan.staticExpressions["majorDiameter"] === undefined
+      ? ["major <= 0"]
+      : []),
+    ...(plan.staticExpressions["pitch"] === undefined ? ["pitch <= 0"] : []),
+  ];
+  if (nonpositiveChecks.length)
+    lines.push(
+      `if ${nonpositiveChecks.join(" or ")}:`,
+      '    raise ValueError("custom profile majorDiameter and pitch must be positive")'
+    );
 
   if (plan.hasMinorDiameter) {
     lines.push(
-      'minor = _thread_expression(design, request["minorDiameter"], "cm") * 10.0',
+      `minor = ${expressionValue("minorDiameter", "cm", "10.0")}`,
       "pitch_diameter = (major + minor) / 2.0"
     );
   } else if (plan.hasPitchDiameter) {
     lines.push(
-      'pitch_diameter = _thread_expression(design, request["pitchDiameter"], "cm") * 10.0',
+      `pitch_diameter = ${expressionValue("pitchDiameter", "cm", "10.0")}`,
       "minor = 2.0 * pitch_diameter - major"
     );
   } else {
@@ -172,14 +310,18 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
       "pitch_diameter = major - 0.649519 * pitch"
     );
   }
-  lines.push(
-    "if minor <= 0 or minor >= major or not minor < pitch_diameter < major:",
-    '    raise ValueError("custom profile diameters must satisfy minor < pitchDiameter < major")'
-  );
+  if (plan.checkDiameterOrderAtRuntime)
+    lines.push(
+      "if minor <= 0 or minor >= major or not minor < pitch_diameter < major:",
+      '    raise ValueError("custom profile diameters must satisfy minor < pitchDiameter < major")'
+    );
 
   if (plan.hasStarts) {
+    const starts = plan.data["starts"];
+    if (typeof starts !== "number")
+      throw new Error("starts must be a positive integer");
     lines.push(
-      'starts = _thread_starts(request["starts"])',
+      `starts = ${pythonNumber(starts)}`,
       "lead = starts * pitch",
       'lead_quantity = {"value": lead, "units": "mm"}',
       'turns_quantity = {"value": 1.0 / lead, "units": "1/mm"}'
@@ -196,30 +338,24 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
     `root_shape = ${pythonString(typeof plan.data["rootShape"] === "string" ? plan.data["rootShape"] : "flat")}`
   );
   if (plan.hasFlankAngle) {
-    lines.push(
-      'flank_angle = _thread_expression(design, request["flankAngle"], "rad")'
-    );
+    lines.push(`flank_angle = ${expressionValue("flankAngle", "rad", "1.0")}`);
   } else {
     lines.push("flank_angle = 1.0471975511965976");
   }
   if (plan.hasLength) {
     lines.push(
-      'length = {"value": _thread_expression(design, request["length"], "cm") * 10.0, "units": "mm"}'
+      `length = {"value": ${expressionValue("length", "cm", "10.0")}, "units": "mm"}`
     );
   } else {
     lines.push("length = None");
   }
   if (plan.hasRunout) {
-    lines.push(
-      'runout = _thread_expression(design, request["runout"], "cm") * 10.0'
-    );
+    lines.push(`runout = ${expressionValue("runout", "cm", "10.0")}`);
   } else {
     lines.push("runout = 0.0");
   }
   if (plan.hasClearance) {
-    lines.push(
-      'clearance = _thread_expression(design, request["clearance"], "cm") * 10.0'
-    );
+    lines.push(`clearance = ${expressionValue("clearance", "cm", "10.0")}`);
   } else {
     lines.push("clearance = 0.0");
   }
@@ -275,8 +411,7 @@ export const cadMethod: CadMethodModule = {
   roots: ({ data, document }) => {
     const plan = profileOptions(data);
     return [
-      "_thread_expression",
-      ...(plan.hasStarts ? ["_thread_starts"] : []),
+      ...(plan.dynamicExpressions.length ? ["_thread_expression"] : []),
       "_cad_document_design",
       ...profilePinPlan(document).roots,
       "adsk",
@@ -287,13 +422,6 @@ export const cadMethod: CadMethodModule = {
     {
       symbol: "_thread_expression",
       sourceId: "thread.profile.expression",
-      dependencies: ["_thread_math", "_thread_re"].map((symbol) => ({
-        symbol,
-      })),
-    },
-    {
-      symbol: "_thread_starts",
-      sourceId: "thread.profile.starts",
       dependencies: [{ symbol: "_thread_math" }],
     },
     {
@@ -301,7 +429,6 @@ export const cadMethod: CadMethodModule = {
       sourceId: "thread.profile.math",
       dependencies: [],
     },
-    { symbol: "_thread_re", sourceId: "thread.profile.re", dependencies: [] },
     { symbol: "adsk", sourceId: "thread.profile.adsk", dependencies: [] },
     ...cadDocumentPinDefinitions,
   ],
@@ -312,21 +439,10 @@ export const cadMethod: CadMethodModule = {
       symbol: "_thread_expression",
     },
     {
-      id: "thread.profile.starts",
-      filename,
-      symbol: "_thread_starts",
-    },
-    {
       id: "thread.profile.math",
       filename,
       symbol: "_thread_math",
       importName: "math",
-    },
-    {
-      id: "thread.profile.re",
-      filename,
-      symbol: "_thread_re",
-      importName: "re",
     },
     {
       id: "thread.profile.adsk",
