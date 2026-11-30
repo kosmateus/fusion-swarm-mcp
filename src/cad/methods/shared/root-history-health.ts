@@ -1,10 +1,10 @@
+import { cadDocumentTypingSources } from "./document";
 import type { CadSourceDefinition, CadSourceReference } from "../../types";
 
 const filename = "src/cad/methods/shared/root-history-health.py";
 const sourceId = (symbol: string) => `shared.root-history-health.${symbol}`;
 
 const dependencies: Readonly<Record<string, readonly string[]>> = {
-  Callable: [],
   _CAD_ROOT_HISTORY_HEALTH_KINDS: [],
   _cad_root_history_health_kind: [
     "_cad_document_cast",
@@ -26,7 +26,7 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
     "_cad_root_history_health_ref",
   ],
   _cad_root_history_health_state_name: ["_cad_document_cast"],
-  _cad_root_history_health_items: ["_cad_document_cast", "Callable"],
+  _cad_root_history_health_items: ["_cad_document_cast"],
   _cad_root_history_health_measure: [
     "_cad_document_cast",
     "_cad_root_history_health_items",
@@ -66,5 +66,7 @@ export const cadRootHistoryHealthPlan = {
   roots: ["_cad_root_history_health_report"],
   definitions: cadRootHistoryHealthDefinitions,
   sources: cadRootHistoryHealthSources,
-  typingSources: [],
+  typingSources: cadDocumentTypingSources.filter(
+    ({ symbol }) => symbol === "Callable"
+  ),
 } as const;

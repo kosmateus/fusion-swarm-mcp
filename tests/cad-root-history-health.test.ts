@@ -56,9 +56,12 @@ const backgroundHarnessMethod: CadMethodModule = {
     ...cadRootHistoryHealthPlan.definitions,
   ],
   sources: [...cadDocumentSources, ...cadRootHistoryHealthPlan.sources],
-  typingSources: cadDocumentTypingSources.filter(({ symbol }) =>
-    ["Callable", "_CAD_PROTOCOL", "_CadProducts"].includes(symbol)
-  ),
+  typingSources: [
+    ...cadDocumentTypingSources.filter(({ symbol }) =>
+      ["_CAD_PROTOCOL", "_CadProducts"].includes(symbol)
+    ),
+    ...cadRootHistoryHealthPlan.typingSources,
+  ],
   buildWrapper: () =>
     [
       "import json",
@@ -305,6 +308,10 @@ test("the root health source plan compiles only its reporter closure and is not 
   );
   assert.equal(
     (code.match(/^from collections\.abc import Callable$/gm) ?? []).length,
+    0
+  );
+  assert.equal(
+    (code.match(/^ {4}from collections\.abc import Callable$/gm) ?? []).length,
     1
   );
   assert.doesNotMatch(code, /_cad_root_history_health_(?:cast|fusion)/);
@@ -327,6 +334,25 @@ test("a background report consumes the Native document binding without reselecti
   assert.equal(prepared.request.resultMode, "none");
   assert.equal(prepared.request.activateDocument, false);
   assert.equal(prepared.request.documentBinding, "__swarm_document__");
+  assert.doesNotMatch(
+    code,
+    /^from collections\.abc import Callable$/m,
+    "the actual background report payload must not import Callable at runtime"
+  );
+  assert.equal(
+    (code.match(/^ {4}from collections\.abc import Callable$/gm) ?? []).length,
+    1
+  );
+  assert.equal(
+    (code.match(/^from typing import cast as _cad_document_cast$/gm) ?? [])
+      .length,
+    1
+  );
+  assert.equal(
+    (code.match(/_cad_document_cast\(\s*"Callable\[\[int\], object\]"/g) ?? [])
+      .length,
+    2
+  );
   assert.match(
     code,
     /_cad_document_design\(_cad_document_cast\(object, globals\(\)\["__swarm_document__"\]\)\)/

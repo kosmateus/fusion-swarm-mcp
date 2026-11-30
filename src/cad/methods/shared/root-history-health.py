@@ -1,6 +1,3 @@
-from collections.abc import Callable
-
-
 _CAD_ROOT_HISTORY_HEALTH_KINDS = {
     "Component": "component",
     "Occurrence": "occurrence",
@@ -138,7 +135,7 @@ def _cad_root_history_health_items(collection: object) -> list[object]:
         int, getattr(collection, "count")
     )
     item_at = _cad_document_cast(
-        Callable[[int], object], getattr(collection, "item")
+        "Callable[[int], object]", getattr(collection, "item")
     )
     return [item_at(index) for index in range(count)]
 
@@ -173,7 +170,7 @@ def _cad_root_history_health_measure(
                 int, getattr(item, "count")
             )
             item_at = _cad_document_cast(
-                Callable[[int], object], getattr(item, "item")
+                "Callable[[int], object]", getattr(item, "item")
             )
             for child_index in range(count):
                 child_path = path + "/" + str(child_index)
