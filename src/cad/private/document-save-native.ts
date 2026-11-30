@@ -4,8 +4,6 @@ import type { DocumentPin } from "../../contracts";
 const filename = "src/cad/private/document-save-native.py";
 
 interface SaveNativeInput {
-  readonly requestId: string;
-  readonly operationId: string;
   readonly projectId: string;
   readonly fileId: string;
   readonly creationId: string;
@@ -35,27 +33,12 @@ const readInput = (
 ): SaveNativeInput => {
   if (!isObject(value))
     throw new Error("document.save_native data must be an object");
-  const keys = [
-    "requestId",
-    "operationId",
-    "projectId",
-    "fileId",
-    "creationId",
-    "version",
-    "description",
-  ];
+  const keys = ["projectId", "fileId", "creationId", "version", "description"];
   if (
     Object.keys(value).some((key) => !keys.includes(key)) ||
     keys.some((key) => !Object.hasOwn(value, key))
   )
     throw new Error("document.save_native requires its exact internal fields");
-  const requestId = exactText(value["requestId"], "requestId");
-  const operationId = exactText(value["operationId"], "operationId");
-  if (
-    !/^[A-Za-z0-9_-]{1,128}$/.test(requestId) ||
-    !/^[A-Za-z0-9_-]{1,128}$/.test(operationId)
-  )
-    throw new Error("save request and operation IDs must be stable identities");
   const projectId = exactText(value["projectId"], "projectId", true);
   const fileId = exactText(value["fileId"], "fileId", true);
   const creationId = exactText(value["creationId"], "creationId", true);
@@ -72,8 +55,6 @@ const readInput = (
   )
     throw new Error("document.save_native target differs from its exact pin");
   return {
-    requestId,
-    operationId,
     projectId,
     fileId,
     creationId,

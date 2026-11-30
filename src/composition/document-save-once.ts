@@ -54,8 +54,6 @@ const payloadFor = (
   const prepared = runtime.prepare({
     operation: cadMethod.operation,
     data: {
-      requestId: request.requestId,
-      operationId: request.operationId,
       projectId: request.projectId,
       fileId: request.fileId,
       creationId: request.creationId,

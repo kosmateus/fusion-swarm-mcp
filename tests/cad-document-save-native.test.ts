@@ -16,8 +16,6 @@ const document = {
 } as const;
 
 const data = {
-  requestId: "save-request-42",
-  operationId: "save-operation-42",
   projectId: "project-42",
   fileId: document.fileId,
   creationId: document.creationId,
@@ -138,6 +136,7 @@ test("private save child compiles only the pinned one-save handler", () => {
   assert.match(code, /def _document_save_native\(/);
   assert.match(code, /doc\.save\(description\)/);
   assert.equal((code.match(/\.save\(/g) ?? []).length, 1);
+  assert.doesNotMatch(code, /["'](?:requestId|operationId)["']\s*:/);
   assert.doesNotMatch(code, /saveAs|\.open\(|\.close\(|activate\(/);
   assert.doesNotMatch(code, /document\.clear|document\.status|CAD_HANDLERS/);
   assert.equal(
@@ -148,6 +147,8 @@ test("private save child compiles only the pinned one-save handler", () => {
     native.wireHash,
     createHash("sha256").update(native.code).digest("hex")
   );
+  // The pin wrapper and the isolated caller scope each need their own import.
+  assert.equal((native.code.match(/import adsk\.core/g) ?? []).length, 2);
   assert.match(native.code, /creationId == "creation-42"/);
   assert.match(native.code, /file\.id != "file-42"/);
   assert.match(native.code, /versionNumber != 7/);
