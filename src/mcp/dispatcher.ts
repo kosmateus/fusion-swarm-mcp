@@ -140,7 +140,15 @@ export const createMcpDispatcher = (
             case "execute_python": {
               const input = exactObject(
                 args,
-                ["requestId", "code", "document", "timeoutMs", "resultMode"],
+                [
+                  "requestId",
+                  "code",
+                  "document",
+                  "timeoutMs",
+                  "resultMode",
+                  "activateDocument",
+                  "documentBinding",
+                ],
                 "execute_python arguments"
               );
               const candidate = {

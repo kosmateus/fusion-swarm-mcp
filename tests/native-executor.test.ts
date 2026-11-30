@@ -276,6 +276,8 @@ test("real checker → private journal → Native protocol → Python → bound 
     definitions: [],
     sources: [],
     resultMode: "none" as const,
+    activateDocument: false,
+    documentBinding: "__swarm_document__" as const,
     buildWrapper: () => 'print("CAD_RESULT_MODE_NONE")\n',
   };
   const cadRuntime = createCadRuntime({
@@ -289,6 +291,8 @@ test("real checker → private journal → Native protocol → Python → bound 
     document: { name: "target-b", creationId: "target-b" },
   });
   assert.equal(Reflect.get(cadPrepared.request, "resultMode"), "none");
+  assert.equal(cadPrepared.request.activateDocument, false);
+  assert.equal(cadPrepared.request.documentBinding, "__swarm_document__");
   const noneInput = {
     jobId: "cad-result-mode-none",
     request: cadPrepared.request,
@@ -329,6 +333,40 @@ test("real checker → private journal → Native protocol → Python → bound 
     2,
     "A changed result mode is fenced before Native dispatch"
   );
+  const changedActivationHash = createHash("sha256")
+    .update(JSON.stringify({ ...cadPrepared.request, activateDocument: true }))
+    .digest("hex");
+  await assert.rejects(
+    executor.execute({
+      jobId: noneInput.jobId,
+      requestId: noneInput.request.requestId,
+      document: noneInput.request.document,
+      sourceBytes: noneBytes,
+      hashes: { ...noneInput.hashes, inputHash: changedActivationHash },
+      attempt: 1,
+      attemptId: randomUUID(),
+    }),
+    /no exact checked source/
+  );
+  assert.equal(calls, 2, "A changed activation policy never reaches Native");
+  const changedBindingHash = createHash("sha256")
+    .update(
+      JSON.stringify({ ...cadPrepared.request, documentBinding: undefined })
+    )
+    .digest("hex");
+  await assert.rejects(
+    executor.execute({
+      jobId: noneInput.jobId,
+      requestId: noneInput.request.requestId,
+      document: noneInput.request.document,
+      sourceBytes: noneBytes,
+      hashes: { ...noneInput.hashes, inputHash: changedBindingHash },
+      attempt: 1,
+      attemptId: randomUUID(),
+    }),
+    /no exact checked source/
+  );
+  assert.equal(calls, 2, "A changed handle binding never reaches Native");
 
   const noneOutcome = await executor.execute({
     jobId: noneInput.jobId,
@@ -348,11 +386,17 @@ test("real checker → private journal → Native protocol → Python → bound 
     });
   assert.equal(calls, 3);
   const noneWire = nativePayloads[2]!;
+  assert.match(noneWire, /"__swarm_document__": _swarm_document/);
+  assert.doesNotMatch(noneWire, /activeDocument|\.activate\(|_swarm_scope/);
   assert.doesNotMatch(noneWire, /_swarm_scope\["_mcp_result"\]/);
   assert.doesNotMatch(noneWire, /_swarm_scope\.get\("_mcp_result"\)/);
   assert.doesNotMatch(noneWire, /str\(_swarm_scope/);
   assert.match(noneWire, /"returnValue": None/);
-  assert.match(noneWire, /_mcp_result = _swarm_json\.dumps/);
+  assert.match(noneWire, /_swarm_result = _swarm_json\.dumps/);
+  assert.match(
+    noneWire,
+    /_swarm_assert_target\(\)\n_mcp_result = _swarm_result\n$/
+  );
   const noneRecord = JSON.parse(
     fs.readFileSync(
       path.join(
