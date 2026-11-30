@@ -335,6 +335,22 @@ const hasFilter = (
     ({ key, nested }) => keys.includes(key) || hasFilter(nested ?? [], keys)
   );
 
+const filterNormalizationUsesContext = (
+  steps: readonly CadReferenceQueryFilterStep[]
+): boolean =>
+  steps.some(({ key }) =>
+    [
+      "tolerance",
+      "angleTolerance",
+      "radius",
+      "length",
+      "position",
+      "bbox",
+      "level",
+      "adjacency",
+    ].includes(key)
+  );
+
 const referenceBoundsSymbol = (kind: unknown): string =>
   kind === "sketch"
     ? "_reference_query_entity_bounds_sketch"
@@ -496,8 +512,7 @@ const planForQuery = (
     scopeSymbol === "_reference_query_scope_root" &&
     candidateRunnerSymbol === "_reference_query_candidates_single";
   if (!componentSelection) {
-    if (directRootSketchCandidate)
-      roots.push("_cad_context_proxy", "_cad_items");
+    if (directRootSketchCandidate) roots.push("_cad_context_proxy");
     else roots.push(candidateSymbol);
     roots.push(
       scopeSymbol,
@@ -871,8 +886,9 @@ export const cadReferenceQueryFilterCallbacksSource = (
     );
   const filterSteps =
     plan.filterSteps as readonly CadReferenceQueryFilterStep[];
+  const normalizeUsesContext = filterNormalizationUsesContext(filterSteps);
   const normalize = [
-    'def _reference_query_filter_values_for_plan(ctx: object, data: "JsonObject") -> "JsonObject":',
+    `def _reference_query_filter_values_for_plan(${normalizeUsesContext ? 'ctx: object, data: "JsonObject"' : 'data: "JsonObject"'}) -> "JsonObject":`,
     "    filters = _entity_json_object(data.get('filters', {}), 'filters')",
     `    _entity_input_keys(filters, required=${pythonTuple(filterSteps.map(({ key }) => key))})`,
     "    normalized: dict[str, object] = {}",
@@ -927,10 +943,12 @@ export const cadReferenceQueryFilterCallbacksSource = (
     "bbox",
     "level",
   ]);
+  const reasonsUseContext =
+    usesFrameMatrix || hasFilter(filterSteps, ["adjacency"]);
   if (usesFrameMatrix) output.push(...frameMatrixSource(plan.frameValue));
   output.push(
     "",
-    'def _reference_query_reasons_for_plan(ctx: object, entity: "adsk.core.Base", filters: "JsonObject") -> list[str]:',
+    `def _reference_query_reasons_for_plan(${reasonsUseContext ? 'ctx: object, entity: "adsk.core.Base", filters: "JsonObject"' : 'entity: "adsk.core.Base", filters: "JsonObject"'}) -> list[str]:`,
     "    _reference_query_entity_valid(entity)",
     "    reasons: list[str] = []"
   );
@@ -1008,7 +1026,7 @@ export const cadReferenceQueryResolverSource = (
     );
   lines.push(
     `    expected = ${plan.expectSymbol}(data.get('expect', 1), 'expect')`,
-    "    filters = _reference_query_filter_values_for_plan(ctx, data)"
+    `    filters = _reference_query_filter_values_for_plan(${filterNormalizationUsesContext(plan.filterSteps as readonly CadReferenceQueryFilterStep[]) ? "ctx, data" : "data"})`
   );
   if (plan.queryFields.includes("groupBy"))
     lines.push(
@@ -1043,11 +1061,19 @@ export const cadReferenceQueryResolverSource = (
     "    _reference_query_assert_identity(ctx)",
     `    _reference_query_validate_kind(data.get('kind', ${pythonLiteral(plan.queryKind)}), ${pythonLiteral(plan.queryKind)})`
   );
+  const candidateArgs =
+    plan.scopeSymbol === "_reference_query_scope_root" ? "ctx" : "ctx, data";
+  const reasonArgs = hasFilter(
+    plan.filterSteps as readonly CadReferenceQueryFilterStep[],
+    ["axis", "position", "bbox", "level", "adjacency"]
+  )
+    ? "ctx, entity, filters"
+    : "entity, filters";
   lines.push(
-    "    candidates = _reference_query_candidates_for_plan(ctx, data)",
+    `    candidates = _reference_query_candidates_for_plan(${candidateArgs})`,
     "    matches: list[adsk.core.Base] = []",
     "    for entity in candidates:",
-    "        if not _reference_query_reasons_for_plan(ctx, entity, filters):",
+    `        if not _reference_query_reasons_for_plan(${reasonArgs}):`,
     "            matches.append(entity)",
     "    passed = _entity_in(len(matches), expected)",
     "    _reference_query_assert_identity(ctx)",
@@ -1095,7 +1121,7 @@ export const cadReferenceQueryCandidateResolverSource = (
   plan: CadReferenceQueryPlan
 ): string => {
   const lines = [
-    'def _reference_query_candidates_for_plan(ctx: object, data: "JsonObject") -> "list[adsk.core.Base]":',
+    `def _reference_query_candidates_for_plan(${plan.scopeSymbol === "_reference_query_scope_root" ? "ctx: object" : 'ctx: object, data: "JsonObject"'}) -> "list[adsk.core.Base]":`,
   ];
   if (plan.componentSelection) {
     const selection = plan.componentSelection;
@@ -1145,9 +1171,10 @@ export const cadReferenceQueryCandidateResolverSource = (
     plan.candidateRunnerSymbol === "_reference_query_candidates_single"
   ) {
     lines.push(
+      "    sketches = component.sketches",
       "    return [",
-      "        _cad_context_proxy(ctx, entity, occurrence)",
-      "        for entity in _cad_items(component.sketches)",
+      "        _cad_context_proxy(ctx, sketches.item(index), occurrence)",
+      "        for index in range(sketches.count)",
       "    ]"
     );
     return lines.join("\n") + "\n";

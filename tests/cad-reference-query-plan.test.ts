@@ -310,8 +310,7 @@ class Context:
     def _proxy(self, entity, _occurrence):
         return entity
 ctx = Context()
-candidates = _reference_query_candidates_for_plan(
-    ctx, {"kind": "body"})
+candidates = _reference_query_candidates_for_plan(ctx)
 print(json.dumps([item.name for item in candidates]))
 `
     ),
@@ -320,22 +319,41 @@ print(json.dumps([item.name for item in candidates]))
 });
 
 test("a root sketch name query enumerates the selected member without forwarding layers", async () => {
-  const plan = cadReferenceQueryPlan({
-    kind: "sketch",
-    filters: { name: "Target sketch" },
-  });
+  const plan = cadReferenceQueryPlan(
+    { filters: { name: "Target sketch" } },
+    "sketch"
+  );
   const prepared = preparePlan(plan);
   assertPayload(
     prepared.request.code,
     [
       "def _reference_query_scope_root",
-      "for entity in _cad_items(component.sketches)",
-      "_cad_context_proxy(ctx, entity, occurrence)",
+      "sketches = component.sketches",
+      "for index in range(sketches.count)",
+      "sketches.item(index)",
+      "_cad_context_proxy(ctx, sketches.item(index), occurrence)",
+      'def _reference_query_candidates_for_plan(ctx: object) -> "list[adsk.core.Base]":',
+      'def _reference_query_filter_values_for_plan(data: "JsonObject")',
+      'def _reference_query_reasons_for_plan(entity: "adsk.core.Base", filters: "JsonObject")',
+      "_reference_query_candidates_for_plan(ctx)",
+      "_reference_query_filter_values_for_plan(data)",
+      "_reference_query_reasons_for_plan(entity, filters)",
+      "data.get('kind', \"sketch\")",
     ],
     [
       "def _reference_query_select",
       "def _reference_query_candidates_single",
       "def _reference_query_candidates_member",
+      "def _cad_items(",
+      "_CadItemCollection(Protocol",
+      "_CadItemCo = TypeVar(",
+      "list[_CadItem] | tuple[_CadItem, ...]",
+      "def _reference_query_candidates_for_plan(ctx: object, data:",
+      "def _reference_query_filter_values_for_plan(ctx:",
+      "def _reference_query_reasons_for_plan(ctx:",
+      "_reference_query_candidates_for_plan(ctx, data)",
+      "_reference_query_filter_values_for_plan(ctx, data)",
+      "_reference_query_reasons_for_plan(ctx, entity, filters)",
       "_target:",
     ]
   );
@@ -364,11 +382,18 @@ class Context:
         return entity
 ctx = Context()
 matches, result = _reference_query_query_for_plan(
-    ctx, {"kind": "sketch", "filters": {"name": "Target sketch"}})
-print(json.dumps([matches[0].name, result["success"], result["count"]]))
+    ctx, {"filters": {"name": "Target sketch"}})
+resolved = _reference_query_resolve_for_plan(
+    ctx, {"query": {"filters": {"name": "Target sketch"}}})
+print(json.dumps([
+    matches[0].name,
+    resolved.name,
+    result["success"],
+    result["count"],
+]))
 `
     ),
-    ["Target sketch", true, 1]
+    ["Target sketch", "Target sketch", true, 1]
   );
 });
 
@@ -753,7 +778,7 @@ print(json.dumps([
       `
 allowed = _ENTITY_GEOMETRY_CYLINDER
 normalized = _reference_query_filter_values_for_plan(
-    None, {"filters": {"geometry": "cylinder"}})
+    {"filters": {"geometry": "cylinder"}})
 print(json.dumps([
     normalized["geometry"],
     _reference_query_filter_geometry_reasons("Cylinder", allowed),
@@ -769,7 +794,7 @@ print(json.dumps([
       `
 try:
     _reference_query_filter_values_for_plan(
-        None, {"filters": {"geometry": "plane"}})
+        {"filters": {"geometry": "plane"}})
 except ValueError as error:
     print(json.dumps(str(error)))
 else:
@@ -1186,7 +1211,7 @@ test("unknown and nested-adjacency filters never widen to the full engine", () =
       `
 try:
     _reference_query_filter_values_for_plan(
-        None, {"filters": {"name": "Housing", "broadFallback": True}})
+        {"filters": {"name": "Housing", "broadFallback": True}})
 except ValueError as error:
     print(json.dumps(str(error)))
 else:
