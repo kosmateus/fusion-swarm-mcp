@@ -7,6 +7,7 @@ import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import { cadMethod } from "../src/cad/methods/animation-capabilities";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const sourceRoot = resolve(__dirname, "../..");
 const document = {
@@ -35,32 +36,30 @@ const prepare = (data: JsonValue = {}, pin: DocumentPin = document) =>
   });
 
 const pythonHarness = `
-import contextlib, io, json, sys, types
+import contextlib, io, json, sys, types, typing
 
 request = json.load(sys.stdin)
 calls = []
+cast_types = []
+original_cast = typing.cast
+
+def tracked_cast(type_expression, value):
+    cast_types.append(type_expression)
+    return original_cast(type_expression, value)
+
+typing.cast = tracked_cast
 
 class References:
-    count = 0
-
-class Documents:
-    def __init__(self, items):
-        self.items = items
-        self.count = len(items)
-
-    def item(self, index):
-        return self.items[index]
+    @property
+    def count(self):
+        calls.append("top-level-guard")
+        return 0
 
 class Document:
     def __init__(self, name, creation_id, top_level=True):
         self.name = name
         self.creationId = creation_id
         self.top_level = top_level
-        pin = request["document"]
-        self.dataFile = types.SimpleNamespace(
-            id=pin.get("fileId"),
-            versionNumber=pin.get("version"),
-        )
         self.products = types.SimpleNamespace(
             itemByProductType=lambda product_type: design
         )
@@ -106,9 +105,12 @@ target = Document(
     request["document"]["name"], request["document"]["creationId"]
 )
 child = Document(target.name, "nested-document", top_level=False)
-app = types.SimpleNamespace(documents=Documents([child, target]))
+
+def get_application():
+    raise AssertionError("Caller must use the Native-bound document")
+
 core = types.ModuleType("adsk.core")
-core.Application = type("Application", (), {"get": staticmethod(lambda: app)})
+core.Application = type("Application", (), {"get": staticmethod(get_application)})
 fusion = types.ModuleType("adsk.fusion")
 fusion.Design = Design
 fusion.Storyboards = Storyboards
@@ -118,18 +120,35 @@ adsk.fusion = fusion
 sys.modules.update({"adsk": adsk, "adsk.core": core, "adsk.fusion": fusion})
 
 output = io.StringIO()
-with contextlib.redirect_stdout(output):
-    exec(compile(request["code"], "<animation-capabilities>", "exec"), {"__name__": "__main__"})
+try:
+    with contextlib.redirect_stdout(output):
+        exec(
+            compile(request["code"], "<animation-capabilities>", "exec"),
+            {"__name__": "__main__", "__swarm_document__": target},
+        )
+finally:
+    typing.cast = original_cast
 result = json.loads(output.getvalue())
 assert result["available"] is True
 assert result["workspaceActive"] is False
 assert result["listAvailable"] is True
 assert result["createAvailable"] is True
 assert result["workspaceActivationAvailable"] is True
-assert calls == [], calls
+assert calls == ["top-level-guard"], calls
+assert "_CadPinDocument" not in cast_types, cast_types
+
+try:
+    exec(
+        compile(request["code"], "<animation-capabilities>", "exec"),
+        {"__name__": "__main__", "__swarm_document__": child},
+    )
+except ValueError as error:
+    assert "expected one match, found 0" in str(error), error
+else:
+    raise AssertionError("Capabilities must reject a non-top-level document")
 `;
 
-test("compiled animation.capabilities pins one document and emits only its minimum read-only closure", () => {
+test("compiled animation.capabilities consumes the Native-checked handle and emits its minimum read-only closure", () => {
   const prepared = prepare();
   const repeat = prepare();
   const code = prepared.request.code;
@@ -141,29 +160,41 @@ test("compiled animation.capabilities pins one document and emits only its minim
     createHash("sha256").update(code).digest("hex")
   );
   assert.deepEqual(prepared.request.document, document);
+  assert.equal(prepared.request.activateDocument, false);
+  assert.equal(prepared.request.documentBinding, "__swarm_document__");
   for (const required of [
     "def _animation_capabilities(",
-    "def _cad_document_pin_fields(",
-    "def _cad_document_target_identity(",
     "def _cad_document_design(",
+    '    def _read_document() -> "_CadPinDocument": ...',
+    '    def _read_document() -> "_CadPinDocument":',
+    '        return globals()["__swarm_document__"]',
+    "doc = _read_document()",
+    "doc.allDocumentReferences.count",
     "type(manager)",
     "type[_cad_document_fusion.AnimationManager] | type[None]",
     'getattr(manager_type, "storyboards", None)',
     'getattr(_cad_document_fusion, "Storyboards", None)',
     "_cad_document_cast",
-    "_cad_document_pin_fields(",
-    ".documents.item(index)",
     "animationManager",
     "activateAnimationWorkspace",
     "doc.creationId",
-    "doc-id mismatch",
+    "expected one match, found 0",
     "No exposed stable action-creation interface",
     '"operation": "animation.seek"',
   ])
     assert.ok(code.includes(required), required);
   for (const unnecessary of [
     "def _cad_document_target(",
+    "def _cad_document_target_identity(",
+    "_cad_document_target_identity(",
+    "app.documents",
+    ".documents.item(",
+    "Application.get",
+    'doc = _cad_document_cast("_CadPinDocument"',
+    "_cad_document_pin_names",
     "def _cad_document_pin_identity(",
+    "def _cad_document_pin_fields(",
+    "_cad_document_pin_fields({",
     "def _cad_document_pin_validate_file_id(",
     "def _cad_document_pin_validate_version(",
     "def _cad_document_pin_verify_file_id(",
@@ -176,6 +207,12 @@ test("compiled animation.capabilities pins one document and emits only its minim
     "class _CadDocument(",
     "class _CadDocuments(",
     "class _CadApplication(",
+    "class _CadPinApplication(",
+    "class _CadPinDocuments(",
+    "class _CadPinFileDataFile(",
+    "class _CadPinVersionDataFile(",
+    "class _CadPinFileIdDocument(",
+    "class _CadPinVersionDocument(",
     "list[_CadPinApplicationT] |",
     "tuple[_CadPinApplicationT",
     "def _cad_document_pin_names(",
@@ -218,6 +255,45 @@ test("compiled animation.capabilities pins one document and emits only its minim
   assert.equal(execution.status, 0, execution.stderr);
 });
 
+test("animation.capabilities selects no Native result capture and keeps the transport envelope", () => {
+  const prepared = prepare();
+  assert.equal(prepared.request.resultMode, "none");
+  assert.equal(prepared.request.activateDocument, false);
+  assert.equal(prepared.request.documentBinding, "__swarm_document__");
+
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding
+  );
+  assert.equal(
+    native.wireHash,
+    createHash("sha256").update(native.code).digest("hex")
+  );
+  assert.doesNotMatch(native.code, /_swarm_scope\["_mcp_result"\]/);
+  assert.doesNotMatch(native.code, /_swarm_scope\.get\("_mcp_result"\)/);
+  assert.doesNotMatch(native.code, /str\(_swarm_scope/);
+  assert.ok(
+    native.code.includes(
+      `"swarmSourceHash": ${JSON.stringify(prepared.sourceHash)}`
+    )
+  );
+  assert.ok(
+    native.code.includes(
+      `"document": {"name": ${JSON.stringify(document.name)}, "creationId": ${JSON.stringify(document.creationId)}}`
+    )
+  );
+  assert.ok(native.code.includes('"pid": _swarm_os.getpid()'));
+  assert.match(native.code, /"__swarm_document__": _swarm_document/);
+  assert.match(native.code, /_swarm_result = _swarm_json\.dumps/);
+  assert.match(native.code, /_mcp_result = _swarm_result/);
+  assert.ok(native.code.includes('"returnValue": None'));
+  assert.match(native.code, /if len\(_swarm_matches\) != 1:/);
+  assert.match(native.code, /_swarm_assert_target\(\)/);
+});
+
 test("no-input contract rejects non-empty and non-object data", () => {
   assert.throws(() => prepare({ activate: true }), /accepts no inputs/);
   assert.throws(() => prepare(["input"]), /accepts no inputs/);
@@ -225,10 +301,19 @@ test("no-input contract rejects non-empty and non-object data", () => {
 });
 
 test("compiled animation.capabilities passes strict SDK Python admission", async () => {
+  const prepared = prepare();
   const admission = createPythonAdmission({
     typingRoot: resolve(sourceRoot, "runtime/python/typing"),
   });
-  await admission.check(admission.prepare(prepare().request.code));
+  await admission.check(admission.prepare(prepared.request.code));
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding
+  );
+  await admission.check(admission.prepare(native.code));
 });
 
 test("prepared animation.capabilities reuses its top-level imports in selected document helpers", () => {
@@ -299,7 +384,7 @@ json.dump({"moduleImports": module_imports, "localImports": local_imports}, sys.
   });
 });
 
-test("prepared document-pin variants use host literals and preserve optional guards", async () => {
+test("prepared document-pin variants consume the same Native-checked document handle", async () => {
   const pins: readonly DocumentPin[] = [
     document,
     { ...document, fileId: "animation-capabilities-file" },
@@ -310,28 +395,42 @@ test("prepared document-pin variants use host literals and preserve optional gua
       version: 3,
     },
   ];
-  const nameCID = prepare({}, pins[0]!).request.code;
-  const fileId = prepare({}, pins[1]!).request.code;
-  const version = prepare({}, pins[2]!).request.code;
+  let checkedHandleCaller: string | undefined;
 
   for (const [index, pin] of pins.entries()) {
-    const code = prepare({}, pin).request.code;
-    const pinLiteral = JSON.stringify(pin);
-    const expectedLiteralUse =
-      index === 0
-        ? `_cad_document_pin_fields(${pinLiteral})`
-        : `pin: dict[str, object] = ${pinLiteral}`;
-    assert.ok(code.includes(expectedLiteralUse), expectedLiteralUse);
+    const prepared = prepare({}, pin);
+    const code = prepared.request.code;
+    assert.deepEqual(prepared.request.document, pin);
+    assert.equal(prepared.request.activateDocument, false);
+    assert.equal(prepared.request.documentBinding, "__swarm_document__");
+    if (checkedHandleCaller === undefined) checkedHandleCaller = code;
+    else assert.equal(code, checkedHandleCaller);
     assert.doesNotMatch(
       code,
-      /json\.loads\(|\brequest\b|_cad_document_pin_names|_cad_document_pin_identity|isinstance\(pin, dict\)|_cad_document_cast\("dict\[str, object\]", pin\)/
+      /Application\.get\(\)|app\.documents|\.documents\.item\(|_cad_document_target_identity|_cad_document_pin_|_CadPinApplication|_CadPinDocuments|pin: dict\[str, object\]/
     );
-    assert.match(
+    const native = preparePinnedPython(
       code,
-      index === 0
-        ? /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(/
-        : /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(pin\)/
+      pin,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding
     );
+    assert.match(native.code, /_swarm_assert_target\(\)/);
+    if (index === 0)
+      assert.ok(
+        native.code.includes(
+          `_swarm_candidate.creationId == ${JSON.stringify(pin.creationId)}`
+        )
+      );
+    if (pin.fileId)
+      assert.ok(
+        native.code.includes(`_swarm_file.id != ${JSON.stringify(pin.fileId)}`)
+      );
+    if (pin.version)
+      assert.ok(
+        native.code.includes(`_swarm_file.versionNumber != ${pin.version}`)
+      );
     const execution = spawnSync(
       "python3",
       ["-I", "-S", "-B", "-c", pythonHarness],
@@ -343,57 +442,8 @@ test("prepared document-pin variants use host literals and preserve optional gua
     assert.equal(execution.status, 0, execution.stderr);
   }
 
-  assert.ok(nameCID.includes("list[_CadPinDocument]"));
-  assert.match(
-    nameCID,
-    /_cad_document_target_identity\(\[app\.documents\.item\(index\) for index in range\(app\.documents\.count\)\]/
-  );
-  assert.ok(
-    ![
-      "_CAD_GENERIC",
-      "_CAD_TYPEVAR",
-      "_CadPinApplicationT",
-      "_CadPinDocuments",
-      "_CadPinApplication",
-      "_cad_document_pin_validate_file_id",
-      "_cad_document_pin_validate_version",
-      "_cad_document_pin_verify_file_id",
-      "_cad_document_pin_verify_version",
-    ].some((unnecessary) => nameCID.includes(unnecessary))
-  );
-  assert.match(fileId, /^_cad_document_pin_validate_file_id\(pin\)$/m);
-  assert.match(
-    fileId,
-    /^_cad_document_pin_verify_file_id\(doc, pin, cad_document_name\)$/m
-  );
-  assert.ok(
-    fileId.includes(
-      '_cad_document_cast("_CadPinApplication[_CadPinFileIdDocument]", app)'
-    )
-  );
-  assert.ok(!fileId.includes("_cad_document_pin_verify_version"));
-  assert.match(version, /^_cad_document_pin_validate_version\(pin\)$/m);
-  assert.match(
-    version,
-    /^_cad_document_pin_verify_version\(doc, pin, cad_document_name\)$/m
-  );
-  assert.ok(
-    version.includes(
-      '_cad_document_cast("_CadPinApplication[_CadPinVersionDocument]", app)'
-    )
-  );
-  assert.ok(
-    version.includes(
-      "document.version requires a file pin and positive integer"
-    )
-  );
-  assert.ok(version.includes("versionNumber"));
-  assert.ok(fileId.includes("_CadPinApplicationT"));
-  assert.ok(version.includes("_CadPinApplicationT"));
-
   const admission = createPythonAdmission({
     typingRoot: resolve(sourceRoot, "runtime/python/typing"),
   });
-  for (const code of [nameCID, fileId, version])
-    await admission.check(admission.prepare(code));
+  await admission.check(admission.prepare(checkedHandleCaller!));
 });
