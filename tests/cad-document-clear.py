@@ -67,13 +67,14 @@ class DocumentClearTests(unittest.TestCase):
             self.module.__dict__.update({
                 '_cad_document_cast': lambda unused, value: value,
                 '_cad_document_fusion': adsk.fusion,
-                '_document_clear_json': json,
                 '_CAD_PROTOCOL': typing.Protocol,
             })
-            source = ROOT / 'src/cad/methods/document-clear.py'
-            exec(compile(source.read_text(), str(source), 'exec'), self.module.__dict__)
+            for name in ('document-clear.py', 'document-clear-inspect.py', 'document-clear-mutate.py'):
+                source = ROOT / 'src/cad/methods' / name
+                exec(compile(source.read_text(), str(source), 'exec'), self.module.__dict__)
         self.calls = []
-        self.file = Entity(id='exact-cloud-id', isComplete=True, isReadOnly=False)
+        self.file_id = 'exact-cloud-id'
+        self.file = Entity(id=self.file_id, isComplete=True, isReadOnly=False)
         self.doc = Entity(name='Reusable_Test', creationId='exact-creation-id',
                           isSaved=True, isModified=False,
                           dataFile=self.file, attributes=Items(), documentReferences=Items())
@@ -92,14 +93,12 @@ class DocumentClearTests(unittest.TestCase):
         self.design.timeline = self.timeline
         self.entity_attributes = Items()
         self.design.findAttributes = lambda group, name: AttributeVector(self.entity_attributes.values)
-        self.context_file_id = self.file.id
         self.app = Entity(activeDocument=Entity('Document'))
         def activate():
             self.calls.append('activate')
             self.app.activeDocument = self.doc
             return True
         self.doc.activate = activate
-        self.data = {'fileId': self.file.id, 'confirm': True}
         self.history_result = True
         self.history_error = None
         self.leave_history = False
@@ -184,18 +183,15 @@ class DocumentClearTests(unittest.TestCase):
         b.isDeletable = False
         return child, a, b
 
-    def call_data(self, data):
+    def call(self, dryRun=False):
         with contextlib.redirect_stdout(io.StringIO()):
             args = (
-                self.doc, self.design, self.root, data, self.context_file_id,
+                self.doc, self.design, self.root, self.file_id,
                 self.doc.name, self.doc.creationId,
             )
-            if data.get('dryRun', False) is True:
+            if dryRun:
                 return self.module._document_clear_inspect(*args)
             return self.module._document_clear(self.app, *args)
-
-    def call(self, **changes):
-        return self.call_data(dict(self.data, **changes))
 
     def test_import_group_and_brep_only_base_feature_audit_and_clear(self):
         base = self.history(self.root.features, 'BaseFeature', parentComponent=self.root,
@@ -519,23 +515,7 @@ class DocumentClearTests(unittest.TestCase):
             self.call()
         self.assertEqual(self.calls, [])
 
-    def test_invalid_payload_and_required_confirmation_fail_before_mutation(self):
-        for changes in ({'confirm': False}, {'confirm': 1}, {'confirm': 'true'}, {'dryRun': 1},
-                        {'dryRun': 'true'}, {'fileId': 'other'}, {'fileId': None}, {'save': True}):
-            with self.subTest(changes=changes), self.assertRaises(ValueError):
-                self.call(**changes)
-        for key in ('fileId', 'confirm'):
-            data = {k: v for k, v in self.data.items() if k != key}
-            with self.assertRaises(ValueError):
-                self.call_data(data)
-        self.assertEqual(self.calls, [])
-
     def test_guards_and_unsupported_data_fail_closed_for_clear_and_dry_run(self):
-        old_context_file_id = self.context_file_id
-        self.context_file_id = None
-        with self.assertRaises(ValueError):
-            self.call()
-        self.context_file_id = old_context_file_id
         cases = [(self.doc, 'isSaved', False),
                  (self.doc, 'isValid', False), (self.doc, 'isModified', None),
                  (self.file, 'isComplete', False), (self.file, 'isComplete', None),
@@ -550,6 +530,12 @@ class DocumentClearTests(unittest.TestCase):
                 with self.subTest(name=name, value=value, dry=dry), self.assertRaises(ValueError):
                     self.call(dryRun=dry)
             setattr(obj, name, old)
+        old_file_id = self.file.id
+        self.file.id = 'another-cloud-id'
+        for dry in (False, True):
+            with self.subTest(fileId=self.file.id, dryRun=dry), self.assertRaises(ValueError):
+                self.call(dryRun=dry)
+        self.file.id = old_file_id
         collections = [self.doc.products, self.doc.documentReferences, self.design.selectionSets,
                        self.design.contactSets, self.design.analyses, self.design.namedViews,
                        self.timeline.timelineGroups, self.root.meshBodies, self.root.decals,

@@ -7,6 +7,8 @@ import {
 } from "./shared/document";
 
 const filename = "src/cad/methods/document-clear.py";
+const inspectFilename = "src/cad/methods/document-clear-inspect.py";
+const mutateFilename = "src/cad/methods/document-clear-mutate.py";
 const documentDesignSymbols = new Set([
   "_cad_document_cast",
   "_cad_document_design",
@@ -58,7 +60,7 @@ const readInput = (value: JsonValue): DocumentClearInput => {
   )
     throw new Error("fileId must be an exact DataFile.id");
   if (value["confirm"] !== true) throw new Error("confirm must be true");
-  const dryRun = value["dryRun"] ?? false;
+  const dryRun = Object.hasOwn(value, "dryRun") ? value["dryRun"] : false;
   if (typeof dryRun !== "boolean") throw new Error("dryRun must be boolean");
   return { fileId, confirm: true, dryRun };
 };
@@ -71,7 +73,7 @@ const roots = ({ data, document }: CadMethodBuildInput): readonly string[] => {
     );
   return [
     input.dryRun ? "_document_clear_inspect" : "_document_clear",
-    ...(input.dryRun ? [] : ["_document_clear_json"]),
+    "_document_clear_json",
     ...(input.dryRun ? [] : ["_document_clear_core"]),
     ...documentDesignSymbols,
   ];
@@ -79,27 +81,21 @@ const roots = ({ data, document }: CadMethodBuildInput): readonly string[] => {
 
 const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
   const input = readInput(data);
-  if (document.fileId !== input.fileId)
-    throw new Error(
-      "document.clear requires --doc-file-id to match data.fileId"
-    );
-  const dataLiteral = JSON.stringify(input);
-  const jsonModule = input.dryRun ? "json" : "_document_clear_json";
   const handler = input.dryRun ? "_document_clear_inspect" : "_document_clear";
-  const result = input.dryRun
-    ? `${handler}(doc, design, root, data, ${JSON.stringify(input.fileId)}, ${JSON.stringify(document.name)}, ${JSON.stringify(document.creationId)})`
-    : `${handler}(_cad_document_cast("_DocumentClearApplication", app), doc, design, root, data, ${JSON.stringify(input.fileId)}, ${JSON.stringify(document.name)}, ${JSON.stringify(document.creationId)})`;
+  const arguments_ = input.dryRun
+    ? `doc, design, root, ${JSON.stringify(input.fileId)}, ${JSON.stringify(document.name)}, ${JSON.stringify(document.creationId)}`
+    : `app, doc, design, root, ${JSON.stringify(input.fileId)}, ${JSON.stringify(document.name)}, ${JSON.stringify(document.creationId)}`;
 
   return [
-    ...(input.dryRun ? ["import json"] : []),
-    ...(input.dryRun ? [] : ["app = _document_clear_core.Application.get()"]),
+    ...(input.dryRun
+      ? []
+      : [
+          'app = _cad_document_cast("_DocumentClearApplication", _document_clear_core.Application.get())',
+        ]),
     'doc = _cad_document_cast("_DocumentClearObject", globals()["__swarm_document__"])',
-    `data = _cad_document_cast("dict[str, object]", ${jsonModule}.loads(` +
-      JSON.stringify(dataLiteral) +
-      "))",
     'design = _cad_document_cast("_DocumentClearObject", _cad_document_design(doc))',
     "root = design.rootComponent",
-    `print(${jsonModule}.dumps(${result}, allow_nan=False))`,
+    `print(_document_clear_json.dumps(${handler}(${arguments_}), allow_nan=False))`,
     "",
   ].join("\n");
 };
@@ -127,11 +123,6 @@ export const cadMethod: CadMethodModule = {
       ],
     },
     {
-      symbol: "_document_clear_fields",
-      sourceId: "document.clear.fields",
-      dependencies: [{ symbol: "_cad_document_cast" }],
-    },
-    {
       symbol: "_document_clear_guard",
       sourceId: "document.clear.guard",
       dependencies: [],
@@ -156,7 +147,6 @@ export const cadMethod: CadMethodModule = {
       symbol: "_document_clear_prepare",
       sourceId: "document.clear.prepare",
       dependencies: [
-        { symbol: "_document_clear_fields" },
         { symbol: "_document_clear_guard" },
         { symbol: "_document_clear_audit" },
       ],
@@ -217,14 +207,9 @@ export const cadMethod: CadMethodModule = {
     ...[
       ["document.clear.type", "_document_clear_type"],
       ["document.clear.items", "_document_clear_items"],
-      ["document.clear.fields", "_document_clear_fields"],
       ["document.clear.guard", "_document_clear_guard"],
-      ["document.clear.require-result", "_document_clear_require_result"],
       ["document.clear.audit", "_document_clear_audit"],
       ["document.clear.prepare", "_document_clear_prepare"],
-      ["document.clear.inspect", "_document_clear_inspect"],
-      ["document.clear.activate", "_document_clear_activate"],
-      ["document.clear.mutate", "_document_clear"],
       ["document.clear.timeline-types", "_DOCUMENT_CLEAR_TIMELINE_TYPES"],
       [
         "document.clear.component-collections",
@@ -237,6 +222,20 @@ export const cadMethod: CadMethodModule = {
       symbol: symbol!,
     })),
     {
+      id: "document.clear.inspect",
+      filename: inspectFilename,
+      symbol: "_document_clear_inspect",
+    },
+    ...[
+      ["document.clear.require-result", "_document_clear_require_result"],
+      ["document.clear.activate", "_document_clear_activate"],
+      ["document.clear.mutate", "_document_clear"],
+    ].map(([id, symbol]) => ({
+      id: id!,
+      filename: mutateFilename,
+      symbol: symbol!,
+    })),
+    {
       id: "document.clear.json",
       filename,
       symbol: "_document_clear_json",
@@ -244,7 +243,7 @@ export const cadMethod: CadMethodModule = {
     },
     {
       id: "document.clear.core",
-      filename,
+      filename: mutateFilename,
       symbol: "_document_clear_core",
       importName: "adsk.core",
     },
@@ -275,19 +274,19 @@ export const cadMethod: CadMethodModule = {
       : [
           {
             id: "document.clear.type.application",
-            filename,
+            filename: mutateFilename,
             symbol: "_DocumentClearApplication",
             typeOnly: true as const,
           },
           {
             id: "document.clear.type.activatable-document",
-            filename,
+            filename: mutateFilename,
             symbol: "_DocumentClearActivatableDocument",
             typeOnly: true as const,
           },
           {
             id: "document.clear.type.mutable-timeline",
-            filename,
+            filename: mutateFilename,
             symbol: "_DocumentClearMutableTimeline",
             typeOnly: true as const,
           },

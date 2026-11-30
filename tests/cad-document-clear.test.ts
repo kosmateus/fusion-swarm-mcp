@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import { createCadRuntime } from "../src/cad";
 import { cadMethod } from "../src/cad/methods/document-clear";
-import type { DocumentPin } from "../src/contracts";
+import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
 
@@ -14,19 +14,23 @@ const pin: DocumentPin = {
   name: "Document clear fixture",
   creationId: "document-clear-creation",
   fileId,
+  version: 1,
 };
 const runtime = createCadRuntime({
   sourceRoot: process.cwd(),
   methods: [cadMethod],
 });
 
-const prepare = (dryRun: boolean) =>
+const prepareData = (data: JsonValue) =>
   runtime.prepare({
     operation: "document.clear",
-    data: { fileId, confirm: true, dryRun },
+    data,
     document: pin,
-    requestId: `document-clear-${dryRun ? "inspect" : "mutate"}`,
+    requestId: "document-clear-test",
   });
+
+const prepare = (dryRun: boolean) =>
+  prepareData({ fileId, confirm: true, dryRun });
 
 const inspectPython = (source: string) => {
   const result = spawnSync(
@@ -84,7 +88,6 @@ test("document.clear emits the minimum file-pinned read-only and mutating caller
   assert.deepEqual(
     inspectShape.functions.filter((name) => name.startsWith("_document_clear")),
     [
-      "_document_clear_fields",
       "_document_clear_guard",
       "_document_clear_type",
       "_document_clear_items",
@@ -96,7 +99,6 @@ test("document.clear emits the minimum file-pinned read-only and mutating caller
   assert.deepEqual(
     mutateShape.functions.filter((name) => name.startsWith("_document_clear")),
     [
-      "_document_clear_fields",
       "_document_clear_guard",
       "_document_clear_type",
       "_document_clear_items",
@@ -140,27 +142,43 @@ test("document.clear emits the minimum file-pinned read-only and mutating caller
       code,
       /camera_save|camera_restore|_cad_document_target\(/
     );
+    assert.doesNotMatch(
+      code,
+      /_document_clear_fields|json\.loads|context_file_id|context_file_id\s*!=\s*file_id/
+    );
+    assert.doesNotMatch(code, /\bdata\s*=/);
+    assert.match(code, /file\.id != file_id/);
   }
+  assert.match(inspectCode, /_document_clear_inspect\(doc, design, root,/);
+  assert.doesNotMatch(inspectCode, /_document_clear_activate|FMCAD_PROGRESS/);
+  assert.doesNotMatch(inspectCode, /def _document_clear\(/);
+  assert.doesNotMatch(mutateCode, /def _document_clear_inspect\(/);
+  assert.doesNotMatch(mutateCode, /values\["dryRun"\]|data\.get\(/);
+  assert.match(mutateCode, /_document_clear\(app, doc, design, root,/);
+  assert.match(inspectCode, /dryRun": True/);
+  assert.match(mutateCode, /dryRun": False/);
+  assert.match(inspectCode, /_document_clear_json\.dumps\(/);
+  assert.match(mutateCode, /_document_clear_json\.dumps\(/);
+  assert.match(inspectCode, /_document_clear_guard\(doc, file_id,/);
+  assert.match(mutateCode, /_document_clear_guard\(doc, file_id,/);
+  assert.doesNotMatch(inspectCode, /_DocumentClearMutableTimeline/);
+  assert.doesNotMatch(inspectCode, /_DocumentClearApplication/);
+  assert.doesNotMatch(inspectCode, /_document_clear_core/);
+  assert.match(mutateCode, /_document_clear_core\.Application\.get\(\)/);
+  assert.doesNotMatch(mutateCode, /_document_clear_inspect/);
   assert.deepEqual(inspectShape.calls, []);
   assert.deepEqual(mutateShape.calls, ["timeline.deleteAllAfterMarker()"]);
-  assert.ok(
-    !inspectShape.imports.some(
-      ([name, alias]) => name === "json" && alias === "_document_clear_json"
-    )
-  );
-  assert.ok(
-    mutateShape.imports.some(
-      ([name, alias]) => name === "json" && alias === "_document_clear_json"
-    )
-  );
-  assert.ok(
-    !mutateShape.imports.some(
-      ([name, alias]) => name === "json" && alias === null
-    )
-  );
+  for (const shape of [inspectShape, mutateShape]) {
+    assert.ok(
+      shape.imports.some(
+        ([name, alias]) => name === "json" && alias === "_document_clear_json"
+      )
+    );
+    assert.ok(
+      !shape.imports.some(([name, alias]) => name === "json" && alias === null)
+    );
+  }
   assert.match(inspectCode, /_document_clear_inspect\(/);
-  assert.doesNotMatch(inspectCode, /_document_clear_activate\(|FMCAD_PROGRESS/);
-  assert.doesNotMatch(inspectCode, /_document_clear_core/);
   assert.doesNotMatch(inspectCode, /Application\.get\(\)/);
   assert.match(mutateCode, /_document_clear_activate\(/);
   assert.match(mutateCode, /FMCAD_PROGRESS/);
@@ -190,6 +208,8 @@ test("document.clear emits the minimum file-pinned read-only and mutating caller
     assert.ok(native.code.includes(JSON.stringify(callerHash)));
     assert.ok(native.code.includes('"__swarm_document__"'));
     assert.doesNotMatch(native.code, /_swarm_document\.activate\(\)/);
+    assert.match(native.code, /_swarm_file\.versionNumber != 1/);
+    assert.match(native.code, /_swarm_assert_target\(\)/);
     await admission.check(admission.prepare(native.code));
   }
 });
@@ -203,7 +223,24 @@ test("document.clear Python behavior tests run as part of the project test suite
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
-test("document.clear rejects a mismatched file pin and unconfirmed inputs", () => {
+test("document.clear validates every static input before emitting a caller", () => {
+  for (const data of [
+    null,
+    [],
+    {},
+    { fileId, confirm: true, save: true },
+    { fileId: "", confirm: true },
+    { fileId: " has-space", confirm: true },
+    { fileId: "-wrong", confirm: true },
+    { fileId, confirm: false },
+    { fileId, confirm: 1 },
+    { fileId, confirm: "true" },
+    { fileId, confirm: true, dryRun: null },
+    { fileId, confirm: true, dryRun: 1 },
+    { fileId, confirm: true, dryRun: "true" },
+  ] as const) {
+    assert.throws(() => prepareData(data));
+  }
   assert.throws(
     () =>
       runtime.prepare({
@@ -214,14 +251,12 @@ test("document.clear rejects a mismatched file pin and unconfirmed inputs", () =
       }),
     /--doc-file-id to match data\.fileId/
   );
-  assert.throws(
-    () =>
-      runtime.prepare({
-        operation: "document.clear",
-        data: { fileId, confirm: false },
-        document: pin,
-        requestId: "document-clear-unconfirmed",
-      }),
-    /confirm must be true/
+  assert.doesNotMatch(
+    prepare(false).request.code,
+    /json\.loads|_document_clear_fields/
+  );
+  assert.doesNotMatch(
+    prepare(true).request.code,
+    /json\.loads|_document_clear_fields/
   );
 });
