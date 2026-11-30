@@ -137,7 +137,14 @@ test("numeric snapshot prepares only numeric code and its required SDK types", a
   });
   const code = prepared.request.code;
   assert.match(code, /def _cad_parameter_numeric_snapshot\(parameter:/);
-  assert.match(code, /def _cad_parameter_snapshot_record\(/);
+  assert.doesNotMatch(code, /_cad_parameter_snapshot_record/);
+  assert.doesNotMatch(code, /\bvalue_type\b/);
+  assert.doesNotMatch(code, /\bvalue_units\b/);
+  assert.match(code, /'valueType': 'numeric'/);
+  assert.match(
+    code,
+    /'valueUnits': 'Fusion internal units \(cm, rad, kg, s\)'/
+  );
   assert.match(code, /import adsk\.core as _EntityCoreTypes/);
   assert.match(code, /import adsk\.fusion as _EntityFusionTypes/);
   for (const unused of [
