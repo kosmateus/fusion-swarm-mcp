@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import type { BrokerPort } from "../src/contracts";
@@ -29,6 +30,10 @@ const history = JSON.parse(
 ) as {
   cases: readonly { id: string; data: unknown; output: unknown }[];
 };
+
+const temporaryRoot = fs.existsSync("/tmp/opencode")
+  ? "/tmp/opencode"
+  : os.tmpdir();
 
 test("batch.validate matches every independent historical public result and error", () => {
   assert.equal(history.cases.length, 37);
@@ -152,7 +157,9 @@ test("shared coordinator and MCP dispatch the local batch method without a broke
 });
 
 test("real public batch CLI remains local and cannot connect, spawn or forward to legacy", () => {
-  const directory = fs.mkdtempSync("/tmp/opencode/batch-validation-cli-");
+  const directory = fs.mkdtempSync(
+    path.join(temporaryRoot, "batch-validation-cli-")
+  );
   try {
     for (const id of [
       "legacy-valid-read",
@@ -203,7 +210,9 @@ test("real public batch CLI remains local and cannot connect, spawn or forward t
 });
 
 test("real public stdio MCP validates batches without SDK, transport or legacy execution", () => {
-  const directory = fs.mkdtempSync("/tmp/opencode/batch-validation-mcp-");
+  const directory = fs.mkdtempSync(
+    path.join(temporaryRoot, "batch-validation-mcp-")
+  );
   try {
     const queue = path.join(directory, "absent-queue");
     const trace = path.join(directory, "trace.json");
