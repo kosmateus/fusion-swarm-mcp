@@ -7,7 +7,7 @@ import {
 } from "../broker/adapters/fs-store";
 import * as records from "../broker/adapters/records";
 import type { BrokerEvidenceStore } from "../broker/persistence";
-import { decodeExecuteRequest } from "../contracts";
+import { decodeExecuteRequest, type BrokerPort } from "../contracts";
 import {
   assertRawCadAdmissionRequest,
   createCadAdmissionContext,
@@ -17,6 +17,7 @@ import {
   loadPackagedCadMethodModules,
 } from "../cad/compiler";
 import { createCadObservationJournal } from "../cad/observed-journal";
+import { createCadObservedAdmission } from "../cad/observed-admission";
 import { claimBrokerLifetime } from "../lifecycle";
 import { listenBrokerIpc, resolveBrokerIpcEndpoint } from "../ipc";
 import { prepareNativeRuntime } from "../native/runtime";
@@ -152,19 +153,35 @@ export const startBrokerRuntime = async (options: {
       methods: loadPackagedCadMethodModules(),
       detachTypeCheckSources: true,
     });
+    const cadContexts = createCadObservationJournal(
+      path.join(directory, "cad-admission-context")
+    );
+    const cadBroker: Pick<BrokerPort, "submit" | "get"> = {
+      submit: async (clientId, request) => {
+        if (!createdBroker) throw new Error("CAD broker is not ready");
+        return createdBroker.submit(clientId, request);
+      },
+      get: async (clientId, requestId) => {
+        if (!createdBroker) throw new Error("CAD broker is not ready");
+        return createdBroker.get(clientId, requestId);
+      },
+    };
     const cadAdmission = createCadAdmissionContext({
       buildId: source.hash,
-      journal: createCadObservationJournal(
-        path.join(directory, "cad-admission-context")
-      ),
+      journal: cadContexts,
       compile: cad.prepare,
       assertOwner,
-      broker: {
-        submit: async (clientId, request) => {
-          if (!createdBroker) throw new Error("CAD broker is not ready");
-          return createdBroker.submit(clientId, request);
-        },
-      },
+      broker: cadBroker,
+    });
+    const observedAdmission = createCadObservedAdmission({
+      buildId: source.hash,
+      journal: createCadObservationJournal(
+        path.join(directory, "cad-observations")
+      ),
+      contexts: cadContexts,
+      broker: cadBroker,
+      planners: new Map(),
+      assertOwner,
     });
     const executor = createNativeExecutor({
       directory,
@@ -202,10 +219,7 @@ export const startBrokerRuntime = async (options: {
           case "cad-submit":
             return cadAdmission.submit(message.clientId, message.input);
           case "cad-advance":
-            throw Object.assign(
-              new TypeError("No observed CAD operation is registered."),
-              { code: "INVALID_REQUEST" }
-            );
+            return observedAdmission.advance(message.clientId, message.input);
           case "submit": {
             const request = decodeExecuteRequest(message.input);
             assertRawCadAdmissionRequest(request);
