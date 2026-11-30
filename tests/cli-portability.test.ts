@@ -12,7 +12,7 @@ import {
   createSnapshotStore,
 } from "../src/broker/adapters/fs-store";
 import * as records from "../src/broker/adapters/records";
-import { decodeExecuteRequest } from "../src/contracts";
+import { decodeExecuteRequest, type DocumentPin } from "../src/contracts";
 import { listenBrokerIpc, resolveBrokerIpcEndpoint } from "../src/ipc";
 import { claimBrokerLifetime } from "../src/lifecycle";
 
@@ -57,12 +57,27 @@ test("isolated public CLI sends exact source and pin without access to another c
     fileId: "portable-file",
     version: 3,
   };
-  const request = {
-    requestId: "portable-request",
-    document,
-    code: "print('PORTABLE_ONLY')\n",
+  const fileOnlyDocument = {
+    name: "Portable file-only",
+    fileId: "portable-file-only",
+    version: 4,
   };
-  const seen: { code: string; document: typeof document }[] = [];
+  const requests = [
+    {
+      requestId: "portable-request",
+      document,
+      code: "print('PORTABLE_ONLY')\n",
+    },
+    {
+      requestId: "portable-file-only-request",
+      document: fileOnlyDocument,
+      code: "print('PORTABLE_FILE_ONLY')\n",
+    },
+  ];
+  const expectedDocuments = new Map(
+    requests.map(({ requestId, document }) => [requestId, document])
+  );
+  const seen: { code: string; document: DocumentPin }[] = [];
   const lifetime = claimBrokerLifetime({ dir: queue, store: records });
   const broker = await createBroker({
     snapshotStore: createSnapshotStore(queue),
@@ -70,10 +85,13 @@ test("isolated public CLI sends exact source and pin without access to another c
     executor: {
       prepare: async ({ request }) => Buffer.from(request.code),
       execute: async (input) => {
-        assert.deepEqual(input.document, document);
+        assert.deepEqual(
+          input.document,
+          expectedDocuments.get(input.requestId)
+        );
         seen.push({
           code: Buffer.from(input.sourceBytes).toString("utf8"),
-          document: { ...document },
+          document: structuredClone(input.document),
         });
         return {
           kind: "completed",
@@ -139,27 +157,32 @@ test("isolated public CLI sends exact source and pin without access to another c
   const help = await run("--help");
   assert.match(help.stdout, /Usage: fs-cli/);
   const input = path.join(artifact, "request.json");
-  fs.writeFileSync(input, JSON.stringify(request));
-  const receipt = JSON.parse((await run("execute", input)).stdout) as {
-    id: string;
-    requestId: string;
-    sourceHash: string;
-  };
-  assert.ok(receipt.id);
-  assert.equal(receipt.requestId, request.requestId);
-  assert.equal(
-    receipt.sourceHash,
-    createHash("sha256").update(request.code).digest("hex")
+  for (const request of requests) {
+    fs.writeFileSync(input, JSON.stringify(request));
+    const receipt = JSON.parse((await run("execute", input)).stdout) as {
+      id: string;
+      requestId: string;
+      sourceHash: string;
+    };
+    assert.ok(receipt.id);
+    assert.equal(receipt.requestId, request.requestId);
+    assert.equal(
+      receipt.sourceHash,
+      createHash("sha256").update(request.code).digest("hex")
+    );
+    const result = JSON.parse((await run("get", request.requestId)).stdout) as {
+      id: string;
+      state: string;
+      result: { stdout: string };
+    };
+    assert.equal(result.id, receipt.id);
+    assert.equal(result.state, "succeeded");
+    assert.equal(result.result.stdout, "PORTABLE_RESULT");
+  }
+  assert.deepEqual(
+    seen,
+    requests.map(({ code, document }) => ({ code, document }))
   );
-  const result = JSON.parse((await run("get", request.requestId)).stdout) as {
-    id: string;
-    state: string;
-    result: { stdout: string };
-  };
-  assert.equal(result.id, receipt.id);
-  assert.equal(result.state, "succeeded");
-  assert.equal(result.result.stdout, "PORTABLE_RESULT");
-  assert.deepEqual(seen, [{ code: request.code, document }]);
 
   // This exists on the same machine, but it is deliberately outside the
   // artifact's filesystem permissions. A hidden legacy source read must fail.
@@ -184,7 +207,7 @@ test("isolated public CLI sends exact source and pin without access to another c
   });
   assert.equal(
     seen.length,
-    1,
+    requests.length,
     "Isolation probes never dispatch another SDK job"
   );
 });

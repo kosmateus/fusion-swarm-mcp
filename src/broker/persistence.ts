@@ -28,6 +28,7 @@ export interface DispatchEvidence {
   readonly document: DocumentPin;
   readonly hashes: BrokerHashes;
   readonly at: number;
+  readonly quarantinedCreationIds?: readonly string[];
 }
 
 export interface EventEvidence {

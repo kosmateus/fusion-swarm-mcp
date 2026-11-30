@@ -34,6 +34,7 @@ export interface BrokerExecutionServices {
   ): Hold;
   releasePhysical(owner: Grant | Hold, commitState: BrokerState): void;
   isQuarantined(document: StoredJob["document"]): boolean;
+  quarantineCreationIds(document: StoredJob["document"]): readonly string[];
   denyQuarantined(job: StoredJob): BrokerState;
   recordNotStarted(job: StoredJob, outcome: JsonValue): Partial<StoredJob>;
   persistResponse(
@@ -186,6 +187,11 @@ export const createBrokerExecution = (
         hash(JSON.stringify(request)) !== original.hashes.inputHash
       )
         fail("SOURCE_HASH_MISMATCH", "Accepted source changed before dispatch");
+      const quarantinedCreationIds = services.quarantineCreationIds(
+        original.document
+      );
+      const exclusions =
+        quarantinedCreationIds.length === 0 ? {} : { quarantinedCreationIds };
       services.createDispatch(jobId, sequence, {
         version: 1,
         jobId,
@@ -195,6 +201,7 @@ export const createBrokerExecution = (
         document: original.document,
         hashes: original.hashes,
         at: Date.now(),
+        ...exclusions,
       });
       services.commit(services.updateJob(jobId, { state: "sending" }));
       const raw = await services.executor.execute({
@@ -205,11 +212,12 @@ export const createBrokerExecution = (
         document: original.document,
         sourceBytes: Uint8Array.from(preparedProgram.sourceBytes),
         hashes: original.hashes,
+        ...exclusions,
         ...(request.timeoutMs === undefined
           ? {}
           : { timeoutMs: request.timeoutMs }),
       });
-      const outcome = validateOutcome(raw);
+      const outcome = validateOutcome(raw, original.document);
       services.persistResponse(dispatchJob, sequence, attemptId, outcome);
       if (outcome.kind === "unknown") {
         const error = safeError(
@@ -218,9 +226,12 @@ export const createBrokerExecution = (
         );
         const next = services.updateJob(jobId, {
           state: "needs_reconciliation",
+          ...(outcome.resolvedCreationId === undefined
+            ? {}
+            : { resolvedCreationId: outcome.resolvedCreationId }),
           error,
         });
-        services.quarantine(original);
+        services.quarantine(next.jobs[jobId]!);
         if (outcome.turn.kind === "released")
           services.releasePhysical(grant, next);
         else
@@ -230,11 +241,14 @@ export const createBrokerExecution = (
             next
           );
       } else {
-        const terminal = validateTerminal(outcome);
+        const terminal = validateTerminal(outcome, original.document);
         const next =
           terminal.kind === "completed"
             ? services.updateJob(jobId, {
                 state: "succeeded",
+                ...(terminal.resolvedCreationId === undefined
+                  ? {}
+                  : { resolvedCreationId: terminal.resolvedCreationId }),
                 ...(terminal.result === undefined
                   ? {}
                   : { result: terminal.result }),
