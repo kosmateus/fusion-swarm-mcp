@@ -156,7 +156,11 @@ export const resolveCadSourceClosure = (
         // A specialization is opt-in; legacy static plans have no such flag.
         return enabled === true;
       })
-      .map(({ symbol, replacement }) => ({ symbol, replacement }));
+      .map(({ symbol, replacement, kind }) => ({
+        symbol,
+        replacement,
+        ...(kind === undefined ? {} : { kind }),
+      }));
     return [
       {
         ...baseReference,
