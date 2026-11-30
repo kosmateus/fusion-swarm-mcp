@@ -314,6 +314,7 @@ test("probe tool is public and MCP missing/unsupported cases dispatch neither po
     },
     "owned-capability-probe-test",
     createLocalCoordinatorPort(),
+    undefined,
     {
       createCapabilityProbePort: () => {
         factoryCalls++;
@@ -386,6 +387,7 @@ test("public MCP probe submits one exact file pin through the ADDIN broker path"
     broker,
     "owned-public-probe-client",
     createLocalCoordinatorPort(),
+    undefined,
     {
       createCapabilityProbePort: (invocation) =>
         createBrokerSdkProbePort(
