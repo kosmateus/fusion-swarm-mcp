@@ -103,10 +103,7 @@ const readInput = (data: JsonValue): PoseDeleteInput => {
 const poseDeleteTypingSources = [
   ...cadDocumentPinTypingSources,
   ...cadDocumentTypingSources.filter(
-    ({ symbol }) =>
-      symbol === "Callable" ||
-      symbol === "_CAD_PROTOCOL" ||
-      symbol === "_CadProducts"
+    ({ symbol }) => symbol === "Callable" || symbol === "_CadProducts"
   ),
 ];
 
@@ -145,7 +142,6 @@ export const cadMethod: CadMethodModule = {
 
     return [
       "import adsk.core",
-      "import json",
       "application = adsk.core.Application.get()",
       `pin: dict[str, object] = ${pinLiteral}`,
       ...poseDeletePinPlan(document).selectionLines({ app: "application" }),
@@ -157,7 +153,7 @@ export const cadMethod: CadMethodModule = {
       "if attributes_value is None:",
       "    raise ValueError('Pose manifest requires root-component attributes')",
       'attributes = _cad_document_cast("adsk.core.Attributes", attributes_value)',
-      `print(json.dumps(pose_delete(attributes, ${JSON.stringify(input.name)}, ${input.confirm ? "True" : "False"}, doc.name, doc.creationId), allow_nan=False))`,
+      `print(_pose_delete_json.dumps(pose_delete(attributes, ${JSON.stringify(input.name)}, ${input.confirm ? "True" : "False"}, doc.name, doc.creationId), allow_nan=False))`,
       "",
     ].join("\n");
   },

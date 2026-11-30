@@ -191,6 +191,21 @@ test("pose.delete emits the minimal input-specific closure and no-result Native 
       createHash("sha256").update(code).digest("hex")
     );
 
+    assert.equal(
+      (code.match(/from typing import Protocol as _CAD_PROTOCOL/g) ?? [])
+        .length,
+      1
+    );
+    assert.deepEqual(
+      code.match(/^[ \t]*import json(?:[ \t]+as[ \t]+\w+)?[ \t]*$/gm),
+      ["import json as _pose_delete_json"]
+    );
+    assert.match(
+      code,
+      /print\(_pose_delete_json\.dumps\(pose_delete\(attributes, "TargetPose", True, doc\.name, doc\.creationId\), allow_nan=False\)\)/
+    );
+    assert.doesNotMatch(code, /print\(json\.dumps\(/);
+
     assert.match(code, /def _pose_delete_read_index\(/);
     assert.match(code, /def _pose_delete_write_index\(/);
     assert.match(code, /def pose_delete\(/);
