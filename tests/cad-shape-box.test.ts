@@ -370,6 +370,47 @@ test("shape.box resolves native construction planes, aliases, and token referenc
   assert.equal(aliasTargetIsFace.createdSketchCount, 0);
 });
 
+test("shape.box does not resolve a path-bearing name to a same-named root plane", () => {
+  const execution = runPython(
+    prepare({
+      name: "Block",
+      width: "40 mm",
+      depth: "20 mm",
+      height: "10 mm",
+      plane: {
+        name: "Custom",
+        kind: "plane",
+        path: "Part:1",
+      },
+    }).request.code
+  );
+
+  assert.equal(execution.selectedPlane, null);
+  assert.match(execution.error?.message ?? "", /path.*token/);
+});
+
+test("shape.box rejects a named plane path before any Fusion mutation", () => {
+  const execution = runPython(
+    prepare({
+      name: "Block",
+      width: "40 mm",
+      depth: "20 mm",
+      height: "10 mm",
+      plane: {
+        name: "Custom",
+        kind: "plane",
+        path: "Part:1",
+      },
+    }).request.code
+  );
+
+  assert.match(execution.error?.message ?? "", /path.*token/);
+  assert.equal(execution.sketchCount, 0);
+  assert.equal(execution.createdSketchCount, 0);
+  assert.equal(execution.featureCount, 0);
+  assert.deepEqual(execution.trace, []);
+});
+
 test("shape.box rejects invalid dimensions and name collisions before creating geometry", () => {
   const base = {
     name: "Block",
@@ -477,6 +518,14 @@ test("shape.box caller and Native payloads pass strict Python admission", async 
         kind: "plane",
         component: { kind: "component", name: "root" },
         occurrence: null,
+      },
+    },
+    {
+      ...base,
+      plane: {
+        name: "Custom",
+        kind: "plane",
+        path: "Part:1",
       },
     },
     {

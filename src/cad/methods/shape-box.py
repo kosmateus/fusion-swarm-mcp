@@ -230,6 +230,8 @@ def _shape_box_plane_name(
             raise ValueError("Primitive plane reference kind must be plane")
         if "token" in fields:
             return _shape_box_plane_token(design, component, fields)
+        if fields.get("path") is not None:
+            raise ValueError("Reference path requires a persistent token")
         name = fields.get("name")
         if not isinstance(name, str) or not name:
             raise ValueError("Entity reference requires a name or token")
