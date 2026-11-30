@@ -155,7 +155,7 @@ test("actual prepared collection payload is strictly admitted without ownership 
       });
     assert.doesNotMatch(
       code,
-      /owned_resource|itemByProductType|materialProperties|def _cad_style_property_shape|def _cad_style_property_value_shape/
+      /owned_resource|itemByProductType|materialProperties|def _cad_style_property_shape|def _cad_style_property_value_shape|from collections\.abc import Callable/
     );
     if (!shapes.length)
       assert.doesNotMatch(code, /\bimport\b|\bfor\b|_cad_cast/);
@@ -164,6 +164,8 @@ test("actual prepared collection payload is strictly admitted without ownership 
         code,
         /def _cad_style_property_type|_cad_style_property_type_prefixes|expected_type_names/
       );
+    if (shapes.length)
+      assert.match(prepared.typeCheckPrelude ?? "", /import Callable/);
   }
 });
 

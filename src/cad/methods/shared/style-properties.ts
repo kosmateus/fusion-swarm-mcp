@@ -225,7 +225,6 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
   _cad_style_property_owned_resource: [
     "_cad_style_property_fusion",
     "_cad_cast",
-    "_CAD_STYLE_PROPERTY_CALLABLE",
   ],
   adsk: [],
   _cad_style_property_fusion: [],
@@ -264,6 +263,12 @@ export const cadStylePropertyValueSources: readonly CadSourceReference[] = [
 
 export const cadStylePropertyValueTypingSources: readonly CadSourceReference[] =
   [
+    {
+      id: sourceId("typing.callable"),
+      filename,
+      symbol: "_CAD_STYLE_PROPERTY_CALLABLE",
+      importName: "collections.abc.Callable",
+    },
     {
       id: sourceId("typing.protocol"),
       filename,
@@ -654,18 +659,12 @@ const stylePropertyProjectionPlan = (
   const readerPlans = [...readers.values()];
   const readerRoots = new Set<string>(
     bound.kind === "owned"
-      ? [
-          "_cad_style_property_owned_resource",
-          "_cad_cast",
-          "_CAD_STYLE_PROPERTY_CALLABLE",
-        ]
+      ? ["_cad_style_property_owned_resource", "_cad_cast"]
       : []
   );
   if (readerPlans.length > 0) {
     readerRoots.add("adsk");
     readerRoots.add("_cad_cast");
-    if (readerPlans.some(({ exactSdkType }) => exactSdkType))
-      readerRoots.add("_CAD_STYLE_PROPERTY_CALLABLE");
     if (readerPlans.some(({ typeNames }) => typeNames.length > 0))
       readerRoots.add("_cad_style_property_type");
   }
