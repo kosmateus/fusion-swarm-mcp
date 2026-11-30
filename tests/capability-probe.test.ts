@@ -362,10 +362,19 @@ test("public MCP probe submits one exact file pin through the ADDIN broker path"
     (candidate) => candidate.name === "fmcad_cad_capabilities_probe"
   );
   assert.ok(tool);
-  const dispatch = createMcpDispatcher(broker, "owned-public-probe-client", {
-    createCapabilityProbePort: (invocation) =>
-      createBrokerSdkProbePort(broker, "owned-public-probe-client", invocation),
-  });
+  const dispatch = createMcpDispatcher(
+    broker,
+    "owned-public-probe-client",
+    createLocalCoordinatorPort(),
+    {
+      createCapabilityProbePort: (invocation) =>
+        createBrokerSdkProbePort(
+          broker,
+          "owned-public-probe-client",
+          invocation
+        ),
+    }
+  );
   const response = await dispatch({
     jsonrpc: "2.0",
     id: 7,
