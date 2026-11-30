@@ -34,6 +34,7 @@ export interface CadSourceReference {
   readonly annotationBindings?: readonly {
     readonly symbol: string;
     readonly replacement: string;
+    readonly kind?: "concrete";
     readonly when?: string;
   }[];
 }
@@ -47,6 +48,8 @@ export interface CadMethodBuildInput {
 export interface CadMethodModule {
   readonly operation: string;
   readonly resultMode?: ResultMode;
+  readonly activateDocument?: boolean;
+  readonly documentBinding?: ExecuteRequest["documentBinding"];
   readonly roots:
     readonly string[] | ((input: CadMethodBuildInput) => readonly string[]);
   readonly conditions:

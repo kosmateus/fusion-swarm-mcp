@@ -129,6 +129,8 @@ test("stdio exposes broker and local catalog tools and assigns one owner per tra
           requestId: "request-owned-by-this-client",
           code: "print('hello')",
           resultMode: "none",
+          activateDocument: false,
+          documentBinding: "__swarm_document__",
           document: {
             name: "Target",
             creationId: "creation-1",
@@ -243,6 +245,14 @@ test("stdio exposes broker and local catalog tools and assigns one owner per tra
     field(executeTool, "inputSchema", "properties", "resultMode", "enum"),
     ["capture", "none"]
   );
+  assert.equal(
+    field(executeTool, "inputSchema", "properties", "activateDocument", "type"),
+    "boolean"
+  );
+  assert.deepEqual(
+    field(executeTool, "inputSchema", "properties", "documentBinding", "enum"),
+    ["__swarm_document__"]
+  );
 
   const executeResult = replies.find((reply) => reply["id"] === 4);
   assert.equal(
@@ -310,6 +320,18 @@ test("stdio exposes broker and local catalog tools and assigns one owner per tra
       ? Reflect.get(brokerCalls[0].request, "resultMode")
       : undefined,
     "none"
+  );
+  assert.equal(
+    brokerCalls[0]?.method === "submit"
+      ? brokerCalls[0].request.activateDocument
+      : undefined,
+    false
+  );
+  assert.equal(
+    brokerCalls[0]?.method === "submit"
+      ? brokerCalls[0].request.documentBinding
+      : undefined,
+    "__swarm_document__"
   );
   const controls = broker.calls.filter(
     (call): call is Extract<BrokerCall, { method: "control" }> =>
