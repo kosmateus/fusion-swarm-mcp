@@ -120,6 +120,78 @@ test("CAD compilation does not open cross-adapter or core boundaries", () => {
   }
 });
 
+test("capability catalog stays independent of probe adapters and runtime", () => {
+  for (const target of [
+    "cad/capability-probe.ts",
+    "native/mcp-client.ts",
+    "ipc/client.ts",
+    "transport/http.ts",
+    "runtime/broker.ts",
+  ]) {
+    const violations = findBoundaryViolations({
+      "catalog/capability-probe.ts": [target],
+      [target]: [],
+    });
+    assert.ok(
+      violations.some(
+        (item) =>
+          item.source === "catalog/capability-probe.ts" &&
+          item.target === target
+      ),
+      `catalog must not depend on ${target}`
+    );
+  }
+});
+
+test("CAD capability probe stays inside the Python adapter boundary", () => {
+  for (const target of [
+    "mcp/dispatcher.ts",
+    "native/mcp-client.ts",
+    "ipc/client.ts",
+    "transport/http.ts",
+    "runtime/broker.ts",
+  ]) {
+    const violations = findBoundaryViolations({
+      "cad/capability-probe.ts": [target],
+      [target]: [],
+    });
+    assert.ok(
+      violations.some(
+        (item) =>
+          item.source === "cad/capability-probe.ts" && item.target === target
+      ),
+      `CAD probe must not depend on ${target}`
+    );
+  }
+});
+
+test("composition roots alone may wire the concrete capability probe adapter", () => {
+  assert.deepEqual(
+    findBoundaryViolations({
+      "cli/main.ts": ["cad/capability-probe.ts"],
+      "cad/capability-probe.ts": [],
+    }),
+    []
+  );
+  for (const source of [
+    "catalog/capability-probe.ts",
+    "mcp/dispatcher.ts",
+    "broker/engine.ts",
+  ]) {
+    const violations = findBoundaryViolations({
+      [source]: ["cad/capability-probe.ts"],
+      "cad/capability-probe.ts": [],
+    });
+    assert.ok(
+      violations.some(
+        (item) =>
+          item.source === source && item.target === "cad/capability-probe.ts"
+      ),
+      `${source} must not wire the concrete CAD probe adapter`
+    );
+  }
+});
+
 test("CLI composition may wire core, adapters, and runtime", () => {
   assert.deepEqual(
     findBoundaryViolations({

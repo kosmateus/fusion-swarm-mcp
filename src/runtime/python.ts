@@ -9,8 +9,11 @@ export const preparePinnedPython = (
   resultMode: ResultMode = "capture",
   activateDocument = true,
   documentBinding?: ExecuteRequest["documentBinding"],
-  quarantinedCreationIds: readonly string[] = []
+  quarantinedCreationIds: readonly string[] = [],
+  typeCheckPrelude?: string
 ) => {
+  if (typeCheckPrelude !== undefined && !typeCheckPrelude.trim())
+    throw new TypeError("typeCheckPrelude must be nonempty");
   if (documentBinding !== undefined && activateDocument)
     throw new TypeError("documentBinding requires activateDocument: false");
   const sourceHash = createHash("sha256").update(code, "utf8").digest("hex");
@@ -109,7 +112,7 @@ if _swarm_app.activeDocument != _swarm_document:
   const completion = stableTarget
     ? `_swarm_result = ${receipt}\n${postExecution}\n_mcp_result = _swarm_result`
     : `${postExecution}\n_mcp_result = ${receipt}`;
-  const source = `import adsk.core
+  const buildSource = (callerSource: string) => `import adsk.core
 import os as _swarm_os
 import json as _swarm_json
 
@@ -156,11 +159,16 @@ ${validityCheck}    if ${identityChecks}:
         raise ValueError("DOCUMENT_IDENTITY_MISMATCH")
 ${document.fileId === undefined ? "" : "    _swarm_assert_file(_swarm_document.dataFile)\n"}
 _swarm_assert_target()
-${activation}${scopeDeclaration}exec(compile(${JSON.stringify(code)}, "<swarm-caller>", "exec"), ${scope})
+${activation}${scopeDeclaration}exec(compile(${JSON.stringify(callerSource)}, "<swarm-caller>", "exec"), ${scope})
 ${completion}
 `;
+  const source = buildSource(code);
   return Object.freeze({
     code: source,
+    admissionCode:
+      typeCheckPrelude === undefined
+        ? source
+        : buildSource(`${typeCheckPrelude}\n${code}`),
     sourceHash,
     wireHash: createHash("sha256").update(source, "utf8").digest("hex"),
   });

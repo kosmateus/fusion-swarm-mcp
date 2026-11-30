@@ -7,7 +7,6 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import type { DocumentPin, JsonValue } from "../src/contracts";
-import { cadDocumentPinPlan } from "../src/cad/methods/shared/document";
 import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
 
@@ -33,6 +32,15 @@ const prepare = (
     requestId,
   });
 
+const prepareNative = (prepared: ReturnType<typeof prepare>) =>
+  preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding
+  );
+
 const pythonHarness = `
 import contextlib, io, json, sys, types
 
@@ -45,10 +53,12 @@ class TemporaryFileRuntimeError(RuntimeError):
 class Collection:
     def __init__(self, values):
         self.values = list(values)
+        self.itemCalls = 0
     @property
     def count(self):
         return len(self.values)
     def item(self, index):
+        self.itemCalls += 1
         return self.values[index]
 
 class Document:
@@ -69,6 +79,7 @@ class Document:
         self.isValid = value.get("isValid", True)
         self.saveCalls = 0
         self.closeCalls = 0
+        self.activateCalls = 0
     @property
     def dataFile(self):
         if self.dataFileError is not None:
@@ -82,21 +93,35 @@ class Document:
     def close(self, *args):
         self.closeCalls += 1
         raise AssertionError("checkpoint.open must not close the source document")
+    def activate(self):
+        self.activateCalls += 1
+        app.activeDocument = self
+        return True
 
 source = Document(payload["source"])
+peer = Document({"name": "Other focused document", "creationId": "other-focused-document"})
 imported = Document({"name": "Imported checkpoint", "creationId": "imported-checkpoint"})
-app = types.SimpleNamespace(documents=Collection([source]), activeDocument=source)
+app = types.SimpleNamespace(documents=Collection([source, peer]), activeDocument=peer)
 
 class ImportManager:
+    def __init__(self):
+        self.activeAtImport = None
     def createFusionArchiveImportOptions(self, path):
         calls.append(["options", path])
-        if payload.get("optionsResult") == "none":
+        result = payload.get("optionsResult")
+        if result == "none":
             return None
+        if result == "false":
+            return False
         return {"path": path}
     def importToNewDocument(self, options):
         calls.append(["import", options["path"]])
-        if payload.get("importResult") == "none":
+        self.activeAtImport = app.activeDocument
+        result = payload.get("importResult")
+        if result == "none":
             return None
+        if result == "false":
+            return False
         app.documents.values.append(imported)
         app.activeDocument = imported
         return imported
@@ -104,13 +129,16 @@ class ImportManager:
 app.importManager = ImportManager()
 core = types.ModuleType("adsk.core")
 core.Application = types.SimpleNamespace(get=lambda: app)
+core.DataFile = type("DataFile", (), {})
 adsk = types.ModuleType("adsk")
 adsk.__path__ = []
 adsk.core = core
 sys.modules.update({"adsk": adsk, "adsk.core": core})
 
+manager = ImportManager()
+app.importManager = manager
 captured = io.StringIO()
-scope = {}
+scope = {"__swarm_document__": source}
 try:
     with contextlib.redirect_stdout(captured):
         exec(compile(payload["code"], "<checkpoint.open>", "exec"), scope)
@@ -131,8 +159,11 @@ print(json.dumps({
         "isModified": source.isModified,
         "saveCalls": source.saveCalls,
         "closeCalls": source.closeCalls,
+        "activateCalls": source.activateCalls,
     },
     "activeIsImported": app.activeDocument is imported,
+    "activeWasPeerAtImport": manager.activeAtImport is peer,
+    "documentItemCalls": app.documents.itemCalls,
     "documentCount": app.documents.count,
     "importedIsSaved": imported.isSaved,
 }))
@@ -206,6 +237,65 @@ print(json.dumps({
   };
 };
 
+const assertMinimalHandlerCasts = (code: string) => {
+  const { handler } = inspectPayload(code);
+  assert.equal(handler.match(/\bcast\(/g)?.length, 2, handler);
+  assert.match(
+    handler,
+    /options = cast\(['"]adsk\.core\.FusionArchiveImportOptions \| None['"], manager\.createFusionArchiveImportOptions\(str\(path\)\)\)/
+  );
+  assert.match(
+    handler,
+    /imported_document = cast\(['"]adsk\.core\.Document \| None['"], manager\.importToNewDocument\(options\)\)/
+  );
+  assert.match(handler, /data_file = source_document\.dataFile/);
+  assert.match(handler, /if not options:/);
+  assert.match(handler, /if not imported_document:/);
+  for (const unnecessary of [
+    "object | None",
+    'cast("adsk.core.ImportOptions"',
+    'cast("adsk.core.Document", imported_result)',
+    'cast("adsk.core.DataFile | None"',
+  ]) {
+    assert.ok(!handler.includes(unnecessary), `${unnecessary}\n${handler}`);
+  }
+};
+
+const inspectCompiledCaller = (nativeCode: string) => {
+  const inspected = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      `
+import ast, json, sys
+tree = ast.parse(sys.stdin.read())
+calls = [
+    node for node in ast.walk(tree)
+    if isinstance(node, ast.Call)
+    and isinstance(node.func, ast.Name)
+    and node.func.id == "exec"
+    and node.args
+    and isinstance(node.args[0], ast.Call)
+    and isinstance(node.args[0].func, ast.Name)
+    and node.args[0].func.id == "compile"
+]
+if len(calls) != 1 or not calls[0].args:
+    raise ValueError("Expected one literal-compiled Native caller")
+caller = ast.literal_eval(calls[0].args[0].args[0])
+if not isinstance(caller, str):
+    raise ValueError("Native caller compile input must be a literal string")
+print(json.dumps(caller))
+`,
+    ],
+    { encoding: "utf8", input: nativeCode }
+  );
+  assert.equal(inspected.status, 0, inspected.stderr);
+  return JSON.parse(inspected.stdout) as string;
+};
+
 const admission = createPythonAdmission({
   typingRoot: resolve(sourceRoot, "runtime/python/typing"),
 });
@@ -261,6 +351,7 @@ test("checkpoint.open prepares an absolute-minimum F3D import and passes strict 
   const prepared = prepare({ path: "/tmp/checkpoint.f3d" });
   const code = prepared.request.code;
   const payload = inspectPayload(code);
+  assertMinimalHandlerCasts(code);
 
   assert.equal(prepared.operation, "checkpoint.open");
   assert.deepEqual(prepared.request.document, document);
@@ -270,21 +361,14 @@ test("checkpoint.open prepares an absolute-minimum F3D import and passes strict 
     createHash("sha256").update(code).digest("hex")
   );
   assert.deepEqual(payload.functions, [
-    "_cad_document_pin_fields",
-    "_cad_document_target_identity",
     "_cad_readonly_input_file",
     "_cad_readonly_input_path",
     "_cad_readonly_input_suffix_check",
     "checkpoint_open",
   ]);
-  assert.deepEqual(payload.protocols, {
-    _CadPinDocumentReferences: ["count"],
-    _CadPinDocument: ["allDocumentReferences", "creationId", "name"],
-  });
+  assert.deepEqual(payload.protocols, {});
   assert.deepEqual(payload.imports, [
     "from pathlib import Path",
-    "from typing import Protocol as _CAD_PROTOCOL",
-    "from typing import TYPE_CHECKING",
     "from typing import cast",
     "import adsk.core",
     "import json",
@@ -315,8 +399,11 @@ test("checkpoint.open prepares an absolute-minimum F3D import and passes strict 
   for (const forbidden of [
     "_cad_file_metadata",
     "_cad_readonly_input_suffix(",
+    "_cad_document_",
     "_cad_document_design",
     "_cad_document_target(",
+    "document_pin",
+    ".documents.item(",
     "_io_",
     "createSTEPImportOptions",
     "createIGESImportOptions",
@@ -329,13 +416,9 @@ test("checkpoint.open prepares an absolute-minimum F3D import and passes strict 
   ]) {
     assert.ok(!code.includes(forbidden), forbidden);
   }
-  assert.ok(
-    code.includes(
-      `document_pin = cast("dict[str, object]", ${JSON.stringify(document)})`
-    )
-  );
-  assert.ok(
-    !code.includes("json.loads(" + JSON.stringify(JSON.stringify(document)))
+  assert.match(
+    code,
+    /source_document = cast\("adsk\.core\.Document", globals\(\)\["__swarm_document__"\]\)/
   );
   assert.ok(code.includes(`path = ${JSON.stringify("/tmp/checkpoint.f3d")}`));
   assert.ok(!code.includes('data = cast("object"'));
@@ -364,22 +447,41 @@ test("checkpoint.open selects Native resultMode none and keeps the receipt envel
   try {
     const prepared = prepare({ path });
     assert.equal(prepared.request.resultMode, "none");
+    assert.equal(prepared.request.activateDocument, false);
+    assert.equal(prepared.request.documentBinding, "__swarm_document__");
 
-    const native = preparePinnedPython(
-      prepared.request.code,
-      prepared.request.document,
-      prepared.request.resultMode
-    );
+    const native = prepareNative(prepared);
     assert.doesNotMatch(
       native.code,
       /_swarm_scope(?:\.get\("_mcp_result"\)|\["_mcp_result"\])/
     );
     assert.doesNotMatch(native.code, /str\(_swarm_scope/);
     assert.match(native.code, /"returnValue": None/);
-    assert.match(native.code, /_mcp_result = _swarm_json\.dumps/);
+    assert.match(native.code, /_swarm_result = _swarm_json\.dumps/);
     assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
-    assert.match(native.code, /DOCUMENT_ACTIVATION_MISMATCH/);
+    assert.doesNotMatch(native.code, /DOCUMENT_ACTIVATION_MISMATCH/);
+    assert.match(native.code, /if not _swarm_document\.isValid/);
     assert.match(native.code, /exec\(compile\(/);
+
+    const embeddedCaller = inspectCompiledCaller(native.code);
+    assert.equal(embeddedCaller, prepared.request.code);
+    assertMinimalHandlerCasts(embeddedCaller);
+    const callerPayload = inspectPayload(embeddedCaller);
+    assert.deepEqual(callerPayload.protocols, {});
+    assert.doesNotMatch(
+      embeddedCaller,
+      /\b(?:TYPE_CHECKING|Protocol|_CadPinDocument|_cad_document_target_identity)\b/
+    );
+    assert.doesNotMatch(embeddedCaller, /\.documents\.item\(/);
+    const callerChecked = await admission.check(
+      admission.prepare(embeddedCaller)
+    );
+    assert.equal(
+      callerChecked.report.status,
+      "passed",
+      JSON.stringify(callerChecked.report, null, 2)
+    );
+    assert.deepEqual(callerChecked.report.diagnostics, []);
 
     const checked = await admission.check(admission.prepare(native.code));
     assert.equal(
@@ -409,6 +511,10 @@ test("checkpoint.open selects Native resultMode none and keeps the receipt envel
         document: { name: string; creationId: string };
         returnValue: string | null;
       };
+      source: { activateCalls: number };
+      activeWasPeerAtImport: boolean;
+      activeIsImported: boolean;
+      documentItemCalls: number;
     };
     assert.deepEqual(captured.output, {
       document: {
@@ -428,107 +534,79 @@ test("checkpoint.open selects Native resultMode none and keeps the receipt envel
     assert.ok(Number.isInteger(captured.nativeResult.pid));
     assert.deepEqual(captured.nativeResult.document, document);
     assert.equal(captured.nativeResult.returnValue, null);
+    assert.equal(captured.activeWasPeerAtImport, true);
+    assert.equal(captured.source.activateCalls, 0);
+    assert.equal(captured.activeIsImported, true);
+    assert.equal(captured.documentItemCalls, 2);
   } finally {
     rmSync(directory, { recursive: true });
   }
 });
 
-test("checkpoint.open selects only the guards required by each concrete document pin", async () => {
+test("checkpoint.open binds the one broker-checked target for every document pin shape", async () => {
   const pins: {
     readonly pin: DocumentPin;
-    readonly expected: readonly string[];
-    readonly forbidden: readonly string[];
-    readonly protocols: Record<string, string[]>;
   }[] = [
+    { pin: document },
+    { pin: { ...document, fileId: "checkpoint-open-file" } },
+    { pin: { ...document, fileId: "checkpoint-open-file", version: 4 } },
+    { pin: { name: document.name, fileId: "checkpoint-open-file" } },
     {
-      pin: document,
-      expected: ["_cad_document_pin_fields", "_cad_document_target_identity"],
-      forbidden: [
-        "_cad_document_pin_names",
-        "_cad_document_pin_identity",
-        "_cad_document_pin_validate_file_id",
-        "_cad_document_pin_verify_file_id",
-        "_cad_document_pin_validate_version",
-        "_cad_document_pin_verify_version",
-      ],
-      protocols: {
-        _CadPinDocumentReferences: ["count"],
-        _CadPinDocument: ["allDocumentReferences", "creationId", "name"],
-      },
-    },
-    {
-      pin: { ...document, fileId: "checkpoint-open-file" },
-      expected: [
-        "_cad_document_pin_fields",
-        "_cad_document_target_identity",
-        "_cad_document_pin_validate_file_id",
-        "_cad_document_pin_file_id_data_file",
-        "_cad_document_pin_verify_file_id",
-      ],
-      forbidden: [
-        "_cad_document_pin_names",
-        "_cad_document_pin_identity",
-        "_cad_document_pin_validate_version",
-        "_cad_document_pin_version_data_file",
-        "_cad_document_pin_verify_version",
-      ],
-      protocols: {
-        _CadPinDocumentReferences: ["count"],
-        _CadPinDocument: ["allDocumentReferences", "creationId", "name"],
-        _CadPinFileDataFile: ["id"],
-        _CadPinFileIdDocument: ["dataFile"],
-      },
-    },
-    {
-      pin: { ...document, fileId: "checkpoint-open-file", version: 4 },
-      expected: [
-        "_cad_document_pin_fields",
-        "_cad_document_target_identity",
-        "_cad_document_pin_validate_version",
-        "_cad_document_pin_version_data_file",
-        "_cad_document_pin_verify_version",
-      ],
-      forbidden: [
-        "_cad_document_pin_names",
-        "_cad_document_pin_identity",
-        "_cad_document_pin_validate_file_id",
-        "_cad_document_pin_file_id_data_file",
-        "_cad_document_pin_verify_file_id",
-      ],
-      protocols: {
-        _CadPinDocumentReferences: ["count"],
-        _CadPinDocument: ["allDocumentReferences", "creationId", "name"],
-        _CadPinFileDataFile: ["id"],
-        _CadPinVersionDataFile: ["versionNumber"],
-        _CadPinVersionDocument: ["dataFile"],
+      pin: {
+        name: document.name,
+        fileId: "checkpoint-open-file",
+        version: 4,
       },
     },
   ];
 
-  for (const { pin, expected, forbidden, protocols } of pins) {
-    const code = prepare({ path: "/tmp/checkpoint.f3d" }, pin).request.code;
+  for (const { pin } of pins) {
+    const prepared = prepare({ path: "/tmp/checkpoint.f3d" }, pin);
+    const code = prepared.request.code;
     const payload = inspectPayload(code);
-    assert.deepEqual(payload.protocols, protocols);
-    for (const symbol of expected) assert.ok(code.includes(symbol), symbol);
-    for (const symbol of forbidden) assert.ok(!code.includes(symbol), symbol);
-    assert.ok(
-      code.includes(
-        `document_pin = cast("dict[str, object]", ${JSON.stringify(pin)})`
-      )
+    assert.deepEqual(prepared.request.document, pin);
+    assert.equal(prepared.request.activateDocument, false);
+    assert.equal(prepared.request.documentBinding, "__swarm_document__");
+    assert.deepEqual(payload.protocols, {});
+    assert.doesNotMatch(
+      code,
+      /_cad_document_target_identity|_cad_document_pin_/
     );
+    assert.doesNotMatch(code, /\.documents\.item\(/);
+    assert.match(
+      code,
+      /source_document = cast\("adsk\.core\.Document", globals\(\)\["__swarm_document__"\]\)/
+    );
+
+    const native = prepareNative(prepared);
+    const embeddedCaller = inspectCompiledCaller(native.code);
+    assert.equal(embeddedCaller, code);
+    assert.equal(
+      native.code.match(/_swarm_documents\.item\(i\)/g)?.length ?? 0,
+      1
+    );
+    assert.equal(
+      native.code.includes("_swarm_assert_file"),
+      pin.fileId !== undefined
+    );
+    assert.equal(
+      native.code.includes("DOCUMENT_VERSION_MISMATCH"),
+      pin.version !== undefined
+    );
+    assert.doesNotMatch(native.code, /DOCUMENT_ACTIVATION_MISMATCH/);
     const checked = await admission.check(admission.prepare(code));
     assert.equal(
       checked.report.status,
       "passed",
       JSON.stringify(checked.report, null, 2)
     );
-    assert.deepEqual(
-      cadDocumentPinPlan(pin, {
-        knownPinDictionary: true,
-        narrowNameCID: true,
-      }).conditions.documentPinNarrowNameCID,
-      pin.fileId === undefined && pin.version === undefined
+    const nativeChecked = await admission.check(admission.prepare(native.code));
+    assert.equal(
+      nativeChecked.report.status,
+      "passed",
+      JSON.stringify(nativeChecked.report, null, 2)
     );
+    assert.deepEqual(nativeChecked.report.diagnostics, []);
   }
 });
 
@@ -545,6 +623,8 @@ test("checkpoint.open imports a separate unsaved F3D document and preserves the 
       calls: string[][];
       source: Record<string, unknown>;
       activeIsImported: boolean;
+      activeWasPeerAtImport: boolean;
+      documentItemCalls: number;
       documentCount: number;
       importedIsSaved: boolean;
     };
@@ -573,9 +653,12 @@ test("checkpoint.open imports a separate unsaved F3D document and preserves the 
       isModified: true,
       saveCalls: 0,
       closeCalls: 0,
+      activateCalls: 0,
     });
+    assert.equal(observed.activeWasPeerAtImport, true);
+    assert.equal(observed.documentItemCalls, 0);
     assert.equal(observed.activeIsImported, true);
-    assert.equal(observed.documentCount, 2);
+    assert.equal(observed.documentCount, 3);
     assert.equal(observed.importedIsSaved, false);
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -587,8 +670,8 @@ test("checkpoint.open treats only the exact full temporary-file lookup error as 
   const path = join(directory, "checkpoint.f3d");
   writeFileSync(path, "fixture archive bytes");
   try {
-    const code = prepare({ path }).request.code;
-    const execution = runPython(code, {
+    const prepared = prepare({ path });
+    const execution = runPython(prepareNative(prepared).code, {
       source: {
         name: document.name,
         creationId: document.creationId,
@@ -626,7 +709,7 @@ test("checkpoint.open treats only the exact full temporary-file lookup error as 
     assert.equal(observed.source["saveCalls"], 0);
     assert.equal(observed.source["closeCalls"], 0);
     assert.equal(observed.activeIsImported, true);
-    assert.equal(observed.documentCount, 2);
+    assert.equal(observed.documentCount, 3);
     assert.equal(observed.importedIsSaved, false);
 
     const propagatedErrors: {
@@ -654,7 +737,7 @@ test("checkpoint.open treats only the exact full temporary-file lookup error as 
     ];
     const observedErrors: { error: string; errorType: string }[] = [];
     for (const { message, subclass } of propagatedErrors) {
-      const failedExecution = runPython(code, {
+      const failedExecution = runPython(prepareNative(prepared).code, {
         dataFileErrorSubclass: subclass,
         source: {
           name: document.name,
@@ -684,7 +767,7 @@ test("checkpoint.open treats only the exact full temporary-file lookup error as 
       assert.equal(failed.source["saveCalls"], 0);
       assert.equal(failed.source["closeCalls"], 0);
       assert.equal(failed.activeIsImported, true);
-      assert.equal(failed.documentCount, 2);
+      assert.equal(failed.documentCount, 3);
     }
     assert.deepEqual(
       observedErrors,
@@ -717,7 +800,7 @@ test("checkpoint.open reuses canonical runtime file guards before Fusion import 
     ];
 
     for (const { data, error } of invalid) {
-      const execution = runPython(prepare(data).request.code);
+      const execution = runPython(prepareNative(prepare(data)).code);
       assert.equal(execution.error, undefined, execution.error?.message);
       assert.equal(execution.status, 0, execution.stderr);
       const observed = JSON.parse(execution.stdout) as {
@@ -728,7 +811,7 @@ test("checkpoint.open reuses canonical runtime file guards before Fusion import 
       };
       assert.ok(observed.error.includes(error), observed.error);
       assert.deepEqual(observed.calls, []);
-      assert.equal(observed.documentCount, 1);
+      assert.equal(observed.documentCount, 2);
       assert.equal(observed.source["saveCalls"], 0);
       assert.equal(observed.source["closeCalls"], 0);
     }
@@ -738,12 +821,12 @@ test("checkpoint.open reuses canonical runtime file guards before Fusion import 
 });
 
 test("checkpoint.open refuses ambiguous or mismatched source pins before import", () => {
-  const code = prepare(
+  const prepared = prepare(
     { path: "/tmp/checkpoint.f3d" },
     document,
     "checkpoint-open-wrong-document"
-  ).request.code;
-  const execution = runPython(code, {
+  );
+  const execution = runPython(prepareNative(prepared).code, {
     source: {
       name: document.name,
       creationId: "different-creation",
@@ -758,7 +841,10 @@ test("checkpoint.open refuses ambiguous or mismatched source pins before import"
     calls: string[][];
     source: Record<string, unknown>;
   };
-  assert.ok(observed.error.includes("doc-id mismatch"), observed.error);
+  assert.ok(
+    observed.error.includes("DOCUMENT_IDENTITY_MISMATCH"),
+    observed.error
+  );
   assert.deepEqual(observed.calls, []);
   assert.equal(observed.source["saveCalls"], 0);
   assert.equal(observed.source["closeCalls"], 0);
@@ -782,7 +868,7 @@ test("checkpoint.open verifies file and version pins before importing", () => {
           fileId: "checkpoint-open-source-file",
           versionNumber: 4,
         },
-        error: "doc-file-id mismatch",
+        error: "DOCUMENT_FILE_MISMATCH",
       },
       {
         pin: {
@@ -796,12 +882,13 @@ test("checkpoint.open verifies file and version pins before importing", () => {
           fileId: "checkpoint-open-source-file",
           versionNumber: 4,
         },
-        error: "document.version mismatch",
+        error: "DOCUMENT_VERSION_MISMATCH",
       },
     ];
 
     for (const { pin, source, error } of invalid) {
-      const execution = runPython(prepare({ path }, pin).request.code, {
+      const prepared = prepare({ path }, pin);
+      const execution = runPython(prepareNative(prepared).code, {
         source,
       });
       assert.equal(execution.error, undefined, execution.error?.message);
@@ -821,38 +908,40 @@ test("checkpoint.open verifies file and version pins before importing", () => {
   }
 });
 
-test("checkpoint.open treats null SDK results as failure without claiming an import", () => {
+test("checkpoint.open treats null and False SDK results as failure without claiming an import", () => {
   const directory = mkdtempSync(join(tmpdir(), "checkpoint-open-"));
   const path = join(directory, "checkpoint.f3d");
   writeFileSync(path, "fixture archive bytes");
   try {
-    for (const [option, expectedCalls, message] of [
-      ["optionsResult", [["options", path]], "Create import options failed"],
-      [
-        "importResult",
+    for (const result of ["none", "false"] as const) {
+      for (const [option, expectedCalls, message] of [
+        ["optionsResult", [["options", path]], "Create import options failed"],
         [
-          ["options", path],
-          ["import", path],
+          "importResult",
+          [
+            ["options", path],
+            ["import", path],
+          ],
+          "Import to new document failed",
         ],
-        "Import to new document failed",
-      ],
-    ] as const) {
-      const execution = runPython(prepare({ path }).request.code, {
-        [option]: "none",
-      });
-      assert.equal(execution.error, undefined, execution.error?.message);
-      assert.equal(execution.status, 0, execution.stderr);
-      const observed = JSON.parse(execution.stdout) as {
-        error: string;
-        calls: string[][];
-        source: Record<string, unknown>;
-        documentCount: number;
-      };
-      assert.ok(observed.error.includes(message), observed.error);
-      assert.deepEqual(observed.calls, expectedCalls);
-      assert.equal(observed.documentCount, 1);
-      assert.equal(observed.source["saveCalls"], 0);
-      assert.equal(observed.source["closeCalls"], 0);
+      ] as const) {
+        const execution = runPython(prepare({ path }).request.code, {
+          [option]: result,
+        });
+        assert.equal(execution.error, undefined, execution.error?.message);
+        assert.equal(execution.status, 0, execution.stderr);
+        const observed = JSON.parse(execution.stdout) as {
+          error: string;
+          calls: string[][];
+          source: Record<string, unknown>;
+          documentCount: number;
+        };
+        assert.ok(observed.error.includes(message), observed.error);
+        assert.deepEqual(observed.calls, expectedCalls);
+        assert.equal(observed.documentCount, 2);
+        assert.equal(observed.source["saveCalls"], 0);
+        assert.equal(observed.source["closeCalls"], 0);
+      }
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });

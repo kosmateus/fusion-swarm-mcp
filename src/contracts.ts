@@ -4,3 +4,12 @@ export {
   decodeCoordinatorRequest,
 } from "./contracts/coordinator-request";
 export { decodeExecuteRequest } from "./contracts/execute-request";
+export {
+  decodeOperationRequest,
+  hostOperationRequestId,
+  isHostOperationRequestId,
+} from "./contracts/operation-request";
+export type {
+  OperationRequest,
+  OperationPort,
+} from "./contracts/operation-request";
