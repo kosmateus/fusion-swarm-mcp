@@ -18,6 +18,11 @@ import {
 } from "../cad/compiler";
 import { createCadObservationJournal } from "../cad/observed-journal";
 import { createCadObservedAdmission } from "../cad/observed-admission";
+import { createCadObservedBuildFence } from "../cad/observed-build";
+import {
+  cadObservedMaterialPropertiesOperation,
+  createCadObservedMaterialPropertiesPlanner,
+} from "../cad/observed-material-properties";
 import { claimBrokerLifetime } from "../lifecycle";
 import { listenBrokerIpc, resolveBrokerIpcEndpoint } from "../ipc";
 import { prepareNativeRuntime } from "../native/runtime";
@@ -156,6 +161,7 @@ export const startBrokerRuntime = async (options: {
     const cadContexts = createCadObservationJournal(
       path.join(directory, "cad-admission-context")
     );
+    const observedBuild = createCadObservedBuildFence(source.hash);
     const cadBroker: Pick<BrokerPort, "submit" | "get"> = {
       submit: async (clientId, request) => {
         if (!createdBroker) throw new Error("CAD broker is not ready");
@@ -180,7 +186,15 @@ export const startBrokerRuntime = async (options: {
       ),
       contexts: cadContexts,
       broker: cadBroker,
-      planners: new Map(),
+      planners: new Map([
+        [
+          cadObservedMaterialPropertiesOperation,
+          createCadObservedMaterialPropertiesPlanner({
+            sourceRoot: root,
+            build: observedBuild,
+          }),
+        ],
+      ]),
       assertOwner,
     });
     const executor = createNativeExecutor({
