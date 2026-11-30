@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { executeCapabilityInspection } from "../catalog/inspect";
 import {
+  decodeCoordinatorRequest,
   decodeExecuteRequest,
   type BrokerPort,
+  type CoordinatorPort,
   type ExecuteRequest,
   type JobView,
 } from "../contracts";
@@ -60,7 +61,8 @@ const terminalFailure = (job: JobView): boolean =>
  */
 export const createMcpDispatcher = (
   broker: BrokerPort,
-  clientId: string
+  clientId: string,
+  coordinators: CoordinatorPort
 ): McpDispatcher => {
   if (!clientId.trim()) throw new TypeError("clientId must be nonempty");
 
@@ -127,13 +129,53 @@ export const createMcpDispatcher = (
           switch (params["name"]) {
             case "fmcad_cad_capabilities_inspect": {
               try {
-                value = executeCapabilityInspection(args);
+                const invocation = decodeCoordinatorRequest({
+                  operationId: "capabilities.inspect",
+                  input: args,
+                });
+                const output = await coordinators.execute(invocation);
+                if (!isObject(output))
+                  return invalid("Coordinator result must be an object");
+                value = output;
+              } catch (error) {
+                const message =
+                  error instanceof Error
+                    ? error.message
+                    : "Invalid capability invocation";
+                if (error instanceof TypeError) return invalid(message);
+                throw error;
+              }
+              break;
+            }
+            case "run_coordinator": {
+              let invocation;
+              try {
+                invocation = decodeCoordinatorRequest(
+                  exactObject(
+                    args,
+                    ["operationId", "input"],
+                    "run_coordinator arguments"
+                  )
+                );
               } catch (error) {
                 return invalid(
                   error instanceof Error
                     ? error.message
-                    : "Invalid capability invocation"
+                    : "Invalid coordinator invocation"
                 );
+              }
+              try {
+                const output = await coordinators.execute(invocation);
+                if (!isObject(output))
+                  return invalid("Coordinator result must be an object");
+                value = output;
+              } catch (error) {
+                const message =
+                  error instanceof Error
+                    ? error.message
+                    : "Coordinator invocation failed";
+                if (error instanceof TypeError) return invalid(message);
+                throw error;
               }
               break;
             }
