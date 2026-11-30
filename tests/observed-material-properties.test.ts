@@ -109,6 +109,10 @@ test("private material-properties observed planner binds the first read to exact
     plan.prepared.sourceHash
   );
   assert.match(
+    plan.prepared.typeCheckPrelude ?? "",
+    /if TYPE_CHECKING:[\s\S]*class _CadStylePropertyResource/
+  );
+  assert.match(
     plan.prepared.request.code,
     /_cad_style_property_resource_shape/
   );
