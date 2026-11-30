@@ -22,11 +22,11 @@ export interface UiControlSnapshot {
   readonly offscreen: boolean;
   readonly invokeAvailable: boolean;
   readonly isPassword: boolean;
-  readonly isModal: boolean;
+  readonly isModal: boolean | null;
 }
 
 export interface UiSnapshot {
-  readonly status: "ready";
+  readonly status: "ready" | "partial";
   readonly unavailableEvidence: readonly string[];
   readonly requestId: string;
   /** Echoed correlation, not an independent SDK/document identity readback. */
@@ -42,7 +42,7 @@ export interface UiSnapshot {
     readonly isMain: boolean;
     readonly className: string;
     readonly title: string;
-    readonly isModal: boolean;
+    readonly isModal: boolean | null;
     readonly ownerHandle: string;
   }[];
   readonly controls: readonly UiControlSnapshot[];

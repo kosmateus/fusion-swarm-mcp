@@ -131,7 +131,7 @@ const decode = (output: string, request: UiSnapshotRequest): UiSnapshot => {
       window["isMain"] !== (window["handle"] === request.mainWindowHandle) ||
       !text(window["className"]) ||
       !text(window["title"]) ||
-      typeof window["isModal"] !== "boolean" ||
+      (typeof window["isModal"] !== "boolean" && window["isModal"] !== null) ||
       typeof window["ownerHandle"] !== "string" ||
       !/^(0|[1-9][0-9]{0,18})$/.test(window["ownerHandle"])
     )
@@ -178,7 +178,7 @@ const decode = (output: string, request: UiSnapshotRequest): UiSnapshot => {
       typeof row["offscreen"] !== "boolean" ||
       typeof row["invokeAvailable"] !== "boolean" ||
       typeof row["isPassword"] !== "boolean" ||
-      typeof row["isModal"] !== "boolean" ||
+      (typeof row["isModal"] !== "boolean" && row["isModal"] !== null) ||
       (row["isPassword"] && row["name"] !== "[redacted]")
     )
       throw new Error("Invalid bounded UI control");
@@ -214,9 +214,17 @@ const decode = (output: string, request: UiSnapshotRequest): UiSnapshot => {
     )
       throw new Error("UI window and control observations disagree");
   }
+  const modalUnknown =
+    windows.some((window) => window.isModal === null) ||
+    controls.some(
+      (control) =>
+        control.controlType === "ControlType.Window" && control.isModal === null
+    );
   return {
-    status: "ready",
-    unavailableEvidence: [],
+    status: modalUnknown ? "partial" : "ready",
+    unavailableEvidence: modalUnknown
+      ? ["UIAutomation does not expose modal-state evidence for a window"]
+      : [],
     requestId: request.requestId,
     documentCreationId: request.documentCreationId,
     processId: request.processId,

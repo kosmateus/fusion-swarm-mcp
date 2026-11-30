@@ -30,7 +30,7 @@ function Read-Modal($element) {
     $value = $element.GetCurrentPropertyValue(
         [System.Windows.Automation.WindowPattern]::IsModalProperty, $true)
     if ($value -eq [System.Windows.Automation.AutomationElement]::NotSupported) {
-        return $false
+        return $null
     }
     return [bool]$value
 }

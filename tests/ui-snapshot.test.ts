@@ -157,6 +157,25 @@ test("password names are redacted in both control and window observations", asyn
   await assert.rejects(leaked.inspect(request), /observations disagree/);
 });
 
+test("unsupported window modal evidence remains unknown and cannot report ready", async () => {
+  const output = response({
+    windows: [{ ...window, isModal: null }],
+    controls: [{ ...control, isModal: null }],
+  });
+  const port = createUiSnapshotPort(async () => JSON.stringify(output));
+  const actual = await port.inspect(request);
+  assert.equal(actual.status, "partial");
+  assert.equal(actual.windows[0]?.isModal, null);
+  assert.equal(actual.controls[0]?.isModal, null);
+  assert.deepEqual(actual.unavailableEvidence, [
+    "UIAutomation does not expose modal-state evidence for a window",
+  ]);
+  assert.match(
+    uiSnapshotScript,
+    /AutomationElement\]::NotSupported\) \{\s+return \$null/
+  );
+});
+
 test("UI snapshot rejects oversized output and propagates host failure without retry", async () => {
   const port = createUiSnapshotPort(async () => " ".repeat(1_048_577));
   await assert.rejects(port.inspect(request), /output bound/);
