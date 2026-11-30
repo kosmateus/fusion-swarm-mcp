@@ -62,7 +62,7 @@ const componentDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_component_global_candidates",
     sourceId: sourceId("_component_global_candidates"),
-    dependencies: [{ symbol: "_cad_context_entities" }],
+    dependencies: [],
   },
   {
     symbol: "_component_scoped_candidate",
@@ -333,12 +333,6 @@ const componentTypingSources: readonly CadSourceReference[] = [
   },
   ...cadEntityContextTypingSources,
   {
-    id: `${sourceId("typing")}.Protocol`,
-    filename,
-    symbol: "_ComponentProtocol",
-    importName: "typing.Protocol",
-  },
-  {
     id: `${sourceId("typing")}.CadContext`,
     filename,
     symbol: "CadContext",
@@ -347,7 +341,6 @@ const componentTypingSources: readonly CadSourceReference[] = [
       "root",
       "assert_identity",
       "_scope",
-      "_entities",
       "resolve",
       "ref",
       "length",
@@ -378,8 +371,11 @@ export interface CadComponentSelectionPlan {
   readonly scopeSymbol: string;
   readonly filterKeys: readonly string[];
   readonly filterSteps: readonly CadComponentFilterStep[];
+  /** The caller compares the normalized name directly instead of collecting reasons. */
+  readonly directNameMatch?: true;
   readonly preFilterSteps: readonly CadComponentFilterStep[];
   readonly postFilterSteps: readonly CadComponentFilterStep[];
+  /** Exact-count helpers permit direct comparison; interval helpers require membership. */
   readonly expectSymbol: string;
   readonly defaultExpect: number | { readonly min: number };
   readonly frameSymbol?: "_component_query_frame";
@@ -566,8 +562,10 @@ const typingSourcesFor = (
     scopeSymbol === "_component_scope_target"
   )
     members.add("_scope");
-  if (candidateSymbol === "_component_global_candidates")
-    members.add("_entities");
+  if (candidateSymbol === "_component_global_candidates") {
+    members.add("design");
+    members.add("root");
+  }
   if (
     candidateSymbol === "_component_instance_candidates" ||
     candidateSymbol === "_component_target_instance_candidates"
@@ -683,7 +681,21 @@ export const cadComponentSelectionPlan = (
         ? "_component_scoped_candidate"
         : "_component_global_candidates";
   const filters = query["filters"];
-  const filterSteps = filterStepsFor(filters);
+  const rawFilterSteps = filterStepsFor(filters);
+  const directNameMatch =
+    isRecord(filters) &&
+    Object.keys(filters).length === 1 &&
+    Object.hasOwn(filters, "name") &&
+    rawFilterSteps.length === 1 &&
+    rawFilterSteps[0]?.key === "name";
+  const filterSteps: readonly CadComponentFilterStep[] = directNameMatch
+    ? rawFilterSteps.map((step) => ({
+        key: step.key,
+        ...(step.validatorSymbol
+          ? { validatorSymbol: step.validatorSymbol }
+          : {}),
+      }))
+    : rawFilterSteps;
   const filterKeys = filterSteps.map(({ key }) => key);
   const preFilterSteps = filterSteps.filter(({ key }) =>
     ["attributes", "name", "geometry"].includes(key)
@@ -727,10 +739,10 @@ export const cadComponentSelectionPlan = (
     "_component_tolerance_values",
     "_ENTITY_QUERY_FIELDS",
     "_entity_fields",
-    "_entity_in",
     expectSymbol,
   ];
 
+  if (expectSymbol !== "_entity_count_interval_exact") roots.push("_entity_in");
   if (frameSymbol) roots.push(frameSymbol);
   if (filterSteps.length) roots.push("_component_filter_values");
   if (filterSteps.some(({ predicateSymbol }) => predicateSymbol))
@@ -798,12 +810,13 @@ export const cadComponentSelectionPlan = (
     scopeSymbol,
     filterKeys,
     filterSteps,
+    ...(directNameMatch ? { directNameMatch: true as const } : {}),
     preFilterSteps,
     postFilterSteps,
     expectSymbol,
     defaultExpect: query["unique"] === true ? 1 : { min: 0 },
     ...(frameSymbol === undefined ? {} : { frameSymbol }),
-    ...(hasFrame ? {} : { frameValue: "context" as const }),
+    ...(!hasFrame && spatialFilter ? { frameValue: "context" as const } : {}),
     ...(frameTargetSymbol === undefined ? {} : { frameTargetSymbol }),
     ...(boundsSymbol === undefined ? {} : { boundsSymbol }),
     identityGuardSymbol: "_component_query_identity",

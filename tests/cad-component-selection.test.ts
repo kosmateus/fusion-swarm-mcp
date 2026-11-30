@@ -70,29 +70,35 @@ const runPython = (code: string) =>
     { encoding: "utf8" }
   );
 
-test("name-only component plan emits selection and name predicates, not snapshots", async () => {
+test("name-only component plan uses direct equality and exact count, not snapshots", async () => {
   const query = {
     kind: "component",
     filters: { name: "Source" },
     expect: 1,
   };
-  const { plan, code } = preparedCode(query, [
+  const { plan, code } = preparedCode(query, (selection) => [
     "class Component:",
     "    def __init__(self, name: str) -> None: self.name = name",
+    "class Collection:",
+    "    def __init__(self, items: 'Sequence[Component]') -> None: self.items = list(items)",
+    "    @property",
+    "    def count(self) -> int: return len(self.items)",
+    "    def item(self, index: int) -> Component: return self.items[index]",
+    "class Design:",
+    "    def __init__(self) -> None:",
+    "        root = Component('root')",
+    "        self.allComponents = Collection([root, Component('Source'), Component('Other')])",
     "class Context:",
     "    def __init__(self) -> None:",
-    "        self.root = _cad_cast('adsk.fusion.Component', Component('root'))",
-    "        self.components = _cad_cast('list[CadEntity]', [self.root, Component('Source'), Component('Other')])",
+    "        self.design = Design()",
+    "        self.root = _cad_cast('adsk.fusion.Component', self.design.allComponents.item(0))",
     "    def assert_identity(self) -> None: return None",
-    "    def _entities(self, kind: 'str | None', _component: 'adsk.fusion.Component | None' = None, _occurrence: 'adsk.fusion.Occurrence | None' = None) -> 'Sequence[CadEntity]':",
-    "        assert kind == 'component'",
-    "        return self.components",
     "    def resolve(self, ref: object, kind: 'str | None' = None) -> 'CadEntity': raise AssertionError('unexpected resolution')",
     "    def length(self, expression: object) -> float: return 0.001",
     "    def angle(self, expression: object) -> float: return 0.01",
     "context = _cad_cast('CadContext', Context())",
     "query = _cad_cast('JsonObject', {'kind': 'component', 'filters': {'name': 'Source'}, 'expect': 1})",
-    "expected = _component_query_fields(query, _entity_count_interval_exact, 1)",
+    `expected = _component_query_fields(query, ${selection.expectSymbol}, 1)`,
     "filters = _component_filter_fields(query.get('filters', {}))",
     "normalized = _component_filter_values(filters, [('name', _entity_name_filter)])",
     "tolerance, angle_tolerance = _component_tolerance_values(context, filters)",
@@ -100,9 +106,17 @@ test("name-only component plan emits selection and name predicates, not snapshot
     "assert scope == {} and component is context.root and occurrence is None",
     "_component_query_identity(context)",
     "candidates = _component_global_candidates(context, component, occurrence)",
-    "matches = _component_matches(candidates, [lambda entity: _entity_name_reasons(getattr(entity, 'name', None), _cad_cast('str', normalized['name']))])",
-    "assert _entity_in(len(matches), expected)",
-    "assert len(matches) == 1 and _entity_name_matches(getattr(matches[0], 'name', None), 'Source')",
+    ...(selection.directNameMatch
+      ? [
+          "matches = [entity for entity in candidates if getattr(entity, 'name', None) == normalized['name']]",
+        ]
+      : [
+          "matches = _component_matches(candidates, [lambda entity: _entity_name_reasons(getattr(entity, 'name', None), _cad_cast('str', normalized['name']))])",
+        ]),
+    ...(selection.expectSymbol === "_entity_count_interval_exact"
+      ? ["assert len(matches) == expected[0]"]
+      : ["assert _entity_in(len(matches), expected)"]),
+    "assert len(matches) == 1 and getattr(matches[0], 'name', None) == 'Source'",
     "_component_query_identity(context)",
     "print('COMPONENT_NAME_SELECTION_PASS')",
   ]);
@@ -110,31 +124,46 @@ test("name-only component plan emits selection and name predicates, not snapshot
   assert.equal(plan.candidateSymbol, "_component_global_candidates");
   assert.equal(plan.scopeSymbol, "_component_scope_root");
   assert.equal(plan.frameSymbol, undefined);
-  assert.equal(plan.frameValue, "context");
+  assert.equal(plan.frameValue, undefined);
+  assert.equal(plan.directNameMatch, true);
+  assert.equal(plan.expectSymbol, "_entity_count_interval_exact");
   assert.deepEqual(plan.filterKeys, ["name"]);
+  assert.equal(plan.filterSteps[0]?.predicateSymbol, undefined);
   for (const required of [
     "def _component_scope_root(",
     "def _component_global_candidates(",
-    "def _component_matches(",
     "def _component_filter_fields(",
     "def _component_filter_values(",
     "def _component_query_fields(",
     "def _component_query_identity(",
     "def _component_tolerance_values(",
     "def _entity_name_filter(",
-    "def _entity_name_reasons(",
     "def _entity_count_interval_exact(",
+    "for index in range(collection.count)",
+    "collection.item(index)",
+    "getattr(entity, 'name', None) == normalized['name']",
+    "assert len(matches) == expected[0]",
   ]) {
     assert.ok(code.includes(required), required);
   }
   for (const excluded of [
     "def _component_scope(",
     "def _cad_context_scope(",
+    "def _cad_context_entities(",
+    "def _cad_items(",
+    "def _component_matches(",
+    "def _entity_name_reasons(",
+    "def _entity_name_matches(",
+    "def _entity_in(",
     "def _component_query_frame(",
     "_component_query_frame(",
+    "def _entities(",
+    "isinstance(collection, (list, tuple))",
+    "as _ComponentProtocol",
   ]) {
     assert.equal(code.includes(excluded), false, excluded);
   }
+  assert.equal((code.match(/from typing import Protocol/g) ?? []).length, 1);
   assert.doesNotMatch(code, /^\s+def _scope\(/m);
   assert.doesNotMatch(code, /getattr\(ctx, ['"]_scope['"]\)/);
   for (const excluded of [
@@ -246,6 +275,95 @@ test("candidate plan selects only the scope and instance path used by the query"
     const { code } = preparedCode(query, ["print('COMPONENT_CANDIDATE_PLAN')"]);
     await admission.check(admission.prepare(code));
   }
+});
+
+test("multi-filter reasons and interval expectations retain their generic paths", async () => {
+  const multiFilter = preparedCode(
+    {
+      kind: "component",
+      filters: {
+        name: "Source",
+        attributes: [{ group: "g", name: "k", value: "yes", owner: "native" }],
+      },
+      expect: 1,
+    },
+    [
+      "class Component:",
+      "    def __init__(self, name: str, value: str) -> None: self.name, self.attributes = name, Attributes(value)",
+      "class Attribute:",
+      "    def __init__(self, value: str) -> None: self.value = value",
+      "class Attributes:",
+      "    def __init__(self, value: str) -> None: self.value = value",
+      "    def itemByName(self, group: str, name: str) -> Attribute | None: return Attribute(self.value) if (group, name) == ('g', 'k') else None",
+      "class Collection:",
+      "    def __init__(self, items: 'Sequence[adsk.core.Base]') -> None: self.items = list(items)",
+      "    @property",
+      "    def count(self) -> int: return len(self.items)",
+      "    def item(self, index: int) -> 'adsk.core.Base': return self.items[index]",
+      "class Design:",
+      "    def __init__(self, items: 'Sequence[adsk.core.Base]') -> None: self.allComponents = Collection(items)",
+      "class Context:",
+      "    def __init__(self) -> None:",
+      "        self.root = _cad_cast('adsk.fusion.Component', Component('root', 'unused'))",
+      "        self.design = Design(_cad_cast('Sequence[adsk.core.Base]', [self.root, Component('Source', 'yes'), Component('Other', 'yes'), Component('Source', 'no')]))",
+      "    def assert_identity(self) -> None: return None",
+      "    def length(self, expression: object) -> float: return 0.001",
+      "    def angle(self, expression: object) -> float: return 0.01",
+      "context = _cad_cast('CadContext', Context())",
+      "query = _cad_cast('JsonObject', {'kind': 'component', 'filters': {'name': 'Source', 'attributes': [{'group': 'g', 'name': 'k', 'value': 'yes', 'owner': 'native'}]}, 'expect': 1})",
+      "expected = _component_query_fields(query, _entity_count_interval_exact, 1)",
+      "filters = _component_filter_fields(query.get('filters', {}))",
+      "normalized = _component_filter_values(filters, [('attributes', lambda value: _entity_attribute_filters(_cad_cast('JsonValue', value))), ('name', _entity_name_filter)])",
+      "_component_tolerance_values(context, filters)",
+      "scope, component, occurrence = _component_scope_root(context)",
+      "candidates = _component_global_candidates(context, component, occurrence)",
+      "matches = _component_matches(candidates, [lambda entity: _component_attribute_reasons(entity, _cad_cast('Sequence[_EntityAttributePredicate]', normalized['attributes'])), lambda entity: _entity_name_reasons(getattr(entity, 'name', None), _cad_cast('str', normalized['name']))])",
+      "assert len(matches) == expected[0] and [getattr(entity, 'name', None) for entity in matches] == ['Source']",
+      "print('COMPONENT_MULTI_FILTER')",
+    ]
+  );
+  assert.equal(multiFilter.plan.directNameMatch, undefined);
+  assert.ok(multiFilter.plan.roots.includes("_component_matches"));
+  assert.match(multiFilter.code, /def _component_matches\(/);
+  assert.match(multiFilter.code, /def _component_attribute_reasons\(/);
+  assert.match(multiFilter.code, /def _entity_name_reasons\(/);
+  assert.doesNotMatch(multiFilter.code, /def _entity_in\(/);
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(multiFilter.code));
+  const multiFilterExecution = runPython(multiFilter.code);
+  assert.equal(multiFilterExecution.status, 0, multiFilterExecution.stderr);
+  assert.match(multiFilterExecution.stdout, /COMPONENT_MULTI_FILTER/);
+
+  const interval = preparedCode(
+    {
+      kind: "component",
+      filters: { name: "Source" },
+      expect: { min: 1 },
+    },
+    (plan) => [
+      "class Component:",
+      "    def __init__(self, name: str) -> None: self.name = name",
+      "query = _cad_cast('JsonObject', {'kind': 'component', 'filters': {'name': 'Source'}, 'expect': {'min': 1}})",
+      `expected = _component_query_fields(query, ${plan.expectSymbol}, 1)`,
+      "filters = _component_filter_fields(query.get('filters', {}))",
+      "normalized = _component_filter_values(filters, [('name', _entity_name_filter)])",
+      "candidates = [Component('Source'), Component('Other')]",
+      "matches = [entity for entity in candidates if getattr(entity, 'name', None) == normalized['name']]",
+      "assert _entity_in(len(matches), expected)",
+      "print('COMPONENT_INTERVAL_EXPECTATION_PASS')",
+    ]
+  );
+  assert.equal(interval.plan.expectSymbol, "_entity_count_interval_min");
+  assert.equal(interval.plan.directNameMatch, true);
+  assert.ok(interval.plan.roots.includes("_entity_in"));
+  assert.match(interval.code, /def _entity_in\(/);
+  assert.match(interval.code, /def _entity_count_interval_min\(/);
+  await admission.check(admission.prepare(interval.code));
+  const intervalExecution = runPython(interval.code);
+  assert.equal(intervalExecution.status, 0, intervalExecution.stderr);
+  assert.match(intervalExecution.stdout, /COMPONENT_INTERVAL_EXPECTATION_PASS/);
 });
 
 test("an explicit empty scope keeps its validator and scope resolver", async () => {
@@ -585,10 +703,19 @@ test("component candidates match frozen global, scoped, and instance paths", () 
         "subOccurrence = Occurrence('root+Part:1+Sub:1', sub)",
         "otherOccurrence = Occurrence('root+Part:2', part)",
         "root.allOccurrences = [partOccurrence, subOccurrence, otherOccurrence]",
+        "class Collection:",
+        "    def __init__(self, items: 'Sequence[Component]') -> None: self.items = items",
+        "    @property",
+        "    def count(self) -> int: return len(self.items)",
+        "    def item(self, index: int) -> Component: return self.items[index]",
+        "class Design:",
+        "    def __init__(self, items: 'Sequence[Component]') -> None:",
+        "        self.allComponents = Collection(items)",
         "class Context:",
         "    def __init__(self) -> None:",
         "        self.root = root",
         "        self.components = [root, part, other]",
+        "        self.design = Design(self.components)",
         "    def _scope(self, data: 'JsonObject') -> 'tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None]':",
         "        reference = data.get('component')",
         "        name = reference.get('name') if isinstance(reference, dict) else reference",

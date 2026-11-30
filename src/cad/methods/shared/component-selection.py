@@ -1,27 +1,24 @@
 """Narrow candidate selection for component queries."""
 
-from typing import TYPE_CHECKING as _CAD_TYPE_CHECKING, Protocol as _ComponentProtocol
+from typing import TYPE_CHECKING as _CAD_TYPE_CHECKING
 
 
 if _CAD_TYPE_CHECKING:
     import adsk.core
     import adsk.fusion
 
-    class CadContext(_ComponentProtocol):
+    class CadContext(Protocol):
         @property
         def root(self) -> 'adsk.fusion.Component': ...
+
+        @property
+        def design(self) -> 'adsk.fusion.Design': ...
 
         def assert_identity(self) -> None: ...
 
         def _scope(
                 self, data: 'JsonObject'
                 ) -> 'tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None]': ...
-
-        def _entities(
-                self, kind: 'str | None',
-                component: 'adsk.fusion.Component | None' = None,
-                occurrence: 'adsk.fusion.Occurrence | None' = None
-                ) -> 'Sequence[CadEntity]': ...
 
         def resolve(self, ref: object, kind: 'str | None' = None) -> 'CadEntity': ...
 
@@ -94,8 +91,12 @@ def _component_scope_target(ctx: "CadContext", data: "JsonObject") -> tuple["Jso
 
 
 def _component_global_candidates(ctx: "CadContext", component: "adsk.fusion.Component", occurrence: "adsk.fusion.Occurrence | None") -> list["adsk.core.Base"]:
+    if component != ctx.root or occurrence is not None:
+        raise ValueError('Global component candidates require root scope')
+    collection = ctx.design.allComponents
     result: list["adsk.core.Base"] = []
-    for entity in _cad_context_entities(ctx, 'component', component, occurrence):
+    for index in range(collection.count):
+        entity = collection.item(index)
         if not any(entity == other for other in result):
             result.append(entity)
     return result
