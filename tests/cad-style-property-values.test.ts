@@ -482,7 +482,7 @@ test("observed property plan admits only the bound per-input projection", async 
   assert.ok(plan.roots.includes("_style_math"));
   assert.ok(plan.roots.includes("_cad_style_property_owned_resource"));
   assert.ok(plan.roots.includes("_cad_style_property_float_units"));
-  assert.ok(plan.roots.includes("_cad_style_property_type"));
+  assert.ok(!plan.roots.includes("_cad_style_property_type"));
   const source = plan.code("document");
   assert.match(
     source,
@@ -493,17 +493,10 @@ test("observed property plan admits only the bound per-input projection", async 
   assert.match(source, /expected_id/);
   assert.match(source, /expected_name/);
   assert.match(source, /def _cad_style_property_read_0/);
-  assert.match(
-    source,
-    /_cad_style_property_type\(property, expected_type_names\)/
-  );
+  assert.match(source, /adsk\.core\.FloatProperty\.cast\)\(property\) is None/);
   assert.match(source, /type\(_cad_style_property_value\) is float/);
   assert.match(source, /_style_math\.isfinite\(_cad_style_property_value\)/);
-  assert.ok(
-    source.includes(
-      '_cad_style_property_type_prefixes: tuple[tuple[str, ...], ...] = (\n    ("FloatProperty",),'
-    )
-  );
+  assert.doesNotMatch(source, /type_prefixes|expected_type_names/);
   assert.equal(
     (source.match(/_cad_style_property_owned_resource\(document,/g) ?? [])
       .length,
@@ -560,25 +553,23 @@ test("observed property plan admits only the bound per-input projection", async 
       0,
       type === "Property" ? typeOrder.length : typeOrder.indexOf(type) + 1
     );
-    const typePrefixTable = typedSource.slice(
-      typedSource.indexOf("_cad_style_property_type_prefixes:")
-    );
     const row = typedSource.slice(
       typedSource.indexOf("_cad_style_property_rows = (")
     );
     assert.ok(
-      typePrefixTable.includes(
-        `(${probes.map((probe) => JSON.stringify(probe)).join(", ")}${probes.length === 1 ? "," : ""}),`
-      ) &&
-        row.includes(
-          `"${type}", "${type}", "adsk::core::${type}", _cad_style_property_type_prefixes[0]`
-        ),
-      `${type}: ordered cast prefix`
+      row.includes(`"${type}", "${type}", "adsk::core::${type}"`),
+      `${type}: exact identity row`
     );
-    assert.match(
-      typedSource,
-      /_cad_style_property_type\(property, expected_type_names\)/
-    );
+    if (type === "Property")
+      assert.ok(
+        typedSource.includes(
+          `_cad_style_property_type(property, (${probes.map((probe) => JSON.stringify(probe)).join(", ")}))`
+        )
+      );
+    else {
+      assert.ok(typedSource.includes(`adsk.core.${type}.cast)(property)`));
+      assert.doesNotMatch(typedSource, /_cad_style_property_type\(/);
+    }
     assert.doesNotMatch(typedSource, /def _cad_style_property_guard_/);
   }
 
@@ -723,7 +714,7 @@ test("51 observed material properties stay strictly admissible and selective", a
   const readerNames = [
     ...code.matchAll(/def (_cad_style_property_read_\d+)\(/g),
   ].map((match) => match[1]!);
-  assert.equal(new Set(readerNames).size, 4);
+  assert.equal(new Set(readerNames).size, 5);
   assert.doesNotMatch(
     code,
     /def _cad_style_property_guard_|_CadStylePropertyValue|TYPE_CHECKING:\s+import adsk\.core/
@@ -739,49 +730,23 @@ test("51 observed material properties stay strictly admissible and selective", a
     body: functionBody(name),
   }));
   for (const { body } of readers) {
-    assert.match(
-      body,
-      /_cad_style_property_type\(property, expected_type_names\)/
+    assert.doesNotMatch(body, /_cad_style_property_type\(/);
+    assert.equal(
+      [...body.matchAll(/adsk\.core\.\w+Property\.cast\)\(property\)/g)].length,
+      1
     );
-    assert.doesNotMatch(body, /adsk\.core\.\w+Property\.cast/);
   }
-  const typeOrder = [
-    "FloatProperty",
-    "IntegerProperty",
-    "BooleanProperty",
-    "StringProperty",
-    "ColorProperty",
-    "ChoiceProperty",
-    "AppearanceTextureProperty",
-  ];
-  const typePrefixTable = code.match(
-    /_cad_style_property_type_prefixes: tuple\[tuple\[str, \.\.\.\], \.\.\.\] = \(\n([\s\S]*?)\n\s*\)/
-  )?.[1];
-  assert.ok(typePrefixTable);
-  const typePrefixes = [...typePrefixTable.matchAll(/^\s+\((.*?)\),?$/gm)].map(
-    (row) =>
-      row[1]!
-        .split(", ")
-        .filter(Boolean)
-        .map((value) => JSON.parse(value.replace(/,$/, "")) as string)
-  );
+  assert.doesNotMatch(code, /type_prefixes|expected_type_names/);
   const rows = [
     ...code.matchAll(
-      /_cad_style_property_read_\d+, "property-\d+", "Property \d+", "(\w+)", "\w+", "adsk::core::\w+", _cad_style_property_type_prefixes\[(\d+)\]/g
+      /(_cad_style_property_read_\d+), "property-\d+", "Property \d+", "(\w+)", "\w+", "adsk::core::\w+"/g
     ),
   ];
   assert.equal(rows.length, properties.length);
   for (const row of rows) {
-    const type = row[1]!;
-    const prefix = typePrefixes[Number(row[2])];
-    assert.ok(prefix);
-    assert.deepEqual(
-      prefix,
-      typeOrder.slice(
-        0,
-        type === "Property" ? typeOrder.length : typeOrder.indexOf(type) + 1
-      ),
-      `${type}: exact historical cast prefix`
+    assert.ok(
+      functionBody(row[1]!).includes(`adsk.core.${row[2]!}.cast)(property)`),
+      `${row[2]!}: only the observed SDK class is cast`
     );
   }
   assert.equal(
@@ -862,7 +827,7 @@ test("prepared projection captures one handle, checks ownership, and closes its 
         ...observation.properties[0]!,
         type: "IntegerProperty",
         pythonClass: "IntegerProperty",
-        objectType: "adsk::core::IntegerProperty",
+        objectType: "vendor::IntegerProperty",
         units: false,
         valueClass: "builtins.int",
       },
@@ -960,7 +925,7 @@ class IntegerProperty:
     def __init__(self, value=1):
         self.id = "density"
         self.name = "Density"
-        self.objectType = "adsk::core::IntegerProperty"
+        self.objectType = "vendor::IntegerProperty"
         self._value = value
         self.value_reads = 0
         self.read_only_reads = 0
