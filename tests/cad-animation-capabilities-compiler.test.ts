@@ -9,10 +9,10 @@ import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
 
 const sourceRoot = resolve(__dirname, "../..");
-const document: DocumentPin = {
+const document = {
   name: "Animation capability offline fixture",
   creationId: "animation-capabilities-offline",
-};
+} satisfies DocumentPin;
 const runtime = createCadRuntime({ sourceRoot, methods: [cadMethod] });
 
 test("animation.capabilities is discovered from its independent method module", () => {
@@ -26,7 +26,7 @@ test("animation.capabilities is discovered from its independent method module", 
   );
 });
 
-const prepare = (data: JsonValue = {}, pin = document) =>
+const prepare = (data: JsonValue = {}, pin: DocumentPin = document) =>
   runtime.prepare({
     operation: "animation.capabilities",
     data,

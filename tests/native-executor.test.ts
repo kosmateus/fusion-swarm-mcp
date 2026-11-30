@@ -620,4 +620,65 @@ test("real checker → private journal → Native protocol → Python → bound 
   } finally {
     fs.fsyncSync = fsync;
   }
+
+  assert.equal(executor.targetExclusionGuard, "creation-id-v1");
+  for (const excludedCid of ["target-b", "target-a"]) {
+    const fileRequest = {
+      requestId: `file-exclusion-${excludedCid}`,
+      code: 'print("FILE_CALLER_RAN")',
+      document: { name: "target-b", fileId: "file-target-b" },
+      activateDocument: false,
+    };
+    const fileInput = {
+      jobId: fileRequest.requestId,
+      request: fileRequest,
+      hashes: {
+        sourceHash: createHash("sha256").update(fileRequest.code).digest("hex"),
+        inputHash: createHash("sha256")
+          .update(JSON.stringify(fileRequest))
+          .digest("hex"),
+      },
+    };
+    const sourceBytes = await executor.prepare(fileInput);
+    const outcome = await executor.execute({
+      jobId: fileInput.jobId,
+      requestId: fileRequest.requestId,
+      document: fileRequest.document,
+      hashes: fileInput.hashes,
+      sourceBytes,
+      attempt: 1,
+      attemptId: randomUUID(),
+      quarantinedCreationIds: [excludedCid],
+    });
+    const emitted = nativePayloads.at(-1)!;
+    assert.match(emitted, /DOCUMENT_QUARANTINED/);
+    const record = JSON.parse(
+      fs.readFileSync(
+        path.join(
+          directory,
+          "native-execution",
+          `${createHash("sha256").update(fileInput.jobId).digest("hex")}.json`
+        ),
+        "utf8"
+      )
+    );
+    assert.deepEqual(record.quarantinedCreationIds, [excludedCid]);
+    assert.deepEqual(record.hashes, fileInput.hashes);
+    assert.equal(
+      record.wireHash,
+      createHash("sha256").update(emitted).digest("hex")
+    );
+    if (excludedCid === "target-b") {
+      assert.equal(outcome.kind, "failed");
+      assert.doesNotMatch(JSON.stringify(outcome), /FILE_CALLER_RAN/);
+    } else {
+      assert.equal(outcome.kind, "completed", JSON.stringify(outcome));
+      if (outcome.kind === "completed")
+        assert.deepEqual(outcome.result, {
+          stdout: "FILE_CALLER_RAN\n",
+          stderr: "",
+          returnValue: null,
+        });
+    }
+  }
 });
