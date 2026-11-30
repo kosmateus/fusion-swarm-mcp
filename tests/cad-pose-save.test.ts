@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import test from "node:test";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
-import type { DocumentPin, JsonValue } from "../src/contracts";
+import type { BrokerPort, DocumentPin, JsonValue } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
 
@@ -449,6 +449,51 @@ test("pose.save validates only the frozen input contract before producing a payl
     prepare({ ...minimalData, revision: Number.MAX_SAFE_INTEGER + 1 })
   );
   assert.throws(() => prepare({ ...minimalData, revision: 1e21 }));
+});
+
+test("pose.save rejects present non-boolean confirm before public broker submission", async () => {
+  for (const confirm of ["yes", null, 1, {}, []] as const) {
+    assert.throws(() => prepare({ ...minimalData, confirm }), {
+      message: "confirm must be boolean",
+    });
+  }
+
+  assert.doesNotThrow(() => prepare({ ...minimalData, confirm: false }));
+  assert.throws(
+    () => prepare({ ...minimalData, confirm: "yes", revision: 0 }),
+    { message: "confirm must be boolean" }
+  );
+
+  let submissions = 0;
+  const broker: BrokerPort = {
+    submit: async () => {
+      submissions += 1;
+      throw new Error("invalid pose must not be submitted");
+    },
+    get: async () => {
+      throw new Error("unexpected get");
+    },
+    cancel: async () => {
+      throw new Error("unexpected cancel");
+    },
+    status: async () => {
+      throw new Error("unexpected status");
+    },
+    control: async () => {
+      throw new Error("unexpected control");
+    },
+  };
+
+  await assert.rejects(
+    runtime.execute(broker, "pose-save-confirm-validation", {
+      operation: "pose.save",
+      data: { ...minimalData, confirm: "yes" },
+      document,
+      requestId: "pose-save-invalid-confirm",
+    }),
+    { message: "confirm must be boolean" }
+  );
+  assert.equal(submissions, 0);
 });
 
 test("pose.save binds the Native-selected document and keeps exact pin guards in Native", () => {

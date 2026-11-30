@@ -73,6 +73,9 @@ const readInput = (value: JsonValue): PoseSaveInput => {
   )
     throw new Error("name must be a nonempty string");
 
+  if (Object.hasOwn(value, "confirm") && typeof value["confirm"] !== "boolean")
+    throw new Error("confirm must be boolean");
+
   for (const field of ["joints", "parameters", "visibility"] as const) {
     if (Object.hasOwn(value, field) && !Array.isArray(value[field]))
       throw new Error(`${field} must be an array`);
