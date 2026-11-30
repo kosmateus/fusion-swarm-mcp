@@ -2,6 +2,7 @@
 
 import datetime as _pose_save_datetime
 import json as _pose_save_json
+import adsk.core
 from typing import cast as _pose_save_cast
 
 

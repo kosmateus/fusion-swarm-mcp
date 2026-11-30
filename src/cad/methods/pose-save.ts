@@ -1,10 +1,8 @@
 import type { JsonValue } from "../../contracts";
-import type { CadMethodBuildInput, CadMethodModule } from "../types";
+import type { CadMethodModule } from "../types";
 import {
-  cadDocumentPinDefinitions,
-  cadDocumentPinPlan,
-  cadDocumentPinSources,
-  cadDocumentPinTypingSources,
+  cadDocumentDefinitions,
+  cadDocumentSources,
   cadDocumentTypingSources,
 } from "./shared/document";
 
@@ -137,12 +135,6 @@ const readInput = (value: JsonValue): PoseSaveInput => {
   };
 };
 
-const pinPlan = (document: CadMethodBuildInput["document"]) =>
-  cadDocumentPinPlan(document, {
-    narrowNameCID: true,
-    knownPinDictionary: true,
-  });
-
 const poseSaveDefinitions = [
   {
     symbol: "_POSE_SAVE_GROUP",
@@ -220,7 +212,7 @@ const poseSaveDefinitions = [
       { symbol: "_pose_save_index_write" },
     ],
   },
-  ...cadDocumentPinDefinitions,
+  ...cadDocumentDefinitions,
 ];
 
 const poseSaveSources = [
@@ -287,29 +279,32 @@ const poseSaveSources = [
     filename,
     symbol: "_pose_save_commit",
   },
-  {
-    id: "pose.save.adsk.core",
-    filename,
-    symbol: "adsk",
-    importName: "adsk.core",
-  },
-  ...cadDocumentPinSources,
+  ...cadDocumentSources,
 ];
 
 const typingSources = [
-  ...cadDocumentPinTypingSources,
   ...cadDocumentTypingSources.filter(
     ({ id }) =>
+      id === "shared.document.type.protocol" ||
       id === "shared.document.type.design" ||
       id === "shared.document.type.callable" ||
       id === "shared.document.type._CadProducts"
   ),
+  {
+    id: "pose.save.type.adsk.core",
+    filename,
+    symbol: "adsk",
+    importName: "adsk.core",
+    typeOnly: true,
+  },
 ];
 
 export const cadMethod: CadMethodModule = {
   operation: "pose.save",
   resultMode: "none",
-  roots: ({ data, document }) => {
+  activateDocument: false,
+  documentBinding: "__swarm_document__",
+  roots: ({ data }) => {
     const input = readInput(data);
     return [
       "_pose_save_commit",
@@ -318,25 +313,19 @@ export const cadMethod: CadMethodModule = {
         ? ["_pose_save_next_revision"]
         : []),
       "_cad_document_design",
-      ...pinPlan(document).roots,
     ];
   },
-  conditions: ({ document }) => pinPlan(document).conditions,
+  conditions: {},
   definitions: poseSaveDefinitions,
   sources: poseSaveSources,
   typingSources,
   buildWrapper: ({ data, document }) => {
     const input = readInput(data);
-    const pin = JSON.stringify(document);
-    if (!pin) throw new Error("pose.save requires an exact document pin");
-
-    const documentPlan = pinPlan(document);
-    const narrowNameCID =
-      documentPlan.conditions.documentPinNarrowNameCID === true;
-    const selectionLines = documentPlan.selectionLines({
-      pin: narrowNameCID ? pin : "pin",
-    });
     const nameLiteral = JSON.stringify(input.name);
+    const documentIdentityLiteral = JSON.stringify({
+      creationId: document.creationId,
+      name: document.name,
+    });
     const revisionLiteral = JSON.stringify(input.revision);
     const stateLiteral = JSON.stringify(
       JSON.stringify({
@@ -351,6 +340,7 @@ export const cadMethod: CadMethodModule = {
     );
     if (
       nameLiteral === undefined ||
+      documentIdentityLiteral === undefined ||
       revisionLiteral === undefined ||
       stateLiteral === undefined
     )
@@ -378,14 +368,10 @@ export const cadMethod: CadMethodModule = {
     }
 
     return [
-      "import adsk.core",
-      "app = adsk.core.Application.get()",
-      ...(narrowNameCID
-        ? selectionLines
-        : [`pin: dict[str, object] = ${pin}`, ...selectionLines]),
+      `doc = _pose_save_cast("adsk.core.Document", globals()["__swarm_document__"])`,
+      `if not getattr(doc, "isValid", False) or _pose_save_identity(doc) != ${documentIdentityLiteral}:`,
+      "    raise RuntimeError('Pinned document identity changed before pose save')",
       "design = _cad_document_design(doc)",
-      "if not getattr(doc, 'isValid', False) or doc.creationId != cad_document_creation_id:",
-      "    raise RuntimeError('Pinned document identity changed during entity reference resolution')",
       "if design.parentDocument != doc:",
       "    raise RuntimeError('Design no longer belongs to the pinned document')",
       "root = design.rootComponent",

@@ -35,6 +35,7 @@ const pythonHarness = String.raw`
 import contextlib, io, json, sys, types
 
 request = json.load(sys.stdin)
+document_item_calls = []
 
 class Attribute:
     def __init__(self, value):
@@ -81,9 +82,14 @@ class Document:
 
 peer = Document("Peer document", "peer-creation")
 target = Document(request["document"]["name"], request["document"]["creationId"])
+for key, value in request.get("targetOverrides", {}).items():
+    setattr(target, key, value)
 documents = [peer, target]
 app = types.SimpleNamespace(
-    documents=types.SimpleNamespace(count=len(documents), item=lambda index: documents[index])
+    documents=types.SimpleNamespace(
+        count=len(documents),
+        item=lambda index: (document_item_calls.append(index), documents[index])[1],
+    )
 )
 adsk = types.ModuleType("adsk")
 adsk.__path__ = []
@@ -94,9 +100,10 @@ adsk.fusion.Design = Design
 sys.modules.update({"adsk": adsk, "adsk.core": adsk.core, "adsk.fusion": adsk.fusion})
 
 output = io.StringIO()
+scope = {"__name__": "__main__", "__swarm_document__": target}
 try:
     with contextlib.redirect_stdout(output):
-        exec(compile(request["code"], "<pose-save-payload>", "exec"), {"__name__": "__main__"})
+        exec(compile(request["code"], "<pose-save-payload>", "exec"), scope)
     result = json.loads(output.getvalue())
     execution = {"result": result}
 except Exception as error:
@@ -112,19 +119,27 @@ print(json.dumps({
     "targetSaveCalls": target.save_calls,
     "peerActivationCalls": peer.activate_calls,
     "peerSaveCalls": peer.save_calls,
+    "boundDocumentIsTarget": scope.get("doc") is target,
+    "documentItemCalls": document_item_calls,
 }))
 `;
 
 const execute = (
   code: string,
   seedIndex?: Readonly<Record<string, unknown>>,
-  pin: DocumentPin = document
+  pin: DocumentPin = document,
+  targetOverrides: Readonly<Record<string, unknown>> = {}
 ) => {
   const result = spawnSync(
     process.env["PYTHON"] ?? "python3",
     ["-I", "-S", "-B", "-c", pythonHarness],
     {
-      input: JSON.stringify({ code, document: pin, seedIndex }),
+      input: JSON.stringify({
+        code,
+        document: pin,
+        seedIndex,
+        targetOverrides,
+      }),
       encoding: "utf8",
       timeout: 15_000,
     }
@@ -139,6 +154,8 @@ const execute = (
     targetSaveCalls: number;
     peerActivationCalls: number;
     peerSaveCalls: number;
+    boundDocumentIsTarget: boolean;
+    documentItemCalls: readonly number[];
   };
 };
 
@@ -266,6 +283,8 @@ test("pose.save stores the complete historical manifest without resolving carrie
   assert.equal(run.targetSaveCalls, 0);
   assert.equal(run.peerActivationCalls, 0);
   assert.equal(run.peerSaveCalls, 0);
+  assert.equal(run.boundDocumentIsTarget, true);
+  assert.deepEqual(run.documentItemCalls, []);
   assert.match(prepared.request.code, /not a native ConfigurationTable/);
   assert.doesNotMatch(
     prepared.request.code,
@@ -280,6 +299,8 @@ test("pose.save uses empty manifest defaults and only the minimal save closure",
 
   assertContract(result, "Minimal", 1, minimalData);
   assert.deepEqual(run.index["Minimal"], result["manifest"]);
+  assert.equal(run.boundDocumentIsTarget, true);
+  assert.deepEqual(run.documentItemCalls, []);
   assert.deepEqual(emittedPoseFunctions(prepared.request.code), [
     "_pose_save_attributes",
     "_pose_save_commit",
@@ -300,6 +321,28 @@ test("pose.save uses empty manifest defaults and only the minimal save closure",
     prepared.request.code,
     /CAD_HANDLERS|_cad_entity_context|_cad_entity_query_context/
   );
+  assert.doesNotMatch(
+    prepared.request.code,
+    /_cad_document_pin_|_cad_document_target|class _CadPin|_CAD_TYPEVAR|allDocumentReferences|Application\.get\(\)|\.documents\.item/
+  );
+});
+
+test("pose.save refuses an invalid or identity-changed bound document before writing", () => {
+  const code = prepare(minimalData).request.code;
+  for (const targetOverrides of [
+    { isValid: false },
+    { name: "Changed document" },
+    { creationId: "changed-creation" },
+  ]) {
+    const run = execute(code, undefined, document, targetOverrides);
+    assert.equal(run.execution["errorType"], "RuntimeError");
+    assert.equal(
+      run.execution["error"],
+      "Pinned document identity changed before pose save"
+    );
+    assert.deepEqual(run.index, {});
+    assert.equal(run.addCalls.length, 0);
+  }
 });
 
 test("pose.save rejects duplicates and preserves update confirmation and revision rules", () => {
@@ -408,7 +451,7 @@ test("pose.save validates only the frozen input contract before producing a payl
   assert.throws(() => prepare({ ...minimalData, revision: 1e21 }));
 });
 
-test("pose.save document pins retain exact selection and add only needed pin dependencies", () => {
+test("pose.save binds the Native-selected document and keeps exact pin guards in Native", () => {
   const filePin: DocumentPin = {
     ...document,
     fileId: "pose-save-file",
@@ -422,42 +465,89 @@ test("pose.save document pins retain exact selection and add only needed pin dep
   const byFile = prepare(minimalData, filePin);
   const byVersion = prepare(minimalData, versionPin);
 
-  assert.match(byName.request.code, /_cad_document_pin_fields/);
-  assert.doesNotMatch(
-    byName.request.code,
-    /_cad_document_pin_validate_file_id|versionNumber/
-  );
-  assert.match(byFile.request.code, /_cad_document_pin_validate_file_id/);
-  assert.match(byFile.request.code, /_cad_document_pin_verify_file_id/);
-  assert.doesNotMatch(byFile.request.code, /versionNumber/);
-  assert.match(byVersion.request.code, /_cad_document_pin_validate_version/);
-  assert.match(byVersion.request.code, /_cad_document_pin_verify_version/);
-  assert.match(byVersion.request.code, /versionNumber/);
+  for (const prepared of [byName, byFile, byVersion]) {
+    assert.equal(prepared.request.activateDocument, false);
+    assert.equal(prepared.request.documentBinding, "__swarm_document__");
+    assert.match(prepared.request.code, /globals\(\)\["__swarm_document__"\]/);
+    assert.doesNotMatch(
+      prepared.request.code,
+      /_cad_document_pin_|_cad_document_target|allDocumentReferences|Application\.get\(\)|\.documents\.item/
+    );
+    assert.doesNotMatch(prepared.request.code, /_swarm_documents/);
+  }
+
+  const native = (prepared: ReturnType<typeof prepare>) =>
+    preparePinnedPython(
+      prepared.request.code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding
+    ).code;
+  const byNameNative = native(byName);
+  const byFileNative = native(byFile);
+  const byVersionNative = native(byVersion);
+
+  for (const source of [byNameNative, byFileNative, byVersionNative]) {
+    assert.equal(
+      (source.match(/_swarm_documents\.item\(i\)/g) ?? []).length,
+      1
+    );
+    assert.match(source, /"__swarm_document__": _swarm_document/);
+    assert.match(source, /_swarm_assert_target\(\)/);
+    assert.doesNotMatch(source, /_swarm_scope/);
+  }
+  assert.doesNotMatch(byNameNative, /_swarm_assert_file|versionNumber/);
+  assert.match(byFileNative, /_swarm_assert_file/);
+  assert.match(byFileNative, /\.id != "pose-save-file"/);
+  assert.doesNotMatch(byFileNative, /versionNumber/);
+  assert.match(byVersionNative, /_swarm_assert_file/);
+  assert.match(byVersionNative, /versionNumber != 4/);
 });
 
 test("pose.save native caller retains its exact source and wire hashes and passes strict admission", async () => {
-  const candidates = [
-    minimalData,
+  const filePin: DocumentPin = { ...document, fileId: "pose-save-file" };
+  const versionPin: DocumentPin = {
+    ...filePin,
+    version: 4,
+  };
+  const candidates: readonly {
+    readonly data: JsonValue;
+    readonly pin: DocumentPin;
+  }[] = [
+    { data: minimalData, pin: document },
     {
-      ...minimalData,
-      joints: [{ joint: { token: "opaque-joint" }, rotation: "30 deg" }],
-      visibility: [{ ref: { token: "opaque-body" }, visible: true }],
+      data: {
+        ...minimalData,
+        joints: [{ joint: { token: "opaque-joint" }, rotation: "30 deg" }],
+        visibility: [{ ref: { token: "opaque-body" }, visible: true }],
+      },
+      pin: document,
     },
-    { ...minimalData, onExisting: "update", confirm: true },
+    {
+      data: { ...minimalData, onExisting: "update", confirm: true },
+      pin: document,
+    },
+    { data: minimalData, pin: filePin },
+    { data: minimalData, pin: versionPin },
   ];
   const admission = createPythonAdmission({
     typingRoot: resolve(sourceRoot, "runtime/python/typing"),
   });
 
-  for (const data of candidates) {
-    const prepared = prepare(data);
+  for (const { data, pin } of candidates) {
+    const prepared = prepare(data, pin);
     const native = preparePinnedPython(
       prepared.request.code,
       prepared.request.document,
-      prepared.request.resultMode
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding
     );
 
     assert.equal(prepared.request.resultMode, "none");
+    assert.equal(prepared.request.activateDocument, false);
+    assert.equal(prepared.request.documentBinding, "__swarm_document__");
     assert.equal(
       prepared.sourceHash,
       createHash("sha256").update(prepared.request.code).digest("hex")
@@ -471,7 +561,8 @@ test("pose.save native caller retains its exact source and wire hashes and passe
       createHash("sha256").update(native.code).digest("hex")
     );
     assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
-    assert.match(native.code, /DOCUMENT_ACTIVATION_MISMATCH/);
+    assert.doesNotMatch(native.code, /DOCUMENT_ACTIVATION_MISMATCH/);
+    assert.match(native.code, /"__swarm_document__": _swarm_document/);
     assert.doesNotMatch(native.code, /_swarm_scope\.get/);
     await admission.check(admission.prepare(native.code));
   }
