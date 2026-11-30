@@ -77,15 +77,60 @@ test("value change guards specialize primitives and reject shape changes", () =>
   );
   assert.match(structural.condition("value"), /hasattr\(value, "red"\)/);
   assert.match(structural.condition("value"), /"fixture::NamedValue"/);
+  const structuralRepr = cadStylePropertyValueGuardPlan({
+    ...observation,
+    valueShape: "repr",
+    valueClass: "__main__.StructuralValue",
+    valueObjectType: null,
+    valueObjectTypePresent: false,
+  });
+  assert.deepEqual(structuralRepr.roots, ["_style_math"]);
+  assert.match(
+    structuralRepr.condition("value"),
+    /isinstance\(value, \(int, float\)\)/
+  );
+  const structuralFloat = cadStylePropertyValueGuardPlan({
+    ...observation,
+    valueShape: "repr",
+    valueClass: "__main__.FloatSubclass",
+    valueObjectType: null,
+    valueObjectTypePresent: false,
+  });
   const result = spawnSync(
     "python3",
     [
       "-c",
       [
         "import math as _style_math",
+        "import pathlib",
+        "import sys",
+        "class FloatSubclass(float): pass",
+        "class StructuralValue: pass",
         `def numeric(value): return ${numeric.condition("value")}`,
         `def nonfinite(value): return ${nonfinite.condition("value")}`,
         `def string(value): return ${string.condition("value")}`,
+        `def structural_repr(value): return ${structuralRepr.condition("value")}`,
+        `def structural_float(value): return ${structuralFloat.condition("value")}`,
+        "structural_value = StructuralValue()",
+        "oracle = {'_cad_cast': lambda _kind, value: value, '_style_math': _style_math}",
+        "exec(pathlib.Path(sys.argv[1]).read_text(), oracle)",
+        "historical_value = oracle['_style_prop_value']",
+        "assert structural_repr(structural_value)",
+        "structural_value.red = structural_value.green = structural_value.blue = 1",
+        "assert not structural_repr(structural_value)",
+        "assert historical_value(structural_value) == {'color': [1, 1, 1, 255]}",
+        "del structural_value.red; del structural_value.green; del structural_value.blue",
+        "structural_value.objectType = 'fixture::Unsupported'",
+        "assert not structural_repr(structural_value)",
+        "assert historical_value(structural_value) == str(structural_value)",
+        "del structural_value.objectType",
+        "structural_value.name = 'fixture'; structural_value.value = 1",
+        "assert not structural_repr(structural_value)",
+        "assert historical_value(structural_value) == {'name': 'fixture', 'value': 1}",
+        "assert structural_float(FloatSubclass(float('nan')))",
+        "assert not structural_float(FloatSubclass(1.5))",
+        "assert isinstance(historical_value(FloatSubclass(float('nan'))), str)",
+        "assert historical_value(FloatSubclass(1.5)) == 1.5",
         "assert numeric(2.5)",
         "assert not numeric(True) and not numeric(2) and not numeric('2')",
         "assert not numeric(float('nan')) and not numeric(float('inf'))",
@@ -93,6 +138,10 @@ test("value change guards specialize primitives and reject shape changes", () =>
         "assert not nonfinite(1.5) and not nonfinite('nan')",
         "assert string('changed value is allowed') and not string(None)",
       ].join("\n"),
+      path.resolve(
+        __dirname,
+        "../../tests/fixtures/style-property-value-history.py"
+      ),
     ],
     { encoding: "utf8" }
   );
@@ -433,25 +482,48 @@ test("observed property plan admits only the bound per-input projection", async 
   assert.ok(plan.roots.includes("_style_math"));
   assert.ok(plan.roots.includes("_cad_style_property_owned_resource"));
   assert.ok(plan.roots.includes("_cad_style_property_float_units"));
-  assert.ok(!plan.roots.includes("_cad_style_property_type"));
-  const source = plan.code("document", "resource");
+  assert.ok(plan.roots.includes("_cad_style_property_type"));
+  const source = plan.code("document");
   assert.match(
     source,
     /_cad_style_property_owned_resource\(document, "document-1", "copy-id", "Copy"\)/
   );
-  assert.match(source, /resource\.id/);
-  assert.match(source, /resource\.name/);
   assert.match(source, /_cad_style_resource\.materialProperties/);
   assert.match(source, /_cad_style_properties\.count != 1/);
   assert.match(source, /expected_id/);
   assert.match(source, /expected_name/);
   assert.match(source, /def _cad_style_property_read_0/);
+  assert.match(
+    source,
+    /_cad_style_property_type\(property, expected_type_names\)/
+  );
   assert.match(source, /type\(_cad_style_property_value\) is float/);
   assert.match(source, /_style_math\.isfinite\(_cad_style_property_value\)/);
-  assert.match(source, /adsk\.core\.FloatProperty\.cast/);
+  assert.ok(
+    source.includes(
+      '_cad_style_property_type_prefixes: tuple[tuple[str, ...], ...] = (\n    ("FloatProperty",),'
+    )
+  );
+  assert.equal(
+    (source.match(/_cad_style_property_owned_resource\(document,/g) ?? [])
+      .length,
+    2
+  );
+  assert.match(
+    source,
+    /\(_cad_style_resource, _cad_style_materials, _cad_style_design\) = _cad_style_property_owned_resource\(document, "document-1", "copy-id", "Copy"\)/
+  );
+  assert.match(
+    source,
+    /_cad_style_property_owned_resource\(document, "document-1", "copy-id", "Copy", _cad_style_design\)/
+  );
+  assert.match(source, /_cad_style_final_resource != _cad_style_resource/);
+  assert.match(source, /_cad_style_final_materials != _cad_style_materials/);
+  assert.match(source, /_cad_style_final_properties != _cad_style_properties/);
+  assert.doesNotMatch(source, /\sis\s+not\s+_cad_style_/);
   assert.doesNotMatch(
     source,
-    /_cad_style_property_value_shape\(|AppearanceTextureProperty|IntegerProperty|_cad_style_property_type\(|_CadStyleProperty(?:Caster|Value)/
+    /_cad_style_property_value_shape\(|AppearanceTextureProperty|IntegerProperty\.cast|_CadStylePropertyValue/
   );
 
   const typeOrder = [
@@ -483,21 +555,31 @@ test("observed property plan admits only the bound per-input projection", async 
     const typedSource = cadStylePropertyObservedPlan(
       typedObservation,
       "document-1"
-    ).code("document", "resource");
+    ).code("document");
     const probes = typeOrder.slice(
       0,
       type === "Property" ? typeOrder.length : typeOrder.indexOf(type) + 1
     );
-    for (const probe of typeOrder)
-      assert.equal(
-        typedSource.includes(`adsk.core.${probe}.cast`),
-        probes.includes(probe),
-        `${type}: ${probe}`
-      );
-    assert.doesNotMatch(
-      typedSource,
-      /_CadStylePropertyCaster|def _cad_style_property_guard_/
+    const typePrefixTable = typedSource.slice(
+      typedSource.indexOf("_cad_style_property_type_prefixes:")
     );
+    const row = typedSource.slice(
+      typedSource.indexOf("_cad_style_property_rows = (")
+    );
+    assert.ok(
+      typePrefixTable.includes(
+        `(${probes.map((probe) => JSON.stringify(probe)).join(", ")}${probes.length === 1 ? "," : ""}),`
+      ) &&
+        row.includes(
+          `"${type}", "${type}", "adsk::core::${type}", _cad_style_property_type_prefixes[0]`
+        ),
+      `${type}: ordered cast prefix`
+    );
+    assert.match(
+      typedSource,
+      /_cad_style_property_type\(property, expected_type_names\)/
+    );
+    assert.doesNotMatch(typedSource, /def _cad_style_property_guard_/);
   }
 
   const runtime = createCadRuntime({
@@ -512,13 +594,13 @@ test("observed property plan admits only the bound per-input projection", async 
         typingSources: cadStylePropertyValueTypingSources,
         buildWrapper: () => {
           const body = plan
-            .code("document", "resource")
+            .code("document")
             .trimEnd()
             .split("\n")
             .map((line) => `    ${line}`)
             .join("\n");
           return [
-            'def selected(document: "adsk.core.Document", resource: "_CadStylePropertyResource") -> object:',
+            'def selected(document: "adsk.core.Document") -> object:',
             body,
             "    return _mcp_result",
             "",
@@ -540,14 +622,14 @@ test("observed property plan admits only the bound per-input projection", async 
   assert.match(code, /def _cad_style_property_float_units/);
   assert.match(code, /def _cad_style_property_read_0/);
   assert.match(code, /_cad_style_property_owned_resource/);
-  assert.match(code, /_cad_style_property_rows: tuple\[tuple\[/);
+  assert.match(code, /_cad_style_property_rows = \(/);
   assert.doesNotMatch(
     code,
     /_cad_style_property_guards|_CadStylePropertyValue/
   );
   assert.doesNotMatch(
     code,
-    /def _cad_style_property_(?:shape|collection_shape|resource_shape|value_shape|color|xyz|named|type)\(|AppearanceTextureProperty|IntegerProperty|_CadStyleProperty(?:Color|Named|Typed|XYZ)/
+    /def _cad_style_property_(?:shape|collection_shape|resource_shape|value_shape|color|xyz|named)\(|AppearanceTextureProperty|IntegerProperty\.cast|_CadStyleProperty(?:Color|Named|Typed|XYZ)/
   );
 });
 
@@ -555,12 +637,14 @@ test("51 observed material properties stay strictly admissible and selective", a
   const sourceRoot = path.resolve(__dirname, "../..");
   const types = [
     ...Array.from({ length: 15 }, () => "StringProperty"),
-    ...Array.from({ length: 32 }, () => "FloatProperty"),
+    ...Array.from({ length: 31 }, () => "FloatProperty"),
     ...Array.from({ length: 3 }, () => "ChoiceProperty"),
+    "IntegerProperty",
     "BooleanProperty",
   ];
   const properties = types.map((type, index) => {
     const floating = type === "FloatProperty";
+    const integer = type === "IntegerProperty";
     const boolean = type === "BooleanProperty";
     return {
       id: `property-${index}`,
@@ -571,12 +655,15 @@ test("51 observed material properties stay strictly admissible and selective", a
       units: floating,
       texture: floating,
       limits: floating,
-      valueShape: floating ? "number" : boolean ? "boolean" : "string",
+      valueShape:
+        floating || integer ? "number" : boolean ? "boolean" : "string",
       valueClass: floating
         ? "builtins.float"
-        : boolean
-          ? "builtins.bool"
-          : "builtins.str",
+        : integer
+          ? "builtins.int"
+          : boolean
+            ? "builtins.bool"
+            : "builtins.str",
       valueObjectType: null,
       valueObjectTypePresent: false,
     };
@@ -603,13 +690,13 @@ test("51 observed material properties stay strictly admissible and selective", a
         typingSources: cadStylePropertyValueTypingSources,
         buildWrapper: () => {
           const body = plan
-            .code("document", "resource")
+            .code("document")
             .trimEnd()
             .split("\n")
             .map((line) => `    ${line}`)
             .join("\n");
           return [
-            'def selected(document: "adsk.core.Document", resource: "_CadStylePropertyResource") -> object:',
+            'def selected(document: "adsk.core.Document") -> object:',
             body,
             "    return _mcp_result",
             "",
@@ -639,7 +726,7 @@ test("51 observed material properties stay strictly admissible and selective", a
   assert.equal(new Set(readerNames).size, 4);
   assert.doesNotMatch(
     code,
-    /def _cad_style_property_guard_|_CadStyleProperty(?:Caster|Value)|TYPE_CHECKING:\s+import adsk\.core/
+    /def _cad_style_property_guard_|_CadStylePropertyValue|TYPE_CHECKING:\s+import adsk\.core/
   );
   const functionBody = (name: string): string => {
     const start = code.indexOf(`def ${name}(`);
@@ -651,35 +738,51 @@ test("51 observed material properties stay strictly admissible and selective", a
     name,
     body: functionBody(name),
   }));
-  for (const { name, body } of readers) {
-    const index = Number(name.slice(name.lastIndexOf("_") + 1));
-    const expectedPrefix = [
-      ["FloatProperty", "IntegerProperty", "BooleanProperty", "StringProperty"],
-      ["FloatProperty"],
-      [
-        "FloatProperty",
-        "IntegerProperty",
-        "BooleanProperty",
-        "StringProperty",
-        "ColorProperty",
-        "ChoiceProperty",
-      ],
-      ["FloatProperty", "IntegerProperty", "BooleanProperty"],
-    ][index]!;
-    for (const type of [
-      "FloatProperty",
-      "IntegerProperty",
-      "BooleanProperty",
-      "StringProperty",
-      "ColorProperty",
-      "ChoiceProperty",
-      "AppearanceTextureProperty",
-    ])
-      assert.equal(
-        body.includes(`adsk.core.${type}.cast)`),
-        expectedPrefix.includes(type),
-        `${name}: ${type}`
-      );
+  for (const { body } of readers) {
+    assert.match(
+      body,
+      /_cad_style_property_type\(property, expected_type_names\)/
+    );
+    assert.doesNotMatch(body, /adsk\.core\.\w+Property\.cast/);
+  }
+  const typeOrder = [
+    "FloatProperty",
+    "IntegerProperty",
+    "BooleanProperty",
+    "StringProperty",
+    "ColorProperty",
+    "ChoiceProperty",
+    "AppearanceTextureProperty",
+  ];
+  const typePrefixTable = code.match(
+    /_cad_style_property_type_prefixes: tuple\[tuple\[str, \.\.\.\], \.\.\.\] = \(\n([\s\S]*?)\n\s*\)/
+  )?.[1];
+  assert.ok(typePrefixTable);
+  const typePrefixes = [...typePrefixTable.matchAll(/^\s+\((.*?)\),?$/gm)].map(
+    (row) =>
+      row[1]!
+        .split(", ")
+        .filter(Boolean)
+        .map((value) => JSON.parse(value.replace(/,$/, "")) as string)
+  );
+  const rows = [
+    ...code.matchAll(
+      /_cad_style_property_read_\d+, "property-\d+", "Property \d+", "(\w+)", "\w+", "adsk::core::\w+", _cad_style_property_type_prefixes\[(\d+)\]/g
+    ),
+  ];
+  assert.equal(rows.length, properties.length);
+  for (const row of rows) {
+    const type = row[1]!;
+    const prefix = typePrefixes[Number(row[2])];
+    assert.ok(prefix);
+    assert.deepEqual(
+      prefix,
+      typeOrder.slice(
+        0,
+        type === "Property" ? typeOrder.length : typeOrder.indexOf(type) + 1
+      ),
+      `${type}: exact historical cast prefix`
+    );
   }
   assert.equal(
     [...code.matchAll(/candidate = materials\.item\(index\)/g)].length,
@@ -728,13 +831,13 @@ test("prepared projection captures one handle, checks ownership, and closes its 
         typingSources: cadStylePropertyValueTypingSources,
         buildWrapper: () => {
           const body = plan
-            .code("document", "resource")
+            .code("document")
             .trimEnd()
             .split("\n")
             .map((line) => `    ${line}`)
             .join("\n");
           return [
-            'def selected(document: "adsk.core.Document", resource: "_CadStylePropertyResource") -> object:',
+            'def selected(document: "adsk.core.Document") -> object:',
             body,
             "    return _mcp_result",
             "",
@@ -752,6 +855,56 @@ test("prepared projection captures one handle, checks ownership, and closes its 
     typingRoot: path.resolve(sourceRoot, "runtime/python/typing"),
   });
   await admission.check(admission.prepare(code));
+  const overlapObservation = {
+    ...observation,
+    properties: [
+      {
+        ...observation.properties[0]!,
+        type: "IntegerProperty",
+        pythonClass: "IntegerProperty",
+        objectType: "adsk::core::IntegerProperty",
+        units: false,
+        valueClass: "builtins.int",
+      },
+    ],
+  };
+  const overlapPlan = cadStylePropertyObservedPlan(
+    overlapObservation,
+    "document-1"
+  );
+  const overlapRuntime = createCadRuntime({
+    sourceRoot,
+    methods: [
+      {
+        operation: "fixture.style-property-observed-overlap",
+        roots: overlapPlan.roots,
+        conditions: {},
+        definitions: cadStylePropertyValueDefinitions,
+        sources: cadStylePropertyValueSources,
+        typingSources: cadStylePropertyValueTypingSources,
+        buildWrapper: () => {
+          const body = overlapPlan
+            .code("document")
+            .trimEnd()
+            .split("\n")
+            .map((line) => `    ${line}`)
+            .join("\n");
+          return [
+            'def selected(document: "adsk.core.Document") -> object:',
+            body,
+            "    return _mcp_result",
+            "",
+          ].join("\n");
+        },
+      },
+    ],
+  });
+  const overlapCode = overlapRuntime.prepare({
+    operation: "fixture.style-property-observed-overlap",
+    data: {},
+    document: { name: "Observed style", creationId: "document-1" },
+  }).request.code;
+  await admission.check(admission.prepare(overlapCode));
   const harness = `
 import json
 import math
@@ -772,6 +925,12 @@ class FloatProperty:
         self.units_reads = 0
     @staticmethod
     def cast(value):
+        if mode == "cast-error":
+            raise AttributeError("cast failed")
+        if mode == "distinct-cast-handle" and isinstance(value, FloatProperty):
+            return FloatProperty(9.0)
+        if mode == "overlapping-earlier-type" and isinstance(value, IntegerProperty):
+            return value
         return value if isinstance(value, FloatProperty) else None
     @property
     def units(self):
@@ -784,18 +943,30 @@ class FloatProperty:
             return 2.5
         if mode == "change-count-during-final-read" and self.value_reads == 2:
             self._resource.materialProperties.items.clear()
+        if mode == "replace-collection-same-count" and self.value_reads == 2:
+            self._resource.materialProperties = PropertyCollection([FloatProperty(1.5)])
+            self._resource.materialProperties.items[0]._resource = self._resource
         return self._value
     @property
     def isReadOnly(self):
         self.read_only_reads += 1
-        if mode == "replace-owner-during-projection" and self.read_only_reads == 1:
-            self._resource._design.materials.items.clear()
+        if mode == "replace-owner-same-count" and self.read_only_reads == 1:
+            replacement = Resource(FloatProperty(1.5))
+            replacement._design = self._resource._design
+            self._resource._design.materials = MaterialCollection([replacement])
         return False
 
 class IntegerProperty:
+    def __init__(self, value=1):
+        self.id = "density"
+        self.name = "Density"
+        self.objectType = "adsk::core::IntegerProperty"
+        self._value = value
+        self.value_reads = 0
+        self.read_only_reads = 0
     @staticmethod
     def cast(value):
-        return value if isinstance(value, FloatProperty) else None
+        return value if isinstance(value, IntegerProperty) else None
 
 class PropertyCollection:
     def __init__(self, items):
@@ -812,14 +983,24 @@ class PropertyCollection:
         return self.items[index]
 
 class MaterialCollection:
-    def __init__(self, items):
+    def __init__(self, items, native_identity=None, read_state=None):
         self.items = items
-        self.item_reads = 0
+        self.native_identity = native_identity if native_identity is not None else object()
+        self.read_state = read_state if read_state is not None else {"item_reads": 0}
+    @property
+    def item_reads(self):
+        return self.read_state["item_reads"]
+    def __eq__(self, other):
+        return isinstance(other, MaterialCollection) and self.native_identity is other.native_identity
     @property
     def count(self):
         return len(self.items)
     def item(self, index):
-        self.item_reads += 1
+        self.read_state["item_reads"] += 1
+        if mode in ("replace-materials-same-count", "replace-materials-same-count-sdk-wrapper") and self.item_reads == 1:
+            replacement = MaterialCollection(self.items[:])
+            replacement.design = self.design
+            self.design.materials = replacement
         return self.items[index]
 
 class Resource:
@@ -831,9 +1012,24 @@ class Resource:
 
 class Design:
     def __init__(self, materials):
-        self.materials = materials
+        self._materials = materials
+        self.cast_reads = 0
+        materials.design = self
+    @property
+    def materials(self):
+        if mode in ("sdk-equal-wrapper-handles", "replace-materials-same-count-sdk-wrapper"):
+            wrapper = MaterialCollection(self._materials.items, self._materials.native_identity, self._materials.read_state)
+            wrapper.design = self
+            return wrapper
+        return self._materials
+    @materials.setter
+    def materials(self, value):
+        self._materials = value
+        value.design = self
     @staticmethod
     def cast(value):
+        if isinstance(value, Design):
+            value.cast_reads += 1
         return value if isinstance(value, Design) else None
 
 class Products:
@@ -847,7 +1043,7 @@ class Document:
         self.creationId = "document-1"
         self.products = Products(design)
 
-prop = FloatProperty()
+prop = IntegerProperty() if mode == "overlapping-earlier-type" else FloatProperty()
 resource = Resource(prop)
 materials = MaterialCollection([resource])
 design = Design(materials)
@@ -872,12 +1068,18 @@ sys.modules["adsk.fusion"] = adsk.fusion
 namespace = {}
 oracle = {"_cad_cast": lambda _kind, value: value, "adsk": adsk}
 exec(pathlib.Path(sys.argv[2]).read_text(), oracle)
-historical_type = oracle["_style_prop_type"](prop)
 try:
-    exec(${JSON.stringify(code)}, namespace)
-    result = namespace["selected"](document, resource)
+    historical_type = oracle["_style_prop_type"](prop)
+except AttributeError:
+    historical_type = "ERROR"
+try:
+    code_to_run = ${JSON.stringify(code)} if mode != "overlapping-earlier-type" else ${JSON.stringify(overlapCode)}
+    exec(code_to_run, namespace)
+    result = namespace["selected"](document)
 except RuntimeError as error:
-    print("REJECT:" + str(error))
+    print("REJECT:" + historical_type + ":" + str(error))
+except AttributeError as error:
+    print("ERROR:" + str(error))
 else:
     print("OK:" + json.dumps({
         "result": result,
@@ -887,6 +1089,7 @@ else:
         "valueReads": prop.value_reads,
         "readOnlyReads": prop.read_only_reads,
         "unitsReads": prop.units_reads,
+        "designCastReads": design.cast_reads,
     }, sort_keys=True))
 `;
   const run = (mode: string) =>
@@ -920,16 +1123,18 @@ else:
     readonly valueReads: number;
     readonly readOnlyReads: number;
     readonly unitsReads: number;
+    readonly designCastReads: number;
   };
   assert.equal(observed.result.properties[0]?.value, 1.5);
   assert.equal(observed.historicalType, "FloatProperty");
   assert.equal(observed.result.properties[0]?.type, observed.historicalType);
   assert.equal(observed.result.properties[0]?.units, "cm");
   assert.equal(observed.propertyItemReads, 2);
-  assert.equal(observed.materialItemReads, 3);
+  assert.equal(observed.materialItemReads, 2);
   assert.equal(observed.valueReads, 2);
   assert.equal(observed.readOnlyReads, 2);
   assert.equal(observed.unitsReads, 2);
+  assert.equal(observed.designCastReads, 1);
   for (const mode of [
     "change-document",
     "change-resource",
@@ -937,13 +1142,46 @@ else:
     "change-count",
     "transient-value",
     "changing-handle",
-    "replace-owner-during-projection",
+    "replace-owner-same-count",
+    "replace-collection-same-count",
+    "replace-materials-same-count",
+    "replace-materials-same-count-sdk-wrapper",
     "change-count-during-final-read",
   ]) {
     const result = run(mode);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /^REJECT:/, `${mode}: ${result.stdout}`);
   }
+  const sdkWrapperHandles = run("sdk-equal-wrapper-handles");
+  assert.equal(sdkWrapperHandles.status, 0, sdkWrapperHandles.stderr);
+  assert.match(sdkWrapperHandles.stdout, /^OK:/);
+  assert.equal(
+    (
+      JSON.parse(sdkWrapperHandles.stdout.slice(3)) as {
+        readonly designCastReads: number;
+      }
+    ).designCastReads,
+    1
+  );
+  const castError = run("cast-error");
+  assert.equal(castError.status, 0, castError.stderr);
+  assert.match(castError.stdout, /^ERROR:/);
+  const distinctCastHandle = run("distinct-cast-handle");
+  assert.equal(distinctCastHandle.status, 0, distinctCastHandle.stderr);
+  assert.match(distinctCastHandle.stdout, /^OK:/);
+  assert.equal(
+    (
+      JSON.parse(distinctCastHandle.stdout.slice(3)) as {
+        readonly result: {
+          readonly properties: readonly { readonly value: number }[];
+        };
+      }
+    ).result.properties[0]?.value,
+    1.5
+  );
+  const overlap = run("overlapping-earlier-type");
+  assert.equal(overlap.status, 0, overlap.stderr);
+  assert.match(overlap.stdout, /^REJECT:FloatProperty:/);
 });
 
 test("actual prepared projection excludes observation and unrelated value helpers", async () => {

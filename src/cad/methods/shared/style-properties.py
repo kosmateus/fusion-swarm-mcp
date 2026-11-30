@@ -247,16 +247,22 @@ def _cad_style_property_owned_resource(
     expected_document_creation_id: str,
     expected_resource_id: str,
     expected_resource_name: str,
-) -> "_CadStylePropertyResource":
-    design_cast: "_CAD_STYLE_PROPERTY_CALLABLE[[object], _cad_style_property_fusion.Design | None]" = _cad_cast(
-        "_CAD_STYLE_PROPERTY_CALLABLE[[object], _cad_style_property_fusion.Design | None]",
-        _cad_style_property_fusion.Design.cast,
-    )
-    design: "_cad_style_property_fusion.Design | None" = design_cast(
-        document.products.itemByProductType("DesignProductType")
-    )
+    design: "_cad_style_property_fusion.Design | None" = None,
+) -> tuple[
+    "_CadStylePropertyResource",
+    "_CadStylePropertyMaterialCollection",
+    "_cad_style_property_fusion.Design",
+]:
     if design is None:
-        raise RuntimeError("Observed style document has no Design.")
+        design_cast: "_CAD_STYLE_PROPERTY_CALLABLE[[object], _cad_style_property_fusion.Design | None]" = _cad_cast(
+            "_CAD_STYLE_PROPERTY_CALLABLE[[object], _cad_style_property_fusion.Design | None]",
+            _cad_style_property_fusion.Design.cast,
+        )
+        design = design_cast(
+            document.products.itemByProductType("DesignProductType")
+        )
+        if design is None:
+            raise RuntimeError("Observed style document has no Design.")
     materials: "_CadStylePropertyMaterialCollection" = _cad_cast(
         "_CadStylePropertyMaterialCollection", getattr(design, "materials")
     )
@@ -280,7 +286,8 @@ def _cad_style_property_owned_resource(
     )
     if (
         document.creationId != expected_document_creation_id
+        or current_materials != materials
         or current_materials.count != material_count
     ):
         raise RuntimeError("Observed style material ownership changed.")
-    return found
+    return found, materials, design
