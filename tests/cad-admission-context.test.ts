@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
 import type { ExecuteRequest, JobView } from "../src/contracts";
@@ -25,7 +26,9 @@ const raw = decodeExecuteRequest({
   code: "print('raw')",
 });
 const fixture = () => {
-  const directory = fs.mkdtempSync("/tmp/opencode/cad-admission-context-");
+  const directory = fs.mkdtempSync(
+    path.join(os.tmpdir(), "cad-admission-context-")
+  );
   const requests: ExecuteRequest[] = [];
   const options = {
     buildId: hash("frozen-build"),

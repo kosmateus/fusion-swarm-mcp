@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -117,7 +118,7 @@ test("source-free public DTO detaches JSON and rejects code or typing context", 
 });
 
 test("typed IPC chooses the host compiler and cannot submit a forged checked intent", async () => {
-  const directory = fs.mkdtempSync("/tmp/opencode/operation-port-");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "operation-port-"));
   const requests: ExecuteRequest[] = [];
   const cad = createCadRuntime({
     sourceRoot: process.cwd(),

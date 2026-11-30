@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { BrokerPort } from "../src/contracts";
@@ -14,7 +15,9 @@ const request = {
 };
 
 test("raw CLI rejects client typing context before broker discovery or SDK work", (t) => {
-  const directory = fs.mkdtempSync("/tmp/opencode/cli-context-rejection-");
+  const directory = fs.mkdtempSync(
+    path.join(os.tmpdir(), "cli-context-rejection-")
+  );
   t.after(() => fs.rmSync(directory, { recursive: true }));
   const queue = path.join(directory, "must-not-start");
   const file = path.join(directory, "request.json");

@@ -94,7 +94,7 @@ test("startup may materialize SDK caches without changing its executable build p
 });
 
 test("host compiler pins Python sources and extractor without pinning unused TS text", (t) => {
-  const root = fs.mkdtempSync("/tmp/opencode/cad-source-pin-");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cad-source-pin-"));
   t.after(() => fs.rmSync(root, { recursive: true }));
   fs.mkdirSync(path.join(root, "dist"));
   fs.mkdirSync(path.join(root, "src/cad/methods/shared"), { recursive: true });
