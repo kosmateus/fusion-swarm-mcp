@@ -33,7 +33,7 @@ const sdkCapability = capabilityInventory.find(
   ({ item }) =>
     item.kind === "operation" &&
     item.prerequisites.sdk !== "none" &&
-    item.prerequisites.backend.includes("mcp")
+    item.prerequisites.backend.includes("addin")
 );
 assert.ok(sdkCapability);
 
@@ -49,7 +49,7 @@ const evidence = (
   identity: "verified" as const,
   mutation: "none" as const,
   restoration: "not_applicable" as const,
-  backend: "mcp" as const,
+  backend: "addin" as const,
   documentIdentity: request.document,
   source: "broker-sdk-probe" as const,
   requestId: "probe-request",
@@ -140,7 +140,7 @@ test("registered SDK probes use the explicit broker port and remain non-passing"
         calls++;
         assert.deepEqual(request, {
           capabilityId: sdkCapability.item.id,
-          backend: "mcp",
+          backend: "addin",
           document: { name: "Owned fixture", docId: "owned-creation" },
         });
       })
@@ -150,7 +150,7 @@ test("registered SDK probes use the explicit broker port and remain non-passing"
   assert.equal(result.status, "partial");
   assert.equal(result.result.source, "broker-sdk-probe");
   assert.equal(result.result.identity, "verified");
-  assert.equal(result.result.backend, "mcp");
+  assert.equal(result.result.backend, "addin");
 });
 
 test("probe refuses direct or mismatched SDK-port evidence", async () => {
@@ -310,6 +310,86 @@ test("probe tool is public and MCP missing/unsupported cases dispatch neither po
   assert.equal(brokerCalls, 0);
 });
 
+test("public MCP probe submits one exact file pin through the ADDIN broker path", async () => {
+  let submitted: ExecuteRequest | undefined;
+  const broker: BrokerPort = {
+    submit: async (_clientId, request) => {
+      submitted = request;
+      return {
+        id: "public-probe-job",
+        requestId: request.requestId,
+        state: "succeeded",
+        sourceHash: createHash("sha256").update(request.code).digest("hex"),
+        result: {
+          stdout: "",
+          stderr: "",
+          returnValue: JSON.stringify({
+            capabilityId: "camera.save",
+            registered: true,
+            build: "Fusion fixture build",
+          }),
+        },
+      };
+    },
+    get: async () =>
+      assert.fail("Completed probe must not be replayed/read again"),
+    cancel: async () => assert.fail("Probe must never be cancelled"),
+    status: async () => assert.fail("Probe does not inspect queue status"),
+    control: async () => assert.fail("Probe does not control the queue"),
+  };
+  const tool = tools.find(
+    (candidate) => candidate.name === "fmcad_cad_capabilities_probe"
+  );
+  assert.ok(tool);
+  const dispatch = createMcpDispatcher(broker, "owned-public-probe-client", {
+    createCapabilityProbePort: (invocation) =>
+      createBrokerSdkProbePort(broker, "owned-public-probe-client", invocation),
+  });
+  const response = await dispatch({
+    jsonrpc: "2.0",
+    id: 7,
+    method: "tools/call",
+    params: {
+      name: tool.name,
+      arguments: {
+        data: { capabilityId: "camera.save" },
+        doc: "Owned fixture",
+        docFileId: "owned-cloud-file",
+      },
+    },
+  });
+  assert.ok(response && "result" in response);
+  const toolResult = response.result as {
+    isError?: boolean;
+    structuredContent: {
+      status: string;
+      result: {
+        backend: string;
+        identity: string;
+        requestId: string;
+        sourceHash: string;
+      };
+    };
+  };
+  assert.equal(toolResult.isError, true);
+  assert.equal(toolResult.structuredContent.status, "partial");
+  assert.equal(toolResult.structuredContent.result.backend, "addin");
+  assert.equal(toolResult.structuredContent.result.identity, "verified");
+  assert.equal(
+    toolResult.structuredContent.result.requestId,
+    submitted!.requestId
+  );
+  assert.equal(
+    toolResult.structuredContent.result.sourceHash,
+    createHash("sha256").update(submitted!.code).digest("hex")
+  );
+  assert.equal(submitted!.activateDocument, false);
+  assert.deepEqual(submitted!.document, {
+    name: "Owned fixture",
+    fileId: "owned-cloud-file",
+  });
+});
+
 test("broker probe port submits once, verifies source and exact target, and returns only partial evidence", async () => {
   const calls: { submits: ExecuteRequest[]; gets: string[] } = {
     submits: [],
@@ -360,11 +440,12 @@ test("broker probe port submits once, verifies source and exact target, and retu
   );
   const result = await port.probe({
     capabilityId: "camera.save",
-    backend: "mcp",
+    backend: "addin",
     document: { name: "Owned fixture", docId: "owned-creation" },
   });
   assert.equal(calls.submits.length, 1);
   assert.equal(calls.gets.length, 0);
+  assert.equal(calls.submits[0]!.activateDocument, false);
   assert.deepEqual(calls.submits[0]!.document, {
     name: "Owned fixture",
     creationId: "owned-creation",
@@ -386,8 +467,11 @@ test("broker probe port submits once, verifies source and exact target, and retu
 
   const nativePython = preparePinnedPython(
     calls.submits[0]!.code,
-    calls.submits[0]!.document
+    calls.submits[0]!.document,
+    calls.submits[0]!.resultMode,
+    calls.submits[0]!.activateDocument
   );
+  assert.doesNotMatch(nativePython.code, /_swarm_document\.activate\(\)/);
   assert.doesNotMatch(nativePython.code, /CAD_HANDLERS|adsk\.fusion|geometry/);
   assert.match(nativePython.code, /_swarm_document\.creationId/);
   const admission = createPythonAdmission({
@@ -396,12 +480,14 @@ test("broker probe port submits once, verifies source and exact target, and retu
   await admission.check(admission.prepare(nativePython.code));
 });
 
-test("unknown broker outcome is not submitted again and file-ID-only waits for the preparatory seam", async () => {
+test("unknown broker outcome is not replayed and file-ID-only uses the exact supported pin", async () => {
   let submits = 0;
   let gets = 0;
+  const submitted: ExecuteRequest[] = [];
   const broker: BrokerPort = {
     submit: async (_clientId, request) => {
       submits++;
+      submitted.push(request);
       return {
         id: "unknown-job",
         requestId: request.requestId,
@@ -430,7 +516,7 @@ test("unknown broker outcome is not submitted again and file-ID-only waits for t
   );
   const request = {
     capabilityId: "camera.save",
-    backend: "mcp" as const,
+    backend: "addin" as const,
     document: { name: "Owned fixture", docId: "owned-creation" },
   };
   const unknown = await port.probe(request);
@@ -451,13 +537,36 @@ test("unknown broker outcome is not submitted again and file-ID-only waits for t
   );
   const fileOnly = await fileOnlyPort.probe({
     capabilityId: "camera.save",
-    backend: "mcp",
+    backend: "addin",
     document: { name: "Owned fixture", docFileId: "cloud-file" },
   });
-  assert.equal(fileOnly.status, "blocked");
-  assert.equal(fileOnly.requestId, undefined);
-  assert.equal(submits, 1);
+  assert.equal(fileOnly.status, "unknown");
+  assert.equal(fileOnly.requestId, submitted[1]!.requestId);
+  assert.equal(submits, 2);
   assert.equal(gets, 0);
+  assert.deepEqual(submitted[1]!.document, {
+    name: "Owned fixture",
+    fileId: "cloud-file",
+  });
+
+  const nativePython = preparePinnedPython(
+    submitted[1]!.code,
+    submitted[1]!.document,
+    submitted[1]!.resultMode,
+    submitted[1]!.activateDocument
+  );
+  assert.doesNotMatch(nativePython.code, /_swarm_document\.activate\(\)/);
+  assert.match(nativePython.code, /DOCUMENT_FILE_MISMATCH/);
+  assert.match(
+    nativePython.code,
+    /_swarm_document\.creationId != _swarm_resolved_creation_id/
+  );
+  assert.match(nativePython.code, /"cloud-file"/);
+  assert.doesNotMatch(nativePython.code, /owned-creation/);
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve(process.cwd(), "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(nativePython.code));
 });
 
 test("queued probe reads the accepted job to a terminal result without submitting again", async () => {
@@ -510,7 +619,7 @@ test("queued probe reads the accepted job to a terminal result without submittin
   );
   const result = await port.probe({
     capabilityId: "camera.save",
-    backend: "mcp",
+    backend: "addin",
     document: { name: "Owned fixture", docId: "owned-creation" },
   });
   assert.equal(submits, 1);

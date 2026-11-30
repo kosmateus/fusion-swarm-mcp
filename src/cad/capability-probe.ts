@@ -51,7 +51,7 @@ const evidence = (
   mutation: options.mutation ?? "unknown",
   restoration: options.restoration ?? "unknown",
   limitations: [options.limitation],
-  backend: "mcp",
+  backend: "addin",
   documentIdentity: request.document,
   source: "broker-sdk-probe",
   ...(options.requestId === undefined ? {} : { requestId: options.requestId }),
@@ -123,21 +123,13 @@ export const createBrokerSdkProbePort = (
     kind: "sdk-probe" as const,
     probe: async (request: CapabilityProbeRequest) => {
       if (
-        request.backend !== "mcp" ||
+        request.backend !== "addin" ||
         request.capabilityId !== invocation.data.capabilityId ||
         request.document.name !== invocation.doc ||
         request.document.docId !== invocation.docId ||
         request.document.docFileId !== invocation.docFileId
       )
         throw new Error("SDK probe differs from its accepted invocation");
-      if (request.document.docId === undefined)
-        return evidence(request, "blocked", {
-          mutation: "none",
-          restoration: "not_applicable",
-          limitation:
-            "This broker currently requires a creationId pin. fileId-only probes remain blocked until the document-identity seam is integrated.",
-        });
-
       const code = probeCode(
         request.capabilityId,
         registered.has(request.capabilityId)
@@ -148,7 +140,9 @@ export const createBrokerSdkProbePort = (
       const requestId = randomUUID();
       const document = {
         name: request.document.name,
-        creationId: request.document.docId,
+        ...(request.document.docId === undefined
+          ? {}
+          : { creationId: request.document.docId }),
         ...(request.document.docFileId === undefined
           ? {}
           : { fileId: request.document.docFileId }),
@@ -157,6 +151,7 @@ export const createBrokerSdkProbePort = (
         requestId,
         code,
         document,
+        activateDocument: false,
       });
       let job: JobView;
       try {

@@ -9,7 +9,7 @@ export interface CapabilityProbeInvocation {
 
 export interface CapabilityProbeRequest {
   readonly capabilityId: string;
-  readonly backend: "mcp";
+  readonly backend: "addin";
   readonly document: Readonly<{
     name: string;
     docId?: string;
@@ -27,7 +27,7 @@ export interface CapabilityProbeEvidence {
   readonly mutation: "none" | "unknown";
   readonly restoration: "not_applicable" | "unknown";
   readonly limitations: readonly string[];
-  readonly backend: "mcp";
+  readonly backend: "addin";
   readonly documentIdentity: CapabilityProbeRequest["document"];
   readonly source: "broker-sdk-probe";
   readonly requestId?: string;
@@ -187,7 +187,7 @@ export const executeCapabilityProbe = async (
     );
   const request: CapabilityProbeRequest = {
     capabilityId,
-    backend: "mcp",
+    backend: "addin",
     document: identityFor(invocation),
   };
   const port = createPort(invocation);
