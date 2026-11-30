@@ -224,6 +224,7 @@ export const main = async (source: SourceFence) => {
           broker,
           clientId,
           sourceRoot: path.resolve(__dirname, "../.."),
+          directory,
         }),
       createCapabilityProbePort: (probeClientId, invocation) =>
         createBrokerSdkProbePort(broker, probeClientId, invocation),
@@ -237,6 +238,7 @@ export const main = async (source: SourceFence) => {
           broker,
           clientId,
           sourceRoot: path.resolve(__dirname, "../.."),
+          directory,
         })
       : undefined;
   let result: unknown;
