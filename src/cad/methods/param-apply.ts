@@ -2,9 +2,7 @@ import type { CadMethodModule, CadSourceReference } from "../types";
 import type { JsonValue } from "../../contracts";
 import {
   cadDocumentPinDefinitions,
-  cadDocumentPinPlan,
   cadDocumentPinSources,
-  cadDocumentPinTypingSources,
   cadDocumentTypingSources,
 } from "./shared/document";
 import {
@@ -112,7 +110,9 @@ const applyMode = (data: JsonValue) => {
 
 const documentDesignTypingSources: readonly CadSourceReference[] =
   cadDocumentTypingSources.filter(({ symbol }) =>
-    ["_CAD_FUSION", "Callable", "_CadProducts"].includes(symbol)
+    ["_CAD_FUSION", "_CAD_PROTOCOL", "Callable", "_CadProducts"].includes(
+      symbol
+    )
   );
 
 const parameterSnapshotContextTypingSources: readonly CadSourceReference[] =
@@ -142,11 +142,10 @@ const paramApplyEntityContextSources = [
 
 export const cadMethod: CadMethodModule = {
   operation: "param.apply",
-  roots: ({ data, document }) => {
+  activateDocument: false,
+  documentBinding: "__swarm_document__",
+  roots: ({ data }) => {
     const mode = applyMode(data);
-    const documentPinPlan = cadDocumentPinPlan(document, {
-      narrowNameCID: true,
-    });
     return [
       "_cad_document_design",
       "_param_apply_plan",
@@ -157,11 +156,9 @@ export const cadMethod: CadMethodModule = {
       expressionValidatorSource(data),
       ...(mode.guard ? [mode.guard] : []),
       mode.writer,
-      ...documentPinPlan.roots,
     ];
   },
-  conditions: ({ document }) =>
-    cadDocumentPinPlan(document, { narrowNameCID: true }).conditions,
+  conditions: {},
   definitions: [
     ...cadDocumentPinDefinitions,
     ...paramApplyEntityContextDefinitions,
@@ -394,7 +391,7 @@ export const cadMethod: CadMethodModule = {
       importName: "re",
     },
   ],
-  buildWrapper: ({ data, document }) => {
+  buildWrapper: ({ data }) => {
     if (
       !isRecord(data) ||
       Object.keys(data).some(
@@ -405,17 +402,11 @@ export const cadMethod: CadMethodModule = {
         "param.apply accepts parameters, overwrite, confirm only"
       );
     const mode = applyMode(data);
-    const documentPinPlan = cadDocumentPinPlan(document, {
-      narrowNameCID: true,
-    });
     const serializedData = JSON.stringify({
       parameters: data["parameters"],
     });
     if (serializedData === undefined)
       throw new Error("param.apply data must be JSON serializable");
-    const serializedPin = JSON.stringify(document);
-    if (serializedPin === undefined)
-      throw new Error("param.apply document pin must be JSON serializable");
 
     const prepareExpression = expressionInputSource(data);
     const expressionValidator = expressionValidatorSource(data);
@@ -423,13 +414,7 @@ export const cadMethod: CadMethodModule = {
     return [
       "import adsk.core",
       "import adsk.fusion",
-      "app = adsk.core.Application.get()",
-      `pin = _cad_document_cast("dict[str, object]", json.loads(${JSON.stringify(serializedPin)}))`,
-      ...documentPinPlan.selectionLines({
-        app: "app",
-        pin: "pin",
-        document: "doc",
-      }),
+      'doc = _cad_document_cast("adsk.core.Document", globals()["__swarm_document__"])',
       "design = _cad_document_design(doc)",
       `data = _cad_document_cast("object", json.loads(${JSON.stringify(serializedData)}))`,
       `parameter_plan = _param_apply_plan(design, data, ${prepareExpression})`,
@@ -442,23 +427,6 @@ export const cadMethod: CadMethodModule = {
   },
   typingSources: [
     ...documentDesignTypingSources,
-    ...cadDocumentPinTypingSources.filter(({ symbol }) =>
-      [
-        "_CAD_PROTOCOL",
-        "_CAD_GENERIC",
-        "_CAD_TYPEVAR",
-        "_CadPinDocumentReferences",
-        "_CadPinDocument",
-        "_CadPinFileDataFile",
-        "_CadPinVersionDataFile",
-        "_CadPinDocumentT",
-        "_CadPinApplicationT",
-        "_CadPinDocuments",
-        "_CadPinApplication",
-        "_CadPinFileIdDocument",
-        "_CadPinVersionDocument",
-      ].includes(symbol)
-    ),
     ...parameterSnapshotContextTypingSources,
     ...cadEntityParameterSnapshotTypingSources,
   ],

@@ -217,6 +217,7 @@ class Document:
     def __init__(self, name, creation_id, design):
         self.name = name
         self.creationId = creation_id
+        self.isValid = True
         self.products = types.SimpleNamespace(
             itemByProductType=lambda value: design if value == "DesignProductType" else None
         )

@@ -7,6 +7,7 @@ import { createCadRuntime } from "../src/cad";
 import { cadMethod } from "../src/cad/methods/param-apply";
 import type { BrokerPort, DocumentPin, JsonValue } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const sourceRoot = resolve(__dirname, "../..");
 const pin: DocumentPin = {
@@ -34,7 +35,16 @@ const runPython = (code: string, setup = "") =>
     ],
     {
       encoding: "utf8",
-      input: JSON.stringify({ code, setup }),
+      input: JSON.stringify({
+        code: preparePinnedPython(
+          code,
+          pin,
+          "capture",
+          false,
+          "__swarm_document__"
+        ).code,
+        setup,
+      }),
       timeout: 15_000,
       maxBuffer: 1024 * 1024,
     }
@@ -62,7 +72,6 @@ test("param.apply executes a forward dependency batch in dependency order", () =
     "def _param_apply_create(",
     "def _param_apply_expression(",
     "def _cad_parameter_numeric_snapshot(",
-    "class _CadPinDocument(_CAD_PROTOCOL)",
     "class _CadProducts(_CAD_PROTOCOL)",
     "def itemByProductType(self, product_type: str, /) -> object | None",
     "JsonRecord: TypeAlias",
@@ -70,10 +79,7 @@ test("param.apply executes a forward dependency batch in dependency order", () =
     "import adsk.core as _EntityCoreTypes",
     "_EntityFusionTypes.Parameter",
     "_EntityCoreTypes.Attribute",
-    "def _cad_document_pin_names(",
-    "def _cad_document_target_identity(",
-    "app.documents",
-    "allDocumentReferences",
+    'doc = _cad_document_cast("adsk.core.Document", globals()["__swarm_document__"])',
   ])
     assert.ok(code.includes(expected), expected);
   assert.doesNotMatch(code, /\bcad_document_pin\b/);
@@ -88,6 +94,11 @@ test("param.apply executes a forward dependency batch in dependency order", () =
     "_EntityNormalizedFilters",
     "_EntityGeometry",
     "_CadItemCollection",
+    "class _CadPinDocument",
+    "def _cad_document_pin_",
+    "def _cad_document_target_identity(",
+    "app.documents",
+    "allDocumentReferences",
     "_param_dependencies",
     "_cad_document_target(",
     "def _cad_document_pin_identity(",
@@ -334,35 +345,50 @@ test("param.apply omits unitless handling for dimensioned inputs and imports cas
   );
 });
 
-test("param.apply selects only the document-pin branches required by the pin", () => {
+test("param.apply consumes Native's exact document binding without a second selection", () => {
   const data = {
     parameters: [{ name: "size", expression: "1 mm", unit: "mm" }],
   };
+  const byName = prepare(data);
   const byFile = prepare(data, {
     ...pin,
     fileId: "file-parameter-apply",
-  }).request.code;
+  });
   const byVersion = prepare(data, {
     ...pin,
     fileId: "file-parameter-apply",
     version: 4,
-  }).request.code;
+  });
 
-  assert.ok(!byFile.includes("def _cad_document_pin_validate_version("));
-  assert.ok(!byFile.includes("def _cad_document_pin_verify_version("));
-  assert.ok(!byFile.includes("versionNumber"));
-  assert.ok(byFile.includes("def _cad_document_pin_validate_file_id("));
-  assert.ok(byFile.includes("def _cad_document_pin_verify_file_id("));
-  assert.ok(byFile.includes("_CAD_TYPEVAR"));
-  assert.ok(byFile.includes("_CadPinApplicationT"));
-
-  assert.ok(!byVersion.includes("def _cad_document_pin_validate_file_id("));
-  assert.ok(!byVersion.includes("def _cad_document_pin_verify_file_id("));
-  assert.ok(byVersion.includes("def _cad_document_pin_validate_version("));
-  assert.ok(byVersion.includes("def _cad_document_pin_verify_version("));
-  assert.ok(byVersion.includes("versionNumber"));
-  assert.ok(byVersion.includes("_CAD_TYPEVAR"));
-  assert.ok(byVersion.includes("_CadPinApplicationT"));
+  for (const prepared of [byName, byFile, byVersion]) {
+    assert.equal(prepared.request.activateDocument, false);
+    assert.equal(prepared.request.documentBinding, "__swarm_document__");
+    assert.ok(
+      prepared.request.code.includes('globals()["__swarm_document__"]')
+    );
+    for (const unnecessary of [
+      "app = adsk.core.Application.get()",
+      "app.documents",
+      "_cad_document_pin_",
+      "_cad_document_target_identity",
+      "class _CadPin",
+      "allDocumentReferences",
+      "_CAD_TYPEVAR",
+      "_CadPinApplicationT",
+    ])
+      assert.ok(!prepared.request.code.includes(unnecessary), unnecessary);
+  }
+  assert.equal(byName.request.code, byFile.request.code);
+  assert.equal(byName.request.code, byVersion.request.code);
+  assert.deepEqual(byFile.request.document, {
+    ...pin,
+    fileId: "file-parameter-apply",
+  });
+  assert.deepEqual(byVersion.request.document, {
+    ...pin,
+    fileId: "file-parameter-apply",
+    version: 4,
+  });
 });
 
 test("param.apply NameCID payloads omit generic selector typing in every mode", async () => {
@@ -377,7 +403,8 @@ test("param.apply NameCID payloads omit generic selector typing in every mode", 
   });
 
   for (const [mode, data] of inputs) {
-    const code = prepare(data).request.code;
+    const prepared = prepare(data);
+    const code = prepared.request.code;
     for (const absent of [
       "_CAD_GENERIC",
       "_CAD_TYPEVAR",
@@ -390,12 +417,16 @@ test("param.apply NameCID payloads omit generic selector typing in every mode", 
       'cast("_CadPinApplication',
     ])
       assert.ok(!code.includes(absent), `${mode}: ${absent}`);
-    assert.ok(code.includes("app = adsk.core.Application.get()"), mode);
+    assert.equal(prepared.request.activateDocument, false);
+    assert.equal(prepared.request.documentBinding, "__swarm_document__");
+    assert.ok(code.includes('globals()["__swarm_document__"]'), mode);
+    assert.ok(!code.includes("app = adsk.core.Application.get()"), mode);
     assert.match(
       code,
-      /def _cad_document_target_identity\(documents: '?list\[_CadPinDocument\]'?/
+      /doc = _cad_document_cast\("adsk\.core\.Document", globals\(\)\["__swarm_document__"\]\)/
     );
-    assert.ok(code.includes("allDocumentReferences"), mode);
+    assert.ok(!code.includes("_cad_document_target_identity"), mode);
+    assert.ok(!code.includes("allDocumentReferences"), mode);
     await admission.check(admission.prepare(code));
   }
 });
@@ -789,10 +820,7 @@ test("param.apply rejects caller checkpoint data and resolves the exact target",
     'target.creationId = "different-creation"'
   );
   assert.equal(mismatch.status, 0, mismatch.stdout + mismatch.stderr);
-  assert.match(
-    JSON.parse(mismatch.stdout).error,
-    /doc-id mismatch for document Parameter apply fixture/
-  );
+  assert.match(JSON.parse(mismatch.stdout).error, /DOCUMENT_IDENTITY_MISMATCH/);
 });
 
 test("param.apply rejects a caller checkpoint before broker submission", async () => {
