@@ -8,6 +8,7 @@ import test, { after } from "node:test";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const root = process.cwd();
 const source = readFileSync(
@@ -45,7 +46,7 @@ const imagePath = (name: string, bytes = "image fixture") => {
   return path;
 };
 
-const pythonHarness = (code: string) => `
+const pythonHarness = (code: string, nativeEnvelope = false) => `
 import contextlib, io, json, sys, types
 
 adsk = types.ModuleType("adsk")
@@ -55,7 +56,12 @@ adsk.core = types.ModuleType("adsk.core")
 class Document:
     name = ${JSON.stringify(pin.name)}
     creationId = ${JSON.stringify(pin.creationId)}
+    isValid = True
+    dataFile = None
     allDocumentReferences = types.SimpleNamespace(count=0)
+    def activate(self):
+        app.activeDocument = self
+        return True
 
 document = Document()
 class Documents:
@@ -65,24 +71,32 @@ class Documents:
             raise IndexError(index)
         return document
 
-app = types.SimpleNamespace(documents=Documents())
+app = types.SimpleNamespace(documents=Documents(), activeDocument=None)
 adsk.core.Application = types.SimpleNamespace(get=lambda: app)
 sys.modules.update({"adsk": adsk, "adsk.core": adsk.core})
 
 captured = io.StringIO()
+scope = {}
 try:
     with contextlib.redirect_stdout(captured):
-        exec(compile(${JSON.stringify(code)}, "<view-compare>", "exec"), {})
+        exec(compile(${JSON.stringify(code)}, "<view-compare>", "exec"), scope)
     outcome = {"result": json.loads(captured.getvalue())}
+    ${
+      nativeEnvelope
+        ? 'outcome["nativeResult"] = json.loads(scope["_mcp_result"])'
+        : ""
+    }
 except Exception as error:
     outcome = {"errorType": type(error).__name__, "error": str(error)}
 print(json.dumps(outcome, allow_nan=False))
 `;
 
-const runPython = (code: string) =>
-  spawnSync("python3", ["-I", "-S", "-B", "-c", pythonHarness(code)], {
-    encoding: "utf8",
-  });
+const runPython = (code: string, nativeEnvelope = false) =>
+  spawnSync(
+    "python3",
+    ["-I", "-S", "-B", "-c", pythonHarness(code, nativeEnvelope)],
+    { encoding: "utf8" }
+  );
 
 const runInput = (data: JsonValue) => {
   const prepared = prepare(data);
@@ -97,6 +111,38 @@ const runInput = (data: JsonValue) => {
     },
   };
 };
+
+test("view.compare disables Native caller-result capture without changing stdout", () => {
+  const left = imagePath("no-result-left.png");
+  const right = imagePath("no-result-right.png");
+  const prepared = prepare({ left, right });
+  assert.equal(prepared.request.resultMode, "none");
+
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode ?? "capture"
+  );
+  assert.match(native.code, /"returnValue": None/);
+  assert.doesNotMatch(native.code, /_swarm_scope\.(?:get)|_swarm_scope\[/);
+  const execution = runPython(native.code, true);
+  assert.equal(execution.status, 0, execution.stderr);
+  const outcome = JSON.parse(execution.stdout) as {
+    result: Record<string, unknown>;
+    nativeResult: Record<string, unknown>;
+  };
+  assert.equal(outcome.result["mode"], "pair");
+  assert.equal((outcome.result["images"] as unknown[]).length, 2);
+  assert.deepEqual(Object.keys(outcome.nativeResult).sort(), [
+    "document",
+    "pid",
+    "returnValue",
+    "swarmSourceHash",
+  ]);
+  assert.equal(outcome.nativeResult["swarmSourceHash"], prepared.sourceHash);
+  assert.deepEqual(outcome.nativeResult["document"], pin);
+  assert.equal(outcome.nativeResult["returnValue"], null);
+});
 
 test("view.compare emits only its file-pair and exact document-pin payload", () => {
   const left = imagePath("before.png", "before image");

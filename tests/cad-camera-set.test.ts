@@ -7,6 +7,7 @@ import test from "node:test";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 type CameraSetFixture = {
   document: DocumentPin;
@@ -33,6 +34,65 @@ const prepare = (data: JsonValue, document: DocumentPin = fixture.document) =>
     document,
     requestId: "camera-set-offline",
   });
+
+test("camera.set selects a Native envelope without caller-result lookup", async () => {
+  const prepared = prepare({
+    projection: "orthographic",
+    extents: ["300 mm", "200 mm"],
+  });
+  assert.equal(prepared.request.resultMode, "none");
+  assert.match(prepared.request.code, /print\(json\.dumps\(/);
+  assert.match(
+    prepared.request.code,
+    /def _camera_set_commit_without_finish\(/
+  );
+  assert.match(
+    prepared.request.code,
+    /_camera_set_commit_without_finish\(viewport, doc, before, prepared, _camera_set_apply_orthographic\)/
+  );
+  assert.doesNotMatch(
+    prepared.request.code,
+    /def _camera_set_commit\(|def _camera_set_finish_(?:fit|orientation)\(/
+  );
+  assert.doesNotMatch(
+    prepared.request.code,
+    /_camera_set_finish_(?:fit|orientation)|, finish, view, fit/
+  );
+  assert.match(prepared.request.code, /_restore_camera_apply\(/);
+  assert.match(
+    prepared.request.code,
+    /_restore_camera_validate\(doc, before\)/
+  );
+
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode
+  );
+  assert.doesNotMatch(
+    native.code,
+    /str\(_swarm_scope\["_mcp_result"\]\) if _swarm_scope\.get\("_mcp_result"\)/
+  );
+  assert.doesNotMatch(native.code, /_swarm_scope\.get\("_mcp_result"\)/);
+  assert.match(native.code, /def _camera_set_commit_without_finish\(/);
+  assert.doesNotMatch(
+    native.code,
+    /def _camera_set_commit\(|def _camera_set_finish_(?:fit|orientation)\(/
+  );
+  assert.doesNotMatch(
+    native.code,
+    /_camera_set_finish_(?:fit|orientation)|, finish, view, fit/
+  );
+  assert.match(native.code, /"returnValue": None/);
+  assert.match(native.code, /_mcp_result = _swarm_json\.dumps\(/);
+  assert.match(native.code, /_swarm_assert_target\(\)/);
+  assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
+
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(native.code));
+});
 
 const pythonHarness = (code: string, setup = "") => `
 import contextlib, io, json, math, re, sys, types
@@ -839,7 +899,16 @@ test("camera.set validates pose before mutation and rolls back failed assignment
   );
   assert.equal(mismatchOutput.writes, 0);
 
-  const projection = prepare(fixture.perspective);
+  const projection = prepare({
+    projection: "perspective",
+    perspectiveAngle: "45 deg",
+    eye: ["120 mm", "-90 mm", "100 mm"],
+    target: ["0 mm", "0 mm", "0 mm"],
+    up: [0, 0, 1],
+  });
+  assert.ok(
+    projection.request.code.includes("def _camera_set_commit_without_finish(")
+  );
   const failed = runPython(
     projection.request.code,
     "viewport.fail_write_at = 2"

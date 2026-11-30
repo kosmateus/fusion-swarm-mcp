@@ -29,6 +29,8 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
     "document",
     "timeoutMs",
     "resultMode",
+    "activateDocument",
+    "documentBinding",
   ]);
   const document = record(value["document"], [
     "name",
@@ -44,6 +46,8 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
   const version = document["version"];
   const timeoutMs = value["timeoutMs"];
   const resultMode = value["resultMode"];
+  const activateDocument = value["activateDocument"];
+  const documentBinding = value["documentBinding"];
   if (/\s/.test(creationId) || creationId.startsWith("-"))
     throw new TypeError("document.creationId must be an exact identity");
   if (fileId !== undefined) {
@@ -77,6 +81,14 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
     resultMode !== "none"
   )
     throw new TypeError("resultMode must be capture or none");
+  if (activateDocument !== undefined && typeof activateDocument !== "boolean")
+    throw new TypeError("activateDocument must be boolean");
+  if (documentBinding !== undefined) {
+    if (documentBinding !== "__swarm_document__")
+      throw new TypeError("documentBinding must be __swarm_document__");
+    if (activateDocument !== false)
+      throw new TypeError("documentBinding requires activateDocument: false");
+  }
   return Object.freeze({
     requestId,
     code,
@@ -90,5 +102,7 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
     ...(resultMode === "capture" || resultMode === "none"
       ? { resultMode }
       : {}),
+    ...(typeof activateDocument === "boolean" ? { activateDocument } : {}),
+    ...(documentBinding === "__swarm_document__" ? { documentBinding } : {}),
   });
 };
