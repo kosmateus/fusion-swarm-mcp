@@ -45,7 +45,8 @@ import type {
 } from "./types";
 
 const sourceFile = "src/cad/measure-volume.py";
-const operation = "measure.volume";
+export const cadObservedMeasureVolumeOperation = "measure.volume";
+const operation = cadObservedMeasureVolumeOperation;
 
 const record = (
   value: JsonValue | undefined

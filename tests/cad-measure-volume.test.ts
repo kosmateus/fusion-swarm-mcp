@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
-import type { JsonValue } from "../src/contracts";
+import type { ExecuteRequest, JobView, JsonValue } from "../src/contracts";
 import { createCadRuntime } from "../src/cad/compiler";
 import {
+  cadObservedMeasureVolumeOperation,
   createCadMeasureVolumeObservedPlanner,
   cadMeasureVolumeSourcePlan,
 } from "../src/cad/measure-volume";
+import { createCadObservedAdmission } from "../src/cad/observed-admission";
 import {
   cadObservedChildRequestId,
+  type CadObservationJournal,
   type CadObservedRoot,
 } from "../src/cad/observed-advance";
 import { createCadObservedBuildFence } from "../src/cad/observed-build";
@@ -934,4 +938,103 @@ test("prepared token references resolve component and occurrence scopes", async 
   const certificate = await admission.check(admission.prepare(code));
   assert.equal(certificate.report.status, "passed");
   certificate.fence(code);
+});
+
+test("measure.volume advances through host-owned observed admission by operation ID", async () => {
+  const hash = (source: string): string =>
+    createHash("sha256").update(source).digest("hex");
+  const root = {
+    ...observedRoot({ ref: "Part" }),
+    buildId: hash("measure-volume-host-build"),
+  };
+  const build = createCadObservedBuildFence(root.buildId);
+  const planner = createCadMeasureVolumeObservedPlanner({
+    sourceRoot: process.cwd(),
+    build,
+  });
+  const journal = (): CadObservationJournal => {
+    const records = new Map<string, JsonValue>();
+    return {
+      read: async (key) => records.get(key),
+      create: async (key, value) => {
+        if (records.has(key)) return false;
+        records.set(key, value);
+        return true;
+      },
+    };
+  };
+  const jobs = new Map<string, JobView>();
+  const submitted: ExecuteRequest[] = [];
+  const alias = JSON.stringify({
+    query: { kind: "body", filters: { name: "BodyB" } },
+  });
+  const broker = {
+    submit: async (_clientId: string, request: ExecuteRequest) => {
+      submitted.push(request);
+      const result = request.code.includes("_cad_alias_snapshot")
+        ? aliasObservation(root, { Part: alias })
+        : {
+            stdout: JSON.stringify({ value: 1.25 }),
+            stderr: "",
+            returnValue: null,
+          };
+      const job: JobView = {
+        id: `job-${jobs.size}`,
+        requestId: request.requestId,
+        state: "succeeded",
+        sourceHash: hash(request.code),
+        result,
+      };
+      jobs.set(job.requestId, job);
+      return job;
+    },
+    get: async (_clientId: string, requestId: string) => {
+      const job = jobs.get(requestId);
+      if (!job) throw new Error("NOT_FOUND");
+      return job;
+    },
+  };
+  const admission = createCadObservedAdmission({
+    buildId: root.buildId,
+    journal: journal(),
+    contexts: journal(),
+    broker,
+    planners: new Map([[cadObservedMeasureVolumeOperation, planner]]),
+    assertOwner: () => {},
+  });
+  const input = {
+    requestId: root.requestId,
+    ...root.input,
+  };
+
+  const observationStep = await admission.advance(root.clientId, input);
+  assert.equal(observationStep.state, "pending");
+  assert.equal(
+    (await admission.advance(root.clientId, input)).state,
+    "observed"
+  );
+  const execution = await admission.advance(root.clientId, input);
+  assert.equal(execution.state, "pending");
+  assert.equal(submitted.length, 2);
+
+  const observation = submitted[0]!;
+  assert.match(observation.code, /_cad_alias_snapshot/);
+  assert.doesNotMatch(observation.code, /_reference_query_candidates_for_plan/);
+  assert.deepEqual(observation.document, root.input.document);
+  assert.equal(observation.resultMode, "none");
+  assert.equal(observation.activateDocument, false);
+  assert.equal(hash(observation.code), observationStep.job.sourceHash);
+
+  const finalRequest = submitted[1]!;
+  assert.equal(finalRequest.requestId, execution.job.requestId);
+  assert.deepEqual(finalRequest.document, root.input.document);
+  assert.equal(finalRequest.resultMode, "none");
+  assert.equal(finalRequest.activateDocument, false);
+  assert.match(finalRequest.code, /_reference_query_candidates_for_plan_0/);
+  assert.doesNotMatch(finalRequest.code, /def _entity_query\(/);
+  assert.equal(hash(finalRequest.code), execution.job.sourceHash);
+  assert.equal(
+    (await admission.advance(root.clientId, input)).state,
+    "finished"
+  );
 });

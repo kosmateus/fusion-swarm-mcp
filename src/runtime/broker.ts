@@ -23,6 +23,10 @@ import {
   cadObservedMaterialPropertiesOperation,
   createCadObservedMaterialPropertiesPlanner,
 } from "../cad/observed-material-properties";
+import {
+  cadObservedMeasureVolumeOperation,
+  createCadMeasureVolumeObservedPlanner,
+} from "../cad/measure-volume";
 import { claimBrokerLifetime } from "../lifecycle";
 import { listenBrokerIpc, resolveBrokerIpcEndpoint } from "../ipc";
 import { prepareNativeRuntime } from "../native/runtime";
@@ -190,6 +194,13 @@ export const startBrokerRuntime = async (options: {
         [
           cadObservedMaterialPropertiesOperation,
           createCadObservedMaterialPropertiesPlanner({
+            sourceRoot: root,
+            build: observedBuild,
+          }),
+        ],
+        [
+          cadObservedMeasureVolumeOperation,
+          createCadMeasureVolumeObservedPlanner({
             sourceRoot: root,
             build: observedBuild,
           }),
