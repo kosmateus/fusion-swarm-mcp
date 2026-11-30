@@ -85,14 +85,6 @@ export const cadMethod: CadMethodModule = {
       guard: "_ANIMATION_INSPECT_TYPE_CHECKING",
       typeOnly: true,
     },
-    {
-      id: "animation.inspect.type.adsk-fusion",
-      filename,
-      symbol: "adsk",
-      importName: "adsk.fusion",
-      guard: "_ANIMATION_INSPECT_TYPE_CHECKING",
-      typeOnly: true,
-    },
   ],
   buildWrapper: ({ data, document }) => {
     const storyboard = storyboardReference(data);
@@ -103,11 +95,9 @@ export const cadMethod: CadMethodModule = {
 
     return [
       "from typing import cast",
-      "import adsk.core",
       "import adsk.fusion",
       "import json",
-      'doc = cast("adsk.core.Document", globals()["__swarm_document__"])',
-      `print(json.dumps(_animation_inspect(doc, ${storyboard.index}), allow_nan=False))`,
+      `print(json.dumps(_animation_inspect(cast("adsk.core.Document", globals()["__swarm_document__"]), ${storyboard.index}), allow_nan=False))`,
       "",
     ].join("\n");
   },

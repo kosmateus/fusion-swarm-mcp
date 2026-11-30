@@ -50,6 +50,12 @@ test("prepared animation.inspect payload uses only the checked document handle a
   assert.equal(prepared.request.documentBinding, "__swarm_document__");
 
   const code = prepared.request.code;
+  assert.ok(
+    code.includes(
+      '_animation_inspect(cast("adsk.core.Document", globals()["__swarm_document__"]), 0)'
+    )
+  );
+  assert.ok(!code.includes("doc ="));
   for (const unnecessary of [
     "def _animation_native(",
     "def _animation_list(",
@@ -76,7 +82,7 @@ test("prepared animation.inspect payload uses only the checked document handle a
   assert.equal(inspection.status, 0, inspection.stderr);
   assert.deepEqual(JSON.parse(inspection.stdout), {
     functions: ["_animation_inspect"],
-    assignments: ["_ANIMATION_LIMITATIONS", "doc"],
+    assignments: ["_ANIMATION_LIMITATIONS"],
     moduleGuards: ["TYPE_CHECKING"],
     handlerNestedDefinitions: [],
     classes: [],
@@ -85,8 +91,6 @@ test("prepared animation.inspect payload uses only the checked document handle a
       "from typing import TYPE_CHECKING",
       "from typing import cast",
       "import adsk.core",
-      "import adsk.core",
-      "import adsk.fusion",
       "import adsk.fusion",
       "import json",
     ],
