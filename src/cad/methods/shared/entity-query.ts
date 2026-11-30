@@ -61,6 +61,220 @@ const geometryDefinitions: readonly CadSourceDefinition[] = geometryKinds.map(
   })
 );
 
+const referenceFilterDependencies: Readonly<Record<string, readonly string[]>> =
+  {
+    _reference_query_filter_fields: ["_entity_json_object"],
+    _reference_query_filter_name: ["_entity_name_filter"],
+    _reference_query_filter_attributes: ["_entity_attribute_filters"],
+    _reference_query_filter_geometry: ["_entity_geometry_filter"],
+    _reference_query_filter_nonnegative_interval: [
+      "_entity_interval_limits",
+      "_reference_query_context_length",
+    ],
+    _reference_query_filter_signed_interval: [
+      "_entity_interval_limits",
+      "_reference_query_context_length",
+    ],
+    _reference_query_context_length: ["_cad_cast"],
+    _reference_query_context_angle: ["_cad_cast"],
+    _reference_query_context_point: ["_cad_cast"],
+    _reference_query_filter_tolerance: ["_reference_query_context_length"],
+    _reference_query_filter_angle_tolerance: ["_reference_query_context_angle"],
+    _reference_query_filter_validate_tolerances: ["math"],
+    _reference_query_filter_axis: ["_cad_direction"],
+    _reference_query_filter_position: [
+      "_cad_xyz",
+      "_reference_query_context_point",
+    ],
+    _reference_query_filter_bbox: [
+      "_cad_xyz",
+      "_entity_fields",
+      "_entity_json_object",
+      "_reference_query_context_point",
+    ],
+    _reference_query_filter_level: [
+      "_entity_fields",
+      "_entity_json_object",
+      "_reference_query_filter_signed_interval",
+    ],
+    _reference_query_filter_adjacency_fields: [
+      "_entity_fields",
+      "_entity_json_object",
+    ],
+    _reference_query_filter_name_reasons: ["_entity_name_reasons"],
+    _reference_query_filter_attributes_reasons: ["_entity_attribute_reasons"],
+    _reference_query_filter_geometry_reasons: ["_entity_geometry_type_reasons"],
+    _reference_query_filter_radius_reasons: ["_cad_cast", "_entity_in", "math"],
+    _reference_query_filter_length_reasons: [
+      "_cad_cast",
+      "_entity_in",
+      "_entity_quantity",
+    ],
+    _reference_query_filter_axis_reasons: ["_cad_direction", "math"],
+    _reference_query_filter_position_reasons: [
+      "_entity_axis_position_distance",
+      "_entity_plane_position_distance",
+      "_entity_point_position_distance",
+      "_entity_position_delta",
+    ],
+    _reference_query_filter_bbox_reasons: [
+      "_entity_bbox_inside",
+      "_entity_bbox_intersects",
+    ],
+    _reference_query_filter_level_reasons: [
+      "_entity_in",
+      "_entity_level_center",
+      "_entity_level_endpoint",
+    ],
+    _reference_query_filter_adjacency_reasons: [
+      "_cad_cast",
+      "_entity_in",
+      "_entity_neighbors",
+    ],
+    _reference_query_filter_geometry_expected: [],
+  };
+
+const referenceFilterDefinitions: readonly CadSourceDefinition[] =
+  Object.entries(referenceFilterDependencies).map(([symbol, dependencies]) => ({
+    symbol,
+    sourceId: `shared.entity-query.reference-filter.${symbol}`,
+    dependencies: dependencies.map((dependency) => ({ symbol: dependency })),
+  }));
+
+const referenceCandidateDependencies: Readonly<
+  Record<string, readonly string[]>
+> = {
+  _reference_query_scope_root: ["_cad_cast"],
+  _reference_query_scope: [
+    "_cad_context_scope",
+    "_entity_fields",
+    "_entity_json_object",
+  ],
+  _reference_query_context_resolve: ["_cad_cast"],
+  _reference_query_context_ref: ["_cad_cast"],
+  _reference_query_context_root: ["_cad_cast"],
+  _reference_query_context_design: ["_cad_cast"],
+  _reference_query_entity_valid: [],
+  _reference_query_geometry: [],
+  _reference_query_geometry_type: ["_cad_type", "_reference_query_geometry"],
+  _reference_query_geometry_member: ["_reference_query_geometry"],
+  _reference_query_entity_length: ["_cad_cast"],
+  _reference_query_entity_bounds: ["_cad_cast", "_cad_xyz", "_entity_xyz"],
+  _reference_query_entity_bounds_sketch: [
+    "_cad_cast",
+    "_cad_xyz",
+    "_entity_sketch_model_point",
+    "_entity_xyz",
+  ],
+  _reference_query_entity_bounds_profile: [
+    "_cad_cast",
+    "_cad_xyz",
+    "_entity_sketch_model_point",
+    "_entity_xyz",
+  ],
+  _reference_query_entity_vector: [
+    "_cad_cast",
+    "_cad_direction",
+    "_cad_xyz",
+    "_entity_xyz",
+    "_reference_query_geometry_member",
+  ],
+  _reference_query_entity_position: [
+    "_cad_xyz",
+    "_entity_xyz",
+    "_reference_query_geometry_member",
+  ],
+  _reference_query_validate_kind: [],
+  _reference_query_validate_group_by: ["_cad_cast"],
+  _reference_query_assert_identity: ["_cad_cast"],
+  _reference_query_filter_nested_adjacency: ["_entity_json_object"],
+  _reference_query_target_reference: ["_entity_json_object"],
+  _reference_query_scope_body: [
+    "_cad_cast",
+    "_cad_context_scope",
+    "_cad_owner",
+    "_entity_fields",
+    "_entity_json_object",
+    "_reference_query_context_resolve",
+    "_reference_query_target_reference",
+  ],
+  _reference_query_scope_feature: [
+    "_cad_cast",
+    "_cad_context_scope",
+    "_cad_owner",
+    "_entity_fields",
+    "_entity_json_object",
+    "_reference_query_context_resolve",
+    "_reference_query_target_reference",
+  ],
+  _reference_query_instances: ["_cad_items", "_reference_query_context_root"],
+  _reference_query_candidates_single: [],
+  _reference_query_candidates_instances: [
+    "_cad_items",
+    "_reference_query_instances",
+  ],
+  _reference_query_target_candidates_single: [],
+  _reference_query_target_candidates_instances: [
+    "_cad_items",
+    "_reference_query_instances",
+  ],
+  _reference_query_topology_candidates: [
+    "_cad_cast",
+    "_cad_items",
+    "_cad_context_proxy",
+    "_cad_entity_candidate_bodies",
+  ],
+  _reference_query_candidates_body: [
+    "_cad_context_proxy",
+    "_cad_entity_candidate_bodies",
+  ],
+  _reference_query_candidates_member: [
+    "_cad_cast",
+    "_cad_context_proxy",
+    "_cad_items",
+  ],
+  _reference_query_candidates_profile: ["_cad_context_proxy", "_cad_items"],
+  _reference_query_candidates_point: ["_cad_context_proxy", "_cad_items"],
+  _reference_query_candidates_parameter: [
+    "_cad_items",
+    "_reference_query_context_design",
+  ],
+  _reference_query_candidates_occurrence_scoped: [
+    "_cad_items",
+    "_reference_query_context_root",
+  ],
+  _reference_query_candidates_occurrence_instances: [],
+  _reference_query_candidates_target_body: ["_cad_context_proxy"],
+  _reference_query_candidates_target_feature: ["_cad_context_proxy"],
+  _reference_query_candidates_target_feature_collection: [
+    "_cad_cast",
+    "_cad_context_proxy",
+    "_cad_items",
+  ],
+  _reference_query_candidates_target_body_topology: [
+    "_cad_cast",
+    "_cad_context_proxy",
+    "_cad_items",
+  ],
+  _reference_query_candidates_target_feature_topology: [
+    "_cad_cast",
+    "_cad_context_proxy",
+    "_cad_items",
+  ],
+  _reference_query_candidates_target_invalid_body: [],
+  _reference_query_candidates_target_invalid_feature: [],
+  _reference_query_candidates_invalid_kind: [],
+};
+
+const referenceCandidateDefinitions: readonly CadSourceDefinition[] =
+  Object.entries(referenceCandidateDependencies).map(
+    ([symbol, dependencies]) => ({
+      symbol,
+      sourceId: `shared.entity-query.reference-candidate.${symbol}`,
+      dependencies: dependencies.map((dependency) => ({ symbol: dependency })),
+    })
+  );
+
 export const cadEntityQueryFacetDefinitions: readonly CadSourceDefinition[] = [
   ...geometryDefinitions,
   {
@@ -190,6 +404,8 @@ export const cadEntityQueryFacetTypingSources: readonly CadSourceReference[] = [
 
 export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
   ...cadEntityQueryFacetDefinitions,
+  ...referenceFilterDefinitions,
+  ...referenceCandidateDefinitions,
   ...cadEntityStatisticsDefinitions,
   {
     symbol: "enum",
@@ -344,6 +560,7 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
       { symbol: "_cad_items" },
       { symbol: "_cad_unique" },
       { symbol: "_entity_matrix" },
+      { symbol: "_reference_query_context_root" },
     ],
   },
   {
@@ -355,6 +572,7 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
       { symbol: "_cad_items" },
       { symbol: "_cad_unique" },
       { symbol: "_entity_occurrence_matrix" },
+      { symbol: "_reference_query_context_root" },
     ],
   },
   {
@@ -412,6 +630,8 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
       { symbol: "_entity_json_object" },
       { symbol: "_entity_matrix" },
       { symbol: "_entity_sketch_model_point" },
+      { symbol: "_reference_query_context_ref" },
+      { symbol: "_reference_query_context_resolve" },
       { symbol: "json" },
     ],
   },
@@ -425,6 +645,8 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
       { symbol: "_entity_inverse" },
       { symbol: "_entity_multiply" },
       { symbol: "_entity_owner_matrix" },
+      { symbol: "_reference_query_context_ref" },
+      { symbol: "_reference_query_context_root" },
     ],
   },
   {
@@ -477,16 +699,23 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
     sourceId: "shared.entity-query.entity-filters",
     dependencies: [
       { symbol: "_ENTITY_TYPES" },
-      { symbol: "_cad_cast" },
-      { symbol: "_cad_direction" },
-      { symbol: "_cad_xyz" },
-      { symbol: "_entity_attribute_filters" },
-      { symbol: "_entity_fields" },
       { symbol: "_entity_interval" },
-      { symbol: "_entity_json_object" },
-      { symbol: "_entity_name_filter" },
-      { symbol: "_entity_geometry_filter" },
-      { symbol: "math" },
+      ...[
+        "_reference_query_filter_adjacency_fields",
+        "_reference_query_filter_angle_tolerance",
+        "_reference_query_filter_attributes",
+        "_reference_query_filter_axis",
+        "_reference_query_filter_bbox",
+        "_reference_query_filter_fields",
+        "_reference_query_filter_geometry",
+        "_reference_query_filter_level",
+        "_reference_query_filter_name",
+        "_reference_query_filter_nonnegative_interval",
+        "_reference_query_filter_position",
+        "_reference_query_filter_signed_interval",
+        "_reference_query_filter_tolerance",
+        "_reference_query_filter_validate_tolerances",
+      ].map((symbol) => ({ symbol })),
     ],
   },
   {
@@ -534,35 +763,29 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
       { symbol: "_cad_cast" },
       { symbol: "_cad_items" },
       { symbol: "_cad_kind" },
-      { symbol: "adsk" },
     ],
   },
   {
     symbol: "_entity_reasons",
     sourceId: "shared.entity-query.entity-reasons",
     dependencies: [
-      { symbol: "_entity_name_reasons" },
-      { symbol: "_entity_position_delta" },
-      { symbol: "_entity_plane_position_distance" },
-      { symbol: "_entity_axis_position_distance" },
-      { symbol: "_entity_point_position_distance" },
-      { symbol: "_entity_bbox_inside" },
-      { symbol: "_entity_bbox_intersects" },
-      { symbol: "_entity_level_center" },
-      { symbol: "_entity_level_endpoint" },
-      { symbol: "_entity_geometry_type_reasons" },
       { symbol: "_ENTITY_TYPES" },
       { symbol: "_cad_cast" },
-      { symbol: "_cad_context_proxy" },
-      { symbol: "_cad_direction" },
-      { symbol: "_entity_attribute_reasons" },
       { symbol: "_entity_bounds" },
       { symbol: "_entity_describe" },
       { symbol: "_entity_geometry" },
-      { symbol: "_entity_in" },
-      { symbol: "_entity_neighbors" },
-      { symbol: "_entity_quantity" },
-      { symbol: "math" },
+      ...[
+        "_reference_query_filter_attributes_reasons",
+        "_reference_query_filter_adjacency_reasons",
+        "_reference_query_filter_axis_reasons",
+        "_reference_query_filter_bbox_reasons",
+        "_reference_query_filter_geometry_reasons",
+        "_reference_query_filter_level_reasons",
+        "_reference_query_filter_length_reasons",
+        "_reference_query_filter_name_reasons",
+        "_reference_query_filter_position_reasons",
+        "_reference_query_filter_radius_reasons",
+      ].map((symbol) => ({ symbol })),
     ],
   },
   {
@@ -605,21 +828,38 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
     ],
   },
   {
-    symbol: "_entity_resolve_reference",
-    sourceId: "shared.entity-query.entity-resolve-reference",
+    symbol: "_entity_resolve_reference_impl",
+    sourceId: "shared.entity-query.entity-resolve-reference-impl",
     dependencies: [
       { symbol: "_cad_cast" },
       { symbol: "_cad_unique" },
       { symbol: "_entity_fields" },
       { symbol: "_entity_json_object" },
-      { symbol: "_entity_query" },
       { symbol: "json" },
+    ],
+  },
+  {
+    symbol: "_entity_resolve_reference",
+    sourceId: "shared.entity-query.entity-resolve-reference",
+    dependencies: [
+      { symbol: "_entity_resolve_reference_impl" },
+      { symbol: "_entity_query" },
     ],
   },
 ] as const;
 
 export const cadEntityQuerySources: readonly CadSourceReference[] = [
   ...cadEntityQueryFacetSources,
+  ...referenceFilterDefinitions.map(({ symbol, sourceId: id }) => ({
+    id,
+    filename,
+    symbol,
+  })),
+  ...referenceCandidateDefinitions.map(({ symbol, sourceId: id }) => ({
+    id,
+    filename,
+    symbol,
+  })),
   ...cadEntityStatisticsSources,
   {
     id: "shared.entity-query.group-rows",
@@ -866,6 +1106,11 @@ export const cadEntityQuerySources: readonly CadSourceReference[] = [
     id: "shared.entity-query.entity-query",
     filename,
     symbol: "_entity_query",
+  },
+  {
+    id: "shared.entity-query.entity-resolve-reference-impl",
+    filename,
+    symbol: "_entity_resolve_reference_impl",
   },
   {
     id: "shared.entity-query.entity-resolve-reference",

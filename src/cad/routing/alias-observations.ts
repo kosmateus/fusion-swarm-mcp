@@ -114,7 +114,11 @@ export const discoverCadReferenceObservations = (
     if (Object.hasOwn(value, "query")) {
       const query = value["query"];
       // Invalid queries are still a query capability; execution owns validation.
-      queries.push(query ?? null);
+      queries.push(
+        record(query) && requiredKind && !Object.hasOwn(query, "kind")
+          ? { ...query, kind: requiredKind }
+          : (query ?? null)
+      );
       if (!record(query)) return;
       const scope = record(query["scope"]) ? query["scope"] : query;
       for (const key of ["component", "occurrence", "body", "feature"])
