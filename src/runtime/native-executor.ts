@@ -35,7 +35,11 @@ interface ExecutionRecord {
   binding: PhysicalTurnBinding;
   wireHash: string;
   admissionHash?: string;
-  admissionContext?: { readonly buildId: string; readonly contextHash: string };
+  admissionContext?: {
+    readonly buildId: string;
+    readonly contextHash: string;
+    readonly operationInputHash?: string;
+  };
   quarantinedCreationIds?: readonly string[];
   outcome?: TerminalExecution;
   notDispatched?: true;
@@ -77,6 +81,7 @@ export const createNativeExecutor = (options: {
     | {
         readonly buildId: string;
         readonly contextHash: string;
+        readonly operationInputHash?: string;
         readonly typeCheckPrelude?: string;
       }
     | undefined
@@ -107,6 +112,7 @@ export const createNativeExecutor = (options: {
       admissionContext?: {
         readonly buildId: string;
         readonly contextHash: string;
+        readonly operationInputHash?: string;
       };
       typeCheckPrelude?: string;
       sourceHash: string;
@@ -255,7 +261,9 @@ export const createNativeExecutor = (options: {
       if (
         context &&
         (!/^[a-f0-9]{64}$/.test(context.buildId) ||
-          context.contextHash !== hash(context.typeCheckPrelude ?? ""))
+          context.contextHash !== hash(context.typeCheckPrelude ?? "") ||
+          (context.operationInputHash !== undefined &&
+            !/^[a-f0-9]{64}$/.test(context.operationInputHash)))
       )
         throw new Error("Trusted Python admission context hash changed");
       const wrapper = preparePinnedPython(
@@ -280,6 +288,9 @@ export const createNativeExecutor = (options: {
               admissionContext: {
                 buildId: context.buildId,
                 contextHash: context.contextHash,
+                ...(context.operationInputHash === undefined
+                  ? {}
+                  : { operationInputHash: context.operationInputHash }),
               },
               ...(context.typeCheckPrelude === undefined
                 ? {}

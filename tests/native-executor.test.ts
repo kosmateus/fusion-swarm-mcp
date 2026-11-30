@@ -700,6 +700,7 @@ test("real checker → private journal → Native protocol → Python → bound 
     resolveAdmissionContext: async () => ({
       buildId: "a".repeat(64),
       contextHash: createHash("sha256").update(contextPrelude).digest("hex"),
+      operationInputHash: "c".repeat(64),
       typeCheckPrelude: contextPrelude,
     }),
   });
@@ -771,6 +772,10 @@ test("real checker → private journal → Native protocol → Python → bound 
   assert.equal(
     contextRecord.admissionContext.contextHash,
     createHash("sha256").update(contextPrelude).digest("hex")
+  );
+  assert.equal(
+    contextRecord.admissionContext.operationInputHash,
+    "c".repeat(64)
   );
   assert.equal(
     contextRecord.wireHash,

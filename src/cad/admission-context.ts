@@ -1,11 +1,17 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   decodeExecuteRequest,
+  decodeOperationRequest,
   hostOperationRequestId,
   isHostOperationRequestId,
 } from "../contracts";
-import type { BrokerPort, ExecuteRequest, JsonValue } from "../contracts";
+import type {
+  BrokerPort,
+  ExecuteRequest,
+  JsonValue,
+  OperationRequest,
+} from "../contracts";
 import type { CadObservationJournal } from "./observed-advance";
 import type { CadOperationInput } from "./types";
 
@@ -27,6 +33,7 @@ export interface CadAdmissionContext {
   readonly inputHash: string;
   readonly sourceHash: string;
   readonly contextHash: string;
+  readonly operationInputHash: string;
   readonly typeCheckPrelude?: string;
 }
 
@@ -35,6 +42,7 @@ interface Intent extends CadAdmissionContext {
   readonly clientId: string;
   readonly originalRequestId: string;
   readonly request: ExecuteRequest;
+  readonly operationInput: OperationRequest;
 }
 
 /**
@@ -60,6 +68,12 @@ export const createCadAdmissionContext = (options: {
     if (value === null || typeof value !== "object" || Array.isArray(value))
       return conflict();
     const item = value as unknown as Intent;
+    let operationInput: OperationRequest;
+    try {
+      operationInput = decodeOperationRequest(item.operationInput);
+    } catch {
+      return conflict();
+    }
     const keys = [
       "version",
       "buildId",
@@ -69,6 +83,8 @@ export const createCadAdmissionContext = (options: {
       "inputHash",
       "sourceHash",
       "contextHash",
+      "operationInput",
+      "operationInputHash",
       ...(Object.hasOwn(item, "typeCheckPrelude") ? ["typeCheckPrelude"] : []),
     ];
     if (
@@ -90,7 +106,11 @@ export const createCadAdmissionContext = (options: {
       (item.typeCheckPrelude !== undefined &&
         (typeof item.typeCheckPrelude !== "string" ||
           !item.typeCheckPrelude.trim())) ||
-      item.contextHash !== hash(item.typeCheckPrelude ?? "")
+      item.contextHash !== hash(item.typeCheckPrelude ?? "") ||
+      !isDeepStrictEqual(item.operationInput, operationInput) ||
+      item.operationInputHash !== hash(JSON.stringify(operationInput)) ||
+      operationInput.requestId !== item.originalRequestId ||
+      !isDeepStrictEqual(operationInput.document, request.document)
     )
       return conflict();
     return item;
@@ -100,8 +120,17 @@ export const createCadAdmissionContext = (options: {
       options.assertOwner();
       if (!clientId.trim() || clientId.length > 256) conflict();
       // Compilation is synchronous. Detach and normalize before the first await.
-      const compiled = options.compile(input);
+      const operationInput = decodeOperationRequest({
+        ...input,
+        requestId: input.requestId ?? randomUUID(),
+      });
+      const compiled = options.compile(operationInput);
       const original = decodeExecuteRequest(compiled.request);
+      if (
+        original.requestId !== operationInput.requestId ||
+        !isDeepStrictEqual(original.document, operationInput.document)
+      )
+        conflict();
       const request = decodeExecuteRequest({
         ...original,
         requestId: hostOperationRequestId(clientId, original.requestId),
@@ -114,6 +143,8 @@ export const createCadAdmissionContext = (options: {
         clientId,
         originalRequestId: original.requestId,
         request,
+        operationInput,
+        operationInputHash: hash(JSON.stringify(operationInput)),
         inputHash: hash(JSON.stringify(request)),
         sourceHash: hash(request.code),
         contextHash: hash(prelude ?? ""),
@@ -149,6 +180,7 @@ export const createCadAdmissionContext = (options: {
         inputHash: intent.inputHash,
         sourceHash: intent.sourceHash,
         contextHash: intent.contextHash,
+        operationInputHash: intent.operationInputHash,
         ...(intent.typeCheckPrelude === undefined
           ? {}
           : { typeCheckPrelude: intent.typeCheckPrelude }),

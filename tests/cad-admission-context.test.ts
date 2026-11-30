@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import test from "node:test";
 import type { ExecuteRequest, JobView } from "../src/contracts";
-import { decodeExecuteRequest } from "../src/contracts";
+import { decodeExecuteRequest, decodeOperationRequest } from "../src/contracts";
 import {
   assertRawCadAdmissionRequest,
   createCadAdmissionContext,
@@ -85,6 +85,10 @@ test("only the host compiler produces durable context, never the public request"
     );
     assert.equal(context?.contextHash, hash(context!.typeCheckPrelude!));
     assert.equal(context?.sourceHash, hash(request.code));
+    assert.equal(
+      context?.operationInputHash,
+      hash(JSON.stringify(decodeOperationRequest(input)))
+    );
     assert.throws(() => assertRawCadAdmissionRequest(request), /mismatch/);
     assert.doesNotThrow(() => assertRawCadAdmissionRequest(raw));
     assert.equal(await authority.resolve(prepareInput(raw)), undefined);
@@ -165,6 +169,15 @@ test("an interrupted registration or conflicting context never submits", async (
   try {
     const authority = createCadAdmissionContext(f.options);
     await authority.submit("client", input);
+    await assert.rejects(
+      authority.submit("client", { ...input, data: { different: true } }),
+      /mismatch/
+    );
+    assert.equal(
+      f.requests.length,
+      1,
+      "Public input is immutable even if code is identical"
+    );
     const changed = createCadAdmissionContext({
       ...f.options,
       compile: () => ({
@@ -188,6 +201,29 @@ test("an interrupted registration or conflicting context never submits", async (
       /registration interrupted/
     );
     assert.equal(f.requests.length, 1);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("host compilation cannot silently replace the requested identity", async () => {
+  const f = fixture();
+  try {
+    for (const replacement of [
+      { requestId: "different-root" },
+      { document: { name: "Other", creationId: "other" } },
+    ]) {
+      const authority = createCadAdmissionContext({
+        ...f.options,
+        compile: () => ({
+          ...f.options.compile(),
+          request: { ...f.options.compile().request, ...replacement },
+        }),
+      });
+      await assert.rejects(authority.submit("client", input), /mismatch/);
+      assert.equal(f.requests.length, 0);
+      assert.deepEqual(fs.readdirSync(f.directory), []);
+    }
   } finally {
     f.cleanup();
   }
