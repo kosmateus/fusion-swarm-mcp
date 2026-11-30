@@ -110,4 +110,6 @@ export interface CadRuntime {
 export interface CadRuntimeOptions {
   readonly sourceRoot: string;
   readonly methods: readonly CadMethodModule[];
+  /** Host admission only; legacy callers retain self-contained typing guards. */
+  readonly detachTypeCheckSources?: boolean;
 }

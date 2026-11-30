@@ -184,7 +184,8 @@ export const resolveCadSourceClosure = (
 export const prepareRegisteredCadSources = (
   sourceRoot: string,
   method: CadSourcePlan,
-  wrapperSource: string
+  wrapperSource: string,
+  detachTypeCheckSources = false
 ): {
   readonly sources: readonly SourceInput[];
   readonly typeCheckPrelude?: string;
@@ -249,7 +250,10 @@ export const prepareRegisteredCadSources = (
           "\n"
       : undefined;
   };
-  const runtimeTyping = prelude(method.typingSources ?? []);
+  const runtimeTyping = prelude([
+    ...(method.typingSources ?? []),
+    ...(detachTypeCheckSources ? [] : (method.typeCheckSources ?? [])),
+  ]);
   if (runtimeTyping) {
     const firstDefinition = units.findIndex(
       (unit) => !/^(import |from )/.test(unit.source)
@@ -261,7 +265,9 @@ export const prepareRegisteredCadSources = (
       source: runtimeTyping,
     });
   }
-  const typeCheckPrelude = prelude(method.typeCheckSources ?? []);
+  const typeCheckPrelude = detachTypeCheckSources
+    ? prelude(method.typeCheckSources ?? [])
+    : undefined;
   return {
     sources: units,
     ...(typeCheckPrelude === undefined ? {} : { typeCheckPrelude }),

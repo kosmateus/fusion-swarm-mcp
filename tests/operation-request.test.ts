@@ -11,7 +11,7 @@ import {
 } from "../src/contracts";
 import type { ExecuteRequest, JobView } from "../src/contracts";
 import { createCadRuntime } from "../src/cad/compiler";
-import { cadMethod } from "../src/cad/methods/entity-attribute-get";
+import { cadMethod } from "../src/cad/methods/document-status-readback";
 import {
   assertRawCadAdmissionRequest,
   createCadAdmissionContext,
@@ -21,22 +21,59 @@ import { decodeBrokerIpcRequest } from "../src/ipc/protocol";
 import { createBrokerIpcClient } from "../src/ipc/client";
 import { listenBrokerIpc } from "../src/ipc/server";
 import { createMcpDispatcher } from "../src/mcp/dispatcher";
+import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const input = {
-  requestId: "parameter-attribute",
-  operation: "entity.attribute.get",
-  document: { name: "Owned", creationId: "owned" },
-  data: {
-    ref: {
-      kind: "parameter",
-      query: { kind: "parameter", filters: { name: "d1" } },
-    },
-    group: "fmcad.parameter",
-    name: "metadata",
-  },
+  requestId: "document-readback",
+  operation: "document.status.readback",
+  document: { name: "Owned", creationId: "owned", fileId: "owned-file" },
+  data: {},
 };
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
+
+test("detached host context preserves the legacy facet's complete wire bytes", async () => {
+  const sourceRoot = process.cwd();
+  const { typeCheckSources, ...unchanged } = cadMethod;
+  assert.ok(typeCheckSources);
+  const legacy = createCadRuntime({
+    sourceRoot,
+    methods: [{ ...unchanged, typingSources: typeCheckSources }],
+  }).prepare(input);
+  const compatible = createCadRuntime({
+    sourceRoot,
+    methods: [cadMethod],
+  }).prepare(input);
+  assert.deepEqual(compatible.request, legacy.request);
+  assert.equal(compatible.sourceHash, legacy.sourceHash);
+  assert.equal(compatible.typeCheckPrelude, undefined);
+  const host = createCadRuntime({
+    sourceRoot,
+    methods: [cadMethod],
+    detachTypeCheckSources: true,
+  }).prepare(input);
+  assert.ok(host.typeCheckPrelude);
+  assert.doesNotMatch(
+    host.request.code,
+    /TYPE_CHECKING|import adsk|cast\(|app\.documents/
+  );
+  const admission = createPythonAdmission({
+    typingRoot: path.join(sourceRoot, "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(compatible.request.code));
+  await assert.rejects(admission.check(admission.prepare(host.request.code)));
+  const native = preparePinnedPython(
+    host.request.code,
+    host.request.document,
+    host.request.resultMode,
+    host.request.activateDocument,
+    host.request.documentBinding,
+    [],
+    host.typeCheckPrelude
+  );
+  await admission.check(admission.prepare(native.admissionCode));
+});
 
 test("source-free public DTO detaches JSON and rejects code or typing context", () => {
   const decoded = decodeOperationRequest(input);
@@ -85,6 +122,7 @@ test("typed IPC chooses the host compiler and cannot submit a forged checked int
   const cad = createCadRuntime({
     sourceRoot: process.cwd(),
     methods: [cadMethod],
+    detachTypeCheckSources: true,
   });
   const authority = createCadAdmissionContext({
     buildId: hash("host-frozen-source"),

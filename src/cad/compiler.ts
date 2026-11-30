@@ -92,7 +92,8 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
     const sources = prepareRegisteredCadSources(
       options.sourceRoot,
       sourcePlan,
-      wrapperSource
+      wrapperSource,
+      options.detachTypeCheckSources
     );
     const artifact = preparePythonArtifact([
       ...sources.sources,

@@ -270,7 +270,11 @@ export const cadMethod: CadMethodModule = {
   ],
   typingSources: (input) =>
     referencePlan(input) === "parameter-name"
-      ? []
+      ? [
+          ...documentTypingSources,
+          ...parameterProtocolTypingSources,
+          ...parameterAttributeTypingSources,
+        ]
       : [
           ...documentTypingSources,
           ...cadEntityContextTypingSources,
@@ -283,14 +287,6 @@ export const cadMethod: CadMethodModule = {
             typeOnly: true,
           },
         ],
-  typeCheckSources: (input) =>
-    referencePlan(input) === "parameter-name"
-      ? [
-          ...documentTypingSources,
-          ...parameterProtocolTypingSources,
-          ...parameterAttributeTypingSources,
-        ]
-      : [],
   buildWrapper: (input) => {
     const plan = referencePlan(input);
     if (plan !== "parameter-name")

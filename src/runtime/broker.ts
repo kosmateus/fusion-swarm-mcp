@@ -150,6 +150,7 @@ export const startBrokerRuntime = async (options: {
     const cad = createCadRuntime({
       sourceRoot: root,
       methods: loadPackagedCadMethodModules(),
+      detachTypeCheckSources: true,
     });
     const cadAdmission = createCadAdmissionContext({
       buildId: source.hash,
