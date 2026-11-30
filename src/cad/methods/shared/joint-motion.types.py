@@ -74,6 +74,13 @@ class _CadJointMotionSlideDriveContext(_CadJointMotionDriveContext, Protocol):
     def length(self, expression: object, /) -> float: ...
 
 
+class _CadJointMotionCombinedDriveContext(
+    _CadJointMotionRotationDriveContext,
+    _CadJointMotionSlideDriveContext,
+    Protocol,
+): ...
+
+
 class _CadJointMotionReadJoint(Protocol):
     @property
     def objectType(self) -> str: ...

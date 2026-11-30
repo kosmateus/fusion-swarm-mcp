@@ -38,7 +38,10 @@ const cylindrical: CadJointMotionObservation = {
   slideLimits: true,
 };
 
-const prepare = (roots: readonly string[]) => {
+const prepare = (
+  roots: readonly string[],
+  buildWrapper: () => string = () => "pass\n"
+) => {
   const runtime = createCadRuntime({
     sourceRoot: process.cwd(),
     methods: [
@@ -49,7 +52,7 @@ const prepare = (roots: readonly string[]) => {
         definitions: cadJointMotionDefinitions,
         sources: cadJointMotionSources,
         typingSources: cadJointMotionTypingSources,
-        buildWrapper: () => "pass\n",
+        buildWrapper,
       },
     ],
   });
@@ -58,6 +61,100 @@ const prepare = (roots: readonly string[]) => {
     data: {},
     document: { name: "Owned", creationId: "offline-owned" },
   }).request.code;
+};
+
+const driveWrapper = (
+  dimensions: readonly ("rotation" | "slide")[]
+): string => {
+  const converters = [
+    ...(dimensions.includes("rotation")
+      ? [
+          `    def angle(self, expression: object, /) -> float:
+        return _cad_joint_motion_cast("_CadJointMotionRotationDriveContext", self._source).angle(expression)`,
+        ]
+      : []),
+    ...(dimensions.includes("slide")
+      ? [
+          `    def length(self, expression: object, /) -> float:
+        return _cad_joint_motion_cast("_CadJointMotionSlideDriveContext", self._source).length(expression)`,
+        ]
+      : []),
+  ];
+  const parameters = [
+    ...(dimensions.includes("rotation") ? ["rotation_expression: object"] : []),
+    ...(dimensions.includes("slide") ? ["slide_expression: object"] : []),
+  ].join(", ");
+  const callArguments = [
+    ...(dimensions.includes("rotation") ? ["rotation_expression"] : []),
+    ...(dimensions.includes("slide") ? ["slide_expression"] : []),
+    '"CylindricalJointMotion"',
+  ].join(", ");
+  const operation =
+    dimensions.length === 2
+      ? "_cad_joint_motion_drive_cylindrical"
+      : `_cad_joint_motion_drive_${dimensions[0]}`;
+  const contextType =
+    dimensions.length === 2
+      ? "_CadJointMotionCombinedDriveContext"
+      : dimensions[0] === "rotation"
+        ? "_CadJointMotionRotationDriveContext"
+        : "_CadJointMotionSlideDriveContext";
+  return [
+    "class _CadJointMotionTestDriveContext:",
+    '    def __init__(self, source: "_CadJointMotionDriveContext") -> None:',
+    "        self._source = source",
+    "        self.design = self._source.design",
+    "        self.root = self._source.root",
+    "",
+    "    def resolve(self, reference: object, /) -> object:",
+    "        return self._source.resolve(reference)",
+    "",
+    "    def ref(self, entity: object, /) -> object:",
+    "        return self._source.ref(entity)",
+    ...converters,
+    "",
+    "def _cad_joint_motion_test_run(",
+    `    source: "${contextType}",`,
+    '    joint: "_CadJointMotionMutableJoint",',
+    ...(parameters ? [`    ${parameters},`] : []),
+    ") -> dict[str, object]:",
+    `    return ${operation}(`,
+    "        _CadJointMotionTestDriveContext(source),",
+    "        joint,",
+    `        ${callArguments},`,
+    "    )",
+    "",
+  ].join("\n");
+};
+
+const runPrepared = (
+  cases: readonly {
+    code: string;
+    rotation?: string;
+    slide?: string;
+    expectFailure?: boolean;
+  }[]
+) => {
+  const result = spawnSync(
+    process.env["PYTHON"] ?? "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      path.resolve("tests/fixtures/cad-joint-motion-test.py"),
+      "--prepared",
+    ],
+    { encoding: "utf8", input: JSON.stringify(cases) }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout) as Array<{
+    result: Record<string, unknown> | null;
+    error: string | null;
+    rotationValue: number;
+    slideValue: number;
+    snapshotCount: number;
+    events: unknown[];
+  }>;
 };
 
 const admission = createPythonAdmission({
@@ -188,12 +285,16 @@ test("inspect plans include only observed dimensions and requested limit records
   await admission.check(admission.prepare(both));
 });
 
-test("drive plans retain dimension-specific limits, ownership, and snapshot guards", async () => {
-  const rotation = prepare(cadJointMotionDriveRoots(revolute, "rotation"));
+test("prepared single-axis drives emit only their converter and execute one capture", async () => {
+  const rotation = prepare(
+    cadJointMotionDriveRoots(cylindrical, "rotation"),
+    () => driveWrapper(["rotation"])
+  );
   assert.match(rotation, /def _cad_joint_motion_drive_rotation\(/);
   assert.match(rotation, /def _cad_joint_motion_mutable_target\(/);
   assert.match(rotation, /def _cad_joint_motion_capture_ready\(/);
   assert.match(rotation, /def _cad_joint_motion_capture\(/);
+  assert.match(rotation, /def angle\(/);
   for (const required of [
     "rotationLimits",
     "isMinimumValueEnabled",
@@ -209,6 +310,7 @@ test("drive plans retain dimension-specific limits, ownership, and snapshot guar
   }
   for (const unused of [
     "_cad_joint_motion_drive_slide",
+    "_cad_joint_motion_drive_cylindrical",
     "_cad_joint_motion_read_slide",
     "_cad_joint_motion_inspect_rotation",
     "slideLimits",
@@ -218,10 +320,14 @@ test("drive plans retain dimension-specific limits, ownership, and snapshot guar
   ]) {
     assert.equal(rotation.includes(unused), false, unused);
   }
-  await admission.check(admission.prepare(rotation));
+  const rotationPrepared = admission.prepare(rotation);
+  await admission.check(rotationPrepared);
 
-  const slide = prepare(cadJointMotionDriveRoots(slider, "slide"));
+  const slide = prepare(cadJointMotionDriveRoots(cylindrical, "slide"), () =>
+    driveWrapper(["slide"])
+  );
   assert.match(slide, /def _cad_joint_motion_drive_slide\(/);
+  assert.match(slide, /def length\(/);
   for (const required of [
     "slideLimits",
     "isMinimumValueEnabled",
@@ -236,6 +342,7 @@ test("drive plans retain dimension-specific limits, ownership, and snapshot guar
   }
   for (const unused of [
     "_cad_joint_motion_drive_rotation",
+    "_cad_joint_motion_drive_cylindrical",
     "_cad_joint_motion_read_rotation",
     "_cad_joint_motion_inspect_slide",
     "rotationLimits",
@@ -249,7 +356,71 @@ test("drive plans retain dimension-specific limits, ownership, and snapshot guar
   ]) {
     assert.equal(slide.includes(unused), false, unused);
   }
-  await admission.check(admission.prepare(slide));
+  const slidePrepared = admission.prepare(slide);
+  await admission.check(slidePrepared);
+
+  const combined = prepare(
+    cadJointMotionDriveRoots(cylindrical, ["rotation", "slide"]),
+    () => driveWrapper(["rotation", "slide"])
+  );
+  assert.match(combined, /def _cad_joint_motion_drive_cylindrical\(/);
+  assert.match(combined, /def _cad_joint_motion_drive_rotation_value\(/);
+  assert.match(combined, /def _cad_joint_motion_drive_slide_value\(/);
+  assert.match(combined, /def angle\(/);
+  assert.match(combined, /def length\(/);
+  for (const unused of [
+    "def _cad_joint_motion_drive_rotation(",
+    "def _cad_joint_motion_drive_slide(",
+  ]) {
+    assert.equal(combined.includes(unused), false, unused);
+  }
+  const combinedPrepared = admission.prepare(combined);
+  await admission.check(combinedPrepared);
+
+  const results = runPrepared([
+    { code: rotation, rotation: "30 deg" },
+    { code: slide, slide: "10 mm" },
+    { code: combined, rotation: "45 deg", slide: "1 cm" },
+    { code: combined, rotation: "0 deg", slide: "0 cm" },
+    {
+      code: combined,
+      rotation: "60 deg",
+      slide: "99 cm",
+      expectFailure: true,
+    },
+  ]);
+  assert.equal(results[0]?.snapshotCount, 1);
+  assert.equal(results[0]?.rotationValue, Math.PI / 6);
+  assert.equal(results[0]?.slideValue, 0);
+  assert.equal(results[1]?.snapshotCount, 2);
+  assert.equal(results[1]?.rotationValue, Math.PI / 6);
+  assert.equal(results[1]?.slideValue, 1);
+  assert.equal(results[2]?.snapshotCount, 3);
+  assert.deepEqual(results[2]?.result?.["coordinateReadback"], {
+    evaluated: {
+      rotationValue: Math.PI / 4,
+      slideValue: 1,
+    },
+    beforeCapture: {
+      rotationValue: Math.PI / 4,
+      slideValue: 1,
+    },
+  });
+  assert.equal(results[2]?.rotationValue, Math.PI / 4);
+  assert.equal(results[2]?.slideValue, 1);
+  assert.deepEqual(results[2]?.events.slice(-4), [
+    ["rotationValue", Math.PI / 4],
+    ["slideValue", 1],
+    "snapshot",
+    "ref",
+  ]);
+  assert.equal(results[3]?.snapshotCount, 4);
+  assert.equal(results[3]?.rotationValue, 0);
+  assert.equal(results[3]?.slideValue, 0);
+  assert.equal(results[4]?.error, "slide is outside joint limits");
+  assert.equal(results[4]?.snapshotCount, 4);
+  assert.equal(results[4]?.rotationValue, 0);
+  assert.equal(results[4]?.slideValue, 0);
 });
 
 test("source selection fails closed for stale, unsupported, or inconsistent observations", () => {
@@ -259,6 +430,26 @@ test("source selection fails closed for stale, unsupported, or inconsistent obse
   assert.deepEqual(cadJointMotionDriveRoots(cylindrical, "slide"), [
     "_cad_joint_motion_drive_slide",
   ]);
+  assert.deepEqual(
+    cadJointMotionDriveRoots(cylindrical, ["rotation", "slide"]),
+    ["_cad_joint_motion_drive_cylindrical"]
+  );
+  assert.deepEqual(
+    cadJointMotionDriveRoots(cylindrical, ["slide", "rotation"]),
+    ["_cad_joint_motion_drive_cylindrical"]
+  );
+  assert.throws(
+    () => cadJointMotionDriveRoots(cylindrical, []),
+    /at least one dimension/
+  );
+  assert.throws(
+    () => cadJointMotionDriveRoots(cylindrical, ["rotation", "rotation"]),
+    /dimensions must be unique/
+  );
+  assert.throws(
+    () => cadJointMotionDriveRoots(revolute, ["rotation", "slide"]),
+    /does not support slide/
+  );
   assert.throws(
     () => cadJointMotionReadRoots(revolute, "slide"),
     /does not support slide/

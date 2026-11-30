@@ -42,23 +42,33 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
     "_cad_joint_motion_read_target",
     "_cad_joint_motion_collection_contains",
   ],
+  _cad_joint_motion_drive_motion: [
+    "_cad_joint_motion_mutable_target",
+    "_cad_joint_motion_type_name",
+  ],
+  _cad_joint_motion_drive_rotation_value: ["_cad_joint_motion_cast", "math"],
+  _cad_joint_motion_drive_slide_value: ["_cad_joint_motion_cast", "math"],
   _cad_joint_motion_capture_ready: ["adsk"],
   _cad_joint_motion_capture: [],
-  _cad_joint_motion_drive_rotation: [
-    "_cad_joint_motion_cast",
-    "math",
-    "_cad_joint_motion_type_name",
-    "_cad_joint_motion_mutable_target",
+  _cad_joint_motion_drive_transaction: [
     "_cad_joint_motion_capture_ready",
     "_cad_joint_motion_capture",
   ],
+  _cad_joint_motion_drive_rotation: [
+    "_cad_joint_motion_drive_motion",
+    "_cad_joint_motion_drive_rotation_value",
+    "_cad_joint_motion_drive_transaction",
+  ],
   _cad_joint_motion_drive_slide: [
-    "_cad_joint_motion_cast",
-    "math",
-    "_cad_joint_motion_type_name",
-    "_cad_joint_motion_mutable_target",
-    "_cad_joint_motion_capture_ready",
-    "_cad_joint_motion_capture",
+    "_cad_joint_motion_drive_motion",
+    "_cad_joint_motion_drive_slide_value",
+    "_cad_joint_motion_drive_transaction",
+  ],
+  _cad_joint_motion_drive_cylindrical: [
+    "_cad_joint_motion_drive_motion",
+    "_cad_joint_motion_drive_rotation_value",
+    "_cad_joint_motion_drive_slide_value",
+    "_cad_joint_motion_drive_transaction",
   ],
 };
 
@@ -94,6 +104,7 @@ const typingSymbols = [
   "_CadJointMotionDriveContext",
   "_CadJointMotionRotationDriveContext",
   "_CadJointMotionSlideDriveContext",
+  "_CadJointMotionCombinedDriveContext",
   "_CadJointMotionReadJoint",
   "_CadJointMotionMutableJoint",
   "_CadJointMotionLimitRead",
@@ -222,8 +233,27 @@ export const cadJointMotionInspectRoots = (
 /** Roots for one observed dimension drive with its live limit and safety guards. */
 export const cadJointMotionDriveRoots = (
   observation: CadJointMotionObservation,
-  dimension: CadJointMotionDimension
+  dimensionOrDimensions:
+    CadJointMotionDimension | readonly CadJointMotionDimension[]
 ): readonly string[] => {
-  requireDimension(observation, dimension, true);
-  return [dimensionSymbol("drive", dimension)];
+  const dimensions =
+    typeof dimensionOrDimensions === "string"
+      ? [dimensionOrDimensions]
+      : [...dimensionOrDimensions];
+  if (dimensions.length === 0)
+    throw new Error("Joint motion drive requires at least one dimension");
+  if (new Set(dimensions).size !== dimensions.length)
+    throw new Error("Joint motion drive dimensions must be unique");
+  for (const dimension of dimensions) {
+    requireDimension(observation, dimension, true);
+  }
+  if (dimensions.length === 1)
+    return [dimensionSymbol("drive", dimensions[0]!)];
+  if (
+    dimensions.length === 2 &&
+    dimensions.includes("rotation") &&
+    dimensions.includes("slide")
+  )
+    return ["_cad_joint_motion_drive_cylindrical"];
+  throw new Error("Unsupported joint motion drive dimensions");
 };

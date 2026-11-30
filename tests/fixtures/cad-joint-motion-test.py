@@ -1,6 +1,9 @@
 """Offline parity fixtures for the internal joint motion sources."""
 
 import math
+import json
+import sys
+import types
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -234,6 +237,74 @@ class JointMotionSourceTests(unittest.TestCase):
             [("slideValue", 1.0), "snapshot", "ref"],
         )
 
+    def test_combined_drive_prevalidates_both_axes_and_captures_once(self):
+        result = MODULE["_cad_joint_motion_drive_cylindrical"](
+            self.ctx,
+            self.cylindrical_joint,
+            "45 deg",
+            "1 cm",
+            "CylindricalJointMotion",
+        )
+        self.assertAlmostEqual(result["rotationValue"], math.pi / 4)
+        self.assertEqual(result["slideValue"], 1.0)
+        self.assertEqual(
+            result["coordinateReadback"],
+            {
+                "evaluated": {
+                    "rotationValue": math.pi / 4,
+                    "slideValue": 1.0,
+                },
+                "beforeCapture": {
+                    "rotationValue": math.pi / 4,
+                    "slideValue": 1.0,
+                },
+            },
+        )
+        self.assertEqual(
+            self.ctx.events,
+            [
+                ("rotationValue", math.pi / 4),
+                ("slideValue", 1.0),
+                "snapshot",
+                "ref",
+            ],
+        )
+
+        result = MODULE["_cad_joint_motion_drive_cylindrical"](
+            self.ctx,
+            self.cylindrical_joint,
+            "0 deg",
+            "0 cm",
+            "CylindricalJointMotion",
+        )
+        self.assertEqual(result["rotationValue"], 0.0)
+        self.assertEqual(result["slideValue"], 0.0)
+        self.assertEqual(self.ctx.events.count("snapshot"), 2)
+
+        before = list(self.ctx.events)
+        with self.assertRaisesRegex(ValueError, "slide is outside joint limits"):
+            MODULE["_cad_joint_motion_drive_cylindrical"](
+                self.ctx,
+                self.cylindrical_joint,
+                "60 deg",
+                "99 cm",
+                "CylindricalJointMotion",
+            )
+        self.assertEqual(self.cylindrical.rotationValue, 0.0)
+        self.assertEqual(self.cylindrical.slideValue, 0.0)
+        self.assertEqual(self.ctx.events, before)
+
+    def test_direct_design_drive_does_not_capture_a_snapshot(self):
+        context = Context(design_type=0)
+        motion = Motion("SliderJointMotion", context)
+        joint = Joint("AsBuiltJoint", motion, context.owner)
+        result = MODULE["_cad_joint_motion_drive_slide"](
+            context, joint, "5 mm", "SliderJointMotion"
+        )
+        self.assertEqual(result["slideValue"], 0.5)
+        self.assertIsNone(result["snapshot"])
+        self.assertEqual(context.events, [("slideValue", 0.5)])
+
     def test_invalid_or_stale_motion_and_out_of_limit_drive_do_not_mutate(self):
         with self.assertRaisesRegex(ValueError, "outside joint limits"):
             MODULE["_cad_joint_motion_drive_rotation"](
@@ -341,5 +412,54 @@ class JointMotionSourceTests(unittest.TestCase):
         )
 
 
+def run_prepared_payloads():
+    cases = json.load(sys.stdin)
+    context = Context()
+    motion = Motion("CylindricalJointMotion", context)
+    joint = Joint("Joint", motion, context.owner)
+    adsk = types.ModuleType("adsk")
+    adsk.core = types.ModuleType("adsk.core")
+    adsk.fusion = types.ModuleType("adsk.fusion")
+    adsk.fusion.DesignTypes = SimpleNamespace(ParametricDesignType=7)
+    sys.modules["adsk"] = adsk
+    sys.modules["adsk.core"] = adsk.core
+    sys.modules["adsk.fusion"] = adsk.fusion
+    namespace = {
+        "__name__": "__main__",
+    }
+    results = []
+    for case in cases:
+        error = None
+        result = None
+        try:
+            exec(compile(case["code"], "<prepared-joint-motion>", "exec"), namespace)
+            arguments = [context, joint]
+            if "rotation" in case:
+                arguments.append(case["rotation"])
+            if "slide" in case:
+                arguments.append(case["slide"])
+            result = namespace["_cad_joint_motion_test_run"](*arguments)
+        except Exception as caught:
+            if not case.get("expectFailure"):
+                raise
+            error = str(caught)
+        if case.get("expectFailure") and error is None:
+            raise AssertionError("prepared call unexpectedly succeeded")
+        results.append(
+            {
+                "result": result,
+                "error": error,
+                "rotationValue": motion.rotationValue,
+                "slideValue": motion.slideValue,
+                "snapshotCount": context.events.count("snapshot"),
+                "events": list(context.events),
+            }
+        )
+    print(json.dumps(results))
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:] == ["--prepared"]:
+        run_prepared_payloads()
+    else:
+        unittest.main()

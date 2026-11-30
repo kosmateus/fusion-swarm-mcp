@@ -146,6 +146,68 @@ def _cad_joint_motion_mutable_target(
     return mutable_joint
 
 
+def _cad_joint_motion_drive_motion(
+    ctx: "_CadJointMotionDriveContext",
+    joint_ref: object,
+    expected_motion_type: str,
+) -> object:
+    joint = _cad_joint_motion_mutable_target(ctx, joint_ref)
+    motion = joint.jointMotion
+    if _cad_joint_motion_type_name(motion) != expected_motion_type:
+        raise RuntimeError("Joint motion changed after observation")
+    return motion
+
+
+def _cad_joint_motion_drive_rotation_value(
+    ctx: "_CadJointMotionRotationDriveContext",
+    motion: object,
+    expression: object,
+) -> float:
+    rotation = _cad_joint_motion_cast(
+        "_CadJointMotionRotationDrive", motion
+    )
+    if not hasattr(rotation, "rotationValue") or not hasattr(
+        rotation, "rotationLimits"
+    ):
+        raise ValueError("Joint motion does not support rotation")
+    value = ctx.angle(expression)
+    if not math.isfinite(value):
+        raise ValueError("rotation must be finite")
+    limits = rotation.rotationLimits
+    if (
+        limits.isMinimumValueEnabled
+        and value < limits.minimumValue
+    ) or (
+        limits.isMaximumValueEnabled
+        and value > limits.maximumValue
+    ):
+        raise ValueError("rotation is outside joint limits")
+    return value
+
+
+def _cad_joint_motion_drive_slide_value(
+    ctx: "_CadJointMotionSlideDriveContext",
+    motion: object,
+    expression: object,
+) -> float:
+    slide = _cad_joint_motion_cast("_CadJointMotionSlideDrive", motion)
+    if not hasattr(slide, "slideValue") or not hasattr(slide, "slideLimits"):
+        raise ValueError("Joint motion does not support slide")
+    value = ctx.length(expression)
+    if not math.isfinite(value):
+        raise ValueError("slide must be finite")
+    limits = slide.slideLimits
+    if (
+        limits.isMinimumValueEnabled
+        and value < limits.minimumValue
+    ) or (
+        limits.isMaximumValueEnabled
+        and value > limits.maximumValue
+    ):
+        raise ValueError("slide is outside joint limits")
+    return value
+
+
 def _cad_joint_motion_capture_ready(
     ctx: "_CadJointMotionDriveContext",
 ) -> bool:
@@ -177,44 +239,50 @@ def _cad_joint_motion_capture(
     return None
 
 
+def _cad_joint_motion_drive_transaction(
+    ctx: "_CadJointMotionDriveContext",
+    motion: object,
+    evaluated: dict[str, float],
+) -> dict[str, object]:
+    parametric = _cad_joint_motion_capture_ready(ctx)
+    for property_name, value in evaluated.items():
+        setattr(motion, property_name, value)
+    before_capture = {
+        property_name: _cad_joint_motion_cast(
+            "float", getattr(motion, property_name)
+        )
+        for property_name in evaluated
+    }
+    snapshot = _cad_joint_motion_capture(ctx, parametric)
+    actual = {
+        property_name: _cad_joint_motion_cast(
+            "float", getattr(motion, property_name)
+        )
+        for property_name in evaluated
+    }
+    return {
+        **actual,
+        "coordinateReadback": {
+            "evaluated": dict(evaluated),
+            "beforeCapture": before_capture,
+        },
+        "snapshot": snapshot,
+    }
+
+
 def _cad_joint_motion_drive_rotation(
     ctx: "_CadJointMotionRotationDriveContext",
     joint_ref: object,
     expression: object,
     expected_motion_type: str,
 ) -> dict[str, object]:
-    joint = _cad_joint_motion_mutable_target(ctx, joint_ref)
-    motion = _cad_joint_motion_cast(
-        "_CadJointMotionRotationDrive", joint.jointMotion
+    motion = _cad_joint_motion_drive_motion(
+        ctx, joint_ref, expected_motion_type
     )
-    if _cad_joint_motion_type_name(motion) != expected_motion_type:
-        raise RuntimeError("Joint motion changed after observation")
-    if not hasattr(motion, "rotationValue") or not hasattr(motion, "rotationLimits"):
-        raise ValueError("Joint motion does not support rotation")
-    value = ctx.angle(expression)
-    if not math.isfinite(value):
-        raise ValueError("rotation must be finite")
-    limits = motion.rotationLimits
-    if (
-        limits.isMinimumValueEnabled
-        and value < limits.minimumValue
-    ) or (
-        limits.isMaximumValueEnabled
-        and value > limits.maximumValue
-    ):
-        raise ValueError("rotation is outside joint limits")
-    parametric = _cad_joint_motion_capture_ready(ctx)
-    motion.rotationValue = value
-    coordinate_readback = {
-        "evaluated": {"rotationValue": value},
-        "beforeCapture": {"rotationValue": float(motion.rotationValue)},
-    }
-    snapshot = _cad_joint_motion_capture(ctx, parametric)
-    return {
-        "rotationValue": float(motion.rotationValue),
-        "coordinateReadback": coordinate_readback,
-        "snapshot": snapshot,
-    }
+    value = _cad_joint_motion_drive_rotation_value(ctx, motion, expression)
+    return _cad_joint_motion_drive_transaction(
+        ctx, motion, {"rotationValue": value}
+    )
 
 
 def _cad_joint_motion_drive_slide(
@@ -223,33 +291,36 @@ def _cad_joint_motion_drive_slide(
     expression: object,
     expected_motion_type: str,
 ) -> dict[str, object]:
-    joint = _cad_joint_motion_mutable_target(ctx, joint_ref)
-    motion = _cad_joint_motion_cast("_CadJointMotionSlideDrive", joint.jointMotion)
-    if _cad_joint_motion_type_name(motion) != expected_motion_type:
-        raise RuntimeError("Joint motion changed after observation")
-    if not hasattr(motion, "slideValue") or not hasattr(motion, "slideLimits"):
-        raise ValueError("Joint motion does not support slide")
-    value = ctx.length(expression)
-    if not math.isfinite(value):
-        raise ValueError("slide must be finite")
-    limits = motion.slideLimits
-    if (
-        limits.isMinimumValueEnabled
-        and value < limits.minimumValue
-    ) or (
-        limits.isMaximumValueEnabled
-        and value > limits.maximumValue
-    ):
-        raise ValueError("slide is outside joint limits")
-    parametric = _cad_joint_motion_capture_ready(ctx)
-    motion.slideValue = value
-    coordinate_readback = {
-        "evaluated": {"slideValue": value},
-        "beforeCapture": {"slideValue": float(motion.slideValue)},
-    }
-    snapshot = _cad_joint_motion_capture(ctx, parametric)
-    return {
-        "slideValue": float(motion.slideValue),
-        "coordinateReadback": coordinate_readback,
-        "snapshot": snapshot,
-    }
+    motion = _cad_joint_motion_drive_motion(
+        ctx, joint_ref, expected_motion_type
+    )
+    value = _cad_joint_motion_drive_slide_value(ctx, motion, expression)
+    return _cad_joint_motion_drive_transaction(
+        ctx, motion, {"slideValue": value}
+    )
+
+
+def _cad_joint_motion_drive_cylindrical(
+    ctx: "_CadJointMotionCombinedDriveContext",
+    joint_ref: object,
+    rotation_expression: object,
+    slide_expression: object,
+    expected_motion_type: str,
+) -> dict[str, object]:
+    motion = _cad_joint_motion_drive_motion(
+        ctx, joint_ref, expected_motion_type
+    )
+    rotation_value = _cad_joint_motion_drive_rotation_value(
+        ctx, motion, rotation_expression
+    )
+    slide_value = _cad_joint_motion_drive_slide_value(
+        ctx, motion, slide_expression
+    )
+    return _cad_joint_motion_drive_transaction(
+        ctx,
+        motion,
+        {
+            "rotationValue": rotation_value,
+            "slideValue": slide_value,
+        },
+    )
