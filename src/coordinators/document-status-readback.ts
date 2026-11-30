@@ -1,5 +1,10 @@
 import type { DocumentPin } from "../contracts";
 
+type ExactSavedDocumentPin = DocumentPin & {
+  readonly creationId: string;
+  readonly fileId: string;
+};
+
 /**
  * Exact saved-file child contract: Native requires name/CID, fileId binds the
  * saved artifact, and projectId verifies its current project. This does not
@@ -7,7 +12,7 @@ import type { DocumentPin } from "../contracts";
  */
 export interface DocumentStatusReadbackRequest {
   readonly requestId: string;
-  readonly document: DocumentPin & { readonly fileId: string };
+  readonly document: ExactSavedDocumentPin;
   readonly projectId: string;
 }
 
@@ -26,7 +31,7 @@ export type DocumentStatusReadbackResult =
   | {
       readonly status: "read";
       readonly requestId: string;
-      readonly document: DocumentPin & { readonly fileId: string };
+      readonly document: ExactSavedDocumentPin;
       readonly sourceHash: string;
       readonly nativePayloadHash: string;
       readonly nativeRpcHash: string;
@@ -35,13 +40,13 @@ export type DocumentStatusReadbackResult =
   | {
       readonly status: "blocked";
       readonly requestId: string;
-      readonly document: DocumentPin & { readonly fileId: string };
+      readonly document: ExactSavedDocumentPin;
       readonly reason: string;
     }
   | {
       readonly status: "unknown";
       readonly requestId: string;
-      readonly document: DocumentPin & { readonly fileId: string };
+      readonly document: ExactSavedDocumentPin;
       readonly reason: string;
       readonly sourceHash?: string;
       readonly nativePayloadHash?: string;
