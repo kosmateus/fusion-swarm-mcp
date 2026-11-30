@@ -1,14 +1,9 @@
-import type { DocumentPin, JsonValue } from "../../contracts";
+import type { JsonValue } from "../../contracts";
 import type { CadMethodBuildInput, CadMethodModule } from "../types";
-import {
-  cadDocumentPinDefinitions,
-  cadDocumentPinPlan,
-  cadDocumentPinSources,
-  cadDocumentPinTypingSources,
-  cadDocumentTypingSources,
-} from "./shared/document";
+import { cadDocumentTypingSources } from "./shared/document";
 
 const filename = "src/cad/methods/thread-custom-profile.py";
+const sharedDocumentFilename = "src/cad/methods/shared/document.py";
 const allowedFields = [
   "schemaVersion",
   "frame",
@@ -233,24 +228,57 @@ const profileOptions = (value: JsonValue): ProfileOptions => {
   };
 };
 
-const profilePinPlan = (document: DocumentPin) =>
-  cadDocumentPinPlan(document, { knownPinDictionary: true });
-
-const profileTypingSources = [
-  ...cadDocumentPinTypingSources,
-  ...cadDocumentTypingSources.filter(
-    ({ id }) =>
-      id === "shared.document.type.design" ||
-      id === "shared.document.type.callable" ||
-      id === "shared.document.type._CadProducts"
-  ),
+const profileTypingSources = cadDocumentTypingSources.filter(({ id }) =>
+  [
+    "shared.document.type.callable",
+    "shared.document.type.protocol",
+    "shared.document.type._CadProducts",
+  ].includes(id)
+);
+const documentDesignDefinitions = [
+  {
+    symbol: "_cad_document_cast",
+    sourceId: "shared.document.cast",
+    dependencies: [],
+  },
+  {
+    symbol: "_cad_document_fusion",
+    sourceId: "shared.document.fusion",
+    dependencies: [],
+  },
+  {
+    symbol: "_cad_document_design",
+    sourceId: "shared.document.design",
+    dependencies: [
+      { symbol: "_cad_document_cast" },
+      { symbol: "_cad_document_fusion" },
+    ],
+  },
+];
+const documentDesignSources = [
+  {
+    id: "shared.document.cast",
+    filename: sharedDocumentFilename,
+    symbol: "_cad_document_cast",
+    importName: "typing.cast",
+  },
+  {
+    id: "shared.document.fusion",
+    filename: sharedDocumentFilename,
+    symbol: "_cad_document_fusion",
+    importName: "adsk.fusion",
+  },
+  {
+    id: "shared.document.design",
+    filename: sharedDocumentFilename,
+    symbol: "_cad_document_design",
+  },
 ];
 
 const pythonString = (value: string) => JSON.stringify(value);
 
-const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
+const buildWrapper = ({ data }: CadMethodBuildInput): string => {
   const plan = profileOptions(data);
-  const pinPlan = profilePinPlan(document);
   const requestData: ProfileInput = {};
   for (const field of plan.dynamicExpressions) {
     const value = plan.data[field];
@@ -268,9 +296,16 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
   };
   const lines = [
     "import json",
-    "app = adsk.core.Application.get()",
-    `pin: dict[str, object] = ${JSON.stringify(document)}`,
-    ...pinPlan.selectionLines({ app: "app", pin: "pin" }),
+    'doc = _cad_document_cast(adsk.core.Document, globals()["__swarm_document__"])',
+    "try:",
+    "    doc.allDocumentReferences.count",
+    "except AttributeError:",
+    "    pass",
+    "except RuntimeError as error:",
+    '    if "non-top-level document" in str(error):',
+    '        raise ValueError("thread.custom-profile requires a top-level document") from error',
+    '    if "Failed to get temporary file" not in str(error):',
+    "        raise",
     plan.dynamicExpressions.length
       ? "design = _cad_document_design(doc)"
       : "_cad_document_design(doc)",
@@ -409,16 +444,16 @@ export const cadMethod: CadMethodModule = {
   operation: "thread.custom-profile",
   resultMode: "none",
   activateDocument: false,
-  roots: ({ data, document }) => {
+  documentBinding: "__swarm_document__",
+  roots: ({ data }) => {
     const plan = profileOptions(data);
     return [
       ...(plan.dynamicExpressions.length ? ["_thread_expression"] : []),
       "_cad_document_design",
-      ...profilePinPlan(document).roots,
       "adsk",
     ];
   },
-  conditions: ({ document }) => profilePinPlan(document).conditions,
+  conditions: {},
   definitions: [
     {
       symbol: "_thread_expression",
@@ -431,7 +466,7 @@ export const cadMethod: CadMethodModule = {
       dependencies: [],
     },
     { symbol: "adsk", sourceId: "thread.profile.adsk", dependencies: [] },
-    ...cadDocumentPinDefinitions,
+    ...documentDesignDefinitions,
   ],
   sources: [
     {
@@ -451,7 +486,7 @@ export const cadMethod: CadMethodModule = {
       symbol: "adsk",
       importName: "adsk.core",
     },
-    ...cadDocumentPinSources,
+    ...documentDesignSources,
   ],
   typingSources: profileTypingSources,
   buildWrapper,

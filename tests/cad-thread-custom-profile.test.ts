@@ -47,7 +47,7 @@ const prepare = (
   });
 
 const prepareNative = (code: string, pin: DocumentPin = document) =>
-  preparePinnedPython(code, pin, "none", false);
+  preparePinnedPython(code, pin, "none", false, "__swarm_document__");
 
 const basic: ProfileData = {
   schemaVersion: 1,
@@ -56,17 +56,24 @@ const basic: ProfileData = {
   pitch: "1.5 mm",
 };
 
-const runPython = (code: string, target: DocumentPin = document) => {
+const runPython = (code: string, topLevel = true, designAvailable = true) => {
   const encoded = Buffer.from(code, "utf8").toString("base64");
   return spawnSync(
     "python3",
-    ["-I", "-S", "-B", "-c", pythonHarness(encoded, target)],
+    ["-I", "-S", "-B", "-c", pythonHarness(encoded, topLevel, designAvailable)],
     { encoding: "utf8" }
   );
 };
 
-const pythonHarness = (encoded: string, target: DocumentPin) => `
+const pythonHarness = (
+  encoded: string,
+  topLevel: boolean,
+  designAvailable: boolean
+) => `
 import base64, math, re, sys, types
+
+is_top_level = ${topLevel ? "True" : "False"}
+has_design = ${designAvailable ? "True" : "False"}
 
 class UnitsManager:
     def isValidExpression(self, expression, units):
@@ -100,44 +107,34 @@ class Design:
     def cast(value):
         return value if isinstance(value, Design) else None
 
-class DataFile:
-    id = ${JSON.stringify(target.fileId ?? "thread-custom-profile-file")}
-    versionNumber = ${Number.isInteger(target.version) ? target.version : 7}
-
 class Products:
     def itemByProductType(self, product_type):
-        return design
+        return design if has_design else None
+
+class DocumentReferences:
+    @property
+    def count(self):
+        if not is_top_level:
+            raise RuntimeError("non-top-level document")
+        return 0
 
 class Document:
     name = ${JSON.stringify(document.name)}
     creationId = ${JSON.stringify(document.creationId)}
-    allDocumentReferences = types.SimpleNamespace(count=0)
+    allDocumentReferences = DocumentReferences()
     products = Products()
-    dataFile = DataFile()
-
-class Documents:
-    count = 1
-    def item(self, index):
-        return doc
-
-class Application:
-    documents = Documents()
-    @staticmethod
-    def get():
-        return app
 
 adsk = types.ModuleType("adsk")
 adsk.__path__ = []
 adsk.core = types.ModuleType("adsk.core")
-adsk.core.Application = Application
+adsk.core.Document = Document
 adsk.fusion = types.ModuleType("adsk.fusion")
 adsk.fusion.Design = Design
 sys.modules.update({"adsk": adsk, "adsk.core": adsk.core, "adsk.fusion": adsk.fusion})
 design = Design()
 doc = Document()
-app = Application()
 try:
-    exec(compile(base64.b64decode(${JSON.stringify(encoded)}), "<thread-custom-profile>", "exec"), {})
+    exec(compile(base64.b64decode(${JSON.stringify(encoded)}), "<thread-custom-profile>", "exec"), {"__swarm_document__": doc})
 except Exception as error:
     import json
     print(json.dumps({"errorType": type(error).__name__, "error": str(error)}))
@@ -177,9 +174,11 @@ test("base profile emits only the required expressions and preserves unresolved 
   );
   assert.equal(prepared.request.resultMode, "none");
   assert.equal(prepared.request.activateDocument, false);
+  assert.equal(prepared.request.documentBinding, "__swarm_document__");
   for (const required of [
-    "def _cad_document_pin_fields(",
-    "def _cad_document_target_identity(",
+    'doc = _cad_document_cast(adsk.core.Document, globals()["__swarm_document__"])',
+    "doc.allDocumentReferences.count",
+    'if "non-top-level document" in str(error):',
     "def _cad_document_design(",
     'itemByProductType("DesignProductType")',
     "major = 10.0",
@@ -195,6 +194,10 @@ test("base profile emits only the required expressions and preserves unresolved 
   ])
     assert.ok(code.includes(required), required);
   assert.ok(!code.includes("request = _cad_document_cast"));
+  assert.doesNotMatch(
+    code,
+    /Application\.get\(\)|documents\.item\(|_cad_document_pin_|_cad_document_target_identity|_CadPin/
+  );
 
   for (const unnecessary of [
     "def _thread_expression(",
@@ -228,6 +231,13 @@ test("base profile emits only the required expressions and preserves unresolved 
   const native = prepareNative(code, prepared.request.document);
   assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
   assert.match(native.code, /_swarm_assert_target\(\)/);
+  assert.match(native.code, /"__swarm_document__": _swarm_document/);
+  assert.ok(native.code.includes(JSON.stringify(code)));
+  assert.equal(native.code.match(/_swarm_documents\.item\(i\)/g)?.length, 1);
+  assert.doesNotMatch(
+    native.code,
+    /_cad_document_pin_|_cad_document_target_identity/
+  );
   assert.doesNotMatch(
     native.code,
     /_swarm_app\.activeDocument|_swarm_document\.activate\(\)/
@@ -279,6 +289,14 @@ test("base profile emits only the required expressions and preserves unresolved 
     runout: { value: 0, units: "mm" },
     clearance: { value: 0, units: "mm" },
   });
+
+  const nonTopLevel = runPython(code, false);
+  assert.equal(nonTopLevel.status, 0, nonTopLevel.stderr);
+  assert.match(nonTopLevel.stdout, /requires a top-level document/);
+
+  const missingDesign = runPython(code, true, false);
+  assert.equal(missingDesign.status, 0, missingDesign.stderr);
+  assert.match(missingDesign.stdout, /Document has no Fusion Design product/);
 });
 
 test("parameter expressions retain only SDK unit and finite-value checks", async () => {
@@ -582,48 +600,35 @@ test("dimension expressions and exact pinned document identity fail closed", asy
     /Explicit units or a parameter reference are required/
   );
 
-  const wrongPin: DocumentPin = {
-    ...document,
-    creationId: "another-document",
-  };
-  const wrongCreationId = runPython(
-    prepare(basic, wrongPin).request.code,
-    document
-  );
-  assert.equal(wrongCreationId.status, 0, wrongCreationId.stderr);
-  assert.match(wrongCreationId.stdout, /doc-id mismatch/);
-
   const filePin: DocumentPin = {
     ...document,
     fileId: "thread-custom-profile-file",
   };
-  const filePinnedCode = prepare(basic, filePin).request.code;
-  assert.match(filePinnedCode, /doc-file-id mismatch/);
-  assert.match(filePinnedCode, /_cad_document_pin_verify_file_id/);
-  assert.doesNotMatch(
-    filePinnedCode,
-    /versionNumber|_cad_document_pin_verify_version/
+  const filePinned = prepare(basic, filePin);
+  assert.equal(filePinned.request.documentBinding, "__swarm_document__");
+  assert.doesNotMatch(filePinned.request.code, /dataFile|file-id mismatch/);
+  const filePinnedNative = prepareNative(
+    filePinned.request.code,
+    filePinned.request.document
   );
-  await admission.check(
-    admission.prepare(prepareNative(filePinnedCode, filePin).code)
-  );
-  const verifiedFile = runPython(filePinnedCode, filePin);
-  assert.equal(verifiedFile.status, 0, verifiedFile.stderr);
-  assert.doesNotMatch(verifiedFile.stdout, /doc-file-id mismatch/);
+  assert.match(filePinnedNative.code, /DOCUMENT_FILE_MISMATCH/);
+  assert.match(filePinnedNative.code, /_swarm_document\.dataFile/);
+  await admission.check(admission.prepare(filePinnedNative.code));
 
   const versionPin: DocumentPin = {
     ...filePin,
     version: 7,
   };
-  const versionPinnedCode = prepare(basic, versionPin).request.code;
-  assert.match(versionPinnedCode, /document\.version mismatch/);
-  assert.match(versionPinnedCode, /versionNumber/);
-  await admission.check(
-    admission.prepare(prepareNative(versionPinnedCode, versionPin).code)
+  const versionPinned = prepare(basic, versionPin);
+  assert.equal(versionPinned.request.documentBinding, "__swarm_document__");
+  assert.doesNotMatch(versionPinned.request.code, /dataFile|versionNumber/);
+  const versionPinnedNative = prepareNative(
+    versionPinned.request.code,
+    versionPinned.request.document
   );
-  const verifiedVersion = runPython(versionPinnedCode, versionPin);
-  assert.equal(verifiedVersion.status, 0, verifiedVersion.stderr);
-  assert.doesNotMatch(verifiedVersion.stdout, /document\.version mismatch/);
+  assert.match(versionPinnedNative.code, /DOCUMENT_VERSION_MISMATCH/);
+  assert.match(versionPinnedNative.code, /versionNumber/);
+  await admission.check(admission.prepare(versionPinnedNative.code));
 });
 
 test("selected source roots are independent of the registry's transitive closure", () => {
@@ -639,8 +644,6 @@ test("selected source roots are independent of the registry's transitive closure
     "_cad_document_cast",
     "_cad_document_fusion",
     "_cad_document_design",
-    "_cad_document_pin_fields",
-    "_cad_document_target_identity",
     "adsk",
   ]);
 });
