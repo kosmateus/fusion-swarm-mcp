@@ -37,6 +37,61 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
   json: [],
 };
 
+// Per-method calls and helper roots; the constructor and identity guard are mandatory.
+const cadContextMethodDependencies: Readonly<
+  Record<
+    string,
+    { readonly members: readonly string[]; readonly sources: readonly string[] }
+  >
+> = {
+  __init__: { members: [], sources: [] },
+  assert_identity: { members: [], sources: [] },
+  _scope: { members: ["resolve"], sources: [] },
+  _proxy: {
+    members: [],
+    sources: ["_cad_cast", "_cad_kind", "_cad_require_result"],
+  },
+  _entities: {
+    members: ["_proxy"],
+    sources: [
+      "_CAD_KINDS",
+      "_cad_cast",
+      "_cad_entity_candidate_bodies",
+      "_cad_items",
+      "_cad_kind",
+    ],
+  },
+  resolve: {
+    members: ["_cad_resolve_basic_reference"],
+    sources: ["_cad_cast"],
+  },
+  _cad_resolve_basic_reference: {
+    members: ["_scope", "_proxy", "_entities"],
+    sources: [
+      "_CAD_ORIGINS",
+      "_cad_alias_snapshot",
+      "_cad_cast",
+      "_cad_items",
+      "_cad_kind",
+      "_cad_owner",
+      "_cad_unique",
+      "json",
+    ],
+  },
+  ref: {
+    members: [],
+    sources: ["_cad_cast", "_cad_kind", "_cad_owner"],
+  },
+};
+
+const cadContextTypeOnlyMembers = new Set([
+  "describe",
+  "length",
+  "angle",
+  "point",
+  "resolve",
+]);
+
 export const cadEntityContextDefinitions: readonly CadSourceDefinition[] =
   Object.entries(dependencies).map(([symbol, requires]) => ({
     symbol,
@@ -234,6 +289,12 @@ export const cadEntityContextTypingSources: readonly CadSourceReference[] = [
     symbol: "adsk",
     importName: "adsk.fusion",
   },
+  {
+    id: `${sourceId("typing")}.adsk.core`,
+    filename,
+    symbol: "adsk",
+    importName: "adsk.core",
+  },
   ...["Callable", "Mapping", "Sequence"].map((symbol) => ({
     id: `${sourceId("typing")}.${symbol}`,
     filename,
@@ -265,7 +326,89 @@ export const cadEntityContextTypingSources: readonly CadSourceReference[] = [
     filename,
     symbol,
   })),
+  {
+    id: `${sourceId("typing")}.CadContextRuntimeInterface`,
+    filename,
+    symbol: "CadContextRuntimeInterface",
+    guard: "TYPE_CHECKING",
+  },
 ];
+
+/** Build a runtime closure and a separate host-only Protocol for one context slice. */
+export const cadEntityContextMethodProjection = (
+  requestedMembers: readonly string[],
+  requestedTypeOnlyMembers: readonly string[] = []
+) => {
+  if (
+    !Array.isArray(requestedMembers) ||
+    requestedMembers.length === 0 ||
+    requestedMembers.some((member) => typeof member !== "string") ||
+    new Set(requestedMembers).size !== requestedMembers.length ||
+    !Array.isArray(requestedTypeOnlyMembers) ||
+    requestedTypeOnlyMembers.some((member) => typeof member !== "string") ||
+    new Set(requestedTypeOnlyMembers).size !== requestedTypeOnlyMembers.length
+  )
+    throw new TypeError("Expected unique CadContext method names");
+
+  const members = new Set(["__init__", "assert_identity"]);
+  const sourceSymbols = new Set<string>();
+  const visit = (member: string): void => {
+    if (!Object.hasOwn(cadContextMethodDependencies, member))
+      throw new Error(`Unknown CadContext method: ${member}`);
+    if (members.has(member)) return;
+    members.add(member);
+    const dependencies = cadContextMethodDependencies[member]!;
+    dependencies.members.forEach(visit);
+    dependencies.sources.forEach((symbol) => sourceSymbols.add(symbol));
+  };
+  requestedMembers.forEach(visit);
+
+  const selectedMembers = [...members];
+  const selectedSourceSymbols = [...sourceSymbols];
+  const selectedTypeOnly = new Set(requestedTypeOnlyMembers);
+  for (const member of selectedTypeOnly) {
+    if (!cadContextTypeOnlyMembers.has(member))
+      throw new Error(`Unknown type-only CadContext method: ${member}`);
+  }
+  if (selectedMembers.includes("resolve")) selectedTypeOnly.add("resolve");
+  const selectedDefinitions = cadEntityContextDefinitions.filter(
+    ({ symbol }) => symbol !== "CadContext"
+  );
+  const selectedSources = cadEntityContextSources.filter(
+    ({ symbol }) => symbol !== "CadContext"
+  );
+  const contextSource: CadSourceReference = {
+    id: sourceId("CadContext"),
+    filename,
+    symbol: "CadContext",
+    members: selectedMembers,
+  };
+  const contextTypeSource: CadSourceReference = {
+    id: sourceId("type-check.CadContext"),
+    filename,
+    symbol: "CadContext",
+    typeOnly: true,
+    members: selectedMembers,
+    typingMembers: [...selectedTypeOnly],
+    typeOnlyClassName: "CadContextInterface",
+    typeOnlyProtocol: true,
+  };
+
+  return {
+    roots: ["CadContext"],
+    conditions: {},
+    definitions: [
+      {
+        symbol: "CadContext",
+        sourceId: sourceId("CadContext"),
+        dependencies: selectedSourceSymbols.map((symbol) => ({ symbol })),
+      },
+      ...selectedDefinitions,
+    ],
+    sources: [...selectedSources, contextSource],
+    typeCheckSources: [...cadEntityContextTypingSources, contextTypeSource],
+  } as const;
+};
 
 const cadDocumentContextDefinition: CadSourceDefinition = {
   symbol: "_CadDocumentContext",

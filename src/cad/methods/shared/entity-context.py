@@ -26,6 +26,15 @@ class _CadItemCollection(Protocol[_CadItemCo]):
     def item(self, index: int, /) -> _CadItemCo: ...
 
 
+if TYPE_CHECKING:
+    class CadContextRuntimeInterface(Protocol):
+        component: 'adsk.fusion.Component'
+        occurrence: 'adsk.fusion.Occurrence | None'
+
+        def resolve(
+                self, ref: object, kind: str | None = None) -> 'CadEntity': ...
+
+
 _CAD_ALIAS_GROUP = 'fmcad.aliases'
 _CAD_UNITLESS = 'cm/cm'
 _CAD_KINDS = {
@@ -145,14 +154,18 @@ class CadContext:
         if self.design.parentDocument != self.doc:
             raise RuntimeError('Design no longer belongs to the pinned document')
 
-    def _scope(self, data: 'JsonObject') -> 'tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None]':
+    def _scope(
+            self: 'CadContextRuntimeInterface', data: 'JsonObject'
+            ) -> 'tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None]':
         occurrence = self.occurrence
         component = self.component
         if data.get('component') is not None:
-            component = self.resolve(data['component'], 'component')
+            component = _cad_cast(
+                'adsk.fusion.Component', self.resolve(data['component'], 'component'))
             occurrence = None
         if data.get('occurrence') is not None:
-            occurrence = self.resolve(data['occurrence'], 'occurrence')
+            occurrence = _cad_cast(
+                'adsk.fusion.Occurrence', self.resolve(data['occurrence'], 'occurrence'))
             if data.get('component') is not None and occurrence.component != component:
                 raise ValueError('Component and occurrence contexts disagree')
             component = occurrence.component
