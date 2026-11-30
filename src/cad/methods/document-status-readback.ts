@@ -27,7 +27,7 @@ export const cadMethod: CadMethodModule = {
       symbol: "_document_readback_status",
     },
   ],
-  typingSources: [
+  typeCheckSources: [
     {
       id: "document.status.readback.adsk-core",
       filename,
