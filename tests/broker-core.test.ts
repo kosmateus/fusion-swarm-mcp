@@ -108,6 +108,7 @@ const waitFor = <T>(
 
 const fakeExecutor = (
   options: {
+    targetExclusionGuard?: "creation-id-v1";
     prepare?: (input: PrepareRequest) => Promise<Uint8Array>;
     execute?: (input: DispatchRequest) => Promise<ExecutionOutcome>;
     recover?: () => Promise<PhysicalTurn>;
@@ -121,6 +122,9 @@ const fakeExecutor = (
   let active = 0;
   let maximumActive = 0;
   return {
+    ...(options.targetExclusionGuard === undefined
+      ? {}
+      : { targetExclusionGuard: options.targetExclusionGuard }),
     prepare: async (input) =>
       options.prepare
         ? options.prepare(input)
@@ -438,6 +442,204 @@ test("released UNKNOWN quarantines only its document; verified evidence clears i
   await waitState(broker, "owner-c", "after-reconcile", "succeeded");
   assert.equal(readmitted.state, "queued");
   assert.equal(executor.dispatches.length, 3);
+});
+
+test("file-ID UNKNOWN binds its resolved creation ID for quarantine and clearing", async (t) => {
+  const executor = fakeExecutor({
+    execute: async (input) =>
+      input.requestId === "uncertain-file"
+        ? {
+            kind: "unknown",
+            reason: "Reply was lost",
+            turn: { kind: "released" },
+            resolvedCreationId: "actual-creation",
+          }
+        : completed({ requestId: input.requestId }),
+    reconcile: async (input) => ({
+      kind: "verified-settled",
+      jobId: input.jobId,
+      requestId: input.requestId,
+      attempt: input.attempt,
+      attemptId: input.attemptId,
+      document: input.document,
+      hashes: input.hashes,
+      outcome: {
+        kind: "completed",
+        result: { reconciled: true },
+        resolvedCreationId: "actual-creation",
+      },
+      turn: { kind: "released" },
+    }),
+  });
+  const broker = await fileBackedBroker(directory(t), executor);
+  const uncertain = await broker.submit("owner-a", {
+    requestId: "uncertain-file",
+    code: "print('uncertain')",
+    document: { name: "Cloud target", fileId: "cloud-file" },
+  });
+  await waitState(broker, "owner-a", "uncertain-file", "needs_reconciliation");
+
+  const alias = await broker.submit(
+    "owner-b",
+    request("alias-conflict", "actual-creation")
+  );
+  assert.equal(alias.state, "failed");
+  assert.equal(alias.error?.code, "DOCUMENT_REQUIRES_UNLOCK");
+  await broker.submit("owner-b", request("unrelated", "other-creation"));
+  await waitState(broker, "owner-b", "unrelated", "succeeded");
+  assert.equal(executor.dispatches.length, 2);
+
+  assert.equal(
+    (await broker.internal.reconcile(uncertain.id)).state,
+    "succeeded"
+  );
+  await broker.submit(
+    "owner-c",
+    request("alias-after-reconcile", "actual-creation")
+  );
+  await waitState(broker, "owner-c", "alias-after-reconcile", "succeeded");
+  assert.equal(executor.dispatches.length, 3);
+});
+
+test("file-only exclusions use quarantine from the acquired turn, not preparation", async (t) => {
+  let releasePreparation!: () => void;
+  let beganPreparation!: () => void;
+  const preparing = new Promise<void>((resolve) => {
+    beganPreparation = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    releasePreparation = resolve;
+  });
+  const executor = fakeExecutor({
+    targetExclusionGuard: "creation-id-v1",
+    prepare: async (input) => {
+      if (input.request.requestId === "file-after-save") {
+        beganPreparation();
+        await gate;
+      }
+      return new TextEncoder().encode(input.request.code);
+    },
+    execute: async (input) => {
+      if (input.requestId === "uncertain-before-save")
+        return {
+          kind: "unknown",
+          reason: "Reply lost after possible SaveAs",
+          turn: { kind: "released" },
+        };
+      const uncertain = await broker.get("owner", "uncertain-before-save");
+      await assert.rejects(broker.internal.reconcile(uncertain.id), {
+        code: "BROKER_SESSION_BUSY",
+      });
+      return {
+        ...completed(),
+        resolvedCreationId: "independent-creation",
+      };
+    },
+  });
+  const dir = directory(t);
+  const broker = await fileBackedBroker(dir, executor);
+  const pending = broker.submit("owner", {
+    requestId: "file-after-save",
+    code: "print('read only')",
+    document: { name: "New name", fileId: "new-file" },
+  });
+  await preparing;
+  await broker.submit("owner", {
+    ...request("uncertain-before-save", "uncertain-creation"),
+    document: {
+      name: "Old name",
+      creationId: "uncertain-creation",
+      fileId: "old-file",
+    },
+  });
+  await waitState(
+    broker,
+    "owner",
+    "uncertain-before-save",
+    "needs_reconciliation"
+  );
+  releasePreparation();
+  await pending;
+  await waitState(broker, "owner", "file-after-save", "succeeded");
+  const dispatch = executor.dispatches.find(
+    (item) => item.requestId === "file-after-save"
+  );
+  assert.deepEqual(dispatch?.quarantinedCreationIds, ["uncertain-creation"]);
+  assert.ok(Object.isFrozen(dispatch?.quarantinedCreationIds));
+  assert.equal(
+    (await broker.get("owner", "uncertain-before-save")).state,
+    "needs_reconciliation"
+  );
+});
+
+test("file-only quarantine stays closed without capability or a known UNKNOWN CID", async (t) => {
+  for (const kind of ["no-capability", "unknown-file", "same-file"] as const) {
+    const executor = fakeExecutor({
+      ...(kind === "no-capability"
+        ? {}
+        : { targetExclusionGuard: "creation-id-v1" as const }),
+      execute: async () => ({
+        kind: "unknown",
+        reason: "Reply lost",
+        turn: { kind: "released" },
+      }),
+    });
+    const broker = await fileBackedBroker(directory(t), executor);
+    await broker.submit("owner", {
+      ...request("uncertain"),
+      document:
+        kind === "unknown-file"
+          ? { name: "Old name", fileId: "old-file" }
+          : {
+              name: "Old name",
+              creationId: "uncertain-creation",
+              fileId: kind === "same-file" ? "new-file" : "old-file",
+            },
+    });
+    await waitState(broker, "owner", "uncertain", "needs_reconciliation");
+    const denied = await broker.submit("owner", {
+      requestId: "file-target",
+      code: "print('must not dispatch')",
+      document: { name: "New name", fileId: "new-file" },
+    });
+    assert.equal(denied.state, "failed", kind);
+    assert.equal(denied.error?.code, "DOCUMENT_REQUIRES_UNLOCK", kind);
+    assert.equal(executor.dispatches.length, 1, kind);
+  }
+});
+
+test("file-ID UNKNOWN retains its creation-ID alias across broker restart", async (t) => {
+  const dir = directory(t);
+  const executor = fakeExecutor({
+    execute: async (input) =>
+      input.requestId === "uncertain-file"
+        ? {
+            kind: "unknown",
+            reason: "Reply was lost",
+            turn: { kind: "released" },
+            resolvedCreationId: "actual-creation",
+          }
+        : completed({ requestId: input.requestId }),
+  });
+  const first = await fileBackedBroker(dir, executor);
+  await first.submit("owner-a", {
+    requestId: "uncertain-file",
+    code: "print('uncertain')",
+    document: { name: "Cloud target", fileId: "cloud-file" },
+  });
+  await waitState(first, "owner-a", "uncertain-file", "needs_reconciliation");
+  await first.internal.shutdown();
+
+  const restored = await fileBackedBroker(dir, executor);
+  await restored.submit("owner-b", request("unrelated", "other-creation"));
+  await waitState(restored, "owner-b", "unrelated", "succeeded");
+  const alias = await restored.submit(
+    "owner-c",
+    request("same-target", "actual-creation")
+  );
+  assert.equal(alias.state, "failed");
+  assert.equal(alias.error?.code, "DOCUMENT_REQUIRES_UNLOCK");
+  assert.equal(executor.dispatches.length, 2);
 });
 
 test("only verified not-dispatched evidence can re-admit an unresolved request", async (t) => {

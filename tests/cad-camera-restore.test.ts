@@ -312,11 +312,14 @@ test("camera.restore requests no caller result and keeps its Native envelope", a
     assert.match(native, /"returnValue": None\}\)/);
     assert.match(native, /"swarmSourceHash": "[a-f0-9]{64}"/);
     assert.match(native, /"pid": _swarm_os\.getpid\(\)/);
-    assert.ok(
-      native.includes(
-        `"document": {"name": ${JSON.stringify(document.name)}, "creationId": ${JSON.stringify(document.creationId)}}`
-      )
-    );
+    const receiptDocument = {
+      name: document.name,
+      creationId: document.creationId,
+    };
+    const receiptLiteral = `{${Object.entries(receiptDocument)
+      .map(([key, value]) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`)
+      .join(", ")}}`;
+    assert.ok(native.includes(`"document": ${receiptLiteral}`));
     assert.doesNotMatch(native, /_swarm_scope(?:\.get|\[).*_mcp_result/);
     assert.doesNotMatch(native, /str\(_swarm_scope/);
     assert.equal(prepared.request.resultMode, "none");
@@ -326,7 +329,7 @@ test("camera.restore requests no caller result and keeps its Native envelope", a
 });
 
 test("camera.restore pin literal ignores DocumentPin.toJSON additions", () => {
-  class PinWithToJSON implements DocumentPin {
+  class PinWithToJSON {
     readonly name = pin.name;
     readonly creationId = pin.creationId;
 
@@ -339,7 +342,7 @@ test("camera.restore pin literal ignores DocumentPin.toJSON additions", () => {
     }
   }
 
-  const document = new PinWithToJSON();
+  const document = new PinWithToJSON() as DocumentPin;
   const code = prepare(snapshot, document).request.code;
   const pinLiteral = JSON.stringify({
     name: document.name,
@@ -424,6 +427,7 @@ test("camera.restore emits only the selector and typing closure for each pin", a
   ];
 
   for (const { document, required, absent } of pins) {
+    assert.ok(document.creationId);
     const code = prepare(
       {
         ...snapshot,
