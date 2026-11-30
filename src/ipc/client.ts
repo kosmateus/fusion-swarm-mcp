@@ -4,8 +4,13 @@ import type {
   JobState,
   JobView,
   JsonValue,
+  OperationPort,
 } from "../contracts";
-import { decodeExecuteRequest } from "../contracts";
+import {
+  decodeExecuteRequest,
+  decodeOperationRequest,
+  hostOperationRequestId,
+} from "../contracts";
 import * as net from "node:net";
 import { MAX_BROKER_IPC_BYTES } from "./server";
 import type { BrokerIpcRequest } from "./protocol";
@@ -38,7 +43,7 @@ export interface BrokerIpcClientOptions {
 }
 
 /** Typed client-side transport; it exposes no shell, path, or arbitrary RPC call. */
-export type BrokerIpcClient = BrokerPort;
+export type BrokerIpcClient = BrokerPort & OperationPort;
 
 const fail = (code: string, message: string): WireError =>
   Object.assign(new Error(message), { code });
@@ -304,7 +309,16 @@ export const createBrokerIpcClient = (
     });
   };
 
-  const client: BrokerPort = {
+  const client: BrokerIpcClient = {
+    submitOperation: (clientId, request) => {
+      const decoded = decodeOperationRequest(request);
+      return call(clientId, "cad-submit", decoded, (value) =>
+        decodeJobView(
+          value,
+          hostOperationRequestId(clientId, decoded.requestId)
+        )
+      );
+    },
     submit: (clientId, request) => {
       const decoded = decodeExecuteRequest(request);
       return call(clientId, "submit", decoded, (value) =>

@@ -230,6 +230,14 @@ test("an exact named parameter reference compiles only its attribute-read closur
   assert.equal(code.includes("    import adsk.fusion\n"), false);
   assert.equal(
     (code.match(/from collections\.abc import Callable/g) ?? []).length,
+    0
+  );
+  assert.equal(
+    (
+      prepared.typeCheckPrelude?.match(
+        /from collections\.abc import Callable/g
+      ) ?? []
+    ).length,
     1
   );
   assert.match(
@@ -263,7 +271,21 @@ test("an exact named parameter reference compiles only its attribute-read closur
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
   });
-  const checked = await admission.check(admission.prepare(code));
+  assert.ok(prepared.typeCheckPrelude);
+  assert.equal(Object.hasOwn(prepared.request, "typeCheckPrelude"), false);
+  assert.doesNotMatch(code, /TYPE_CHECKING|class _ParameterAttribute/);
+  const native = preparePinnedPython(
+    code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding,
+    [],
+    prepared.typeCheckPrelude
+  );
+  const checked = await admission.check(
+    admission.prepare(native.admissionCode)
+  );
   assert.equal(checked.report.status, "passed", JSON.stringify(checked.report));
   assert.deepEqual(checked.report.diagnostics, []);
 
@@ -274,12 +296,13 @@ test("an exact named parameter reference compiles only its attribute-read closur
     { ...document, fileId: "parameter-file", version: 2 },
   ];
   for (const pin of guardedPins) {
-    const guarded = runtime.prepare({
+    const guardedPrepared = runtime.prepare({
       operation: "entity.attribute.get",
       data,
       document: pin,
       requestId: `offline-parameter-name-${pin.version ?? "file"}`,
-    }).request.code;
+    });
+    const guarded = guardedPrepared.request.code;
     assert.ok(
       guarded.includes(
         `document_pin: dict[str, object] = ${JSON.stringify(pin)}`
@@ -290,7 +313,18 @@ test("an exact named parameter reference compiles only its attribute-read closur
       assert.match(guarded, /document\.version mismatch/);
       assert.match(guarded, /versionNumber/);
     }
-    const guardedCheck = await admission.check(admission.prepare(guarded));
+    const guardedNative = preparePinnedPython(
+      guarded,
+      guardedPrepared.request.document,
+      guardedPrepared.request.resultMode,
+      guardedPrepared.request.activateDocument,
+      guardedPrepared.request.documentBinding,
+      [],
+      guardedPrepared.typeCheckPrelude
+    );
+    const guardedCheck = await admission.check(
+      admission.prepare(guardedNative.admissionCode)
+    );
     assert.equal(
       guardedCheck.report.status,
       "passed",
