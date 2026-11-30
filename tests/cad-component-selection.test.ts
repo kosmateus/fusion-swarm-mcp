@@ -47,6 +47,29 @@ const preparedCode = (
   };
 };
 
+const toleranceStatementsFor = (
+  plan: ReturnType<typeof cadComponentSelectionPlan>,
+  context = "context",
+  filters = "filters"
+): readonly string[] => {
+  switch (plan.toleranceMode) {
+    case "linear":
+      return [
+        `tolerance = _component_linear_tolerance(${context}, ${filters})`,
+      ];
+    case "angular":
+      return [
+        `angle_tolerance = _component_angular_tolerance(${context}, ${filters})`,
+      ];
+    case "both":
+      return [
+        `tolerance, angle_tolerance = _component_tolerance_values(${context}, ${filters})`,
+      ];
+    default:
+      return [];
+  }
+};
+
 const runPython = (code: string) =>
   spawnSync(
     "python3",
@@ -94,14 +117,12 @@ test("name-only component plan uses direct equality and exact count, not snapsho
     "        self.root = _cad_cast('adsk.fusion.Component', self.design.allComponents.item(0))",
     "    def assert_identity(self) -> None: return None",
     "    def resolve(self, ref: object, kind: 'str | None' = None) -> 'CadEntity': raise AssertionError('unexpected resolution')",
-    "    def length(self, expression: object) -> float: return 0.001",
-    "    def angle(self, expression: object) -> float: return 0.01",
     "context = _cad_cast('CadContext', Context())",
     "query = _cad_cast('JsonObject', {'kind': 'component', 'filters': {'name': 'Source'}, 'expect': 1})",
     `expected = _component_query_fields(query, ${selection.expectSymbol}, 1)`,
     "filters = _component_filter_fields(query.get('filters', {}))",
     "normalized = _component_filter_values(filters, [('name', _entity_name_filter)])",
-    "tolerance, angle_tolerance = _component_tolerance_values(context, filters)",
+    ...toleranceStatementsFor(selection),
     "scope, component, occurrence = _component_scope_root(context)",
     "assert scope == {} and component is context.root and occurrence is None",
     "_component_query_identity(context)",
@@ -127,8 +148,12 @@ test("name-only component plan uses direct equality and exact count, not snapsho
   assert.equal(plan.frameValue, undefined);
   assert.equal(plan.directNameMatch, true);
   assert.equal(plan.expectSymbol, "_entity_count_interval_exact");
+  assert.equal(plan.toleranceMode, undefined);
   assert.deepEqual(plan.filterKeys, ["name"]);
   assert.equal(plan.filterSteps[0]?.predicateSymbol, undefined);
+  assert.equal(plan.roots.includes("_component_tolerance_values"), false);
+  assert.equal(plan.roots.includes("_component_linear_tolerance"), false);
+  assert.equal(plan.roots.includes("_component_angular_tolerance"), false);
   for (const required of [
     "def _component_scope_root(",
     "def _component_global_candidates(",
@@ -136,7 +161,6 @@ test("name-only component plan uses direct equality and exact count, not snapsho
     "def _component_filter_values(",
     "def _component_query_fields(",
     "def _component_query_identity(",
-    "def _component_tolerance_values(",
     "def _entity_name_filter(",
     "def _entity_count_interval_exact(",
     "for index in range(collection.count)",
@@ -155,9 +179,18 @@ test("name-only component plan uses direct equality and exact count, not snapsho
     "def _entity_name_reasons(",
     "def _entity_name_matches(",
     "def _entity_in(",
+    "def _component_tolerance_values(",
+    "def _component_linear_tolerance(",
+    "def _component_angular_tolerance(",
     "def _component_query_frame(",
     "_component_query_frame(",
+    "_component_tolerance_values(",
+    "_component_linear_tolerance(",
+    "_component_angular_tolerance(",
     "def _entities(",
+    "unitsManager",
+    "def length(",
+    "def angle(",
     "isinstance(collection, (list, tuple))",
     "as _ComponentProtocol",
   ]) {
@@ -287,7 +320,7 @@ test("multi-filter reasons and interval expectations retain their generic paths"
       },
       expect: 1,
     },
-    [
+    (plan) => [
       "class Component:",
       "    def __init__(self, name: str, value: str) -> None: self.name, self.attributes = name, Attributes(value)",
       "class Attribute:",
@@ -307,14 +340,13 @@ test("multi-filter reasons and interval expectations retain their generic paths"
       "        self.root = _cad_cast('adsk.fusion.Component', Component('root', 'unused'))",
       "        self.design = Design(_cad_cast('Sequence[adsk.core.Base]', [self.root, Component('Source', 'yes'), Component('Other', 'yes'), Component('Source', 'no')]))",
       "    def assert_identity(self) -> None: return None",
-      "    def length(self, expression: object) -> float: return 0.001",
-      "    def angle(self, expression: object) -> float: return 0.01",
-      "context = _cad_cast('CadContext', Context())",
+      "mock = Context()",
+      "context = _cad_cast('CadContext', mock)",
       "query = _cad_cast('JsonObject', {'kind': 'component', 'filters': {'name': 'Source', 'attributes': [{'group': 'g', 'name': 'k', 'value': 'yes', 'owner': 'native'}]}, 'expect': 1})",
       "expected = _component_query_fields(query, _entity_count_interval_exact, 1)",
       "filters = _component_filter_fields(query.get('filters', {}))",
       "normalized = _component_filter_values(filters, [('attributes', lambda value: _entity_attribute_filters(_cad_cast('JsonValue', value))), ('name', _entity_name_filter)])",
-      "_component_tolerance_values(context, filters)",
+      ...toleranceStatementsFor(plan, "context", "filters"),
       "scope, component, occurrence = _component_scope_root(context)",
       "candidates = _component_global_candidates(context, component, occurrence)",
       "matches = _component_matches(candidates, [lambda entity: _component_attribute_reasons(entity, _cad_cast('Sequence[_EntityAttributePredicate]', normalized['attributes'])), lambda entity: _entity_name_reasons(getattr(entity, 'name', None), _cad_cast('str', normalized['name']))])",
@@ -323,11 +355,19 @@ test("multi-filter reasons and interval expectations retain their generic paths"
     ]
   );
   assert.equal(multiFilter.plan.directNameMatch, undefined);
+  assert.equal(multiFilter.plan.toleranceMode, undefined);
+  assert.equal(
+    multiFilter.plan.roots.includes("_component_tolerance_values"),
+    false
+  );
   assert.ok(multiFilter.plan.roots.includes("_component_matches"));
   assert.match(multiFilter.code, /def _component_matches\(/);
   assert.match(multiFilter.code, /def _component_attribute_reasons\(/);
   assert.match(multiFilter.code, /def _entity_name_reasons\(/);
   assert.doesNotMatch(multiFilter.code, /def _entity_in\(/);
+  assert.doesNotMatch(multiFilter.code, /_component_tolerance_values\(/);
+  assert.doesNotMatch(multiFilter.code, /def length\(/);
+  assert.doesNotMatch(multiFilter.code, /def angle\(/);
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
   });
@@ -364,6 +404,194 @@ test("multi-filter reasons and interval expectations retain their generic paths"
   const intervalExecution = runPython(interval.code);
   assert.equal(intervalExecution.status, 0, intervalExecution.stderr);
   assert.match(intervalExecution.stdout, /COMPONENT_INTERVAL_EXPECTATION_PASS/);
+});
+
+test("component tolerance plans emit and execute only needed unit conversions", async () => {
+  const cases = [
+    {
+      label: "explicit linear tolerance",
+      query: { kind: "component", filters: { tolerance: "0.1 mm" } },
+      mode: "linear",
+      expectedCalls: ["0.1 mm"],
+      resultAssertion: "assert tolerance == 0.25",
+    },
+    {
+      label: "explicit angular tolerance",
+      query: { kind: "component", filters: { angleTolerance: "5 deg" } },
+      mode: "angular",
+      expectedCalls: ["5 deg"],
+      resultAssertion: "assert angle_tolerance == 0.5",
+    },
+    {
+      label: "linear predicate default",
+      query: {
+        kind: "component",
+        filters: { radius: { min: "1 cm" } },
+      },
+      mode: "linear",
+      expectedCalls: ["0.001 mm", "1 cm"],
+      resultAssertion: "assert tolerance == 0.25 and radius == (0.25, None)",
+    },
+    {
+      label: "angular predicate default",
+      query: { kind: "component", filters: { axis: [0, 0, 1] } },
+      mode: "angular",
+      expectedCalls: ["0.01 deg"],
+      resultAssertion:
+        "assert angle_tolerance == 0.5 and axis == [0.0, 0.0, 1.0]",
+    },
+    {
+      label: "both explicit tolerances",
+      query: {
+        kind: "component",
+        filters: { tolerance: "0.1 mm", angleTolerance: "5 deg" },
+      },
+      mode: "both",
+      expectedCalls: ["0.1 mm", "5 deg"],
+      resultAssertion: "assert tolerance == 0.25 and angle_tolerance == 0.5",
+    },
+  ] as const;
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+
+  for (const item of cases) {
+    const prepared = preparedCode(item.query, (plan) => [
+      "class Context:",
+      "    def __init__(self) -> None: self.calls: list[object] = []",
+      ...(plan.toleranceMode === "linear" || plan.toleranceMode === "both"
+        ? [
+            "    def length(self, expression: object) -> float:",
+            "        self.calls.append(expression)",
+            "        return -1.0 if expression == '-1 mm' else 0.25",
+          ]
+        : []),
+      ...(plan.toleranceMode === "angular" || plan.toleranceMode === "both"
+        ? [
+            "    def angle(self, expression: object) -> float:",
+            "        self.calls.append(expression)",
+            "        return 2.0 if expression == '120 deg' else 0.5",
+          ]
+        : []),
+      "mock = Context()",
+      "context = _cad_cast('CadContext', mock)",
+      `query = _cad_cast('JsonObject', ${JSON.stringify(item.query)})`,
+      "filters = _component_filter_fields(query.get('filters', {}))",
+      ...toleranceStatementsFor(plan),
+      ...(item.label === "linear predicate default"
+        ? [
+            "radius = _component_nonnegative_interval(context, filters['radius'], 'radius')",
+          ]
+        : []),
+      ...(item.label === "angular predicate default"
+        ? ["axis = _cad_direction(filters['axis'])"]
+        : []),
+      `${item.resultAssertion}`,
+      `assert mock.calls == ${JSON.stringify(item.expectedCalls)}`,
+      `print(${JSON.stringify(`${item.label} PASS`)})`,
+    ]);
+
+    assert.equal(prepared.plan.toleranceMode, item.mode, item.label);
+    const hasLinear = item.mode === "linear" || item.mode === "both";
+    const hasAngular = item.mode === "angular" || item.mode === "both";
+    const hasCombined = item.mode === "both";
+    assert.equal(
+      prepared.plan.roots.includes("_component_linear_tolerance"),
+      item.mode === "linear",
+      item.label
+    );
+    assert.equal(
+      prepared.plan.roots.includes("_component_angular_tolerance"),
+      item.mode === "angular",
+      item.label
+    );
+    assert.equal(
+      prepared.plan.roots.includes("_component_tolerance_values"),
+      hasCombined,
+      item.label
+    );
+    assert.equal(prepared.code.includes("def length("), hasLinear, item.label);
+    assert.equal(prepared.code.includes("def angle("), hasAngular, item.label);
+    assert.equal(prepared.code.includes("unitsManager"), false, item.label);
+    await admission.check(admission.prepare(prepared.code));
+    const execution = runPython(prepared.code);
+    assert.equal(execution.status, 0, `${item.label}: ${execution.stderr}`);
+    assert.match(execution.stdout, new RegExp(`${item.label} PASS`));
+  }
+
+  const invalid = preparedCode(
+    {
+      kind: "component",
+      filters: { tolerance: "-1 mm", angleTolerance: "120 deg" },
+    },
+    (plan) => [
+      "class Context:",
+      "    def __init__(self) -> None: self.calls: list[object] = []",
+      "    def length(self, expression: object) -> float: self.calls.append(expression); return -1.0",
+      "    def angle(self, expression: object) -> float: self.calls.append(expression); return 2.0",
+      "mock = Context()",
+      "context = _cad_cast('CadContext', mock)",
+      "filters = _component_filter_fields({'tolerance': '-1 mm', 'angleTolerance': '120 deg'})",
+      ...toleranceStatementsFor(plan),
+      "raise AssertionError('invalid tolerance values were accepted')",
+    ]
+  );
+  assert.equal(invalid.plan.toleranceMode, "both");
+  await admission.check(admission.prepare(invalid.code));
+  const invalidRun = runPython(
+    [
+      "try:",
+      ...invalid.code.split("\n").map((line) => `    ${line}`),
+      "except ValueError as error:",
+      "    assert str(error) == 'Tolerances must be nonnegative; angleTolerance must be at most 90 deg'",
+      "    assert mock.calls == ['-1 mm', '120 deg']",
+      "    print('EXPLICIT_TOLERANCE_VALIDATION_PASS')",
+      "",
+    ].join("\n")
+  );
+  assert.equal(invalidRun.status, 0, invalidRun.stderr);
+  assert.match(invalidRun.stdout, /EXPLICIT_TOLERANCE_VALIDATION_PASS/);
+
+  for (const item of [
+    {
+      query: { kind: "component", filters: { tolerance: "-1 mm" } },
+      expectedCalls: ["-1 mm"],
+      expectedMode: "linear",
+      method: "length",
+    },
+    {
+      query: { kind: "component", filters: { angleTolerance: "120 deg" } },
+      expectedCalls: ["120 deg"],
+      expectedMode: "angular",
+      method: "angle",
+    },
+  ] as const) {
+    const invalidSingle = preparedCode(item.query, (plan) => [
+      "class Context:",
+      "    def __init__(self) -> None: self.calls: list[object] = []",
+      `    def ${item.method}(self, expression: object) -> float: self.calls.append(expression); return ${item.method === "length" ? "-1.0" : "2.0"}`,
+      "mock = Context()",
+      "context = _cad_cast('CadContext', mock)",
+      `filters = _component_filter_fields(${JSON.stringify(item.query.filters)})`,
+      ...toleranceStatementsFor(plan),
+      "raise AssertionError('invalid tolerance value was accepted')",
+    ]);
+    assert.equal(invalidSingle.plan.toleranceMode, item.expectedMode);
+    await admission.check(admission.prepare(invalidSingle.code));
+    const execution = runPython(
+      [
+        "try:",
+        ...invalidSingle.code.split("\n").map((line) => `    ${line}`),
+        "except ValueError as error:",
+        "    assert str(error) == 'Tolerances must be nonnegative; angleTolerance must be at most 90 deg'",
+        `    assert mock.calls == ${JSON.stringify(item.expectedCalls)}`,
+        "    print('SINGLE_TOLERANCE_VALIDATION_PASS')",
+        "",
+      ].join("\n")
+    );
+    assert.equal(execution.status, 0, execution.stderr);
+    assert.match(execution.stdout, /SINGLE_TOLERANCE_VALIDATION_PASS/);
+  }
 });
 
 test("an explicit empty scope keeps its validator and scope resolver", async () => {
@@ -502,6 +730,24 @@ test("frame and nested-adjacency plans select only concrete resolver capabilitie
       filters: { adjacency: { kind: "body", expect: 0 } },
     },
     ["print('ADJACENCY_WITHOUT_REFS_PLAN')"]
+  );
+  assert.equal(adjacencyWithoutRefs.plan.toleranceMode, undefined);
+  assert.equal(
+    adjacencyWithoutRefs.plan.roots.includes("_component_tolerance_values"),
+    false
+  );
+  assert.match(adjacencyWithoutRefs.code, /def _component_tolerance_values\(/);
+  assert.match(
+    adjacencyWithoutRefs.code,
+    /def length\(self, expression: object\)/
+  );
+  assert.match(
+    adjacencyWithoutRefs.code,
+    /def angle\(self, expression: object\)/
+  );
+  assert.doesNotMatch(
+    adjacencyWithoutRefs.code,
+    /_component_tolerance_values\(context, filters\)/
   );
   assert.match(
     adjacencyWithoutRefs.code,

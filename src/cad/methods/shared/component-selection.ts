@@ -115,6 +115,16 @@ const componentDefinitions: readonly CadSourceDefinition[] = [
     dependencies: [{ symbol: "_component_filter_fields" }],
   },
   {
+    symbol: "_component_linear_tolerance",
+    sourceId: sourceId("_component_linear_tolerance"),
+    dependencies: [],
+  },
+  {
+    symbol: "_component_angular_tolerance",
+    sourceId: sourceId("_component_angular_tolerance"),
+    dependencies: [],
+  },
+  {
     symbol: "_component_tolerance_values",
     sourceId: sourceId("_component_tolerance_values"),
     dependencies: [],
@@ -371,6 +381,7 @@ export interface CadComponentSelectionPlan {
   readonly scopeSymbol: string;
   readonly filterKeys: readonly string[];
   readonly filterSteps: readonly CadComponentFilterStep[];
+  readonly toleranceMode?: "linear" | "angular" | "both";
   /** The caller compares the normalized name directly instead of collecting reasons. */
   readonly directNameMatch?: true;
   readonly preFilterSteps: readonly CadComponentFilterStep[];
@@ -552,10 +563,19 @@ const typingSourcesFor = (
   scopeSymbol: string,
   candidateSymbol: string,
   filterSteps: readonly CadComponentFilterStep[],
+  toleranceMode: CadComponentSelectionPlan["toleranceMode"],
   frameTargetSymbol: CadComponentSelectionPlan["frameTargetSymbol"],
   boundsSymbol: CadComponentSelectionPlan["boundsSymbol"]
 ): readonly CadSourceReference[] => {
-  const members = new Set(["assert_identity", "length", "angle"]);
+  const members = new Set(["assert_identity"]);
+  if (toleranceMode === "linear" || toleranceMode === "both")
+    members.add("length");
+  if (toleranceMode === "angular" || toleranceMode === "both")
+    members.add("angle");
+  if (filterSteps.some(({ key }) => key === "adjacency")) {
+    members.add("length");
+    members.add("angle");
+  }
   if (scopeSymbol === "_component_scope_root") members.add("root");
   if (
     scopeSymbol === "_component_scope" ||
@@ -696,6 +716,23 @@ export const cadComponentSelectionPlan = (
           : {}),
       }))
     : rawFilterSteps;
+  const hasLinearTolerance =
+    isRecord(filters) && Object.hasOwn(filters, "tolerance");
+  const hasAngularTolerance =
+    isRecord(filters) && Object.hasOwn(filters, "angleTolerance");
+  const toleranceMode = (() => {
+    const usesLinear =
+      hasLinearTolerance ||
+      filterSteps.some(({ key }) =>
+        ["radius", "length", "position", "bbox", "level"].includes(key)
+      );
+    const usesAngular =
+      hasAngularTolerance || filterSteps.some(({ key }) => key === "axis");
+    if (usesLinear && usesAngular) return "both" as const;
+    if (usesLinear) return "linear" as const;
+    if (usesAngular) return "angular" as const;
+    return undefined;
+  })();
   const filterKeys = filterSteps.map(({ key }) => key);
   const preFilterSteps = filterSteps.filter(({ key }) =>
     ["attributes", "name", "geometry"].includes(key)
@@ -736,11 +773,15 @@ export const cadComponentSelectionPlan = (
     "_component_query_fields",
     "_component_query_identity",
     "_component_filter_fields",
-    "_component_tolerance_values",
     "_ENTITY_QUERY_FIELDS",
     "_entity_fields",
     expectSymbol,
   ];
+
+  if (toleranceMode === "linear") roots.push("_component_linear_tolerance");
+  else if (toleranceMode === "angular")
+    roots.push("_component_angular_tolerance");
+  else if (toleranceMode === "both") roots.push("_component_tolerance_values");
 
   if (expectSymbol !== "_entity_count_interval_exact") roots.push("_entity_in");
   if (frameSymbol) roots.push(frameSymbol);
@@ -801,6 +842,7 @@ export const cadComponentSelectionPlan = (
     scopeSymbol,
     candidateSymbol,
     filterSteps,
+    toleranceMode,
     frameTargetSymbol,
     boundsSymbol
   );
@@ -810,6 +852,7 @@ export const cadComponentSelectionPlan = (
     scopeSymbol,
     filterKeys,
     filterSteps,
+    ...(toleranceMode === undefined ? {} : { toleranceMode }),
     ...(directNameMatch ? { directNameMatch: true as const } : {}),
     preFilterSteps,
     postFilterSteps,

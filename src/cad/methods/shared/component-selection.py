@@ -176,6 +176,20 @@ def _component_filter_values(filters: "Mapping[str, object]", validators: "Seque
     return {key: validate(filters[key]) for key, validate in validators}
 
 
+def _component_linear_tolerance(ctx: "CadContext", filters: "JsonObject") -> float:
+    tolerance = ctx.length(filters.get('tolerance', '0.001 mm'))
+    if tolerance < 0:
+        raise ValueError('Tolerances must be nonnegative; angleTolerance must be at most 90 deg')
+    return tolerance
+
+
+def _component_angular_tolerance(ctx: "CadContext", filters: "JsonObject") -> float:
+    angle_tolerance = ctx.angle(filters.get('angleTolerance', '0.01 deg'))
+    if not 0 <= angle_tolerance <= 1.5707963267948966:
+        raise ValueError('Tolerances must be nonnegative; angleTolerance must be at most 90 deg')
+    return angle_tolerance
+
+
 def _component_tolerance_values(ctx: "CadContext", filters: "JsonObject") -> tuple[float, float]:
     tolerance = ctx.length(filters.get('tolerance', '0.001 mm'))
     angle_tolerance = ctx.angle(filters.get('angleTolerance', '0.01 deg'))
