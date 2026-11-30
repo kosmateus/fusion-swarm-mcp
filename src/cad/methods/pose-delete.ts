@@ -1,10 +1,8 @@
-import type { DocumentPin, JsonValue } from "../../contracts";
+import type { JsonValue } from "../../contracts";
 import type { CadMethodBuildInput, CadMethodModule } from "../types";
 import {
-  cadDocumentPinDefinitions,
-  cadDocumentPinPlan,
-  cadDocumentPinSources,
-  cadDocumentPinTypingSources,
+  cadDocumentDefinitions,
+  cadDocumentSources,
   cadDocumentTypingSources,
 } from "./shared/document";
 
@@ -56,12 +54,6 @@ const poseDeleteDefinitions = [
   },
 ] as const;
 
-const poseDeletePinPlan = (document: DocumentPin) =>
-  cadDocumentPinPlan(document, {
-    narrowNameCID: true,
-    knownPinDictionary: true,
-  });
-
 const isRecord = (
   data: JsonValue
 ): data is { readonly [key: string]: JsonValue } =>
@@ -101,24 +93,24 @@ const readInput = (data: JsonValue): PoseDeleteInput => {
 };
 
 const poseDeleteTypingSources = [
-  ...cadDocumentPinTypingSources,
   ...cadDocumentTypingSources.filter(
-    ({ symbol }) => symbol === "Callable" || symbol === "_CadProducts"
+    ({ symbol }) =>
+      symbol === "Callable" ||
+      symbol === "_CAD_PROTOCOL" ||
+      symbol === "_CadProducts"
   ),
 ];
 
 export const cadMethod: CadMethodModule = {
   operation: "pose.delete",
   resultMode: "none",
-  roots: (input) => [
-    "pose_delete",
-    "_cad_document_design",
-    ...poseDeletePinPlan(input.document).roots,
-  ],
-  conditions: (input) => poseDeletePinPlan(input.document).conditions,
-  definitions: [...cadDocumentPinDefinitions, ...poseDeleteDefinitions],
+  activateDocument: false,
+  documentBinding: "__swarm_document__",
+  roots: ["pose_delete", "_cad_document_design"],
+  conditions: {},
+  definitions: [...cadDocumentDefinitions, ...poseDeleteDefinitions],
   sources: [
-    ...cadDocumentPinSources,
+    ...cadDocumentSources,
     {
       id: "pose.delete.json",
       filename,
@@ -134,17 +126,12 @@ export const cadMethod: CadMethodModule = {
       })),
   ],
   typingSources: poseDeleteTypingSources,
-  buildWrapper: ({ data, document }: CadMethodBuildInput) => {
+  buildWrapper: ({ data }: CadMethodBuildInput) => {
     const input = readInput(data);
-    const pinLiteral = JSON.stringify(document);
-    if (!pinLiteral)
-      throw new Error("pose.delete requires an exact document pin");
 
     return [
       "import adsk.core",
-      "application = adsk.core.Application.get()",
-      `pin: dict[str, object] = ${pinLiteral}`,
-      ...poseDeletePinPlan(document).selectionLines({ app: "application" }),
+      'doc = _cad_document_cast("adsk.core.Document", globals()["__swarm_document__"])',
       "design = _cad_document_design(doc)",
       'root = _cad_document_cast("object", design.rootComponent)',
       "if root is None or not hasattr(root, 'attributes'):",

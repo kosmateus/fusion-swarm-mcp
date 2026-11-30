@@ -86,7 +86,9 @@ class Items:
     def __init__(self, values):
         self.values = values
         self.count = len(values)
+        self.reads = 0
     def item(self, index):
+        self.reads += 1
         return self.values[index]
 
 class Document:
@@ -100,8 +102,9 @@ class Document:
 
 target = Document("Pose fixture", "pose-owned", design)
 peer = Document("Peer", "peer-owned", types.SimpleNamespace())
+documents = Items([peer, target])
 app = types.SimpleNamespace(
-    documents=Items([peer, target]),
+    documents=documents,
     activeDocument=peer,
 )
 adsk.core.Application = types.SimpleNamespace(get=lambda: app)
@@ -109,14 +112,17 @@ adsk.core.Application = types.SimpleNamespace(get=lambda: app)
 joint_state = {"rotation": 0.25, "slide": 4.0}
 joint_before = json.dumps(joint_state, sort_keys=True)
 captured = io.StringIO()
+caller_globals = {"__swarm_document__": target}
 try:
     with contextlib.redirect_stdout(captured):
-        exec(compile(${JSON.stringify(code)}, "<pose-delete>", "exec"), {})
+        exec(compile(${JSON.stringify(code)}, "<pose-delete>", "exec"), caller_globals)
     outcome = {"result": json.loads(captured.getvalue())}
 except Exception as error:
     outcome = {"errorType": type(error).__name__, "error": str(error)}
 outcome["indexReads"] = attributes.reads
 outcome["indexWrites"] = attributes.writes
+outcome["docIsBoundTarget"] = caller_globals.get("doc") is target
+outcome["documentReads"] = documents.reads
 outcome["storedIndex"] = (
     attributes.values[("fmcad.pose", "__index__")].value
     if ("fmcad.pose", "__index__") in attributes.values
@@ -143,6 +149,8 @@ const runPython = (
     readonly result?: Record<string, unknown>;
     readonly errorType?: string;
     readonly error?: string;
+    readonly docIsBoundTarget: boolean;
+    readonly documentReads: number;
     readonly indexReads: readonly (readonly string[])[];
     readonly indexWrites: readonly (readonly string[])[];
     readonly storedIndex: string | null;
@@ -157,40 +165,40 @@ test("pose.delete is discovered as one public CAD method", () => {
     1
   );
   assert.equal(cadMethod.resultMode, "none");
+  assert.equal(cadMethod.activateDocument, false);
+  assert.equal(cadMethod.documentBinding, "__swarm_document__");
 });
 
 test("pose.delete emits the minimal input-specific closure and no-result Native payload", async () => {
-  const pins: readonly {
-    readonly pin: DocumentPin;
-    readonly fileIdVerification: boolean;
-    readonly version: boolean;
-  }[] = [
-    { pin: document, fileIdVerification: false, version: false },
-    {
-      pin: { ...document, fileId: "pose-file" },
-      fileIdVerification: true,
-      version: false,
-    },
-    {
-      pin: { ...document, fileId: "pose-file", version: 7 },
-      fileIdVerification: false,
-      version: true,
-    },
+  const pins: readonly DocumentPin[] = [
+    document,
+    { ...document, fileId: "pose-file" },
+    { ...document, fileId: "pose-file", version: 7 },
   ];
   const admission = createPythonAdmission({
     typingRoot: path.resolve(sourceRoot, "runtime/python/typing"),
   });
 
-  for (const { pin, fileIdVerification, version } of pins) {
+  for (const pin of pins) {
     const prepared = prepare(data, pin);
     const code = prepared.request.code;
     assert.equal(prepared.request.resultMode, "none");
+    assert.equal(prepared.request.activateDocument, false);
+    assert.equal(prepared.request.documentBinding, "__swarm_document__");
     assert.deepEqual(prepared.request.document, pin);
     assert.equal(
       prepared.sourceHash,
       createHash("sha256").update(code).digest("hex")
     );
 
+    assert.match(
+      code,
+      /doc = _cad_document_cast\("adsk\.core\.Document", globals\(\)\["__swarm_document__"\]\)/
+    );
+    assert.doesNotMatch(
+      code,
+      /application\.documents|_cad_document_pin|_cad_document_target|_CadPin/
+    );
     assert.equal(
       (code.match(/from typing import Protocol as _CAD_PROTOCOL/g) ?? [])
         .length,
@@ -224,22 +232,44 @@ test("pose.delete emits the minimal input-specific closure and no-result Native 
       /pose_(?:save|list|apply|evaluate)\b|_pose_(?:apply_manifest|resolve_refs|restore|capture)\b|joint\.drive|param\.apply|ctx\.(?:resolve|call)|findEntityByToken|\.occurrences\b|\.bRepBodies\b/
     );
     assert.doesNotMatch(code, /datetime|_POSE_SCHEMA|_pose_manifest/);
-    assert.equal(
-      code.includes("_cad_document_pin_verify_file_id"),
-      fileIdVerification
-    );
-    assert.equal(code.includes("_cad_document_pin_verify_version"), version);
     assert.doesNotMatch(code, /activeDocument\s*=|activate\(/);
 
     const native = preparePinnedPython(
       prepared.request.code,
       prepared.request.document,
-      prepared.request.resultMode
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding
+    );
+    assert.doesNotMatch(native.code, /_swarm_scope/);
+    assert.match(native.code, /"__swarm_document__": _swarm_document/);
+    assert.doesNotMatch(native.code, /activeDocument|\.activate\(\)/);
+    assert.equal(
+      native.code.includes("DOCUMENT_FILE_MISMATCH"),
+      pin.fileId !== undefined
+    );
+    assert.equal(
+      native.code.includes("DOCUMENT_VERSION_MISMATCH"),
+      pin.version !== undefined
+    );
+    const callerPosition = native.code.indexOf("exec(compile(");
+    assert.ok(callerPosition >= 0);
+    assert.ok(
+      native.code.lastIndexOf("_swarm_assert_target()", callerPosition) >= 0
+    );
+    assert.ok(
+      native.code.indexOf("_swarm_assert_target()", callerPosition) >
+        callerPosition
     );
     assert.doesNotMatch(native.code, /_swarm_scope\.get\("_mcp_result"\)/);
     assert.doesNotMatch(native.code, /_swarm_scope\["_mcp_result"\]/);
     assert.match(native.code, /"returnValue": None/);
-    await admission.check(admission.prepare(native.code));
+    const certificate = await admission.check(admission.prepare(native.code));
+    assert.equal(
+      certificate.report.status,
+      "passed",
+      JSON.stringify(certificate.report)
+    );
   }
 });
 
@@ -296,6 +326,8 @@ test("pose.delete removes only the named record and preserves the GM18 envelope"
     "__index__",
   ]);
   assert.equal(outcome.activeIsPeer, true);
+  assert.equal(outcome.docIsBoundTarget, true);
+  assert.equal(outcome.documentReads, 0);
   assert.equal(outcome.jointStateUnchanged, true);
 });
 
