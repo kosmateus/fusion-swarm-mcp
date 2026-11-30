@@ -218,7 +218,7 @@ test("public probe CLI parsing accepts only its documented route and pin flags",
       "owned-creation",
       "--json",
     ]),
-    ownedInvocation
+    { invocation: ownedInvocation }
   );
   assert.deepEqual(
     capabilityProbeFromCli([
@@ -232,9 +232,29 @@ test("public probe CLI parsing accepts only its documented route and pin flags",
       "cloud-file",
     ]),
     {
-      data: { capabilityId: "camera.save" },
-      doc: "Owned fixture",
-      docFileId: "cloud-file",
+      invocation: {
+        data: { capabilityId: "camera.save" },
+        doc: "Owned fixture",
+        docFileId: "cloud-file",
+      },
+    }
+  );
+  assert.deepEqual(
+    capabilityProbeFromCli([
+      "capabilities",
+      "probe",
+      "--data",
+      '{"capabilityId":"camera.save"}',
+      "--doc",
+      "--directory",
+      "--doc-id",
+      "owned-creation",
+      "--directory",
+      "/tmp/queue",
+    ]),
+    {
+      invocation: { ...ownedInvocation, doc: "--directory" },
+      directory: "/tmp/queue",
     }
   );
   for (const tail of [
@@ -760,6 +780,39 @@ test("public CLI reports missing/unsupported without connecting or creating the 
       assert.equal(JSON.parse(child.stdout).status, expected);
       assert.equal(fs.existsSync(directory), false);
     }
+  } finally {
+    fs.rmSync(parent, { recursive: true });
+  }
+});
+
+test("public probe treats --directory as a document name when parsing route options", () => {
+  const parent = fs.mkdtempSync(
+    path.join(os.tmpdir(), "swarm-capability-probe-directory-name-")
+  );
+  try {
+    const directory = path.join(parent, "queue");
+    const child = spawnSync(
+      process.execPath,
+      [
+        path.resolve("dist/cli/index.js"),
+        "capabilities",
+        "probe",
+        "--data",
+        JSON.stringify({ capabilityId: "capabilities.inspect" }),
+        "--doc",
+        "--directory",
+        "--doc-id",
+        "owned-creation",
+        "--directory",
+        directory,
+        "--json",
+      ],
+      { encoding: "utf8", timeout: 15_000 }
+    );
+    assert.equal(child.status, 1, child.stderr);
+    assert.equal(child.stderr, "");
+    assert.equal(JSON.parse(child.stdout).status, "unsupported");
+    assert.equal(fs.existsSync(directory), false);
   } finally {
     fs.rmSync(parent, { recursive: true });
   }

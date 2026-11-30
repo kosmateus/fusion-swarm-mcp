@@ -72,11 +72,17 @@ export const isCapabilityProbeRoute = (args: readonly string[]) => {
 /** Parse only the public probe route. Broker startup is the caller's choice. */
 export const capabilityProbeFromCli = (
   args: readonly string[]
-): CapabilityProbeInvocation | undefined => {
+):
+  | {
+      readonly invocation: CapabilityProbeInvocation;
+      readonly directory?: string;
+    }
+  | undefined => {
   const route = args[0] === "cad" ? args.slice(1) : args;
   if (route[0] !== "capabilities" || route[1] !== "probe")
     throw new Error("Expected capabilities probe");
   const input: Record<string, unknown> = {};
+  let directory: string | undefined;
   const fields = new Map([
     ["--data", "data"],
     ["--doc", "doc"],
@@ -98,11 +104,15 @@ export const capabilityProbeFromCli = (
     if (key === "directory") {
       if (!value || value.startsWith("-"))
         throw new Error("--directory requires a path");
+      directory = value;
       continue;
     }
     input[key] = key === "data" ? JSON.parse(value) : value;
   }
   if (!Object.hasOwn(input, "data"))
     throw new Error("Capability probe requires --data");
-  return decodeCapabilityProbeInvocation(input);
+  return {
+    invocation: decodeCapabilityProbeInvocation(input),
+    ...(directory === undefined ? {} : { directory }),
+  };
 };

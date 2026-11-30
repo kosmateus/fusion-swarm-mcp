@@ -80,24 +80,20 @@ const writeCapabilityProbe = async (
   args: readonly string[],
   configuredDirectory = defaultQueueDirectory()
 ): Promise<void> => {
-  const invocation = capabilityProbeFromCli(args);
-  if (!invocation) {
+  const parsed = capabilityProbeFromCli(args);
+  if (!parsed) {
     process.stdout.write(help);
     return;
   }
-  let directory = configuredDirectory;
-  const directoryFlag = args.indexOf("--directory");
-  if (directoryFlag !== -1) {
-    const value = args[directoryFlag + 1];
-    if (!value || value.startsWith("-"))
-      throw new Error("--directory requires a path");
-    directory = path.resolve(value);
-  }
+  const directory =
+    parsed.directory === undefined
+      ? configuredDirectory
+      : path.resolve(parsed.directory);
   const broker = createLazyBrokerPort(() => connectBroker(directory));
   const clientId = `fs-cli:${process.getuid?.() ?? "local"}`;
   const result = await executeCapabilityProbe(
     capabilityInventory,
-    invocation,
+    parsed.invocation,
     (target) => createBrokerSdkProbePort(broker, clientId, target)
   );
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
