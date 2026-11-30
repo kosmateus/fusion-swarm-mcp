@@ -123,7 +123,7 @@ export const cadMethod: CadMethodModule = {
       symbol: "_cad_cast",
     },
   ],
-  typingSources: [
+  typeCheckSources: [
     ...cadDocumentTypingSources.filter(({ symbol }) =>
       ["_CAD_PROTOCOL", "Callable", "_CadProducts"].includes(symbol)
     ),

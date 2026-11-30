@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 import { createCadRuntime } from "../src/cad";
+import type { CadSourceReference } from "../src/cad";
 import { cadDocumentPinTypingSources } from "../src/cad/methods/shared/document";
 import {
   cadEntityContextDefinitions,
@@ -10,6 +11,7 @@ import {
   cadEntityContextTypingSources,
 } from "../src/cad/methods/shared/entity-context";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const entityResultDefinitions = cadEntityContextDefinitions.filter(
   ({ symbol }) => symbol === "_cad_require_result"
@@ -18,7 +20,7 @@ const entityResultSources = cadEntityContextSources.filter(
   ({ symbol }) => symbol === "_cad_require_result"
 );
 
-const fixtureRuntime = (typingSources: typeof cadEntityContextTypingSources) =>
+const fixtureRuntime = (typeCheckSources: readonly CadSourceReference[]) =>
   createCadRuntime({
     sourceRoot: process.cwd(),
     methods: [
@@ -28,7 +30,7 @@ const fixtureRuntime = (typingSources: typeof cadEntityContextTypingSources) =>
         conditions: {},
         definitions: entityResultDefinitions,
         sources: entityResultSources,
-        typingSources,
+        typeCheckSources,
         buildWrapper: ({ document }) => {
           const pinType =
             document.version !== undefined && document.version !== null
@@ -58,14 +60,14 @@ const prepare = (
     fileId?: string;
     version?: number;
   },
-  typingSources: typeof cadEntityContextTypingSources
+  typingSources: readonly CadSourceReference[]
 ) =>
   fixtureRuntime(typingSources).prepare({
     operation: "fixture.typevar-factory",
     data: {},
     document,
     requestId: "typevar-factory-offline",
-  }).request.code;
+  });
 
 const inspectTypeVarInteriors = (code: string) => {
   const result = spawnSync(
@@ -198,8 +200,35 @@ const runRuntimeSemantics = (code: string) => {
   return JSON.parse(result.stdout) as {
     sameObject: boolean;
     errors: string[];
-    typeChecking: boolean;
+    typeChecking: boolean | null;
   };
+};
+
+const callerFromNative = (code: string): string => {
+  const result = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      [
+        "import ast, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        "call = next(node for node in ast.walk(tree)",
+        "            if isinstance(node, ast.Call)",
+        "            and isinstance(node.func, ast.Name)",
+        "            and node.func.id == 'compile')",
+        "assert isinstance(call.args[0], ast.Constant)",
+        "assert isinstance(call.args[0].value, str)",
+        "sys.stdout.write(call.args[0].value)",
+        "",
+      ].join("\n"),
+    ],
+    { encoding: "utf8", input: code }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
 };
 
 const admission = createPythonAdmission({
@@ -238,12 +267,30 @@ const expectedTypeVarInteriors = {
 };
 
 test("entity-context uses the canonical TypeVar alias and preserves its generic interiors", async () => {
-  const code = prepare(
+  const prepared = prepare(
     { name: "Fixture", creationId: "offline" },
     cadEntityContextTypingSources
   );
+  const code = prepared.request.code;
+  const typeCheckPrelude = prepared.request.typeCheckPrelude;
+  assert.ok(typeCheckPrelude);
+  assert.doesNotMatch(code, /TYPE_CHECKING|TypeVar as _CAD_TYPEVAR|_CadItem =/);
+  const native = preparePinnedPython(
+    code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding,
+    typeCheckPrelude
+  );
+  assert.doesNotMatch(
+    native.code,
+    /TYPE_CHECKING|TypeVar as _CAD_TYPEVAR|_CadItem =/
+  );
+  assert.match(native.admissionCode, new RegExp(native.sourceHash));
+  const checkedCaller = callerFromNative(native.admissionCode);
 
-  assert.deepEqual(inspectTypeVarInteriors(code), {
+  assert.deepEqual(inspectTypeVarInteriors(checkedCaller), {
     imports: [{ name: "_CAD_TYPEVAR", guarded: true }],
     factoryCallsOutsideGuard: [],
     variables: {
@@ -264,20 +311,24 @@ test("entity-context uses the canonical TypeVar alias and preserves its generic 
       _CadItemCollection: ["Protocol[_CadItemCo]"],
     },
   });
-  assert.equal((code.match(/from typing import TypeVar\n/g) ?? []).length, 0);
   assert.equal(
-    (code.match(/from typing import TypeVar as _CAD_TYPEVAR/g) ?? []).length,
+    (checkedCaller.match(/from typing import TypeVar\n/g) ?? []).length,
+    0
+  );
+  assert.equal(
+    (checkedCaller.match(/from typing import TypeVar as _CAD_TYPEVAR/g) ?? [])
+      .length,
     1
   );
-  assert.doesNotMatch(code, /class CadContext|class _CadQueryContext/);
-  await admission.check(admission.prepare(code));
+  assert.doesNotMatch(checkedCaller, /class CadContext|class _CadQueryContext/);
+  await admission.check(admission.prepare(native.admissionCode));
   assert.deepEqual(runRuntimeSemantics(code), {
     sameObject: true,
     errors: [
       "invalid failed; inspect the document for partial changes",
       "invalid failed; inspect the document for partial changes",
     ],
-    typeChecking: false,
+    typeChecking: null,
   });
 });
 
@@ -320,8 +371,28 @@ test("document pins and entity results emit one TypeVar factory for fileId and v
       versionNumber: "int",
     },
   ]) {
-    const code = prepare(document, typingSources);
-    const interiors = inspectTypeVarInteriors(code);
+    const prepared = prepare(document, typingSources);
+    const code = prepared.request.code;
+    const typeCheckPrelude = prepared.request.typeCheckPrelude;
+    assert.ok(typeCheckPrelude);
+    assert.doesNotMatch(
+      code,
+      /TYPE_CHECKING|TypeVar as _CAD_TYPEVAR|_CadPinDocumentT =/
+    );
+    const native = preparePinnedPython(
+      code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding,
+      typeCheckPrelude
+    );
+    assert.doesNotMatch(
+      native.code,
+      /TYPE_CHECKING|TypeVar as _CAD_TYPEVAR|_CadPinDocumentT =/
+    );
+    const checkedCaller = callerFromNative(native.admissionCode);
+    const interiors = inspectTypeVarInteriors(checkedCaller);
     assert.deepEqual(interiors, {
       ...expectedTypeVarInteriors,
       fileIdDataFileReturn: pinDataFile,
@@ -330,22 +401,29 @@ test("document pins and entity results emit one TypeVar factory for fileId and v
     });
     assert.equal(interiors.fileDataFileHasVersionNumber, false);
     if (pinType === "_CadPinFileIdDocument")
-      assert.doesNotMatch(code, /versionNumber/);
+      assert.doesNotMatch(checkedCaller, /versionNumber/);
     assert.match(code, new RegExp(`cast\\("${pinType}", object\\(\\)\\)`));
-    assert.equal((code.match(/from typing import TypeVar\n/g) ?? []).length, 0);
     assert.equal(
-      (code.match(/from typing import TypeVar as _CAD_TYPEVAR/g) ?? []).length,
+      (checkedCaller.match(/from typing import TypeVar\n/g) ?? []).length,
+      0
+    );
+    assert.equal(
+      (checkedCaller.match(/from typing import TypeVar as _CAD_TYPEVAR/g) ?? [])
+        .length,
       1
     );
-    assert.doesNotMatch(code, /class CadContext|class _CadQueryContext/);
-    await admission.check(admission.prepare(code));
+    assert.doesNotMatch(
+      checkedCaller,
+      /class CadContext|class _CadQueryContext/
+    );
+    await admission.check(admission.prepare(native.admissionCode));
     assert.deepEqual(runRuntimeSemantics(code), {
       sameObject: true,
       errors: [
         "invalid failed; inspect the document for partial changes",
         "invalid failed; inspect the document for partial changes",
       ],
-      typeChecking: false,
+      typeChecking: null,
     });
   }
 });

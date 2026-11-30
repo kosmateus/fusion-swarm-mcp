@@ -135,6 +135,16 @@ const prepare = (data: JsonValue, pin: DocumentPin = document) =>
     requestId: "param-inspect-offline",
   });
 
+const nativeFor = (prepared: ReturnType<typeof prepare>) =>
+  preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding,
+    prepared.request.typeCheckPrelude
+  );
+
 test("param.inspect uses the checked background document binding", () => {
   const prepared = prepare({});
   assert.equal(prepared.request.activateDocument, false);
@@ -160,13 +170,7 @@ test("param.inspect print-only inputs omit Native caller-result capture", async 
     const prepared = prepare(data);
     assert.equal(prepared.request.resultMode, "none");
 
-    const native = preparePinnedPython(
-      prepared.request.code,
-      prepared.request.document,
-      prepared.request.resultMode,
-      prepared.request.activateDocument,
-      prepared.request.documentBinding
-    );
+    const native = nativeFor(prepared);
     assert.equal(prepared.request.activateDocument, false);
     assert.equal(prepared.request.documentBinding, "__swarm_document__");
     assert.doesNotMatch(native.code, /activeDocument|\.activate\(/);
@@ -178,7 +182,9 @@ test("param.inspect print-only inputs omit Native caller-result capture", async 
       false
     );
     assert.equal(native.code.includes("str(_swarm_scope"), false);
-    const checked = await admission.check(admission.prepare(native.code));
+    const checked = await admission.check(
+      admission.prepare(native.admissionCode)
+    );
     assert.equal(checked.report.status, "passed");
     assert.deepEqual(checked.report.diagnostics, []);
   }
@@ -224,13 +230,19 @@ test("param.inspect NameCID caller omits generic document pin typing", () => {
     pin
   );
   const source = prepared.request.code;
+  const native = nativeFor(prepared);
 
   assertBoundDocument(source, pin);
   assert.equal(prepared.request.activateDocument, false);
   assert.equal(prepared.request.documentBinding, "__swarm_document__");
   assert.equal([...source.matchAll(/from typing import cast as /g)].length, 1);
+  assert.doesNotMatch(native.code, /TYPE_CHECKING|TypeVar as _CAD_TYPEVAR/);
   assert.equal(
-    [...source.matchAll(/from typing import TypeVar as _CAD_TYPEVAR/g)].length,
+    [
+      ...(prepared.request.typeCheckPrelude ?? "").matchAll(
+        /from typing import TypeVar as _CAD_TYPEVAR/g
+      ),
+    ].length,
     1
   );
   for (const excluded of [
@@ -328,20 +340,16 @@ test("param.inspect uses only its basic context and canonical snapshot closure",
   const admission = createPythonAdmission({
     typingRoot: resolve(sourceRoot, "runtime/python/typing"),
   });
-  await admission.check(admission.prepare(source));
-  const native = preparePinnedPython(
-    source,
-    prepared.request.document,
-    prepared.request.resultMode,
-    prepared.request.activateDocument,
-    prepared.request.documentBinding
-  );
+  const native = nativeFor(prepared);
+  await admission.check(admission.prepare(native.admissionCode));
   assert.equal(
     [...native.code.matchAll(/_swarm_documents\.item\(i\)/g)].length,
     1
   );
   assert.doesNotMatch(native.code, /activeDocument|\.activate\(/);
-  const nativeChecked = await admission.check(admission.prepare(native.code));
+  const nativeChecked = await admission.check(
+    admission.prepare(native.admissionCode)
+  );
   assert.equal(nativeChecked.report.status, "passed");
   assert.deepEqual(nativeChecked.report.diagnostics, []);
 });
@@ -443,7 +451,8 @@ test("param.inspect compiles only the named model-parameter path", async () => {
   const admission = createPythonAdmission({
     typingRoot: resolve(sourceRoot, "runtime/python/typing"),
   });
-  await admission.check(admission.prepare(source));
+  const native = nativeFor(prepared);
+  await admission.check(admission.prepare(native.admissionCode));
 });
 
 test("param.inspect emits no parameter code for an empty named model selection", async () => {
@@ -464,7 +473,12 @@ test("param.inspect emits no parameter code for an empty named model selection",
   const admission = createPythonAdmission({
     typingRoot: resolve(sourceRoot, "runtime/python/typing"),
   });
-  await admission.check(admission.prepare(prepared.request.code));
+  const native = nativeFor(prepared);
+  assert.doesNotMatch(
+    native.code,
+    /TYPE_CHECKING|TypeVar as _CAD_TYPEVAR|class _CadProducts/
+  );
+  await admission.check(admission.prepare(native.admissionCode));
 });
 
 test("param.inspect selects optional pin guards only for pinned file identity", async () => {
@@ -483,20 +497,8 @@ test("param.inspect selects optional pin guards only for pinned file identity", 
     );
   }
 
-  const fileNative = preparePinnedPython(
-    filePin.request.code,
-    filePin.request.document,
-    filePin.request.resultMode,
-    filePin.request.activateDocument,
-    filePin.request.documentBinding
-  );
-  const versionNative = preparePinnedPython(
-    versionPin.request.code,
-    versionPin.request.document,
-    versionPin.request.resultMode,
-    versionPin.request.activateDocument,
-    versionPin.request.documentBinding
-  );
+  const fileNative = nativeFor(filePin);
+  const versionNative = nativeFor(versionPin);
   assert.match(
     fileNative.code,
     /_swarm_assert_file\(_swarm_document\.dataFile\)/
@@ -513,7 +515,9 @@ test("param.inspect selects optional pin guards only for pinned file identity", 
     typingRoot: resolve(sourceRoot, "runtime/python/typing"),
   });
   for (const native of [fileNative, versionNative]) {
-    const checked = await admission.check(admission.prepare(native.code));
+    const checked = await admission.check(
+      admission.prepare(native.admissionCode)
+    );
     assert.equal(checked.report.status, "passed");
     assert.deepEqual(checked.report.diagnostics, []);
   }
@@ -550,7 +554,12 @@ test("param.inspect includes model parameters only when requested and reads text
   const admission = createPythonAdmission({
     typingRoot: resolve(sourceRoot, "runtime/python/typing"),
   });
-  await admission.check(admission.prepare(prepared.request.code));
+  const native = nativeFor(prepared);
+  assert.doesNotMatch(
+    native.code,
+    /TYPE_CHECKING|TypeVar as _CAD_TYPEVAR|class _CadProducts/
+  );
+  await admission.check(admission.prepare(native.admissionCode));
 });
 
 test("param.inspect fails closed for malformed, missing, or ambiguous names", () => {

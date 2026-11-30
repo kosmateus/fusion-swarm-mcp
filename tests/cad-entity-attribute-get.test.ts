@@ -104,6 +104,18 @@ const document = {
   creationId: "eed0494a-6d62-41c8-b9f1-d9d71d32b04d",
 };
 
+const nativeFor = (
+  prepared: ReturnType<ReturnType<typeof createCadRuntime>["prepare"]>
+) =>
+  preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding,
+    prepared.request.typeCheckPrelude
+  );
+
 test("entity.attribute.get caller variants use the checked background binding", async () => {
   const inputs = [
     {
@@ -146,20 +158,16 @@ test("entity.attribute.get caller variants use the checked background binding", 
       prepared.request.code,
       /Application\.get\(\)|_cad_document_target|\.documents\.item\(/
     );
-    const native = preparePinnedPython(
-      prepared.request.code,
-      prepared.request.document,
-      prepared.request.resultMode,
-      prepared.request.activateDocument,
-      prepared.request.documentBinding
-    );
+    const native = nativeFor(prepared);
     assert.match(native.code, /"__swarm_document__": _swarm_document/);
     assert.doesNotMatch(native.code, /activeDocument|\.activate\(/);
     assert.equal(
       [...native.code.matchAll(/_swarm_documents\.item\(i\)/g)].length,
       1
     );
-    const checked = await admission.check(admission.prepare(native.code));
+    const checked = await admission.check(
+      admission.prepare(native.admissionCode)
+    );
     assert.equal(checked.report.status, "passed");
     assert.deepEqual(checked.report.diagnostics, []);
   }
@@ -241,7 +249,14 @@ test("registered method compiles and strictly admits a minimal reserved-root pay
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
   });
-  const checked = await admission.check(admission.prepare(code));
+  const native = nativeFor(prepared);
+  assert.doesNotMatch(
+    native.code,
+    /TYPE_CHECKING|TypeVar as _CAD_TYPEVAR|_CadItem =/
+  );
+  const checked = await admission.check(
+    admission.prepare(native.admissionCode)
+  );
   assert.equal(checked.report.status, "passed");
   assert.deepEqual(checked.report.diagnostics, []);
 });
@@ -318,7 +333,16 @@ test("direct and nested alias query scenarios compile the exact pinned query wir
     assert.match(code, /class _CadQueryContext/);
     assert.doesNotMatch(code, /def _cad_entity_context\(/);
     assert.doesNotMatch(code, /entity_attribute_set|fmcad\.adapters/);
-    const checked = await admission.check(admission.prepare(code));
+    const native = nativeFor(prepared);
+    assert.ok(prepared.request.typeCheckPrelude, scenario.name);
+    assert.equal(
+      native.code.includes(prepared.request.typeCheckPrelude),
+      false,
+      scenario.name
+    );
+    const checked = await admission.check(
+      admission.prepare(native.admissionCode)
+    );
     assert.equal(checked.report.status, "passed", scenario.name);
     assert.deepEqual(checked.report.diagnostics, [], scenario.name);
   }
@@ -349,8 +373,14 @@ test("an exact named parameter reference compiles only its attribute-read closur
   assert.match(code, /def _cad_document_parameter_identity\(/);
   assert.match(code, /def entity_attribute_get_parameter\(/);
   assert.equal(code.includes("    import adsk.fusion\n"), false);
+  const native = nativeFor(prepared);
+  assert.doesNotMatch(
+    native.code,
+    /TYPE_CHECKING|from collections\.abc import Callable/
+  );
   assert.equal(
-    (code.match(/from collections\.abc import Callable/g) ?? []).length,
+    (native.admissionCode.match(/from collections\.abc import Callable/g) ?? [])
+      .length,
     1
   );
   assert.match(
@@ -384,7 +414,9 @@ test("an exact named parameter reference compiles only its attribute-read closur
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
   });
-  const checked = await admission.check(admission.prepare(code));
+  const checked = await admission.check(
+    admission.prepare(native.admissionCode)
+  );
   assert.equal(checked.report.status, "passed", JSON.stringify(checked.report));
   assert.deepEqual(checked.report.diagnostics, []);
 
@@ -411,13 +443,7 @@ test("an exact named parameter reference compiles only its attribute-read closur
       guarded.request.code,
       /fileId|version|dataFile|_cad_document_pin_/
     );
-    const guardedNative = preparePinnedPython(
-      guarded.request.code,
-      guarded.request.document,
-      guarded.request.resultMode,
-      guarded.request.activateDocument,
-      guarded.request.documentBinding
-    );
+    const guardedNative = nativeFor(guarded);
     assert.match(guardedNative.code, /DOCUMENT_FILE_MISMATCH/);
     assert.match(
       guardedNative.code,
@@ -430,7 +456,7 @@ test("an exact named parameter reference compiles only its attribute-read closur
       assert.doesNotMatch(guardedNative.code, /versionNumber/);
     }
     const guardedCheck = await admission.check(
-      admission.prepare(guardedNative.code)
+      admission.prepare(guardedNative.admissionCode)
     );
     assert.equal(
       guardedCheck.report.status,
@@ -662,13 +688,7 @@ test("known document literals keep optional file and version guards", async () =
       code,
       /fileId|version|dataFile|_cad_document_pin_|_cad_document_target|Application\.get\(\)|\.documents\.item\(/
     );
-    const native = preparePinnedPython(
-      code,
-      prepared.request.document,
-      prepared.request.resultMode,
-      prepared.request.activateDocument,
-      prepared.request.documentBinding
-    );
+    const native = nativeFor(prepared);
     assert.match(native.code, /DOCUMENT_FILE_MISMATCH/);
     assert.match(
       native.code,
@@ -680,7 +700,9 @@ test("known document literals keep optional file and version guards", async () =
     } else {
       assert.doesNotMatch(native.code, /versionNumber/);
     }
-    const checked = await admission.check(admission.prepare(native.code));
+    const checked = await admission.check(
+      admission.prepare(native.admissionCode)
+    );
     assert.equal(checked.report.status, "passed", JSON.stringify(pin));
     assert.deepEqual(checked.report.diagnostics, [], JSON.stringify(pin));
   }

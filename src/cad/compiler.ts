@@ -63,7 +63,11 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       typeof method.roots === "function"
         ? method.roots(buildInput)
         : method.roots;
-    const { typingSources: methodTypingSources, ...methodPlan } = method;
+    const {
+      typingSources: methodTypingSources,
+      typeCheckSources: methodTypeCheckSources,
+      ...methodPlan
+    } = method;
     const sourcePlan = {
       ...methodPlan,
       roots: [...roots],
@@ -81,16 +85,21 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       typeof methodTypingSources === "function"
         ? methodTypingSources(buildInput)
         : methodTypingSources;
-    const sources = prepareRegisteredCadSources(
+    const typeCheckSources =
+      typeof methodTypeCheckSources === "function"
+        ? methodTypeCheckSources(buildInput)
+        : methodTypeCheckSources;
+    const registeredSources = prepareRegisteredCadSources(
       options.sourceRoot,
       {
         ...sourcePlan,
         ...(typingSources === undefined ? {} : { typingSources }),
+        ...(typeCheckSources === undefined ? {} : { typeCheckSources }),
       },
       wrapperSource
     );
     const artifact = preparePythonArtifact([
-      ...sources,
+      ...registeredSources.sources,
       wrapperUnit(wrapperSource),
     ]);
     const request = decodeExecuteRequest({
@@ -107,6 +116,9 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       ...(method.documentBinding === undefined
         ? {}
         : { documentBinding: method.documentBinding }),
+      ...(registeredSources.typeCheckPrelude === undefined
+        ? {}
+        : { typeCheckPrelude: registeredSources.typeCheckPrelude }),
     });
     return Object.freeze({
       operation: input.operation,

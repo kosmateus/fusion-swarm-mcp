@@ -31,6 +31,7 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
     "resultMode",
     "activateDocument",
     "documentBinding",
+    "typeCheckPrelude",
   ]);
   const document = record(value["document"], [
     "name",
@@ -48,6 +49,7 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
   const resultMode = value["resultMode"];
   const activateDocument = value["activateDocument"];
   const documentBinding = value["documentBinding"];
+  const typeCheckPrelude = value["typeCheckPrelude"];
   if (/\s/.test(creationId) || creationId.startsWith("-"))
     throw new TypeError("document.creationId must be an exact identity");
   if (fileId !== undefined) {
@@ -89,6 +91,15 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
     if (activateDocument !== false)
       throw new TypeError("documentBinding requires activateDocument: false");
   }
+  if (
+    typeCheckPrelude !== undefined &&
+    (typeof typeCheckPrelude !== "string" ||
+      !typeCheckPrelude.trim() ||
+      typeCheckPrelude.length > 1_048_576)
+  )
+    throw new TypeError(
+      "typeCheckPrelude must be a nonempty string of at most 1048576 characters"
+    );
   return Object.freeze({
     requestId,
     code,
@@ -104,5 +115,6 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
       : {}),
     ...(typeof activateDocument === "boolean" ? { activateDocument } : {}),
     ...(documentBinding === "__swarm_document__" ? { documentBinding } : {}),
+    ...(typeof typeCheckPrelude === "string" ? { typeCheckPrelude } : {}),
   });
 };

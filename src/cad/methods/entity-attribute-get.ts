@@ -324,7 +324,7 @@ export const cadMethod: CadMethodModule = {
     ...cadEntityQuerySources,
     ...attributeSources,
   ],
-  typingSources: (input) => {
+  typeCheckSources: (input) => {
     const plan = referencePlan(input);
     if (plan === "parameter-name")
       return [
