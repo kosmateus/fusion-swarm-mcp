@@ -23,7 +23,7 @@ const probeCode = (capabilityId: string, registered: boolean) =>
   [
     "import adsk.core",
     "import json",
-    `_mcp_result = json.dumps({"capabilityId": ${JSON.stringify(capabilityId)}, "registered": ${registered ? "True" : "False"}, "build": str(adsk.core.Application.get().version)})`,
+    `print(json.dumps({"capabilityId": ${JSON.stringify(capabilityId)}, "registered": ${registered ? "True" : "False"}, "build": str(adsk.core.Application.get().version)}))`,
     "",
   ].join("\n");
 
@@ -71,11 +71,10 @@ const fromJob = (
       limitation:
         "The single broker SDK probe has no verified terminal result; do not resubmit it.",
     });
-  const returnValue = job.result["returnValue"];
+  const stdout = job.result["stdout"];
   let observation: unknown;
   try {
-    observation =
-      typeof returnValue === "string" ? JSON.parse(returnValue) : undefined;
+    observation = typeof stdout === "string" ? JSON.parse(stdout) : undefined;
   } catch {
     observation = undefined;
   }
@@ -150,6 +149,7 @@ export const createBrokerSdkProbePort = (
         requestId,
         code,
         document,
+        resultMode: "none",
         activateDocument: false,
       });
       let job: JobView;

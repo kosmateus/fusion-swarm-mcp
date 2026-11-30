@@ -54,7 +54,7 @@ const expectedProbeCode = (capabilityId: string, registered: boolean) =>
   [
     "import adsk.core",
     "import json",
-    `_mcp_result = json.dumps({"capabilityId": ${JSON.stringify(capabilityId)}, "registered": ${registered ? "True" : "False"}, "build": str(adsk.core.Application.get().version)})`,
+    `print(json.dumps({"capabilityId": ${JSON.stringify(capabilityId)}, "registered": ${registered ? "True" : "False"}, "build": str(adsk.core.Application.get().version)}))`,
     "",
   ].join("\n");
 
@@ -342,13 +342,13 @@ test("public MCP probe submits one exact file pin through the ADDIN broker path"
         state: "succeeded",
         sourceHash: createHash("sha256").update(request.code).digest("hex"),
         result: {
-          stdout: "",
-          stderr: "",
-          returnValue: JSON.stringify({
+          stdout: `${JSON.stringify({
             capabilityId: "camera.save",
             registered: true,
             build: "Fusion fixture build",
-          }),
+          })}\n`,
+          stderr: "",
+          returnValue: null,
         },
       };
     },
@@ -405,6 +405,7 @@ test("public MCP probe submits one exact file pin through the ADDIN broker path"
     createHash("sha256").update(submitted!.code).digest("hex")
   );
   assert.equal(submitted!.activateDocument, false);
+  assert.equal(submitted!.resultMode, "none");
   assert.equal(submitted!.code, expectedProbeCode("camera.save", true));
   assert.deepEqual(submitted!.document, {
     name: "Owned fixture",
@@ -422,20 +423,19 @@ test("broker probe port submits once, verifies source and exact target, and retu
     submit: async (clientId, request) => {
       assert.equal(clientId, "owned-probe-client");
       calls.submits.push(request);
-      const inner = {
-        capabilityId: "camera.save",
-        registered: true,
-        build: "Fusion fixture build",
-      };
       job = {
         id: "probe-job",
         requestId: request.requestId,
         state: "succeeded",
         sourceHash: createHash("sha256").update(request.code).digest("hex"),
         result: {
-          stdout: "",
+          stdout: `${JSON.stringify({
+            capabilityId: "camera.save",
+            registered: true,
+            build: "Fusion fixture build",
+          })}\n`,
           stderr: "",
-          returnValue: JSON.stringify(inner),
+          returnValue: null,
         },
       };
       return job;
@@ -468,11 +468,13 @@ test("broker probe port submits once, verifies source and exact target, and retu
   assert.equal(calls.submits.length, 1);
   assert.equal(calls.gets.length, 0);
   assert.equal(calls.submits[0]!.activateDocument, false);
+  assert.equal(calls.submits[0]!.resultMode, "none");
   assert.deepEqual(calls.submits[0]!.document, {
     name: "Owned fixture",
     creationId: "owned-creation",
   });
   assert.equal(calls.submits[0]!.code, expectedProbeCode("camera.save", true));
+  assert.doesNotMatch(calls.submits[0]!.code, /_mcp_result/);
   assert.equal(result.status, "partial");
   assert.equal(result.identity, "verified");
   assert.equal(result.requestId, calls.submits[0]!.requestId);
@@ -484,6 +486,11 @@ test("broker probe port submits once, verifies source and exact target, and retu
     calls.submits[0]!.resultMode,
     calls.submits[0]!.activateDocument
   );
+  assert.doesNotMatch(
+    nativePython.code,
+    /_swarm_scope|str\(_swarm_scope|\.get\("_mcp_result"\)/
+  );
+  assert.match(nativePython.code, /"returnValue": None/);
   assert.doesNotMatch(nativePython.code, /_swarm_document\.activate\(\)/);
   assert.doesNotMatch(nativePython.code, /CAD_HANDLERS|adsk\.fusion|geometry/);
   assert.match(nativePython.code, /_swarm_document\.creationId/);
@@ -505,13 +512,13 @@ test("catalogued SDK probes emit the minimum false-registration variant", async 
         state: "succeeded",
         sourceHash: createHash("sha256").update(request.code).digest("hex"),
         result: {
-          stdout: "",
-          stderr: "",
-          returnValue: JSON.stringify({
+          stdout: `${JSON.stringify({
             capabilityId,
             registered: false,
             build: "Fusion fixture build",
-          }),
+          })}\n`,
+          stderr: "",
+          returnValue: null,
         },
       };
     },
@@ -538,6 +545,7 @@ test("catalogued SDK probes emit the minimum false-registration variant", async 
   assert.equal(result.status, "unsupported");
   assert.equal(result.identity, "verified");
   assert.equal(submitted!.activateDocument, false);
+  assert.equal(submitted!.resultMode, "none");
   assert.equal(submitted!.code, expectedProbeCode(capabilityId, false));
 
   const nativePython = preparePinnedPython(
@@ -548,8 +556,9 @@ test("catalogued SDK probes emit the minimum false-registration variant", async 
   );
   assert.doesNotMatch(
     nativePython.code,
-    /_probe_app|_swarm_document\.activate\(\)/
+    /_probe_app|_swarm_document\.activate\(\)|_swarm_scope|str\(_swarm_scope/
   );
+  assert.match(nativePython.code, /"returnValue": None/);
   const admission = createPythonAdmission({
     typingRoot: path.resolve(process.cwd(), "runtime/python/typing"),
   });
@@ -668,13 +677,13 @@ test("queued probe reads the accepted job to a terminal result without submittin
         ...job!,
         state: "succeeded",
         result: {
-          stdout: "",
-          stderr: "",
-          returnValue: JSON.stringify({
+          stdout: `${JSON.stringify({
             capabilityId: "camera.save",
             registered: true,
             build: "Fusion fixture build",
-          }),
+          })}\n`,
+          stderr: "",
+          returnValue: null,
         },
       };
       return job;
