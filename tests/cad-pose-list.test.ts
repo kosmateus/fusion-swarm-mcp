@@ -47,6 +47,8 @@ test("pose.list prepares only its pinned read-only caller for the exact input", 
   assert.equal(prepared.request.requestId, "pose-list-public-caller");
   assert.deepEqual(prepared.request.document, document);
   assert.equal(prepared.request.resultMode, "none");
+  assert.equal(prepared.request.activateDocument, false);
+  assert.equal(prepared.request.documentBinding, "__swarm_document__");
   assert.equal(
     prepared.sourceHash,
     createHash("sha256").update(code).digest("hex")
@@ -59,9 +61,15 @@ test("pose.list prepares only its pinned read-only caller for the exact input", 
   assert.match(code, /"revision": manifest_record\.get\("revision"\)/);
   assert.match(code, /"savedAt": manifest_record\.get\("savedAt"\)/);
   assert.match(code, /"document": manifest_record\.get\("document"\)/);
-  assert.match(code, /_cad_document_target_identity\(/);
+  assert.match(
+    code,
+    /doc = _pose_list_cast\("adsk\.core\.Document", globals\(\)\["__swarm_document__"\]\)/
+  );
   assert.match(code, /_cad_document_design\(doc\)/);
   assert.match(code, /print\(json\.dumps\(pose_list\(/);
+  assert.doesNotMatch(code, /_cad_document_pin_|_cad_document_target_identity/);
+  assert.doesNotMatch(code, /\.documents\.item\(/);
+  assert.doesNotMatch(code, /class _CadPin/);
   assert.equal([...code.matchAll(/^import json$/gm)].length, 1);
   assert.equal([...code.matchAll(/^import adsk\.core$/gm)].length, 1);
   assert.doesNotMatch(
@@ -70,16 +78,10 @@ test("pose.list prepares only its pinned read-only caller for the exact input", 
   );
   assert.doesNotMatch(code, /\.activate\(|\.save\(|\.add\(/);
   assert.deepEqual(topLevelFunctions(code), [
-    "_cad_document_pin_fields",
-    "_cad_document_target_identity",
     "_cad_document_design",
     "pose_list",
   ]);
-  assert.deepEqual(typingClasses(code), [
-    "_CadPinDocumentReferences",
-    "_CadPinDocument",
-    "_CadProducts",
-  ]);
+  assert.deepEqual(typingClasses(code), ["_CadProducts"]);
 });
 
 test("pose.list rejects missing, invalid, and undeclared inputs before compilation", () => {
@@ -101,7 +103,7 @@ test("pose.list rejects missing, invalid, and undeclared inputs before compilati
   );
 });
 
-test("pose.list payload includes only the selected document-pin guards", async () => {
+test("pose.list consumes the checked handle and leaves pin guards to Native", async () => {
   const nameDocument = document;
   const fileDocument = { ...document, fileId: "file-1" };
   const versionDocument = { ...document, fileId: "file-1", version: 7 };
@@ -112,81 +114,46 @@ test("pose.list payload includes only the selected document-pin guards", async (
   const fileCode = filePin.request.code;
   const versionCode = versionPin.request.code;
 
-  assert.match(nameCode, /def _cad_document_target_identity\(/);
-  assert.match(nameCode, /doc-id mismatch/);
-  assert.doesNotMatch(
-    nameCode,
-    /_cad_document_pin_(?:verify_file_id|verify_version|validate_file_id|validate_version)/
-  );
-  assert.doesNotMatch(
-    nameCode,
-    /_CadPin(?:FileId|Version)Document|_CadPin(?:File|Version)DataFile/
-  );
-
-  assert.match(fileCode, /_cad_document_pin_verify_file_id\(/);
-  assert.match(fileCode, /fileId/);
-  assert.doesNotMatch(
-    fileCode,
-    /_cad_document_pin_(?:verify_version|validate_version)|_CadPinVersionDocument/
-  );
-
-  assert.match(versionCode, /_cad_document_pin_verify_version\(/);
-  assert.match(versionCode, /document\.version mismatch/);
-  assert.match(versionCode, /_CadPinVersionDocument/);
-  assert.doesNotMatch(versionCode, /_cad_document_pin_verify_file_id\(/);
+  assert.equal(fileCode, nameCode);
+  assert.equal(versionCode, nameCode);
   assert.deepEqual(topLevelFunctions(nameCode), [
-    "_cad_document_pin_fields",
-    "_cad_document_target_identity",
     "_cad_document_design",
     "pose_list",
   ]);
-  assert.deepEqual(topLevelFunctions(fileCode), [
-    "_cad_document_pin_fields",
-    "_cad_document_pin_validate_file_id",
-    "_cad_document_pin_file_id_data_file",
-    "_cad_document_pin_verify_file_id",
-    "_cad_document_target_identity",
-    "_cad_document_design",
-    "pose_list",
-  ]);
-  assert.deepEqual(topLevelFunctions(versionCode), [
-    "_cad_document_pin_fields",
-    "_cad_document_pin_validate_version",
-    "_cad_document_pin_version_data_file",
-    "_cad_document_pin_verify_version",
-    "_cad_document_target_identity",
-    "_cad_document_design",
-    "pose_list",
-  ]);
-  assert.deepEqual(typingClasses(fileCode), [
-    "_CadPinDocumentReferences",
-    "_CadPinDocument",
-    "_CadPinFileDataFile",
-    "_CadPinDocuments",
-    "_CadPinApplication",
-    "_CadPinFileIdDocument",
-    "_CadProducts",
-  ]);
-  assert.deepEqual(typingClasses(versionCode), [
-    "_CadPinDocumentReferences",
-    "_CadPinDocument",
-    "_CadPinFileDataFile",
-    "_CadPinVersionDataFile",
-    "_CadPinDocuments",
-    "_CadPinApplication",
-    "_CadPinVersionDocument",
-    "_CadProducts",
-  ]);
+  assert.deepEqual(typingClasses(nameCode), ["_CadProducts"]);
+  assert.doesNotMatch(
+    nameCode,
+    /_cad_document_pin_|_cad_document_target_identity|class _CadPin|\.documents\.item\(/
+  );
 
-  const checkAdmission = async (target: DocumentPin, code: string) => {
-    const native = preparePinnedPython(code, target, "none");
-    await admission.check(admission.prepare(native.code));
-  };
-  await Promise.all([
-    checkAdmission(nameDocument, nameCode),
-    checkAdmission(fileDocument, fileCode),
-    checkAdmission(versionDocument, versionCode),
-  ]);
+  const nativeFor = (target: DocumentPin, code: string) =>
+    preparePinnedPython(code, target, "none", false, "__swarm_document__");
+  const nameNative = nativeFor(nameDocument, nameCode);
+  const fileNative = nativeFor(fileDocument, fileCode);
+  const versionNative = nativeFor(versionDocument, versionCode);
+  assert.doesNotMatch(
+    nameNative.code,
+    /_swarm_assert_file|dataFile|versionNumber/
+  );
+  assert.match(fileNative.code, /_swarm_assert_file/);
+  assert.match(fileNative.code, /DOCUMENT_FILE_MISMATCH/);
+  assert.doesNotMatch(
+    fileNative.code,
+    /versionNumber|DOCUMENT_VERSION_MISMATCH/
+  );
+  assert.match(versionNative.code, /_swarm_assert_file/);
+  assert.match(versionNative.code, /versionNumber/);
+  assert.match(versionNative.code, /DOCUMENT_VERSION_MISMATCH/);
+  assert.equal(
+    [...nameNative.code.matchAll(/_swarm_documents\.item\(i\)/g)].length,
+    1
+  );
+
+  await Promise.all(
+    [nameNative, fileNative, versionNative].map(async (native) => {
+      await admission.check(admission.prepare(native.code));
+    })
+  );
 });
 
 test("pose.list reads and sorts the exact target's local index without model mutation", async () => {
@@ -194,7 +161,9 @@ test("pose.list reads and sorts the exact target's local index without model mut
   const native = preparePinnedPython(
     prepared.request.code,
     prepared.request.document,
-    prepared.request.resultMode
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding
   );
 
   assert.equal(
@@ -208,7 +177,13 @@ test("pose.list reads and sorts the exact target's local index without model mut
   assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
   assert.match(native.code, /_swarm_assert_target\(\)/);
   assert.match(native.code, /"returnValue": None/);
-  assert.doesNotMatch(native.code, /_swarm_scope(?:\.get|\["_mcp_result"\])/);
+  assert.match(native.code, /_swarm_candidate := _swarm_documents\.item\(i\)/);
+  assert.equal(
+    [...native.code.matchAll(/_swarm_documents\.item\(i\)/g)].length,
+    1
+  );
+  assert.match(native.code, /"__swarm_document__": _swarm_document/);
+  assert.doesNotMatch(native.code, /_swarm_scope|activeDocument|\.activate\(/);
   await admission.check(admission.prepare(native.code));
 
   const index = {
@@ -256,7 +231,9 @@ class Attributes:
 class Documents:
     def __init__(self, values):
         self.values, self.count = values, len(values)
+        self.itemCalls = []
     def item(self, index):
+        self.itemCalls.append(index)
         return self.values[index]
 
 class Document:
@@ -289,6 +266,8 @@ scope = {}
 with contextlib.redirect_stdout(caller_stdout):
     exec(compile(${JSON.stringify(native.code)}, "<native-pose-list>", "exec"), scope)
 populated_stdout = caller_stdout.getvalue()
+populated_item_calls = list(app.documents.itemCalls)
+active_is_peer_after_populated = app.activeDocument is peer
 target.attributes.value = None
 caller_stdout = io.StringIO()
 with contextlib.redirect_stdout(caller_stdout):
@@ -297,7 +276,10 @@ print(json.dumps({
     "callerStdout": populated_stdout,
     "emptyStdout": caller_stdout.getvalue(),
     "nativeResult": json.loads(scope["_mcp_result"]),
-    "activeIsTarget": app.activeDocument is target,
+    "activeIsPeer": app.activeDocument is peer,
+    "activeIsPeerAfterPopulated": active_is_peer_after_populated,
+    "populatedItemCalls": populated_item_calls,
+    "emptyItemCalls": list(app.documents.itemCalls),
     "peerLookups": peer.attributes.lookups,
     "targetLookups": target.attributes.lookups,
     "activationCalls": target.activateCalls,
@@ -318,7 +300,10 @@ print(json.dumps({
       document: DocumentPin;
       returnValue: unknown;
     };
-    activeIsTarget: boolean;
+    activeIsPeer: boolean;
+    activeIsPeerAfterPopulated: boolean;
+    populatedItemCalls: number[];
+    emptyItemCalls: number[];
     peerLookups: unknown[];
     targetLookups: unknown[];
     activationCalls: number;
@@ -368,19 +353,25 @@ print(json.dumps({
   assert.equal(result.nativeResult.returnValue, null);
   assert.deepEqual(
     {
-      activeIsTarget: result.activeIsTarget,
+      activeIsPeer: result.activeIsPeer,
+      activeIsPeerAfterPopulated: result.activeIsPeerAfterPopulated,
+      populatedItemCalls: result.populatedItemCalls,
+      emptyItemCalls: result.emptyItemCalls,
       peerLookups: result.peerLookups,
       targetLookups: result.targetLookups,
       activationCalls: result.activationCalls,
     },
     {
-      activeIsTarget: true,
+      activeIsPeer: true,
+      activeIsPeerAfterPopulated: true,
+      populatedItemCalls: [0, 1],
+      emptyItemCalls: [0, 1, 0, 1],
       peerLookups: [],
       targetLookups: [
         ["fmcad.pose", "__index__"],
         ["fmcad.pose", "__index__"],
       ],
-      activationCalls: 1,
+      activationCalls: 0,
     }
   );
   const empty = JSON.parse(result.emptyStdout) as {
