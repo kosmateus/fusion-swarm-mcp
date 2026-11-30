@@ -132,6 +132,35 @@ print(json.dumps({"functions": functions, "classes": classes, "imports": imports
   });
 });
 
+test("prepared recompute health predicate omits unreachable suppressed acceptance", () => {
+  const { prepared } = prepareWire();
+  const body = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-c",
+      `import ast, sys
+tree = ast.parse(sys.stdin.read())
+predicate = next(
+    node for node in ast.walk(tree)
+    if isinstance(node, ast.FunctionDef)
+    and node.name == "_cad_root_history_health_passed"
+)
+print("\\n".join(ast.unparse(statement) for statement in predicate.body))
+`,
+    ],
+    { encoding: "utf8", input: prepared.request.code }
+  );
+  assert.equal(body.status, 0, body.stderr);
+  assert.doesNotMatch(
+    body.stdout,
+    /SuppressedFeatureHealthState|suppressedAllowed/
+  );
+  assert.match(body.stdout, /HealthyFeatureHealthState/);
+  assert.match(body.stdout, /rolledBack/);
+  assert.match(prepared.request.code, /row\["suppressedAllowed"\] = False/);
+});
+
 test("historical recompute oracle retains the exact frozen function sources", () => {
   const run = spawnSync(
     "python3",
@@ -232,7 +261,11 @@ assert trace == ["compute"]
 
 test("public recompute executes before health readback and fails closed on unsafe results", () => {
   const { prepared } = prepareWire();
-  const run = (computeResult: boolean | null, wrongParent = false) => {
+  const run = (
+    computeResult: boolean | null,
+    wrongParent = false,
+    suppressed = false
+  ) => {
     const result = spawnSync(
       "python3",
       [
@@ -261,14 +294,33 @@ class Root:
     nativeObject = None
     assemblyContext = None
 
+root_component = Root()
+
 class Timeline:
-    count = 0
     markerPosition = 4
+    count = 1 if request["suppressed"] else 0
     def item(self, index):
-        raise AssertionError("unexpected timeline item")
+        assert index == 0
+        return TimelineEntry()
+
+class Feature:
+    objectType = "adsk::fusion::Feature"
+    name = "SuppressedFeature"
+    entityToken = "suppressed-feature-token"
+    nativeObject = None
+    assemblyContext = None
+    parentComponent = root_component
+
+class TimelineEntry:
+    name = "SuppressedFeature"
+    entity = Feature()
+    healthState = 3
+    isSuppressed = True
+    isRolledBack = False
+    errorOrWarningMessage = ""
 
 class Design:
-    rootComponent = Root()
+    rootComponent = root_component
     def __init__(self):
         self.parentDocument = object() if request["wrongParent"] else doc
         self._timeline = Timeline()
@@ -320,6 +372,7 @@ json.dump(
           code: prepared.request.code,
           computeResult,
           wrongParent,
+          suppressed,
         }),
       }
     );
@@ -368,4 +421,32 @@ json.dump(
     type: "RuntimeError",
     message: "Design no longer belongs to the pinned document",
   });
+
+  const suppressed = run(true, false, true);
+  assert.equal(suppressed.error, null);
+  assert.deepEqual(suppressed.trace, ["compute", "health-read"]);
+  assert.deepEqual(JSON.parse(suppressed.stdout).timeline[0], {
+    index: 0,
+    path: "0",
+    name: "SuppressedFeature",
+    healthState: 3,
+    state: "SuppressedFeatureHealthState",
+    ownerUnknown: false,
+    message: "",
+    suppressed: true,
+    rolledBack: false,
+    ref: {
+      token: "suppressed-feature-token",
+      kind: "feature",
+      name: "SuppressedFeature",
+      component: { kind: "component", name: "root" },
+    },
+    suppressedAllowed: false,
+  });
+  const suppressedReport = JSON.parse(suppressed.stdout) as Record<
+    string,
+    unknown
+  >;
+  assert.equal(suppressedReport["healthy"], false);
+  assert.equal(suppressedReport["status"], "fail");
 });

@@ -8,6 +8,8 @@ import {
 import { cadRootHistoryHealthPlan } from "./shared/root-history-health";
 
 const filename = "src/cad/methods/history-recompute.py";
+const healthPassedSymbol = "_cad_root_history_health_passed";
+const healthPassedSourceId = "history.recompute.health-passed";
 const documentSymbols = new Set([
   "_cad_document_cast",
   "_cad_document_fusion",
@@ -51,7 +53,14 @@ export const cadMethod: CadMethodModule = {
         { symbol: "_cad_document_fusion" },
       ],
     },
-    ...cadRootHistoryHealthPlan.definitions,
+    ...cadRootHistoryHealthPlan.definitions.filter(
+      ({ symbol }) => symbol !== healthPassedSymbol
+    ),
+    {
+      symbol: healthPassedSymbol,
+      sourceId: healthPassedSourceId,
+      dependencies: [],
+    },
   ],
   sources: [
     ...cadDocumentSources.filter(({ symbol }) => documentSymbols.has(symbol)),
@@ -60,7 +69,14 @@ export const cadMethod: CadMethodModule = {
       filename,
       symbol: "_history_recompute",
     },
-    ...cadRootHistoryHealthPlan.sources,
+    {
+      id: healthPassedSourceId,
+      filename,
+      symbol: healthPassedSymbol,
+    },
+    ...cadRootHistoryHealthPlan.sources.filter(
+      ({ symbol }) => symbol !== healthPassedSymbol
+    ),
   ],
   typingSources: [
     ...cadDocumentTypingSources.filter(({ symbol }) =>
