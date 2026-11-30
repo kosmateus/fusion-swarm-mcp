@@ -2,6 +2,7 @@ import { executeCapabilityInspection } from "../catalog/inspect";
 import type { BrokerPort, CoordinatorPort } from "../contracts";
 import { createCoordinatorDispatcher } from "../coordinators/dispatcher";
 import { createDocumentSaveOncePort } from "./document-save-once";
+import { executeBatchValidation } from "../coordinators/batch-validation";
 import { createDocumentStatusReadbackPort } from "./document-status-readback";
 
 const capabilityHandler = (
@@ -17,9 +18,23 @@ const capabilityHandler = (
   }
 };
 
+const batchValidationHandler = (
+  input: Parameters<typeof executeBatchValidation>[0]
+) => {
+  try {
+    return executeBatchValidation(input);
+  } catch (error) {
+    throw new TypeError(
+      error instanceof Error ? error.message : "Invalid batch invocation",
+      { cause: error }
+    );
+  }
+};
+
 export const createLocalCoordinatorPort = (): CoordinatorPort =>
   createCoordinatorDispatcher({
     "capabilities.inspect": capabilityHandler,
+    "batch.validate": batchValidationHandler,
   });
 
 export const createCoordinatorPort = (options: {
@@ -35,6 +50,7 @@ export const createCoordinatorPort = (options: {
   const saveOnce = createDocumentSaveOncePort(options);
   return createCoordinatorDispatcher({
     "capabilities.inspect": capabilityHandler,
+    "batch.validate": batchValidationHandler,
     "document.status.readback": (input) => statusReadback.read(input),
     "document.save.once": (input) => saveOnce.execute(input),
   });
