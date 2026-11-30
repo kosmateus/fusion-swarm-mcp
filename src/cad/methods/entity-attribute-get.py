@@ -1,6 +1,6 @@
 """Minimal resolver and named attribute projection for parameter references."""
 
-from typing import Protocol
+from typing import Protocol, cast
 
 
 class _ParameterAttributeValue(Protocol):

@@ -239,8 +239,8 @@ test("concrete annotation plans reject invalid type expressions and noncanonical
         },
       ],
       source: canonicalSource.replace(
-        '_CadItem = TypeVar("_CadItem")',
-        '_CadItem = TypeVar("_CadItem", bound=adsk.fusion.BRepBody)'
+        '_CadItem = _CAD_TYPEVAR("_CadItem")',
+        '_CadItem = _CAD_TYPEVAR("_CadItem", bound=adsk.fusion.BRepBody)'
       ),
     },
     {
@@ -252,8 +252,8 @@ test("concrete annotation plans reject invalid type expressions and noncanonical
         },
       ],
       source: canonicalSource.replace(
-        '_CadItem = TypeVar("_CadItem")',
-        '_CadItem = TypeVar("_CadItem", int, str)'
+        '_CadItem = _CAD_TYPEVAR("_CadItem")',
+        '_CadItem = _CAD_TYPEVAR("_CadItem", int, str)'
       ),
     },
     {
@@ -265,8 +265,8 @@ test("concrete annotation plans reject invalid type expressions and noncanonical
         },
       ],
       source: canonicalSource.replace(
-        '_CadItem = TypeVar("_CadItem")',
-        '_CadItem = TypeVar("_CadItem", covariant=True)'
+        '_CadItem = _CAD_TYPEVAR("_CadItem")',
+        '_CadItem = _CAD_TYPEVAR("_CadItem", covariant=True)'
       ),
     },
     {
@@ -278,8 +278,8 @@ test("concrete annotation plans reject invalid type expressions and noncanonical
         },
       ],
       source: canonicalSource.replace(
-        '_CadItem = TypeVar("_CadItem")',
-        '_CadItem = TypeVar("_CadItem", default=object)'
+        '_CadItem = _CAD_TYPEVAR("_CadItem")',
+        '_CadItem = _CAD_TYPEVAR("_CadItem", default=object)'
       ),
     },
     {
@@ -291,7 +291,7 @@ test("concrete annotation plans reject invalid type expressions and noncanonical
         },
       ],
       source: canonicalSource.replace(
-        '_CadItem = TypeVar("_CadItem")',
+        '_CadItem = _CAD_TYPEVAR("_CadItem")',
         "_CadItem = object()"
       ),
     },
@@ -304,8 +304,8 @@ test("concrete annotation plans reject invalid type expressions and noncanonical
         },
       ],
       source: canonicalSource.replace(
-        '_CadItem = TypeVar("_CadItem")',
-        'def _declare_typevar():\n    _CadItem = TypeVar("_CadItem")'
+        '_CadItem = _CAD_TYPEVAR("_CadItem")',
+        'def _declare_typevar():\n    _CadItem = _CAD_TYPEVAR("_CadItem")'
       ),
     },
     {
@@ -317,8 +317,8 @@ test("concrete annotation plans reject invalid type expressions and noncanonical
         },
       ],
       source: canonicalSource.replace(
-        '_CadItem = TypeVar("_CadItem")',
-        '_CadItem = TypeVar("_CadItem")\n_CadItem = TypeVar("_CadItem")'
+        '_CadItem = _CAD_TYPEVAR("_CadItem")',
+        '_CadItem = _CAD_TYPEVAR("_CadItem")\n_CadItem = _CAD_TYPEVAR("_CadItem")'
       ),
     },
     {
@@ -330,7 +330,7 @@ test("concrete annotation plans reject invalid type expressions and noncanonical
         },
       ],
       source: canonicalSource.replace(
-        "from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, TypeVar,",
+        "from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, TypeVar as _CAD_TYPEVAR,",
         "from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias,"
       ),
     },
@@ -395,8 +395,8 @@ test("concrete annotation plans reject invalid type expressions and noncanonical
 
 test("the original bound-only annotation binding remains supported", () => {
   const boundSource = canonicalSource.replace(
-    '_CadItem = TypeVar("_CadItem")',
-    '_CadItem = TypeVar("_CadItem", bound=object)'
+    '_CadItem = _CAD_TYPEVAR("_CadItem")',
+    '_CadItem = _CAD_TYPEVAR("_CadItem", bound=object)'
   );
   const result = extract(
     [{ symbol: "_CadItem", replacement: "object" }],
