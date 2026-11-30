@@ -92,3 +92,31 @@ test("startup may materialize SDK caches without changing its executable build p
   );
   assert.throws(() => source.assert(), { code: "BUILD_CHANGED" });
 });
+
+test("host compiler pins Python sources and extractor without pinning unused TS text", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cad-source-pin-"));
+  t.after(() => fs.rmSync(root, { recursive: true }));
+  fs.mkdirSync(path.join(root, "dist"));
+  fs.mkdirSync(path.join(root, "src/cad/methods/shared"), { recursive: true });
+  fs.writeFileSync(path.join(root, "package.json"), "{}");
+  fs.writeFileSync(path.join(root, "package-lock.json"), "{}");
+  const extractor = path.join(root, "src/cad/payload_definitions.py");
+  const helper = path.join(root, "src/cad/methods/shared/helper.py");
+  const ts = path.join(root, "src/cad/compiler.ts");
+  fs.writeFileSync(extractor, "pass\n");
+  fs.writeFileSync(helper, "def selected(): return 1\n");
+  fs.writeFileSync(ts, "not an executable resource\n");
+  const source = createSourceFence(root);
+  fs.writeFileSync(ts, "still not executed by Node\n");
+  source.assert();
+  for (const file of [extractor, helper]) {
+    const bytes = fs.readFileSync(file);
+    fs.appendFileSync(file, "# changed\n");
+    assert.throws(() => source.assert(), { code: "BUILD_CHANGED" });
+    fs.writeFileSync(file, bytes);
+    source.assert();
+  }
+  fs.unlinkSync(helper);
+  fs.symlinkSync(extractor, helper);
+  assert.throws(() => source.assert(), { code: "BUILD_CHANGED" });
+});

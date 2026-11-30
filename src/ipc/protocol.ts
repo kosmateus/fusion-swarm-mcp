@@ -1,7 +1,13 @@
-import { decodeExecuteRequest } from "../contracts";
-import type { ExecuteRequest } from "../contracts";
+import { decodeExecuteRequest, decodeOperationRequest } from "../contracts";
+import type { ExecuteRequest, OperationRequest } from "../contracts";
 
 export type BrokerIpcRequest =
+  | {
+      readonly version: 1;
+      readonly method: "cad-submit";
+      readonly clientId: string;
+      readonly input: OperationRequest;
+    }
   | {
       readonly version: 1;
       readonly method: "submit";
@@ -53,11 +59,23 @@ const requestId = (input: unknown): { readonly requestId: string } => {
   return Object.freeze({ requestId: value["requestId"] });
 };
 
-/** Restricts public frames to BrokerPort methods; composition validates DTOs. */
+/** Public frames carry raw execution or source-free operations, never context. */
 export const decodeBrokerIpcRequest = (input: unknown): BrokerIpcRequest => {
   const value = record(input, ["version", "method", "clientId", "input"]);
   if (value["version"] !== 1) return fail();
   switch (value["method"]) {
+    case "cad-submit":
+      if (!text(value["clientId"]) || !("input" in value)) return fail();
+      try {
+        return Object.freeze({
+          version: 1,
+          method: "cad-submit",
+          clientId: value["clientId"],
+          input: decodeOperationRequest(value["input"]),
+        });
+      } catch {
+        return fail();
+      }
     case "submit":
       if (!text(value["clientId"]) || !("input" in value)) return fail();
       try {

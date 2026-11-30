@@ -22,24 +22,8 @@ const text = (value: unknown, name: string, max: number): string => {
   return value;
 };
 
-export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
-  const value = record(input, [
-    "requestId",
-    "code",
-    "document",
-    "timeoutMs",
-    "resultMode",
-    "activateDocument",
-    "documentBinding",
-  ]);
-  const document = record(value["document"], [
-    "name",
-    "creationId",
-    "fileId",
-    "version",
-  ]);
-  const requestId = text(value["requestId"], "requestId", 256);
-  const code = text(value["code"], "code", 1_048_576);
+export const decodeDocumentPin = (input: unknown): DocumentPin => {
+  const document = record(input, ["name", "creationId", "fileId", "version"]);
   const name = text(document["name"], "document.name", 1024);
   const hasCreationId = Object.hasOwn(document, "creationId");
   const creationId = hasCreationId
@@ -51,10 +35,6 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
     : undefined;
   const hasVersion = Object.hasOwn(document, "version");
   const version = document["version"];
-  const timeoutMs = value["timeoutMs"];
-  const resultMode = value["resultMode"];
-  const activateDocument = value["activateDocument"];
-  const documentBinding = value["documentBinding"];
   if (
     creationId !== undefined &&
     (/\s/.test(creationId) || creationId.startsWith("-"))
@@ -76,6 +56,39 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
     throw new TypeError(
       "document.version requires a file pin and a positive integer"
     );
+  return Object.freeze(
+    creationId !== undefined
+      ? {
+          name,
+          creationId,
+          ...(fileId === undefined ? {} : { fileId }),
+          ...(typeof version === "number" ? { version } : {}),
+        }
+      : {
+          name,
+          fileId: fileId!,
+          ...(typeof version === "number" ? { version } : {}),
+        }
+  );
+};
+
+export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
+  const value = record(input, [
+    "requestId",
+    "code",
+    "document",
+    "timeoutMs",
+    "resultMode",
+    "activateDocument",
+    "documentBinding",
+  ]);
+  const requestId = text(value["requestId"], "requestId", 256);
+  const code = text(value["code"], "code", 1_048_576);
+  const pinnedDocument = decodeDocumentPin(value["document"]);
+  const timeoutMs = value["timeoutMs"];
+  const resultMode = value["resultMode"];
+  const activateDocument = value["activateDocument"];
+  const documentBinding = value["documentBinding"];
   if (
     timeoutMs !== undefined &&
     (!Number.isSafeInteger(timeoutMs) ||
@@ -97,23 +110,10 @@ export const decodeExecuteRequest = (input: unknown): ExecuteRequest => {
     if (activateDocument !== false)
       throw new TypeError("documentBinding requires activateDocument: false");
   }
-  const pinnedDocument: DocumentPin =
-    creationId !== undefined
-      ? {
-          name,
-          creationId,
-          ...(fileId === undefined ? {} : { fileId }),
-          ...(typeof version === "number" ? { version } : {}),
-        }
-      : {
-          name,
-          fileId: fileId!,
-          ...(typeof version === "number" ? { version } : {}),
-        };
   return Object.freeze({
     requestId,
     code,
-    document: Object.freeze(pinnedDocument),
+    document: pinnedDocument,
     ...(typeof timeoutMs === "number" ? { timeoutMs } : {}),
     ...(resultMode === "capture" || resultMode === "none"
       ? { resultMode }
