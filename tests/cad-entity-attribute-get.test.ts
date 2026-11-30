@@ -104,6 +104,67 @@ const document = {
   creationId: "eed0494a-6d62-41c8-b9f1-d9d71d32b04d",
 };
 
+test("entity.attribute.get caller variants use the checked background binding", async () => {
+  const inputs = [
+    {
+      ref: { kind: "component", name: "root" },
+      group: "coverage",
+      name: "source",
+    },
+    { ref: { kind: "body", token: "body-token" }, group: "coverage" },
+    { ref: { query: { kind: "body", filters: { name: "Body" } } } },
+    {
+      ref: {
+        kind: "parameter",
+        query: { kind: "parameter", filters: { name: "dimension" } },
+      },
+      group: "coverage",
+      name: "source",
+    },
+  ];
+  const runtime = createCadRuntime({
+    sourceRoot: root,
+    methods: [cadMethod],
+  });
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+
+  for (const data of inputs) {
+    const prepared = runtime.prepare({
+      operation: "entity.attribute.get",
+      data,
+      document,
+    });
+    assert.equal(prepared.request.activateDocument, false);
+    assert.equal(prepared.request.documentBinding, "__swarm_document__");
+    assert.match(
+      prepared.request.code,
+      /doc = _cad_document_cast\("object", globals\(\)\["__swarm_document__"\]\)/
+    );
+    assert.doesNotMatch(
+      prepared.request.code,
+      /Application\.get\(\)|_cad_document_target|\.documents\.item\(/
+    );
+    const native = preparePinnedPython(
+      prepared.request.code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding
+    );
+    assert.match(native.code, /"__swarm_document__": _swarm_document/);
+    assert.doesNotMatch(native.code, /activeDocument|\.activate\(/);
+    assert.equal(
+      [...native.code.matchAll(/_swarm_documents\.item\(i\)/g)].length,
+      1
+    );
+    const checked = await admission.check(admission.prepare(native.code));
+    assert.equal(checked.report.status, "passed");
+    assert.deepEqual(checked.report.diagnostics, []);
+  }
+});
+
 test("registered method compiles its pinned basic-reference payload", () => {
   const data = {
     ref: { kind: "body", token: "body-token" },
@@ -122,14 +183,25 @@ test("registered method compiles its pinned basic-reference payload", () => {
 
   assert.equal(entityAttributeGetReferencePlan(data.ref), "basic");
   assert.match(prepared.request.code, /def entity_attribute_get\(/);
-  assert.match(prepared.request.code, /def _cad_document_pin_fields\(/);
-  assert.match(prepared.request.code, /def _cad_document_target_identity\(/);
+  assert.equal(prepared.request.activateDocument, false);
+  assert.equal(prepared.request.documentBinding, "__swarm_document__");
+  assert.match(
+    prepared.request.code,
+    /doc = _cad_document_cast\("object", globals\(\)\["__swarm_document__"\]\)/
+  );
+  assert.doesNotMatch(
+    prepared.request.code,
+    /_cad_document_pin_|_cad_document_target|Application\.get\(\)|\.documents\.item\(/
+  );
   assert.doesNotMatch(prepared.request.code, /def _cad_document_target\(/);
   assert.match(
     prepared.request.code,
     /FMCAD_COVERAGE_attribute_get_8f449d2b4f/
   );
-  assert.match(prepared.request.code, /eed0494a-6d62-41c8-b9f1-d9d71d32b04d/);
+  assert.doesNotMatch(
+    prepared.request.code,
+    /SwarmMigration-attribute-get-8f449d2b4f|eed0494a-6d62-41c8-b9f1-d9d71d32b04d/
+  );
   assert.doesNotMatch(
     prepared.request.code,
     /_CadQueryContext|_entity_resolve_reference|entity_attribute_set|fmcad\.adapters/
@@ -153,13 +225,18 @@ test("registered method compiles and strictly admits a minimal reserved-root pay
   const code = prepared.request.code;
 
   assert.equal(entityAttributeGetReferencePlan(data.ref), "root");
+  assert.equal(prepared.request.activateDocument, false);
+  assert.equal(prepared.request.documentBinding, "__swarm_document__");
   assert.match(code, /def entity_attribute_get_root\(/);
   assert.match(code, /design\.rootComponent/);
   assert.match(code, /FMCAD_COVERAGE_attribute_get_8f449d2b4f/);
-  assert.match(code, /eed0494a-6d62-41c8-b9f1-d9d71d32b04d/);
+  assert.match(
+    code,
+    /doc = _cad_document_cast\("object", globals\(\)\["__swarm_document__"\]\)/
+  );
   assert.doesNotMatch(
     code,
-    /_CAD_TYPEVAR|_CAD_GENERIC|_CadItem|_CadPinApplication|_CadPinFileIdDocument|_CadPinVersionDocument|dataFile|versionNumber|CadContext|_cad_entity_context|_CadQueryContext|_entity_resolve_reference|_cad_items|_cad_owner|_cad_kind|_cad_unique|entity_attribute_set|fmcad\.adapters/
+    /_CAD_TYPEVAR|_CAD_GENERIC|_CadItem|_CadPin|document_pin|_cad_document_pin_|_cad_document_target|Application\.get\(\)|\.documents\.item\(|dataFile|versionNumber|CadContext|_cad_entity_context|_CadQueryContext|_entity_resolve_reference|_cad_items|_cad_owner|_cad_kind|_cad_unique|entity_attribute_set|fmcad\.adapters|eed0494a-6d62-41c8-b9f1-d9d71d32b04d/
   );
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
@@ -212,10 +289,15 @@ test("direct and nested alias query scenarios compile the exact pinned query wir
     });
     const code = prepared.request.code;
 
-    assert.ok(
-      code.includes(
-        `document_pin: dict[str, object] = ${JSON.stringify(document)}`
-      ),
+    assert.equal(prepared.request.activateDocument, false, scenario.name);
+    assert.equal(
+      prepared.request.documentBinding,
+      "__swarm_document__",
+      scenario.name
+    );
+    assert.match(
+      code,
+      /doc = _cad_document_cast\("object", globals\(\)\["__swarm_document__"\]\)/,
       scenario.name
     );
     assert.ok(
@@ -224,7 +306,7 @@ test("direct and nested alias query scenarios compile the exact pinned query wir
     );
     assert.doesNotMatch(
       code,
-      /request\[['"]document['"]\]|_cad_document_pin_names\(|_cad_document_pin_identity\(/,
+      /request\[['"]document['"]\]|document_pin|_cad_document_pin_|_cad_document_target|Application\.get\(\)|\.documents\.item\(/,
       scenario.name
     );
     assert.match(
@@ -318,18 +400,38 @@ test("an exact named parameter reference compiles only its attribute-read closur
       data,
       document: pin,
       requestId: `offline-parameter-name-${pin.version ?? "file"}`,
-    }).request.code;
-    assert.ok(
-      guarded.includes(
-        `document_pin: dict[str, object] = ${JSON.stringify(pin)}`
-      )
+    });
+    assert.equal(guarded.request.activateDocument, false);
+    assert.equal(guarded.request.documentBinding, "__swarm_document__");
+    assert.match(
+      guarded.request.code,
+      /doc = _cad_document_cast\("object", globals\(\)\["__swarm_document__"\]\)/
     );
-    assert.match(guarded, /doc-file-id mismatch/);
+    assert.doesNotMatch(
+      guarded.request.code,
+      /fileId|version|dataFile|_cad_document_pin_/
+    );
+    const guardedNative = preparePinnedPython(
+      guarded.request.code,
+      guarded.request.document,
+      guarded.request.resultMode,
+      guarded.request.activateDocument,
+      guarded.request.documentBinding
+    );
+    assert.match(guardedNative.code, /DOCUMENT_FILE_MISMATCH/);
+    assert.match(
+      guardedNative.code,
+      /_swarm_assert_file\(_swarm_document\.dataFile\)/
+    );
     if (pin.version !== undefined) {
-      assert.match(guarded, /document\.version mismatch/);
-      assert.match(guarded, /versionNumber/);
+      assert.match(guardedNative.code, /DOCUMENT_VERSION_MISMATCH/);
+      assert.match(guardedNative.code, /versionNumber/);
+    } else {
+      assert.doesNotMatch(guardedNative.code, /versionNumber/);
     }
-    const guardedCheck = await admission.check(admission.prepare(guarded));
+    const guardedCheck = await admission.check(
+      admission.prepare(guardedNative.code)
+    );
     assert.equal(
       guardedCheck.report.status,
       "passed",
@@ -405,6 +507,7 @@ design = types.SimpleNamespace(
 )
 doc.products = types.SimpleNamespace(itemByProductType=lambda kind: design)
 app = types.SimpleNamespace(documents=Collection([doc]))
+globals()["__swarm_document__"] = doc
 exec(compile(request["source"], "<entity-attribute-get-parameter>", "exec"), globals())
 assert parameter.attributes_reads == 1, parameter.attributes_reads
 class MissingAttributes:
@@ -478,8 +581,14 @@ test("parameter-name print-only input omits Native caller-result capture", () =>
   const native = preparePinnedPython(
     prepared.request.code,
     prepared.request.document,
-    prepared.request.resultMode
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding
   );
+  assert.equal(prepared.request.activateDocument, false);
+  assert.equal(prepared.request.documentBinding, "__swarm_document__");
+  assert.match(native.code, /"__swarm_document__": _swarm_document/);
+  assert.doesNotMatch(native.code, /activeDocument|\.activate\(/);
   assert.match(native.code, /"returnValue": None/);
   assert.equal(native.code.includes('_swarm_scope["_mcp_result"]'), false);
   assert.equal(native.code.includes('_swarm_scope.get("_mcp_result")'), false);
@@ -487,22 +596,19 @@ test("parameter-name print-only input omits Native caller-result capture", () =>
 });
 
 test("registered method binds the exact document and read-only handler", () => {
-  const wrapper = cadMethod.buildWrapper({
+  const input = {
     data: { ref: { kind: "body", token: "body-token" }, group: "coverage" },
     document: { name: "Pinned document", creationId: "pinned-creation" },
-  });
+  };
+  const wrapper = cadMethod.buildWrapper(input);
 
   assert.match(
     wrapper,
-    /document_pin: dict\[str, object\] = \{"name":"Pinned document","creationId":"pinned-creation"\}/
+    /doc = _cad_document_cast\("object", globals\(\)\["__swarm_document__"\]\)/
   );
-  assert.match(
+  assert.doesNotMatch(
     wrapper,
-    /cad_document_name, cad_document_creation_id = _cad_document_pin_fields\(document_pin\)/
-  );
-  assert.match(
-    wrapper,
-    /doc = _cad_document_target_identity\(\[app\.documents\.item\(index\) for index in range\(app\.documents\.count\)\], cad_document_name, cad_document_creation_id\)/
+    /document_pin|_cad_document_pin_|_cad_document_target|Application\.get\(\)|\.documents\.item\(/
   );
   assert.match(wrapper, /_cad_document_design\(doc\)/);
   assert.match(
@@ -514,10 +620,10 @@ test("registered method binds the exact document and read-only handler", () => {
   assert.match(wrapper, /allow_nan=False/);
   assert.doesNotMatch(
     wrapper,
-    /request\[['"]document['"]\]|entity_attribute_set|CAD_HANDLERS|fmcad\.adapters/
+    /request\[['"]document['"]\]|entity_attribute_set|CAD_HANDLERS|fmcad\.adapters|Pinned document|pinned-creation/
   );
-  assert.match(wrapper, /Pinned document/);
-  assert.match(wrapper, /pinned-creation/);
+  assert.equal(cadMethod.activateDocument, false);
+  assert.equal(cadMethod.documentBinding, "__swarm_document__");
 });
 
 test("known document literals keep optional file and version guards", async () => {
@@ -528,44 +634,53 @@ test("known document literals keep optional file and version guards", async () =
   const pins = [
     {
       document: { ...document, fileId: "attribute-file" },
-      expected: [
-        "_cad_document_pin_validate_file_id",
-        "_cad_document_pin_verify_file_id",
-      ],
-      excluded: ["_cad_document_pin_verify_version", "versionNumber"],
+      version: false,
     },
     {
       document: { ...document, fileId: "attribute-file", version: 4 },
-      expected: [
-        "_cad_document_pin_validate_version",
-        "_cad_document_pin_verify_version",
-        "versionNumber",
-      ],
-      excluded: ["_cad_document_pin_verify_file_id"],
+      version: true,
     },
   ];
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
   });
 
-  for (const { document: pin, expected, excluded } of pins) {
+  for (const { document: pin, version } of pins) {
     const prepared = runtime.prepare({
       operation: "entity.attribute.get",
       data: { ref: { kind: "body", token: "body-token" }, group: "coverage" },
       document: pin,
     });
     const code = prepared.request.code;
-    assert.ok(
-      code.includes(`document_pin: dict[str, object] = ${JSON.stringify(pin)}`)
+    assert.equal(prepared.request.activateDocument, false);
+    assert.equal(prepared.request.documentBinding, "__swarm_document__");
+    assert.match(
+      code,
+      /doc = _cad_document_cast\("object", globals\(\)\["__swarm_document__"\]\)/
     );
     assert.doesNotMatch(
       code,
-      /_cad_document_pin_names\(|_cad_document_pin_identity\(|request\[['"]document['"]\]/
+      /fileId|version|dataFile|_cad_document_pin_|_cad_document_target|Application\.get\(\)|\.documents\.item\(/
     );
-    for (const required of expected)
-      assert.ok(code.includes(required), required);
-    for (const unused of excluded) assert.ok(!code.includes(unused), unused);
-    const checked = await admission.check(admission.prepare(code));
+    const native = preparePinnedPython(
+      code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding
+    );
+    assert.match(native.code, /DOCUMENT_FILE_MISMATCH/);
+    assert.match(
+      native.code,
+      /_swarm_assert_file\(_swarm_document\.dataFile\)/
+    );
+    if (version) {
+      assert.match(native.code, /DOCUMENT_VERSION_MISMATCH/);
+      assert.match(native.code, /versionNumber/);
+    } else {
+      assert.doesNotMatch(native.code, /versionNumber/);
+    }
+    const checked = await admission.check(admission.prepare(native.code));
     assert.equal(checked.report.status, "passed", JSON.stringify(pin));
     assert.deepEqual(checked.report.diagnostics, [], JSON.stringify(pin));
   }

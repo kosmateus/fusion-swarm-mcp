@@ -119,7 +119,7 @@ def entity_attribute_get(
 
 
 def entity_attribute_get_root(
-    doc: "_CadPinDocument",
+    doc: object,
     root: "_cad_document_fusion.Component",
     data: object,
 ) -> "dict[str, object]":
@@ -142,8 +142,8 @@ def entity_attribute_get_root(
     root_identity: dict[str, object] = {"kind": "component", "name": "root"}
     return _attribute_result(
         root_identity,
-        doc.creationId,
-        doc.name,
+        _cad_document_cast("object", getattr(doc, "creationId")),
+        _cad_document_cast("object", getattr(doc, "name")),
         root_identity,
         group,
         attributes,
