@@ -21,7 +21,7 @@ const admission = createPythonAdmission({
 
 const prepare = (
   data: JsonValue,
-  target = document,
+  target: DocumentPin = document,
   requestId = "pose-list"
 ) => {
   const prepared = runtime.prepare({

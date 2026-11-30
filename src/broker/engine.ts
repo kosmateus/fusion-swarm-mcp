@@ -108,7 +108,13 @@ export const createBroker = async (
     };
   const requests = new Map<string, ExecuteRequest>();
   const prepared = new Map<string, PreparedJob>();
-  const quarantined: DocumentPin[] = [];
+  const quarantined = new Map<
+    string,
+    {
+      readonly document: DocumentPin;
+      readonly resolvedCreationId?: string;
+    }
+  >();
   let fatalStorage = false;
   let reconciling = false;
   let pendingHold: Hold | null = null;
@@ -196,18 +202,47 @@ export const createBroker = async (
   const session = createBrokerSession<JobContext>();
 
   const quarantine = (job: StoredJob): void => {
-    if (!isQuarantined(job.document)) quarantined.push(job.document);
+    quarantined.set(job.id, {
+      document: job.document,
+      ...(job.resolvedCreationId === undefined
+        ? {}
+        : { resolvedCreationId: job.resolvedCreationId }),
+    });
   };
 
   const isQuarantined = (document: DocumentPin): boolean => {
-    return quarantined.some((entry) => sameTarget(entry, document));
+    return [...quarantined.values()].some((entry) => {
+      if (!sameTarget(entry.document, document, entry.resolvedCreationId))
+        return false;
+      // Only an opt-in executor may resolve an uncertain file/CID pair.
+      // Definite file matches and UNKNOWNs without a known CID still fail closed.
+      return !(
+        options.executor.targetExclusionGuard === "creation-id-v1" &&
+        document.creationId === undefined &&
+        (entry.document.creationId ?? entry.resolvedCreationId) !== undefined &&
+        entry.document.fileId !== document.fileId
+      );
+    });
   };
+  const quarantineCreationIds = (document: DocumentPin): readonly string[] =>
+    Object.freeze(
+      document.creationId !== undefined ||
+        options.executor.targetExclusionGuard !== "creation-id-v1"
+        ? []
+        : [
+            ...new Set(
+              [...quarantined.values()]
+                .map(
+                  (entry) =>
+                    entry.document.creationId ?? entry.resolvedCreationId
+                )
+                .filter((id): id is string => id !== undefined)
+            ),
+          ].sort()
+    );
 
-  const clearQuarantine = (document: DocumentPin): void => {
-    for (let index = quarantined.length - 1; index >= 0; index--) {
-      if (sameTarget(quarantined[index]!, document))
-        quarantined.splice(index, 1);
-    }
+  const clearQuarantine = (jobId: string): void => {
+    quarantined.delete(jobId);
   };
 
   const persistResponse = (
@@ -291,6 +326,7 @@ export const createBroker = async (
       holdPhysical,
       releasePhysical,
       isQuarantined,
+      quarantineCreationIds,
       denyQuarantined,
       recordNotStarted,
       persistResponse,
@@ -348,11 +384,23 @@ export const createBroker = async (
     result: Reconciliation,
     sequence: number
   ): StoredJob => {
+    if (result.kind === "unresolved")
+      return {
+        ...job,
+        ...(result.resolvedCreationId === undefined
+          ? {}
+          : { resolvedCreationId: result.resolvedCreationId }),
+        reconciliationSequence: sequence,
+      };
     if (result.kind === "verified-settled") {
-      const terminal = validateTerminal(result.outcome);
+      const terminal = validateTerminal(result.outcome, job.document);
       return {
         ...job,
         state: terminal.kind === "completed" ? "succeeded" : "failed",
+        ...(terminal.kind === "completed" &&
+        terminal.resolvedCreationId !== undefined
+          ? { resolvedCreationId: terminal.resolvedCreationId }
+          : {}),
         ...(terminal.kind === "completed" && terminal.result !== undefined
           ? { result: terminal.result }
           : {}),
@@ -431,7 +479,7 @@ export const createBroker = async (
         validated.kind === "verified-settled" ||
         validated.kind === "verified-not-dispatched"
       )
-        clearQuarantine(job.document);
+        clearQuarantine(job.id);
     }
     return restoredJob;
   };
@@ -485,10 +533,14 @@ export const createBroker = async (
                 "RECEIPT_MISMATCH",
                 "Terminal response evidence lacks a confirmed turn release"
               );
-            const terminal = validateTerminal(result);
+            const terminal = validateTerminal(result, job.document);
             job = {
               ...job,
               state: terminal.kind === "completed" ? "succeeded" : "failed",
+              ...(terminal.kind === "completed" &&
+              terminal.resolvedCreationId !== undefined
+                ? { resolvedCreationId: terminal.resolvedCreationId }
+                : {}),
               ...(terminal.kind === "completed" && terminal.result !== undefined
                 ? { result: terminal.result }
                 : {}),
@@ -498,6 +550,9 @@ export const createBroker = async (
             job = {
               ...job,
               state: "needs_reconciliation",
+              ...(result.resolvedCreationId === undefined
+                ? {}
+                : { resolvedCreationId: result.resolvedCreationId }),
               error: safeError(
                 "RECONCILIATION_REQUIRED",
                 "Execution outcome is unknown; the broker will not replay it."
@@ -607,13 +662,33 @@ export const createBroker = async (
             job.attempt,
             job.attemptId
           );
-          if (
-            (response.outcome as { readonly kind?: unknown }).kind !== "unknown"
-          )
+          const outcome = response.outcome as ExecutionOutcome;
+          if (outcome.kind !== "unknown")
             fail(
               "RECEIPT_MISMATCH",
               "Unresolved job has terminal response evidence"
             );
+          const resolvedCreationId =
+            outcome.kind === "unknown" ? outcome.resolvedCreationId : undefined;
+          if (
+            job.resolvedCreationId !== undefined &&
+            resolvedCreationId !== undefined &&
+            job.resolvedCreationId !== resolvedCreationId
+          )
+            fail(
+              "RECEIPT_MISMATCH",
+              "Unresolved job has conflicting resolved document identities"
+            );
+          if (
+            job.resolvedCreationId === undefined &&
+            resolvedCreationId !== undefined
+          ) {
+            job = {
+              ...job,
+              resolvedCreationId,
+            };
+            changed = true;
+          }
         }
       }
       if (job.state === "needs_reconciliation") quarantine(job);
@@ -725,11 +800,12 @@ export const createBroker = async (
         jobId,
         applyReconciliation(job, evidenceResult, sequence)
       );
+      if (evidenceResult.kind === "unresolved") quarantine(next.jobs[jobId]!);
       if (
         evidenceResult.kind === "verified-settled" ||
         evidenceResult.kind === "verified-not-dispatched"
       )
-        clearQuarantine(job.document);
+        clearQuarantine(job.id);
 
       const turn = evidenceResult.turn;
       if (
