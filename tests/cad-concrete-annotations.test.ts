@@ -13,18 +13,24 @@ const canonicalSource = readFileSync(
   resolve(sourceRoot, "src/cad/methods/shared/entity-context.py"),
   "utf8"
 );
+const sharedDocumentSource = readFileSync(
+  resolve(sourceRoot, "src/cad/methods/shared/document.py"),
+  "utf8"
+);
 
 const extract = (
   annotationBindings: readonly object[],
-  source = canonicalSource
+  source = canonicalSource,
+  symbol = "_cad_unique",
+  filename = "src/cad/methods/shared/entity-context.py"
 ) =>
   spawnSync("python3", ["-I", "-S", "-B", extractor], {
     input: JSON.stringify({
       definitions: [
         {
           id: "unique",
-          filename: "src/cad/methods/shared/entity-context.py",
-          symbol: "_cad_unique",
+          filename,
+          symbol,
           source,
           annotationBindings,
         },
@@ -73,6 +79,153 @@ _cad_concrete_annotation_probe()
   });
   assert.equal(execution.status, 0, execution.stderr);
   assert.equal(execution.stdout.trim(), "concrete annotation helper passed");
+});
+
+test("bounded concrete annotations omit Protocol types and retain strict SDK checks", async () => {
+  const source = `
+from typing import Protocol, TypeVar
+class _CadDocument(Protocol):
+    @property
+    def name(self) -> str: ...
+    @property
+    def creationId(self) -> str: ...
+    @property
+    def allDocumentReferences(self) -> object: ...
+_CadDocumentT = TypeVar("_CadDocumentT", bound=_CadDocument, covariant=True)
+def _cad_unique(
+    documents: "list[_CadDocumentT]", name: str, creation_id: str
+) -> "_CadDocumentT":
+    matches: list[_CadDocumentT] = []
+    for document in documents:
+        if document.name != name:
+            continue
+        document.allDocumentReferences
+        matches.append(document)
+    if len(matches) != 1:
+        raise ValueError("expected one match")
+    document = matches[0]
+    if document.creationId != creation_id:
+        raise ValueError("creationId mismatch")
+    return document
+`;
+  const result = extract(
+    [
+      {
+        symbol: "_CadDocumentT",
+        replacement: "adsk.core.Document",
+        kind: "concreteBound",
+      },
+    ],
+    source
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const units: unknown = JSON.parse(result.stdout);
+  assert.ok(Array.isArray(units));
+  assert.equal(units.length, 1);
+  const helper = units[0].source as string;
+  assert.doesNotMatch(helper, /\b(?:Protocol|TypeVar|_CadDocument)\b/);
+  assert.match(helper, /documents: 'list\[adsk\.core\.Document\]'/);
+  assert.match(helper, /-> 'adsk\.core\.Document'/);
+  assert.match(helper, /document\.allDocumentReferences/);
+  assert.match(helper, /document\.creationId/);
+
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  const valid = await admission.check(
+    admission.prepare(`import adsk.core\n${helper}`)
+  );
+  assert.equal(valid.report.status, "passed");
+  assert.deepEqual(valid.report.diagnostics, []);
+
+  const sharedTarget = extract(
+    [
+      {
+        symbol: "_CadPinApplicationT",
+        replacement: "adsk.core.Document",
+        kind: "concreteBound",
+      },
+    ],
+    sharedDocumentSource,
+    "_cad_document_target_identity",
+    "src/cad/methods/shared/document.py"
+  );
+  assert.equal(sharedTarget.status, 0, sharedTarget.stderr);
+  const sharedUnits: unknown = JSON.parse(sharedTarget.stdout);
+  assert.ok(Array.isArray(sharedUnits));
+  const sharedHelper = sharedUnits[0].source as string;
+  assert.doesNotMatch(sharedHelper, /_CadPinApplicationT/);
+  assert.match(sharedHelper, /-> 'adsk\.core\.Document'/);
+  assert.match(sharedHelper, /document\.allDocumentReferences/);
+  const bodyCheck = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      `
+import ast, json, sys
+source = json.load(sys.stdin)
+class EraseAnnotations(ast.NodeTransformer):
+    def visit_arg(self, node):
+        node.annotation = None
+        return node
+    def visit_FunctionDef(self, node):
+        node.returns = None
+        return self.generic_visit(node)
+    def visit_AnnAssign(self, node):
+        return ast.Assign(targets=[node.target], value=node.value)
+def body(code):
+    tree = ast.parse(code)
+    function = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_cad_document_target_identity"
+    )
+    return ast.dump(EraseAnnotations().visit(function), include_attributes=False)
+assert body(source["canonical"]) == body(source["prepared"])
+`,
+    ],
+    {
+      encoding: "utf8",
+      input: JSON.stringify({
+        canonical: sharedDocumentSource,
+        prepared: sharedHelper,
+      }),
+    }
+  );
+  assert.equal(bodyCheck.status, 0, bodyCheck.stderr);
+  const sharedChecked = await admission.check(
+    admission.prepare(`import adsk.core\n${sharedHelper}`)
+  );
+  assert.equal(
+    sharedChecked.report.status,
+    "passed",
+    JSON.stringify(sharedChecked.report, null, 2)
+  );
+  assert.deepEqual(sharedChecked.report.diagnostics, []);
+
+  const invalid = extract(
+    [
+      {
+        symbol: "_CadDocumentT",
+        replacement: "adsk.core.Application",
+        kind: "concreteBound",
+      },
+    ],
+    source
+  );
+  assert.equal(invalid.status, 0, invalid.stderr);
+  const invalidUnits: unknown = JSON.parse(invalid.stdout);
+  assert.ok(Array.isArray(invalidUnits));
+  await assert.rejects(
+    admission.check(
+      admission.prepare(`import adsk.core\n${invalidUnits[0].source as string}`)
+    ),
+    (error: unknown) =>
+      error instanceof Error && error.message.includes("rejected")
+  );
 });
 
 test("the registered concrete helper is selected and admitted as a body-only payload", async () => {
@@ -241,6 +394,76 @@ test("concrete annotation plans reject invalid type expressions and noncanonical
       source: canonicalSource.replace(
         '_CadItem = TypeVar("_CadItem")',
         '_CadItem = TypeVar("_CadItem", bound=adsk.fusion.BRepBody)'
+      ),
+    },
+    {
+      plan: [
+        {
+          symbol: "_CadItem",
+          replacement: "adsk.fusion.BRepBody",
+          kind: "concreteBound",
+        },
+      ],
+    },
+    {
+      plan: [
+        {
+          symbol: "_CadItem",
+          replacement: "adsk.fusion.BRepBody",
+          kind: "concreteBound",
+        },
+      ],
+      source: canonicalSource.replace(
+        '_CadItem = TypeVar("_CadItem")',
+        '_CadItem = TypeVar("_CadItem", bound=_MissingProtocol)'
+      ),
+    },
+    {
+      plan: [
+        {
+          symbol: "_CadItem",
+          replacement: "adsk.fusion.BRepBody",
+          kind: "concreteBound",
+        },
+      ],
+      source: canonicalSource.replace(
+        '_CadItem = TypeVar("_CadItem")',
+        '_CadItem = TypeVar("_CadItem", bound=list[int])'
+      ),
+    },
+    {
+      plan: [
+        {
+          symbol: "_CadItem",
+          replacement: "adsk.fusion.BRepBody | None",
+          kind: "concreteBound",
+        },
+      ],
+    },
+    {
+      plan: [
+        {
+          symbol: "_CadItem",
+          replacement: "adsk.fusion.BRepBody",
+          kind: "concreteBound",
+        },
+      ],
+      source: canonicalSource.replace(
+        "from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, TypeVar,",
+        "from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias,"
+      ),
+    },
+    {
+      plan: [
+        {
+          symbol: "_CadItem",
+          replacement: "adsk.fusion.BRepBody",
+          kind: "concreteBound",
+        },
+      ],
+      source: canonicalSource.replace(
+        '_CadItem = TypeVar("_CadItem")',
+        'def _declare_typevar():\n    _CadItem = TypeVar("_CadItem", bound=object)'
       ),
     },
     {
