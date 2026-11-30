@@ -294,3 +294,71 @@ export const cadStylePropertyInfoPlan = (
     },
   };
 };
+
+/** Recheck the observed value capability before a specialized projection. */
+export const cadStylePropertyValueGuardPlan = (
+  observation: CadStylePropertyShape
+): {
+  readonly roots: readonly string[];
+  readonly condition: (value: string) => string;
+} => {
+  const shape = decodeCadStylePropertyShapes([observation])[0]!;
+  if (shape.valueShape === null)
+    throw new Error("A missing property value has no value guard.");
+  const primitive: Readonly<Record<string, readonly [string, string]>> = {
+    "builtins.NoneType": ["null", "None"],
+    "builtins.bool": ["boolean", "bool"],
+    "builtins.int": ["number", "int"],
+    "builtins.float": ["number", "float"],
+    "builtins.str": ["string", "str"],
+  };
+  const scalar =
+    shape.valueClass !== null && Object.hasOwn(primitive, shape.valueClass)
+      ? primitive[shape.valueClass]
+      : undefined;
+  if (scalar) {
+    const nonfinite =
+      shape.valueClass === "builtins.float" && shape.valueShape === "repr";
+    if (shape.valueShape !== scalar[0] && !nonfinite)
+      throw new Error("Observed primitive value class and shape disagree.");
+    const numeric = shape.valueShape === "number" || nonfinite;
+    return {
+      roots: numeric ? ["_style_math"] : [],
+      condition: (value) =>
+        [
+          scalar[1] === "None"
+            ? `${value} is None`
+            : `type(${value}) is ${scalar[1]}`,
+          ...(numeric
+            ? [`${nonfinite ? "not " : ""}_style_math.isfinite(${value})`]
+            : []),
+        ].join(" and "),
+    };
+  }
+  const sdkShapes: Readonly<Record<string, string>> = {
+    "adsk.core.Color": "color",
+    "adsk.core.Point3D": "Point3D",
+    "adsk.core.Vector3D": "Vector3D",
+  };
+  const sdkShape =
+    shape.valueClass !== null && Object.hasOwn(sdkShapes, shape.valueClass)
+      ? sdkShapes[shape.valueClass]
+      : undefined;
+  if (sdkShape !== undefined && sdkShape !== shape.valueShape)
+    throw new Error("Observed SDK value class and shape disagree.");
+  return {
+    roots: sdkShape === undefined ? ["_cad_style_property_value_shape"] : [],
+    condition: (value) =>
+      [
+        `type(${value}).__module__ + "." + type(${value}).__qualname__ == ${JSON.stringify(shape.valueClass)}`,
+        ...(sdkShape === undefined
+          ? [
+              `_cad_style_property_value_shape(${value}) == ${JSON.stringify(shape.valueShape)}`,
+            ]
+          : []),
+        ...(shape.valueObjectType !== null
+          ? [`${value}.objectType == ${JSON.stringify(shape.valueObjectType)}`]
+          : []),
+      ].join(" and "),
+  };
+};

@@ -10,8 +10,131 @@ import {
   cadStylePropertyValueSources,
   cadStylePropertyValueTypingSources,
   cadStylePropertyInfoPlan,
+  cadStylePropertyValueGuardPlan,
   decodeCadStylePropertyShapes,
 } from "../src/cad/methods/shared/style-properties";
+
+test("value change guards specialize primitives and reject shape changes", () => {
+  const observation = {
+    id: "density",
+    type: "FloatProperty",
+    pythonClass: "FloatProperty",
+    objectType: "adsk::core::FloatProperty",
+    units: true,
+    texture: true,
+    limits: true,
+    valueShape: "number",
+    valueClass: "builtins.float",
+    valueObjectType: null,
+  };
+  const numeric = cadStylePropertyValueGuardPlan(observation);
+  assert.deepEqual(numeric.roots, ["_style_math"]);
+  assert.equal(
+    numeric.condition("value"),
+    "type(value) is float and _style_math.isfinite(value)"
+  );
+  const nonfinite = cadStylePropertyValueGuardPlan({
+    ...observation,
+    valueShape: "repr",
+  });
+  const string = cadStylePropertyValueGuardPlan({
+    ...observation,
+    valueShape: "string",
+    valueClass: "builtins.str",
+  });
+  assert.deepEqual(string.roots, []);
+  assert.equal(string.condition("value"), "type(value) is str");
+  const sdk = cadStylePropertyValueGuardPlan({
+    ...observation,
+    valueShape: "color",
+    valueClass: "adsk.core.Color",
+  });
+  assert.deepEqual(sdk.roots, []);
+  assert.doesNotMatch(sdk.condition("value"), /objectType|value_shape/);
+  assert.throws(
+    () =>
+      cadStylePropertyValueGuardPlan({
+        ...observation,
+        valueShape: "boolean",
+      }),
+    /class and shape disagree/
+  );
+  const result = spawnSync(
+    "python3",
+    [
+      "-c",
+      [
+        "import math as _style_math",
+        `def numeric(value): return ${numeric.condition("value")}`,
+        `def nonfinite(value): return ${nonfinite.condition("value")}`,
+        `def string(value): return ${string.condition("value")}`,
+        "assert numeric(2.5)",
+        "assert not numeric(True) and not numeric(2) and not numeric('2')",
+        "assert not numeric(float('nan')) and not numeric(float('inf'))",
+        "assert nonfinite(float('nan')) and nonfinite(float('inf'))",
+        "assert not nonfinite(1.5) and not nonfinite('nan')",
+        "assert string('changed value is allowed') and not string(None)",
+      ].join("\n"),
+    ],
+    { encoding: "utf8" }
+  );
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("prepared primitive value guards exclude classifier and SDK dependencies", async () => {
+  const sourceRoot = path.resolve(__dirname, "../..");
+  const admission = createPythonAdmission({
+    typingRoot: path.join(sourceRoot, "runtime/python/typing"),
+  });
+  for (const [valueClass, valueShape] of [
+    ["builtins.float", "number"],
+    ["builtins.float", "repr"],
+    ["builtins.str", "string"],
+    ["builtins.bool", "boolean"],
+    ["builtins.NoneType", "null"],
+  ]) {
+    const plan = cadStylePropertyValueGuardPlan({
+      id: "observed",
+      type: "Property",
+      pythonClass: "Property",
+      objectType: "adsk::core::Property",
+      units: false,
+      texture: false,
+      limits: false,
+      valueClass: valueClass!,
+      valueShape: valueShape!,
+      valueObjectType: null,
+    });
+    const runtime = createCadRuntime({
+      sourceRoot,
+      methods: [
+        {
+          operation: "fixture.style-property-guard",
+          roots: () => plan.roots,
+          conditions: {},
+          definitions: cadStylePropertyValueDefinitions,
+          sources: cadStylePropertyValueSources,
+          typingSources: cadStylePropertyValueTypingSources,
+          buildWrapper: () =>
+            `def check(value: object) -> bool:\n    return ${plan.condition("value")}\n`,
+        },
+      ],
+    });
+    const prepared = runtime.prepare({
+      operation: "fixture.style-property-guard",
+      data: {},
+      document: { name: "Guard fields", creationId: "guard-fields" },
+    });
+    await admission.check(admission.prepare(prepared.request.code));
+    assert.doesNotMatch(
+      prepared.request.code,
+      /adsk|Protocol|def _cad_style_property_value_shape|hasattr|__module__/
+    );
+    if (valueClass === "builtins.float")
+      assert.match(prepared.request.code, /import math as _style_math/);
+    else assert.doesNotMatch(prepared.request.code, /import math|isfinite/);
+  }
+});
 
 test("property result fields follow the bound observation without generic branches", () => {
   const base = {
