@@ -5,6 +5,8 @@ import type {
   JobView,
   JsonValue,
   OperationPort,
+  ObservedOperationPort,
+  ObservedOperationView,
 } from "../contracts";
 import {
   decodeExecuteRequest,
@@ -43,7 +45,9 @@ export interface BrokerIpcClientOptions {
 }
 
 /** Typed client-side transport; it exposes no shell, path, or arbitrary RPC call. */
-export type BrokerIpcClient = BrokerPort & OperationPort;
+export type BrokerIpcClient = BrokerPort &
+  OperationPort &
+  ObservedOperationPort;
 
 const fail = (code: string, message: string): WireError =>
   Object.assign(new Error(message), { code });
@@ -152,6 +156,42 @@ const decodeBrokerSnapshot = (value: unknown): BrokerSnapshot => {
   )
     throw new TypeError("Invalid broker snapshot");
   return value as unknown as BrokerSnapshot;
+};
+
+const decodeObservedOperationView = (value: unknown): ObservedOperationView => {
+  const checkedRequestId = (value: unknown): value is string =>
+    typeof value === "string" && /^cad-checked:[a-f0-9]{64}$/.test(value);
+  if (
+    isRecord(value, ["state", "requestId"]) &&
+    value["state"] === "needs_reconciliation" &&
+    checkedRequestId(value["requestId"])
+  ) {
+    validText(value["requestId"], "requestId");
+    return {
+      state: "needs_reconciliation",
+      requestId: value["requestId"],
+    };
+  }
+  if (
+    isRecord(value, ["state", "job"]) &&
+    (value["state"] === "pending" ||
+      value["state"] === "observed" ||
+      value["state"] === "finished") &&
+    isRecord(value["job"], [
+      "id",
+      "requestId",
+      "state",
+      "sourceHash",
+      "result",
+      "error",
+    ]) &&
+    checkedRequestId(value["job"]["requestId"])
+  )
+    return {
+      state: value["state"],
+      job: decodeJobView(value["job"], value["job"]["requestId"]),
+    };
+  throw new TypeError("Invalid observed operation reply");
 };
 
 const parseReply = (bytes: Buffer): Reply => {
@@ -310,6 +350,13 @@ export const createBrokerIpcClient = (
   };
 
   const client: BrokerIpcClient = {
+    advanceOperation: (clientId, request) =>
+      call(
+        clientId,
+        "cad-advance",
+        decodeOperationRequest(request),
+        decodeObservedOperationView
+      ),
     submitOperation: (clientId, request) => {
       const decoded = decodeOperationRequest(request);
       return call(clientId, "cad-submit", decoded, (value) =>

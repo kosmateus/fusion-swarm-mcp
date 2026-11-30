@@ -1,4 +1,9 @@
-import type { BrokerPort, JobView, JsonValue } from "../contracts";
+import type {
+  BrokerPort,
+  JobView,
+  JsonValue,
+  ObservedOperationView,
+} from "../contracts";
 import { createHash } from "node:crypto";
 import type { CadOperationInput, PreparedCadOperation } from "./types";
 import type { CadObservedBuildFence } from "./observed-build";
@@ -18,14 +23,13 @@ export interface CadObservedRoot {
 
 export interface CadObservedStep {
   readonly kind: "observe" | "execute";
-  readonly prepared: Pick<PreparedCadOperation, "request" | "sourceHash">;
+  readonly prepared: Pick<
+    PreparedCadOperation,
+    "request" | "sourceHash" | "typeCheckPrelude"
+  >;
 }
 
-export type CadObservedAdvance =
-  | { readonly state: "pending"; readonly job: JobView }
-  | { readonly state: "observed"; readonly job: JobView }
-  | { readonly state: "finished"; readonly job: JobView }
-  | { readonly state: "needs_reconciliation"; readonly requestId: string };
+export type CadObservedAdvance = ObservedOperationView;
 
 export interface CadObservedPlanner extends Pick<
   CadObservedBuildFence,
@@ -107,7 +111,7 @@ const checkJob = (
  */
 export const advanceObservedCad = async (
   journal: CadObservationJournal,
-  broker: BrokerPort,
+  broker: Pick<BrokerPort, "submit" | "get">,
   planner: CadObservedPlanner,
   supplied: CadObservedRoot
 ): Promise<CadObservedAdvance> => {

@@ -1,5 +1,9 @@
 import type { Readable, Writable } from "node:stream";
-import type { CoordinatorPort, OperationPort } from "../contracts";
+import type {
+  CoordinatorPort,
+  OperationPort,
+  ObservedOperationPort,
+} from "../contracts";
 
 export interface McpStdioOptions {
   input?: Readable;
@@ -7,6 +11,7 @@ export interface McpStdioOptions {
   stderr?: Pick<Writable, "write">;
   createCoordinatorPort: (clientId: string) => CoordinatorPort;
   operations?: OperationPort;
+  observedOperations?: ObservedOperationPort;
 }
 
 export interface McpStdioSession {

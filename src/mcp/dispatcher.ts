@@ -10,11 +10,12 @@ import {
   type JobView,
   type OperationPort,
   type OperationRequest,
+  type ObservedOperationPort,
 } from "../contracts";
 import { errorResponse, isObject, type JsonObject } from "./jsonrpc";
 import { MCP_PROTOCOL_VERSIONS } from "./constants";
 import type { JsonRpcRequest, JsonRpcResponse, McpDispatcher } from "./types";
-import { cadOperationTool, tools } from "./tools";
+import { cadOperationTool, observedCadOperationTool, tools } from "./tools";
 
 class RpcFault extends Error {
   constructor(
@@ -67,7 +68,8 @@ export const createMcpDispatcher = (
   broker: BrokerPort,
   clientId: string,
   coordinators: CoordinatorPort,
-  operations?: OperationPort
+  operations?: OperationPort,
+  observedOperations?: ObservedOperationPort
 ): McpDispatcher => {
   if (!clientId.trim()) throw new TypeError("clientId must be nonempty");
 
@@ -120,7 +122,11 @@ export const createMcpDispatcher = (
             jsonrpc: "2.0",
             id,
             result: {
-              tools: operations ? [...tools, cadOperationTool] : tools,
+              tools: [
+                ...tools,
+                ...(operations ? [cadOperationTool] : []),
+                ...(observedOperations ? [observedCadOperationTool] : []),
+              ],
             },
           };
         case "tools/call": {
@@ -138,6 +144,27 @@ export const createMcpDispatcher = (
           let isError = false;
 
           switch (params["name"]) {
+            case "advance_cad": {
+              if (!observedOperations)
+                return invalid("Unknown tool: advance_cad");
+              let operation: OperationRequest;
+              try {
+                operation = decodeOperationRequest(args);
+              } catch (error) {
+                return invalid(
+                  error instanceof Error ? error.message : "Invalid operation"
+                );
+              }
+              const advanced = await observedOperations.advanceOperation(
+                clientId,
+                operation
+              );
+              value = advanced;
+              isError =
+                advanced.state === "needs_reconciliation" ||
+                terminalFailure(advanced.job);
+              break;
+            }
             case "execute_cad": {
               if (!operations) return invalid("Unknown tool: execute_cad");
               let operation: OperationRequest;

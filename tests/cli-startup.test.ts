@@ -143,6 +143,7 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
     async (message) => {
       switch (message.method) {
         case "cad-submit":
+        case "cad-advance":
           throw new Error("This fixture only exercises raw broker submission");
         case "status":
           return broker.status();

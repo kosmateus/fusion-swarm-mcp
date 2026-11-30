@@ -830,6 +830,7 @@ test(
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const client = createBrokerIpcClient(endpoint);
     assert.deepEqual(Object.keys(client).sort(), [
+      "advanceOperation",
       "cancel",
       "control",
       "get",

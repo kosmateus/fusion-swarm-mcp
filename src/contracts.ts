@@ -12,4 +12,6 @@ export {
 export type {
   OperationRequest,
   OperationPort,
+  ObservedOperationPort,
+  ObservedOperationView,
 } from "./contracts/operation-request";

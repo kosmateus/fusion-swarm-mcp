@@ -34,7 +34,8 @@ export const serveStdio = (
     broker,
     clientId,
     options.createCoordinatorPort(clientId),
-    options.operations
+    options.operations,
+    options.observedOperations
   );
   const decoder = new JsonLineDecoder();
   const pending = new Set<Promise<void>>();

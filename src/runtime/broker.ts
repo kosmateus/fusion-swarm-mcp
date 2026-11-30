@@ -201,6 +201,11 @@ export const startBrokerRuntime = async (options: {
         switch (message.method) {
           case "cad-submit":
             return cadAdmission.submit(message.clientId, message.input);
+          case "cad-advance":
+            throw Object.assign(
+              new TypeError("No observed CAD operation is registered."),
+              { code: "INVALID_REQUEST" }
+            );
           case "submit": {
             const request = decodeExecuteRequest(message.input);
             assertRawCadAdmissionRequest(request);

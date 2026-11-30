@@ -21,7 +21,7 @@ test("raw CLI rejects client typing context before broker discovery or SDK work"
   t.after(() => fs.rmSync(directory, { recursive: true }));
   const queue = path.join(directory, "must-not-start");
   const file = path.join(directory, "request.json");
-  for (const command of ["execute", "cad"]) {
+  for (const command of ["execute", "cad", "cad-advance"]) {
     fs.writeFileSync(
       file,
       JSON.stringify(
