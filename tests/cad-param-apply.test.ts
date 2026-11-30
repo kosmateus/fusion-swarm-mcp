@@ -484,11 +484,28 @@ test("param.apply NameCID payloads omit generic selector typing in every mode", 
 });
 
 test("param.apply actual numeric callers omit the text snapshot branch", async () => {
-  const parameters = [{ name: "size", expression: "1 mm", unit: "mm" }];
+  const dimensioned = {
+    parameters: [{ name: "size", expression: "1 mm", unit: "mm" }],
+  };
+  const unitless = {
+    parameters: [{ name: "count", expression: 2, unit: "" }],
+  };
+  const flexible = {
+    parameters: [
+      { name: "size", expression: "1 mm", unit: "mm" },
+      { name: "count", expression: 2, unit: "" },
+    ],
+  };
   const inputs: Array<[string, JsonValue]> = [
-    ["default", { parameters }],
-    ["overwrite", { parameters, overwrite: true }],
-    ["confirm", { parameters, overwrite: true, confirm: true }],
+    ["default-dimensioned", dimensioned],
+    ["overwrite-dimensioned", { ...dimensioned, overwrite: true }],
+    ["confirm-dimensioned", { ...dimensioned, overwrite: true, confirm: true }],
+    ["default-unitless", unitless],
+    ["overwrite-unitless", { ...unitless, overwrite: true }],
+    ["confirm-unitless", { ...unitless, overwrite: true, confirm: true }],
+    ["default-flexible", flexible],
+    ["overwrite-flexible", { ...flexible, overwrite: true }],
+    ["confirm-flexible", { ...flexible, overwrite: true, confirm: true }],
   ];
   const admission = createPythonAdmission({
     typingRoot: resolve(sourceRoot, "runtime/python/typing"),
@@ -503,6 +520,9 @@ test("param.apply actual numeric callers omit the text snapshot branch", async (
       '"text" if',
       "None if is_text",
       "def _cad_parameter_snapshot(",
+      "def _cad_parameter_snapshot_record(",
+      "value_type",
+      "value_units",
     ])
       assert.equal(code.includes(unused), false, `${mode}: ${unused}`);
     assert.ok(
@@ -510,6 +530,14 @@ test("param.apply actual numeric callers omit the text snapshot branch", async (
       `${mode}: numeric snapshot helper`
     );
     assert.ok(code.includes("parameter.value"), `${mode}: numeric value`);
+    assert.ok(
+      code.includes("'valueType': 'numeric'"),
+      `${mode}: fixed numeric value type`
+    );
+    assert.ok(
+      code.includes("'valueUnits': 'Fusion internal units (cm, rad, kg, s)'"),
+      `${mode}: fixed numeric value units`
+    );
     await admission.check(admission.prepare(code));
   }
 });
