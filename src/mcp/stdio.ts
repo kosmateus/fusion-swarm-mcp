@@ -24,13 +24,17 @@ const diagnostic = (stderr: Pick<Writable, "write">, message: string): void => {
  */
 export const serveStdio = (
   broker: BrokerPort,
-  options: McpStdioOptions = {}
+  options: McpStdioOptions
 ): McpStdioSession => {
   const input: Readable = options.input ?? process.stdin;
   const output: Writable = options.output ?? process.stdout;
   const stderr = options.stderr ?? process.stderr;
   const clientId = randomUUID();
-  const dispatch = createMcpDispatcher(broker, clientId);
+  const dispatch = createMcpDispatcher(
+    broker,
+    clientId,
+    options.createCoordinatorPort(clientId)
+  );
   const decoder = new JsonLineDecoder();
   const pending = new Set<Promise<void>>();
   let accepting = true;

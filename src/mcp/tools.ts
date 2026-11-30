@@ -29,6 +29,21 @@ export const tools = [
     annotations: { readOnlyHint: true },
   },
   {
+    name: "run_coordinator",
+    description:
+      "Run a registered local coordinator, such as capabilities.inspect or document.status.readback. Read-only child status uses the shared broker without document activation or save.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["operationId", "input"],
+      properties: {
+        operationId: { type: "string", minLength: 1, maxLength: 128 },
+        input: { type: "object" },
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "execute_python",
     description:
       "Submit Python code for an exact Fusion document through the shared broker.",

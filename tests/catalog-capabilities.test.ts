@@ -7,7 +7,11 @@ import os from "node:os";
 import { spawnSync } from "node:child_process";
 import { capabilityInventory } from "../src/catalog/inventory";
 import { executeCapabilityInspection } from "../src/catalog/inspect";
-import { inspectFromCli } from "../src/cli/capabilities";
+import {
+  capabilityRequestFromCli,
+  inspectFromCli,
+} from "../src/cli/capabilities";
+import { createLocalCoordinatorPort } from "../src/composition/coordinators";
 import { createMcpDispatcher } from "../src/mcp/dispatcher";
 import {
   inspectCapabilities,
@@ -141,7 +145,7 @@ test("capability input validation rejects invalid and explicitly undefined value
     assert.throws(() => inspectCapabilities(entries, input));
 });
 
-test("complete migrated inventory reproduces frozen historical responses", () => {
+test("complete migrated inventory reproduces frozen historical responses", async () => {
   const history = JSON.parse(
     fs.readFileSync(
       path.resolve("tests/fixtures/capabilities-history.json"),
@@ -165,14 +169,19 @@ test("complete migrated inventory reproduces frozen historical responses", () =>
   );
   for (const { input, expected } of history.cases) {
     assert.deepEqual(executeCapabilityInspection({ data: input }), expected);
+    const args = [
+      "capabilities",
+      "inspect",
+      "--data",
+      JSON.stringify(input),
+      "--json",
+    ];
+    assert.deepEqual(capabilityRequestFromCli(args), {
+      operationId: "capabilities.inspect",
+      input: { data: input },
+    });
     assert.deepEqual(
-      inspectFromCli([
-        "capabilities",
-        "inspect",
-        "--data",
-        JSON.stringify(input),
-        "--json",
-      ]),
+      await inspectFromCli(args, createLocalCoordinatorPort()),
       expected
     );
   }
@@ -215,7 +224,8 @@ test("MCP actual inspection and validation never touch any broker method", async
       status: forbidden,
       control: forbidden,
     },
-    "owned-capability-test"
+    "owned-capability-test",
+    createLocalCoordinatorPort()
   );
   const data = { query: "interference", limit: 10 };
   const result = await dispatch({
@@ -284,33 +294,69 @@ test("CLI public inspection succeeds without creating its broker directory", () 
       })
     );
     assert.equal(fs.existsSync(directory), false);
+
+    const coordinator = spawnSync(
+      process.execPath,
+      [
+        path.resolve("dist/cli/index.js"),
+        "coordinator",
+        "capabilities.inspect",
+        "--input",
+        '{"data":{"query":"capabilities.inspect","limit":5}}',
+        "--directory",
+        directory,
+      ],
+      { encoding: "utf8", timeout: 15_000 }
+    );
+    assert.equal(coordinator.status, 0, coordinator.stderr);
+    assert.equal(coordinator.stderr, "");
+    assert.deepEqual(
+      JSON.parse(coordinator.stdout),
+      executeCapabilityInspection({
+        data: { query: "capabilities.inspect", limit: 5 },
+      })
+    );
+    assert.equal(fs.existsSync(directory), false);
   } finally {
     fs.rmSync(parent, { recursive: true });
   }
 });
 
-test("CLI compatibility route and metadata preserve local search semantics", () => {
+test("CLI compatibility route and metadata preserve local search semantics", async () => {
   const expected = executeCapabilityInspection({ data: { limit: 1 } });
+  const args = [
+    "cad",
+    "capabilities",
+    "inspect",
+    "--data",
+    '{"limit":1}',
+    "--doc",
+    "Unopened document",
+    "--doc-id",
+    "unopened-identity",
+    "--component",
+    "unresolved-component",
+    "--project-id",
+    "unopened-project",
+    "--purpose",
+    "Catalog lookup only",
+    "--preview",
+    "--json",
+  ];
+  const request = capabilityRequestFromCli(args);
+  assert.ok(request);
+  assert.equal(request.operationId, "capabilities.inspect");
+  assert.deepEqual(request.input, {
+    data: { limit: 1 },
+    doc: "Unopened document",
+    docId: "unopened-identity",
+    component: "unresolved-component",
+    projectId: "unopened-project",
+    purpose: "Catalog lookup only",
+    preview: true,
+  });
   assert.deepEqual(
-    inspectFromCli([
-      "cad",
-      "capabilities",
-      "inspect",
-      "--data",
-      '{"limit":1}',
-      "--doc",
-      "Unopened document",
-      "--doc-id",
-      "unopened-identity",
-      "--component",
-      "unresolved-component",
-      "--project-id",
-      "unopened-project",
-      "--purpose",
-      "Catalog lookup only",
-      "--preview",
-      "--json",
-    ]),
+    await inspectFromCli(args, createLocalCoordinatorPort()),
     expected
   );
   for (const tail of [
@@ -319,10 +365,21 @@ test("CLI compatibility route and metadata preserve local search semantics", () 
     ["--json", "--json"],
     ["--data", "{}", "--data", "{}"],
     ["--data", "not-json"],
-    ["--doc-id", "without-document"],
-    ["--doc", "Owned", "--doc-id", "has whitespace"],
   ])
-    assert.throws(() => inspectFromCli(["capabilities", "inspect", ...tail]));
+    assert.throws(() =>
+      capabilityRequestFromCli(["capabilities", "inspect", ...tail])
+    );
+  for (const tail of [
+    ["--data", "{}", "--doc-id", "without-document"],
+    ["--data", "{}", "--doc", "Owned", "--doc-id", "has whitespace"],
+  ])
+    await assert.rejects(
+      inspectFromCli(
+        ["capabilities", "inspect", ...tail],
+        createLocalCoordinatorPort()
+      ),
+      TypeError
+    );
 });
 
 test("CLI does not confuse a printable purpose value with its directory option", () => {
