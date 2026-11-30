@@ -10,13 +10,16 @@ import {
   cadStylePropertyValueSources,
   cadStylePropertyValueTypingSources,
   cadStylePropertyInfoPlan,
+  cadStylePropertyObservedPlan,
   cadStylePropertyValueGuardPlan,
+  decodeCadStylePropertyObservation,
   decodeCadStylePropertyShapes,
 } from "../src/cad/methods/shared/style-properties";
 
 test("value change guards specialize primitives and reject shape changes", () => {
   const observation = {
     id: "density",
+    name: "Density",
     type: "FloatProperty",
     pythonClass: "FloatProperty",
     objectType: "adsk::core::FloatProperty",
@@ -26,6 +29,7 @@ test("value change guards specialize primitives and reject shape changes", () =>
     valueShape: "number",
     valueClass: "builtins.float",
     valueObjectType: null,
+    valueObjectTypePresent: false,
   };
   const numeric = cadStylePropertyValueGuardPlan(observation);
   assert.deepEqual(numeric.roots, ["_style_math"]);
@@ -95,6 +99,7 @@ test("prepared primitive value guards exclude classifier and SDK dependencies", 
   ]) {
     const plan = cadStylePropertyValueGuardPlan({
       id: "observed",
+      name: "Observed",
       type: "Property",
       pythonClass: "Property",
       objectType: "adsk::core::Property",
@@ -104,6 +109,7 @@ test("prepared primitive value guards exclude classifier and SDK dependencies", 
       valueClass: valueClass!,
       valueShape: valueShape!,
       valueObjectType: null,
+      valueObjectTypePresent: false,
     });
     const runtime = createCadRuntime({
       sourceRoot,
@@ -139,6 +145,7 @@ test("prepared primitive value guards exclude classifier and SDK dependencies", 
 test("property result fields follow the bound observation without generic branches", () => {
   const base = {
     id: "density",
+    name: "Density",
     type: "FloatProperty",
     pythonClass: "FloatProperty",
     objectType: "adsk::core::FloatProperty",
@@ -148,6 +155,7 @@ test("property result fields follow the bound observation without generic branch
     valueShape: "number",
     valueClass: "builtins.float",
     valueObjectType: null,
+    valueObjectTypePresent: false,
   };
   const numeric = cadStylePropertyInfoPlan(base);
   assert.deepEqual(numeric.roots, ["_cad_style_property_float_units"]);
@@ -193,6 +201,7 @@ test("prepared SDK property results admit only selected fields and units helper"
     const numeric = type === "FloatProperty";
     const plan = cadStylePropertyInfoPlan({
       id: "observed-id",
+      name: "Observed",
       type,
       pythonClass: type,
       objectType: `adsk::core::${type}`,
@@ -202,6 +211,7 @@ test("prepared SDK property results admit only selected fields and units helper"
       valueShape: numeric ? "number" : "string",
       valueClass: numeric ? "builtins.float" : "builtins.str",
       valueObjectType: null,
+      valueObjectTypePresent: false,
     });
     const runtime = createCadRuntime({
       sourceRoot,
@@ -248,6 +258,7 @@ test("prepared SDK property results admit only selected fields and units helper"
 test("property observation decoding is exact, detached and rejects ambiguous IDs", () => {
   const property = {
     id: "density",
+    name: "Density",
     type: "FloatProperty",
     pythonClass: "FloatProperty",
     objectType: "adsk::core::FloatProperty",
@@ -257,6 +268,7 @@ test("property observation decoding is exact, detached and rejects ambiguous IDs
     valueShape: "number",
     valueClass: "builtins.float",
     valueObjectType: null,
+    valueObjectTypePresent: false,
   };
   const decoded = decodeCadStylePropertyShapes([property]);
   assert.deepEqual(decoded, [property]);
@@ -288,10 +300,408 @@ test("property observation decoding is exact, detached and rejects ambiguous IDs
         valueShape: null,
         valueClass: null,
         valueObjectType: null,
+        valueObjectTypePresent: false,
       },
     ])[0]?.valueShape,
     null
   );
+});
+
+test("resource observations bind the pinned document and exact copy identity", () => {
+  const property = {
+    id: "density",
+    name: "Density",
+    type: "FloatProperty",
+    pythonClass: "FloatProperty",
+    objectType: "adsk::core::FloatProperty",
+    units: true,
+    texture: false,
+    limits: false,
+    valueShape: "number",
+    valueClass: "builtins.float",
+    valueObjectType: null,
+    valueObjectTypePresent: false,
+  };
+  const observation = {
+    documentCreationId: "document-1",
+    resourceId: "copy-id",
+    resourceName: "Copy",
+    propertyCount: 1,
+    properties: [property],
+  };
+  const decoded = decodeCadStylePropertyObservation(observation, "document-1");
+  assert.deepEqual(decoded, observation);
+  assert.ok(Object.isFrozen(decoded));
+  assert.ok(Object.isFrozen(decoded.properties));
+  assert.ok(Object.isFrozen(decoded.properties[0]));
+  assert.throws(
+    () => decodeCadStylePropertyObservation(observation, "document-2"),
+    /Invalid observed/
+  );
+  for (const invalid of [
+    { ...observation, resourceId: "" },
+    { ...observation, resourceName: "" },
+    { ...observation, propertyCount: 0 },
+    { ...observation, extra: true },
+  ])
+    assert.throws(
+      () => decodeCadStylePropertyObservation(invalid, "document-1"),
+      /Invalid observed/
+    );
+});
+
+test("observed property plan admits only the bound per-input projection", async () => {
+  const sourceRoot = path.resolve(__dirname, "../..");
+  const observation = {
+    documentCreationId: "document-1",
+    resourceId: "copy-id",
+    resourceName: "Copy",
+    propertyCount: 1,
+    properties: [
+      {
+        id: "density",
+        name: "Density",
+        type: "FloatProperty",
+        pythonClass: "FloatProperty",
+        objectType: "adsk::core::FloatProperty",
+        units: true,
+        texture: false,
+        limits: false,
+        valueShape: "number",
+        valueClass: "builtins.float",
+        valueObjectType: null,
+        valueObjectTypePresent: false,
+      },
+    ],
+  };
+  const plan = cadStylePropertyObservedPlan(observation, "document-1");
+  assert.ok(plan.roots.includes("adsk"));
+  assert.ok(plan.roots.includes("_cad_cast"));
+  assert.ok(plan.roots.includes("_style_math"));
+  assert.ok(plan.roots.includes("_cad_style_property_float_units"));
+  assert.ok(plan.roots.includes("_cad_style_property_type"));
+  const source = plan.code("document", "resource");
+  assert.match(source, /document\.creationId != "document-1"/);
+  assert.match(source, /resource\.id != "copy-id"/);
+  assert.match(source, /resource\.name != "Copy"/);
+  assert.match(source, /resource\.materialProperties/);
+  assert.match(source, /_cad_style_properties\.count != 1/);
+  assert.match(source, /property\.id == "density"/);
+  assert.match(source, /property\.name == "Density"/);
+  assert.match(source, /def _cad_style_property_guard_0/);
+  assert.match(source, /type\(_cad_style_property_guard_value_0\) is float/);
+  assert.match(
+    source,
+    /_style_math\.isfinite\(_cad_style_property_guard_value_0\)/
+  );
+  assert.match(source, /_cad_style_property_type_names = \("FloatProperty",\)/);
+  assert.doesNotMatch(
+    source,
+    /_cad_style_property_value_shape\(|AppearanceTextureProperty|IntegerProperty|_cad_style_property_(?:color|xyz|named)\(/
+  );
+
+  const typeOrder = [
+    "FloatProperty",
+    "IntegerProperty",
+    "BooleanProperty",
+    "StringProperty",
+    "ColorProperty",
+    "ChoiceProperty",
+    "AppearanceTextureProperty",
+  ];
+  for (const type of ["FloatProperty", "StringProperty", "Property"]) {
+    const typedObservation = {
+      ...observation,
+      properties: [
+        {
+          ...observation.properties[0]!,
+          type,
+          pythonClass: type,
+          objectType: `adsk::core::${type}`,
+          units: false,
+          valueShape: null,
+          valueClass: null,
+          valueObjectType: null,
+          valueObjectTypePresent: false,
+        },
+      ],
+    };
+    const typedSource = cadStylePropertyObservedPlan(
+      typedObservation,
+      "document-1"
+    ).code("document", "resource");
+    const count =
+      type === "Property" ? typeOrder.length : typeOrder.indexOf(type) + 1;
+    const names = typeOrder.slice(0, count);
+    const namesSource = `(${names.map((name) => JSON.stringify(name)).join(", ")}${names.length === 1 ? "," : ""})`;
+    assert.ok(
+      typedSource.includes(`_cad_style_property_type_names = ${namesSource}`),
+      `${type}: ${typedSource}`
+    );
+  }
+
+  const runtime = createCadRuntime({
+    sourceRoot,
+    methods: [
+      {
+        operation: "fixture.style-property-observed",
+        roots: () => plan.roots,
+        conditions: {},
+        definitions: cadStylePropertyValueDefinitions,
+        sources: cadStylePropertyValueSources,
+        typingSources: cadStylePropertyValueTypingSources,
+        buildWrapper: () => {
+          const body = plan
+            .code("_cad_style_document", "resource")
+            .trimEnd()
+            .split("\n")
+            .map((line) => `    ${line}`)
+            .join("\n");
+          return [
+            'def selected(document: object, resource: "_CadStylePropertyResource") -> object:',
+            '    _cad_style_document = _cad_cast("adsk.core.Document", document)',
+            body,
+            "    return _mcp_result",
+            "",
+          ].join("\n");
+        },
+      },
+    ],
+  });
+  const prepared = runtime.prepare({
+    operation: "fixture.style-property-observed",
+    data: {},
+    document: { name: "Observed style", creationId: "document-1" },
+  });
+  const code = prepared.request.code;
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve(sourceRoot, "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(code));
+  assert.match(code, /def _cad_style_property_float_units/);
+  assert.match(
+    code,
+    /_cad_style_property_type\(property, _cad_style_property_type_names\)/
+  );
+  assert.match(code, /_cad_style_property_guards/);
+  assert.match(code, /resource\.materialProperties/);
+  assert.doesNotMatch(
+    code,
+    /def _cad_style_property_(?:shape|collection_shape|resource_shape|value_shape|color|xyz|named)\(|AppearanceTextureProperty|IntegerProperty|_CadStyleProperty(?:Color|Named|Typed|XYZ)/
+  );
+});
+
+test("51 observed material properties stay strictly admissible and selective", async () => {
+  const sourceRoot = path.resolve(__dirname, "../..");
+  const types = [
+    ...Array.from({ length: 15 }, () => "StringProperty"),
+    ...Array.from({ length: 32 }, () => "FloatProperty"),
+    ...Array.from({ length: 3 }, () => "ChoiceProperty"),
+    "BooleanProperty",
+  ];
+  const properties = types.map((type, index) => {
+    const floating = type === "FloatProperty";
+    const boolean = type === "BooleanProperty";
+    return {
+      id: `property-${index}`,
+      name: `Property ${index}`,
+      type,
+      pythonClass: type,
+      objectType: `adsk::core::${type}`,
+      units: floating,
+      texture: floating,
+      limits: floating,
+      valueShape: floating ? "number" : boolean ? "boolean" : "string",
+      valueClass: floating
+        ? "builtins.float"
+        : boolean
+          ? "builtins.bool"
+          : "builtins.str",
+      valueObjectType: null,
+      valueObjectTypePresent: false,
+    };
+  });
+  const plan = cadStylePropertyObservedPlan(
+    {
+      documentCreationId: "document-51",
+      resourceId: "copy-51",
+      resourceName: "Observed copy",
+      propertyCount: properties.length,
+      properties,
+    },
+    "document-51"
+  );
+  const runtime = createCadRuntime({
+    sourceRoot,
+    methods: [
+      {
+        operation: "fixture.style-property-observed-many",
+        roots: plan.roots,
+        conditions: {},
+        definitions: cadStylePropertyValueDefinitions,
+        sources: cadStylePropertyValueSources,
+        typingSources: cadStylePropertyValueTypingSources,
+        buildWrapper: () => {
+          const body = plan
+            .code("document", "resource")
+            .trimEnd()
+            .split("\n")
+            .map((line) => `    ${line}`)
+            .join("\n");
+          return [
+            'def selected(document: "adsk.core.Document", resource: "_CadStylePropertyResource") -> object:',
+            body,
+            "    return _mcp_result",
+            "",
+          ].join("\n");
+        },
+      },
+    ],
+  });
+  const prepared = runtime.prepare({
+    operation: "fixture.style-property-observed-many",
+    data: {},
+    document: { name: "Observed style", creationId: "document-51" },
+  });
+  const code = prepared.request.code;
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve(sourceRoot, "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(code));
+  assert.ok(Buffer.byteLength(code) < 80_000);
+  assert.match(
+    code,
+    /_cad_style_property_type_names = \("FloatProperty", "IntegerProperty", "BooleanProperty", "StringProperty", "ColorProperty", "ChoiceProperty"\)/
+  );
+  assert.doesNotMatch(
+    code,
+    /AppearanceTextureProperty|def _cad_style_property_(?:value_shape|resource_shape|collection_shape|sdk_color|sdk_point|sdk_vector|color|xyz|named)\(|_CadStyleProperty(?:Color|Named|Typed|XYZ)/
+  );
+});
+
+test("observed property plan rejects stale identities and changed value shape", () => {
+  const observation = {
+    documentCreationId: "document-1",
+    resourceId: "copy-id",
+    resourceName: "Copy",
+    propertyCount: 1,
+    properties: [
+      {
+        id: "density",
+        name: "Density",
+        type: "FloatProperty",
+        pythonClass: "FloatProperty",
+        objectType: "adsk::core::FloatProperty",
+        units: true,
+        texture: false,
+        limits: false,
+        valueShape: "number",
+        valueClass: "builtins.float",
+        valueObjectType: null,
+        valueObjectTypePresent: false,
+      },
+    ],
+  };
+  const plan = cadStylePropertyObservedPlan(observation, "document-1");
+  const code = plan.code("document", "resource");
+  const harness = `
+import json
+import math
+import sys
+import types
+
+mode = sys.argv[1]
+class FloatProperty:
+    units = "cm"
+    def __init__(self):
+        self.id = "density"
+        self.name = "Density"
+        self.objectType = "adsk::core::FloatProperty"
+        self._value = 1.5
+        self._resource = None
+    @staticmethod
+    def cast(value):
+        return value if isinstance(value, FloatProperty) else None
+    @property
+    def value(self):
+        return self._value
+    @property
+    def isReadOnly(self):
+        if mode == "change-value-during-projection":
+            self._value = "changed"
+        if mode == "change-resource-during-projection":
+            self._resource.id = "changed"
+        return False
+
+class Collection:
+    def __init__(self, items):
+        self.items = items
+    @property
+    def count(self):
+        return len(self.items) + (1 if mode == "change-count" else 0)
+    def item(self, index):
+        return self.items[index]
+
+class Resource:
+    def __init__(self, prop):
+        self.id = "copy-id"
+        self.name = "Copy"
+        self.materialProperties = Collection([prop])
+        prop._resource = self
+
+class Document:
+    creationId = "document-1"
+
+prop = FloatProperty()
+resource = Resource(prop)
+document = Document()
+if mode == "change-document":
+    document.creationId = "changed"
+if mode == "change-resource":
+    resource.id = "changed"
+if mode == "change-property":
+    prop.id = "changed"
+adsk = types.SimpleNamespace(core=types.SimpleNamespace(FloatProperty=FloatProperty))
+def style_property_type(prop, type_names):
+    for name in type_names:
+        caster = getattr(adsk.core, name, None)
+        if caster is not None and caster.cast(prop) is not None:
+            return name
+    return "Property"
+namespace = {
+    "adsk": adsk,
+    "_cad_cast": lambda _kind, value: value,
+    "_cad_style_property_type": style_property_type,
+    "_style_math": math,
+    "_cad_style_property_float_units": lambda value: value.units,
+    "document": document,
+    "resource": resource,
+}
+try:
+    exec(${JSON.stringify(code)}, namespace)
+except RuntimeError as error:
+    print("REJECT:" + str(error))
+else:
+    print("OK:" + json.dumps(namespace["_mcp_result"], sort_keys=True))
+`;
+  const run = (mode: string) =>
+    spawnSync("python3", ["-c", harness, mode], { encoding: "utf8" });
+  const success = run("stable");
+  assert.equal(success.status, 0, success.stderr);
+  assert.match(success.stdout, /^OK:/);
+  assert.match(success.stdout, /"value": 1\.5/);
+  for (const mode of [
+    "change-document",
+    "change-resource",
+    "change-property",
+    "change-count",
+    "change-value-during-projection",
+    "change-resource-during-projection",
+  ]) {
+    const result = run(mode);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^REJECT:/, `${mode}: ${result.stdout}`);
+  }
 });
 
 test("actual prepared projection excludes observation and unrelated value helpers", async () => {
@@ -512,6 +922,46 @@ test("actual property observation is independently typed without serializer help
   await admission.check(admission.prepare(prepared.request.code));
 });
 
+test("actual resource observation admits guards without result serializers", async () => {
+  const sourceRoot = path.resolve(__dirname, "../..");
+  const runtime = createCadRuntime({
+    sourceRoot,
+    methods: [
+      {
+        operation: "fixture.style-property-resource-observation",
+        roots: ["_cad_style_property_resource_shape"],
+        conditions: {},
+        definitions: cadStylePropertyValueDefinitions,
+        sources: cadStylePropertyValueSources,
+        typingSources: cadStylePropertyValueTypingSources,
+        buildWrapper: () =>
+          [
+            'def observe(document: "adsk.core.Document", resource: "_CadStylePropertyResource") -> object:',
+            '    return _cad_style_property_resource_shape(document, resource, "pinned-cid")',
+            "",
+          ].join("\n"),
+      },
+    ],
+  });
+  const prepared = runtime.prepare({
+    operation: "fixture.style-property-resource-observation",
+    data: {},
+    document: { name: "Resource observation", creationId: "pinned-cid" },
+  });
+  const code = prepared.request.code;
+  assert.match(code, /def _cad_style_property_resource_shape/);
+  assert.match(code, /def _cad_style_property_collection_shape/);
+  assert.match(code, /expected_document_creation_id/);
+  assert.doesNotMatch(
+    code,
+    /def _cad_style_property_(?:color|sdk_color|sdk_point|sdk_vector|xyz|named|units|float_units)\(/
+  );
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve(sourceRoot, "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(code));
+});
+
 test("style value slices preserve historical precedence and projections", () => {
   const root = path.resolve(__dirname, "../..");
   const result = spawnSync(
@@ -596,7 +1046,7 @@ for name in names:
     setattr(adsk.core, name, Box(cast=lambda prop, name=name: prop if name in prop.matches else None))
 for matches in [[], *[[name] for name in names], names, list(reversed(names))]:
     prop = Box(matches=matches)
-    assert namespace["_cad_style_property_type"](prop) == namespace["_style_prop_type"](prop)
+    assert namespace["_cad_style_property_type"](prop, names) == namespace["_style_prop_type"](prop)
 
 class BrokenUnits:
     @property
@@ -615,6 +1065,7 @@ for value, symbol in [
 
 class NumericProperty(BrokenUnits):
     id = "numeric-property"
+    name = "Numeric"
     objectType = "adsk::core::FloatProperty"
     matches = ["FloatProperty"]
     value = 1.5
@@ -623,6 +1074,7 @@ class NumericProperty(BrokenUnits):
 shape = namespace["_cad_style_property_shape"](NumericProperty())
 assert shape == {
     "id": "numeric-property",
+    "name": "Numeric",
     "type": "FloatProperty",
     "pythonClass": "NumericProperty",
     "objectType": "adsk::core::FloatProperty",
@@ -632,13 +1084,103 @@ assert shape == {
     "valueShape": "number",
     "valueClass": "builtins.float",
     "valueObjectType": None,
+    "valueObjectTypePresent": False,
 }
-without_value = Box(id="absent", matches=[], objectType="adsk::core::Property")
-null_value = Box(id="null", matches=[], objectType="adsk::core::Property", value=None)
+without_value = Box(id="absent", name="Absent", matches=[], objectType="adsk::core::Property")
+null_value = Box(id="null", name="Null", matches=[], objectType="adsk::core::Property", value=None)
 assert namespace["_cad_style_property_shape"](without_value)["valueShape"] is None
 assert namespace["_cad_style_property_shape"](null_value)["valueShape"] == "null"
-color_value = Box(id="color", matches=[], objectType="adsk::core::Property", value=ColorMetadataTrap())
+color_value = Box(id="color", name="Color", matches=[], objectType="adsk::core::Property", value=ColorMetadataTrap())
 assert namespace["_cad_style_property_shape"](color_value)["valueObjectType"] is None
+
+class Property:
+    id = "density"
+    name = "Density"
+    objectType = "adsk::core::Property"
+    matches = []
+
+class Collection:
+    def __init__(self, values):
+        self.values = values
+    @property
+    def count(self):
+        return len(self.values)
+    def item(self, index):
+        return self.values[index]
+
+class Resource:
+    id = "copy-id"
+    name = "Copy"
+    def __init__(self, properties):
+        self.materialProperties = properties
+
+class Document:
+    creationId = "pinned-cid"
+
+resource_shape = namespace["_cad_style_property_resource_shape"]
+resource = Resource(Collection([Property()]))
+observed = resource_shape(Document(), resource, "pinned-cid")
+assert observed == {
+    "documentCreationId": "pinned-cid",
+    "resourceId": "copy-id",
+    "resourceName": "Copy",
+    "propertyCount": 1,
+    "properties": [{
+        "id": "density",
+        "name": "Density",
+        "type": "Property",
+        "pythonClass": "Property",
+        "objectType": "adsk::core::Property",
+        "units": False,
+        "texture": False,
+        "limits": False,
+        "valueShape": None,
+        "valueClass": None,
+        "valueObjectType": None,
+        "valueObjectTypePresent": False,
+    }],
+}
+try:
+    resource_shape(Document(), resource, "different-cid")
+except RuntimeError:
+    pass
+else:
+    raise AssertionError("wrong document identity was accepted")
+
+class ChangingCollection(Collection):
+    def __init__(self):
+        self.calls = 0
+        self.values = [Property()]
+    def item(self, index):
+        self.calls += 1
+        if self.calls == 1:
+            return Property()
+        return Box(
+            id="changed",
+            name="Changed",
+            objectType="adsk::core::Property",
+            matches=[],
+        )
+
+try:
+    resource_shape(Document(), Resource(ChangingCollection()), "pinned-cid")
+except RuntimeError:
+    pass
+else:
+    raise AssertionError("changed collection member was accepted")
+
+class ChangingDocument:
+    @property
+    def creationId(self):
+        self.calls = getattr(self, "calls", 0) + 1
+        return "pinned-cid" if self.calls == 1 else "changed"
+
+try:
+    resource_shape(ChangingDocument(), Resource(Collection([Property()])), "pinned-cid")
+except RuntimeError:
+    pass
+else:
+    raise AssertionError("changed document identity was accepted")
 print(len(cases))
 `,
       root,

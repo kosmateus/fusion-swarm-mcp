@@ -5,6 +5,22 @@ import adsk.core
 
 
 if _CAD_STYLE_PROPERTY_TYPE_CHECKING:
+    class _CadStylePropertyCollection(_CAD_STYLE_PROPERTY_PROTOCOL):
+        @property
+        def count(self) -> int: ...
+
+        def item(self, index: int, /) -> "adsk.core.Property": ...
+
+    class _CadStylePropertyResource(_CAD_STYLE_PROPERTY_PROTOCOL):
+        @property
+        def id(self) -> str: ...
+
+        @property
+        def name(self) -> str: ...
+
+        @property
+        def materialProperties(self) -> _CadStylePropertyCollection: ...
+
     class _CadStylePropertyCaster(_CAD_STYLE_PROPERTY_PROTOCOL):
         def cast(self, value: "adsk.core.Property", /) -> object | None: ...
 
@@ -103,16 +119,10 @@ def _cad_style_property_value_shape(value: object) -> str:
     return "repr"
 
 
-def _cad_style_property_type(prop: "adsk.core.Property") -> str:
-    for name in (
-        "FloatProperty",
-        "IntegerProperty",
-        "BooleanProperty",
-        "StringProperty",
-        "ColorProperty",
-        "ChoiceProperty",
-        "AppearanceTextureProperty",
-    ):
+def _cad_style_property_type(
+    prop: "adsk.core.Property", type_names: tuple[str, ...]
+) -> str:
+    for name in type_names:
         cls_value = _cad_cast("object | None", getattr(adsk.core, name, None))
         if cls_value is not None:
             caster = _cad_cast("_CadStylePropertyCaster", cls_value)
@@ -138,7 +148,19 @@ def _cad_style_property_float_units(prop: "adsk.core.FloatProperty") -> str:
 def _cad_style_property_shape(prop: "adsk.core.Property") -> dict[str, object]:
     shape: dict[str, object] = {
         "id": prop.id,
-        "type": _cad_style_property_type(prop),
+        "name": prop.name,
+        "type": _cad_style_property_type(
+            prop,
+            (
+                "FloatProperty",
+                "IntegerProperty",
+                "BooleanProperty",
+                "StringProperty",
+                "ColorProperty",
+                "ChoiceProperty",
+                "AppearanceTextureProperty",
+            ),
+        ),
         "pythonClass": type(prop).__name__,
         "objectType": prop.objectType,
         "units": hasattr(type(prop), "units"),
@@ -147,6 +169,7 @@ def _cad_style_property_shape(prop: "adsk.core.Property") -> dict[str, object]:
         "valueShape": None,
         "valueClass": None,
         "valueObjectType": None,
+        "valueObjectTypePresent": False,
     }
     if hasattr(prop, "value"):
         value = _cad_cast("_CadStylePropertyValue", prop).value
@@ -154,7 +177,56 @@ def _cad_style_property_shape(prop: "adsk.core.Property") -> dict[str, object]:
         shape["valueShape"] = value_shape
         shape["valueClass"] = type(value).__module__ + "." + type(value).__qualname__
         if value_shape != "color" and hasattr(value, "objectType"):
+            shape["valueObjectTypePresent"] = True
             shape["valueObjectType"] = _cad_cast("_CadStylePropertyTyped", value).objectType
     shape["texture"] = hasattr(prop, "hasConnectedTexture")
     shape["limits"] = hasattr(prop, "hasLimits")
     return shape
+
+
+def _cad_style_property_collection_shape(
+    properties: "_CadStylePropertyCollection",
+) -> list[dict[str, object]]:
+    count = properties.count
+    shapes = [
+        _cad_style_property_shape(properties.item(index))
+        for index in range(count)
+    ]
+    if properties.count != count:
+        raise RuntimeError("Style property collection changed during observation.")
+    return shapes
+
+
+def _cad_style_property_resource_shape(
+    document: "adsk.core.Document",
+    resource: "_CadStylePropertyResource",
+    expected_document_creation_id: str,
+) -> dict[str, object]:
+    document_creation_id = document.creationId
+    if document_creation_id != expected_document_creation_id:
+        raise RuntimeError("Style property document changed before observation.")
+    resource_id = resource.id
+    resource_name = resource.name
+    properties = resource.materialProperties
+    property_count = properties.count
+    property_shapes = _cad_style_property_collection_shape(properties)
+    current_properties = resource.materialProperties
+    current_property_shapes = _cad_style_property_collection_shape(
+        current_properties
+    )
+    if (
+        document.creationId != document_creation_id
+        or resource.id != resource_id
+        or resource.name != resource_name
+        or properties.count != property_count
+        or current_properties.count != property_count
+        or current_property_shapes != property_shapes
+    ):
+        raise RuntimeError("Style property resource changed during observation.")
+    return {
+        "documentCreationId": document_creation_id,
+        "resourceId": resource_id,
+        "resourceName": resource_name,
+        "propertyCount": property_count,
+        "properties": property_shapes,
+    }
