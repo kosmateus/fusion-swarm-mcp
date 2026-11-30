@@ -23,7 +23,7 @@ const help = `Usage: fs-cli <command> [--directory PATH]
 
 Broker commands connect to the shared broker, starting it when needed.
 Capability inspection stays local without connecting to the broker.
-Execution request JSON requires document.name and document.creationId.
+Execution request JSON requires document.name and an exact creationId or fileId.
 `;
 
 const writeCapabilityInspection = (args: readonly string[]): void => {

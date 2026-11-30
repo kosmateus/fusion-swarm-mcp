@@ -37,6 +37,7 @@ export interface StoredJob {
   readonly attempt: number;
   readonly attemptId: string | null;
   readonly reconciliationSequence: number;
+  readonly resolvedCreationId?: string;
   readonly result?: JsonValue | undefined;
   readonly error?:
     { readonly code: string; readonly message: string } | undefined;
@@ -93,13 +94,27 @@ export const safeError = (
   return Object.freeze({ code, message });
 };
 
-export const sameTarget = (left: DocumentPin, right: DocumentPin): boolean => {
-  return (
-    left.creationId === right.creationId ||
-    (left.fileId !== undefined &&
-      right.fileId !== undefined &&
-      left.fileId === right.fileId)
-  );
+export const sameTarget = (
+  left: DocumentPin,
+  right: DocumentPin,
+  leftResolvedCreationId?: string,
+  rightResolvedCreationId?: string
+): boolean => {
+  if (
+    left.fileId !== undefined &&
+    right.fileId !== undefined &&
+    left.fileId === right.fileId
+  )
+    return true;
+  const leftCreationId = left.creationId ?? leftResolvedCreationId;
+  const rightCreationId = right.creationId ?? rightResolvedCreationId;
+  if (leftCreationId !== undefined && rightCreationId !== undefined)
+    return leftCreationId === rightCreationId;
+
+  // Without a verified alias, a cross-kind UNKNOWN must block conservatively.
+  // An unresolved attempt may have changed its file pin (for example SaveAs),
+  // so a different file ID cannot establish a different creation identity.
+  return true;
 };
 
 export const assertRequestEvidence = (
@@ -170,6 +185,10 @@ export const validSnapshot = (value: unknown): BrokerState => {
       typeof job.requestId !== "string" ||
       !job.document ||
       typeof job.document !== "object" ||
+      (job.resolvedCreationId !== undefined &&
+        (!exactIdentity(job.resolvedCreationId) ||
+          (job.document.creationId !== undefined &&
+            job.resolvedCreationId !== job.document.creationId))) ||
       !/^[a-f0-9]{64}$/.test(job.hashes?.inputHash ?? "") ||
       !/^[a-f0-9]{64}$/.test(job.hashes?.sourceHash ?? "") ||
       !Number.isSafeInteger(job.acceptedAt) ||
@@ -250,6 +269,12 @@ export const validateResponseEvidence = (
       "RECEIPT_MISMATCH",
       "Execution response does not match its request attempt"
     );
+  const outcome =
+    outcomeKind === "completed" ||
+    outcomeKind === "failed" ||
+    outcomeKind === "unknown"
+      ? validateOutcome(evidence.outcome, job.document)
+      : (evidence.outcome as JsonValue);
   return {
     version: 1,
     jobId: job.id,
@@ -257,7 +282,7 @@ export const validateResponseEvidence = (
     attempt: sequence,
     attemptId,
     hashes: job.hashes,
-    outcome: evidence.outcome as JsonValue,
+    outcome: outcome as JsonValue,
   };
 };
 
@@ -285,14 +310,53 @@ export const validateTurn = (value: unknown): PhysicalTurn => {
   }
 };
 
-export const validateTerminal = (value: unknown): TerminalExecution => {
+const exactIdentity = (value: unknown): value is string =>
+  typeof value === "string" &&
+  value.trim().length > 0 &&
+  value.length <= 256 &&
+  !/\s/.test(value) &&
+  !value.startsWith("-");
+
+const resolvedCreationIdFor = (
+  value: unknown,
+  document?: DocumentPin
+): string | undefined => {
+  if (value === undefined) return undefined;
+  if (!exactIdentity(value))
+    return fail(
+      "INVALID_EXECUTOR_RESULT",
+      "Executor returned an invalid resolved document identity"
+    );
+  if (document?.creationId !== undefined && value !== document.creationId)
+    fail(
+      "INVALID_EXECUTOR_RESULT",
+      "Executor resolved a different creation identity than requested"
+    );
+  return value;
+};
+
+export const validateTerminal = (
+  value: unknown,
+  document?: DocumentPin
+): TerminalExecution => {
   if (!value || typeof value !== "object")
     fail("INVALID_EXECUTOR_RESULT", "Executor returned an invalid outcome");
   const outcome = value as TerminalExecution;
   if (outcome.kind === "completed") {
+    const resolvedCreationId = resolvedCreationIdFor(
+      outcome.resolvedCreationId,
+      document
+    );
     if ("result" in outcome)
-      return { kind: "completed", result: copyJson(outcome.result) };
-    return { kind: "completed" };
+      return {
+        kind: "completed",
+        result: copyJson(outcome.result),
+        ...(resolvedCreationId === undefined ? {} : { resolvedCreationId }),
+      };
+    return {
+      kind: "completed",
+      ...(resolvedCreationId === undefined ? {} : { resolvedCreationId }),
+    };
   }
   if (outcome.kind === "failed")
     return {
@@ -310,20 +374,28 @@ export const validateTerminal = (value: unknown): TerminalExecution => {
   );
 };
 
-export const validateOutcome = (value: unknown): ExecutionOutcome => {
+export const validateOutcome = (
+  value: unknown,
+  document?: DocumentPin
+): ExecutionOutcome => {
   if (!value || typeof value !== "object")
     fail("INVALID_EXECUTOR_RESULT", "Executor returned an invalid outcome");
   const outcome = value as ExecutionOutcome;
   if (outcome.kind === "unknown") {
     const turn = validateTurn(outcome.turn);
+    const resolvedCreationId = resolvedCreationIdFor(
+      outcome.resolvedCreationId,
+      document
+    );
     return {
       kind: "unknown",
       reason:
         "The execution outcome is unknown; explicit reconciliation is required.",
       turn,
+      ...(resolvedCreationId === undefined ? {} : { resolvedCreationId }),
     };
   }
-  const terminal = validateTerminal(outcome);
+  const terminal = validateTerminal(outcome, document);
   if (outcome.turn?.kind !== "released")
     fail(
       "INVALID_EXECUTOR_RESULT",
@@ -355,8 +427,17 @@ export const validateReconciliation = (
       "RECEIPT_MISMATCH",
       "Reconciliation evidence does not match the admitted request"
     );
-  if (result.kind === "unresolved")
-    return { ...result, turn: validateTurn(result.turn) };
+  if (result.kind === "unresolved") {
+    const resolvedCreationId = resolvedCreationIdFor(
+      result.resolvedCreationId,
+      job.document
+    );
+    return {
+      ...result,
+      turn: validateTurn(result.turn),
+      ...(resolvedCreationId === undefined ? {} : { resolvedCreationId }),
+    };
+  }
   if (result.turn.kind !== "released")
     fail(
       "RECEIPT_MISMATCH",
@@ -365,7 +446,7 @@ export const validateReconciliation = (
   if (result.kind === "verified-settled")
     return {
       ...result,
-      outcome: validateTerminal(result.outcome),
+      outcome: validateTerminal(result.outcome, job.document),
       turn: { kind: "released" },
     };
   if (result.kind === "verified-not-dispatched")
