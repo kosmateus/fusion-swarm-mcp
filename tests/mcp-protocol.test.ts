@@ -231,6 +231,7 @@ test("stdio exposes broker and local catalog tools and assigns one owner per tra
       ) as unknown[]
     ).map((tool) => field(tool, "name")),
     [
+      "fmcad_cad_capabilities_probe",
       "fmcad_cad_capabilities_inspect",
       "run_coordinator",
       "execute_python",

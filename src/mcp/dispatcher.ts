@@ -11,6 +11,11 @@ import {
   type OperationPort,
   type OperationRequest,
 } from "../contracts";
+import {
+  executeCapabilityProbe,
+  type CapabilityProbePortFactory,
+} from "../catalog/capability-probe";
+import { capabilityInventory } from "../catalog/inventory";
 import { errorResponse, isObject, type JsonObject } from "./jsonrpc";
 import { MCP_PROTOCOL_VERSIONS } from "./constants";
 import type { JsonRpcRequest, JsonRpcResponse, McpDispatcher } from "./types";
@@ -67,7 +72,10 @@ export const createMcpDispatcher = (
   broker: BrokerPort,
   clientId: string,
   coordinators: CoordinatorPort,
-  operations?: OperationPort
+  operations?: OperationPort,
+  options: {
+    readonly createCapabilityProbePort?: CapabilityProbePortFactory;
+  } = {}
 ): McpDispatcher => {
   if (!clientId.trim()) throw new TypeError("clientId must be nonempty");
 
@@ -207,6 +215,29 @@ export const createMcpDispatcher = (
                 if (error instanceof TypeError) return invalid(message);
                 throw error;
               }
+              break;
+            }
+            case "fmcad_cad_capabilities_probe": {
+              try {
+                value = await executeCapabilityProbe(
+                  capabilityInventory,
+                  args,
+                  options.createCapabilityProbePort
+                );
+              } catch (error) {
+                return invalid(
+                  error instanceof Error
+                    ? error.message
+                    : "Invalid capability probe invocation"
+                );
+              }
+              isError = true;
+              if (
+                isObject(value) &&
+                isObject(value["result"]) &&
+                typeof value["result"]["requestId"] === "string"
+              )
+                requestIdForFailure = value["result"]["requestId"];
               break;
             }
             case "execute_python": {
