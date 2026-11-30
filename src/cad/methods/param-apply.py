@@ -454,13 +454,27 @@ def _param_apply_write(
 ) -> dict[str, object]:
     pending, _, order = plan
     result: list[object] = []
+    created: list[object] = []
     for name in order:
         specification = pending[name]
         if specification["changed"]:
             parameter = write_parameter(design, specification)
+            if specification["old"] is None:
+                created.append(
+                    {
+                        "token": getattr(parameter, "entityToken", None),
+                        "kind": "parameter",
+                        "name": parameter.name,
+                    }
+                )
         else:
             parameter = _cad_document_cast(
                 "adsk.fusion.Parameter", specification["old"]
             )
         result.append(_param_apply_parameter_result(parameter, specification))
-    return {"parameters": result, "prevalidated": True, "atomic": False}
+    return {
+        "parameters": result,
+        "prevalidated": True,
+        "atomic": False,
+        "created": created,
+    }

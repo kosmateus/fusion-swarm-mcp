@@ -146,6 +146,7 @@ class UnitsManager:
 class Parameter:
     def __init__(self, name, expression, unit, comment):
         self.name = name
+        self.entityToken = "parameter-token-" + name
         self.unit = unit
         self.comment = comment
         self.design = None

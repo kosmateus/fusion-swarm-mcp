@@ -142,6 +142,7 @@ const paramApplyEntityContextSources = [
 
 export const cadMethod: CadMethodModule = {
   operation: "param.apply",
+  resultMode: "none",
   activateDocument: false,
   documentBinding: "__swarm_document__",
   roots: ({ data }) => {

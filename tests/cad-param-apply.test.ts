@@ -133,6 +133,7 @@ test("param.apply executes a forward dependency batch in dependency order", () =
   const outcome = JSON.parse(execution.stdout) as {
     result: {
       parameters: Array<{ name: string; expression: string; changed: boolean }>;
+      created: Array<{ token: string | null; kind: string; name: string }>;
       prevalidated: boolean;
       atomic: boolean;
     };
@@ -149,6 +150,10 @@ test("param.apply executes a forward dependency batch in dependency order", () =
       { name: "outer", expression: "2 * wall", changed: true },
     ]
   );
+  assert.deepEqual(outcome.result.created, [
+    { token: "parameter-token-wall", kind: "parameter", name: "wall" },
+    { token: "parameter-token-outer", kind: "parameter", name: "outer" },
+  ]);
   assert.equal(outcome.result.prevalidated, true);
   assert.equal(outcome.result.atomic, false);
   assert.deepEqual(outcome.writes, ["wall", "outer"]);
@@ -391,6 +396,53 @@ test("param.apply consumes Native's exact document binding without a second sele
   });
 });
 
+test("param.apply uses the no-result Native wrapper and preserves stdout", async () => {
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  const inputs: JsonValue[] = [
+    { parameters: [{ name: "size", expression: "1 mm", unit: "mm" }] },
+    {
+      parameters: [{ name: "size", expression: "1 mm", unit: "mm" }],
+      overwrite: true,
+    },
+    {
+      parameters: [{ name: "size", expression: "1 mm", unit: "mm" }],
+      overwrite: true,
+      confirm: true,
+    },
+  ];
+  const nativeCodes = inputs.map((data) => {
+    const prepared = prepare(data);
+    assert.equal(prepared.request.resultMode, "none");
+    const native = preparePinnedPython(
+      prepared.request.code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding
+    );
+    for (const captureOnly of [
+      "_swarm_scope",
+      "_swarm_scope.get(",
+      'str(_swarm_scope["_mcp_result"])',
+    ])
+      assert.ok(!native.code.includes(captureOnly), captureOnly);
+    return native.code;
+  });
+  for (const code of nativeCodes)
+    await admission.check(admission.prepare(code));
+
+  const defaultNativeCode = nativeCodes[0];
+  assert.ok(defaultNativeCode);
+  const execution = runPython(defaultNativeCode);
+  assert.equal(execution.status, 0, execution.stdout + execution.stderr);
+  const outcome = JSON.parse(execution.stdout) as {
+    result: { parameters: Array<{ name: string }> };
+  };
+  assert.equal(outcome.result.parameters[0]?.name, "size");
+});
+
 test("param.apply NameCID payloads omit generic selector typing in every mode", async () => {
   const parameters = [{ name: "size", expression: "1 mm", unit: "mm" }];
   const inputs: Array<[string, JsonValue]> = [
@@ -519,10 +571,14 @@ user_parameters.add_existing(parameter)
     unchangedExecution.stdout + unchangedExecution.stderr
   );
   const unchangedOutcome = JSON.parse(unchangedExecution.stdout) as {
-    result: { parameters: Array<{ changed: boolean }> };
+    result: {
+      parameters: Array<{ changed: boolean }>;
+      created: Array<{ token: string | null; kind: string; name: string }>;
+    };
     writes: string[];
   };
   assert.equal(unchangedOutcome.result.parameters[0]?.changed, false);
+  assert.deepEqual(unchangedOutcome.result.created, []);
   assert.deepEqual(unchangedOutcome.writes, []);
 
   const update = prepare({
@@ -536,9 +592,13 @@ user_parameters.add_existing(parameter)
     updateExecution.stdout + updateExecution.stderr
   );
   const updateOutcome = JSON.parse(updateExecution.stdout) as {
-    result: { parameters: Array<{ expression: string; changed: boolean }> };
+    result: {
+      parameters: Array<{ expression: string; changed: boolean }>;
+      created: Array<{ token: string | null; kind: string; name: string }>;
+    };
     writes: string[];
   };
+  assert.deepEqual(updateOutcome.result.created, []);
   assert.deepEqual(updateOutcome.result.parameters[0], {
     name: "size",
     expression: "1 cm",
