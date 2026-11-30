@@ -31,6 +31,34 @@ const admission = createPythonAdmission({
   typingRoot: path.resolve("runtime/python/typing"),
 });
 
+test("observation consumes the checked background document without another selection", () => {
+  for (const optional of [
+    {},
+    { fileId: "file" },
+    { fileId: "file", version: 3 },
+  ]) {
+    const { request } = prepare(
+      {
+        ...root,
+        input: {
+          ...root.input,
+          document: { ...root.input.document, ...optional },
+        },
+      },
+      ["owned-alias"],
+      {},
+      0
+    );
+    assert.equal(request.activateDocument, false);
+    assert.equal(request.documentBinding, "__swarm_document__");
+    assert.match(request.code, /globals\(\)\["__swarm_document__"\]/);
+    assert.doesNotMatch(
+      request.code,
+      /Application\.get|_cad_document_select|_cad_document_pin_/
+    );
+  }
+});
+
 test("first raw observation has only snapshot reads and pinned identity", async () => {
   const prepared = prepare(root, ["owned-alias"], {}, 0);
   assert.equal(prepared.request.resultMode, "none");
@@ -63,7 +91,9 @@ test("actual observation Native payload omits caller-result capture but keeps it
   const native = preparePinnedPython(
     request.code,
     request.document,
-    request.resultMode
+    request.resultMode,
+    request.activateDocument,
+    request.documentBinding
   );
   assert.doesNotMatch(
     native.code,
@@ -78,11 +108,11 @@ test("collector owns its SDK document cast independently of the alias snapshot h
   const code = prepare(root, ["owned-alias"], {}, 0).request.code;
   assert.match(
     code,
-    /ctx = _CadDocumentContext\(_cad_document_cast\("adsk.core.Document", doc\), design\)/
+    /doc = _cad_document_cast\("adsk.core.Document", globals\(\)\["__swarm_document__"\]\)/
   );
   assert.match(code, /from typing import cast as _cad_document_cast/);
   assert.equal(
-    [...code.matchAll(/^import adsk\.core$/gm)].length,
+    [...code.matchAll(/^\s+import adsk\.core$/gm)].length,
     1,
     "Collector must own its document SDK type independently of raw alias typing"
   );
@@ -94,7 +124,7 @@ for (const optional of [
   { fileId: "owned-file", version: 3 },
 ]) {
   test(`known ${"version" in optional ? "version" : "fileId"} observation preserves optional identity guards without an input cast`, async () => {
-    const code = prepare(
+    const { request } = prepare(
       {
         ...root,
         input: {
@@ -105,24 +135,26 @@ for (const optional of [
       ["owned-alias"],
       {},
       0
-    ).request.code;
+    );
+    const code = request.code;
     assert.doesNotMatch(
       code,
       /def _cad_document_pin_names\(|def _cad_document_pin_identity\(|isinstance\(pin|json\.loads/
     );
-    assert.match(code, /pin: dict\[str, object\] = /);
-    assert.match(code, /_cad_document_pin_fields\(pin\)/);
+    assert.doesNotMatch(code, /pin: dict|_cad_document_pin_|Application\.get/);
     assert.match(code, /ctx = _CadDocumentContext\(doc, design\)/);
-    const suffix = "version" in optional ? "version" : "file_id";
-    assert.match(
+    const native = preparePinnedPython(
       code,
-      new RegExp(`_cad_document_pin_validate_${suffix}\\(pin\\)`)
+      request.document,
+      request.resultMode,
+      request.activateDocument,
+      request.documentBinding
     );
-    assert.match(
-      code,
-      new RegExp(`_cad_document_pin_verify_${suffix}\\(doc, pin,`)
-    );
+    assert.match(native.code, /_swarm_file\.id != "owned-file"/);
+    if ("version" in optional)
+      assert.match(native.code, /_swarm_file\.versionNumber != 3/);
     await admission.check(admission.prepare(code));
+    await admission.check(admission.prepare(native.code));
   });
 }
 
@@ -200,10 +232,8 @@ test("NameCID observation emits neither unused raw pin tuple nor legacy collecti
     code,
     /def _cad_document_pin_names\(|isinstance\(pin|pin: dict/
   );
-  assert.match(
-    code,
-    /_cad_document_pin_fields\(\{"name":"Owned","creationId":"owned-id"\}\)/
-  );
+  assert.doesNotMatch(code, /_cad_document_pin_fields|Application\.get/);
+  assert.match(code, /globals\(\)\["__swarm_document__"\]/);
 });
 
 test("actual collector refuses changed presence or bytes before reading any new alias", () => {
@@ -243,7 +273,7 @@ output = io.StringIO()
 error = None
 try:
     with contextlib.redirect_stdout(output):
-        exec(payload["code"], {})
+        exec(payload["code"], {"__swarm_document__": doc})
 except Exception as failure:
     error = str(failure)
 print(json.dumps({"reads": reads, "error": error, "stdout": output.getvalue()}))

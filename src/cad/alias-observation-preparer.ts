@@ -5,7 +5,6 @@ import { createCadRuntime } from "./compiler";
 import type { PreparedCadOperation } from "./types";
 import {
   cadDocumentPinDefinitions,
-  cadDocumentPinPlan,
   cadDocumentPinSources,
   cadDocumentPinTypingSources,
   cadDocumentTypingSources,
@@ -13,7 +12,6 @@ import {
 import {
   cadEntityAliasDefinitions,
   cadEntityAliasSources,
-  cadEntityAliasTypingSources,
   cadEntityRootBodyContextPlan,
 } from "./methods/shared/entity-context";
 
@@ -62,13 +60,6 @@ export const createCadAliasObservationPreparer =
       throw new Error(
         "Alias observation requires distinct new names and raw snapshots."
       );
-    const pin = cadDocumentPinPlan(root.input.document, {
-      narrowNameCID: true,
-      knownPinDictionary: true,
-    });
-    const pinLiteral = JSON.stringify(root.input.document);
-    const optionalPin =
-      pin.conditions.documentPinFileId || pin.conditions.documentPinVersion;
     const previousValues = Object.values(previous);
     const aliasRoots = [
       "_cad_alias_snapshot",
@@ -85,12 +76,9 @@ export const createCadAliasObservationPreparer =
     );
     const wrapper = [
       "import json",
-      "import adsk.core",
-      ...(optionalPin ? [`pin: dict[str, object] = ${pinLiteral}`] : []),
-      "app = adsk.core.Application.get()",
-      ...pin.selectionLines({ pin: optionalPin ? "pin" : pinLiteral }),
+      'doc = _cad_document_cast("adsk.core.Document", globals()["__swarm_document__"])',
       "design = _cad_document_design(doc)",
-      `ctx = _CadDocumentContext(${pin.conditions.documentPinNarrowNameCID ? '_cad_document_cast("adsk.core.Document", doc)' : "doc"}, design)`,
+      "ctx = _CadDocumentContext(doc, design)",
       "ctx.assert_identity()",
       ...cadAliasObservationGuardLines(previous),
       `aliases = {${names
@@ -109,14 +97,15 @@ export const createCadAliasObservationPreparer =
         {
           operation: "cad.alias.observe",
           resultMode: "none",
+          activateDocument: false,
+          documentBinding: "__swarm_document__",
           roots: [
-            ...pin.roots,
             "_cad_document_design",
             "_cad_document_cast",
             "_CadDocumentContext",
             ...aliasRoots,
           ],
-          conditions: pin.conditions,
+          conditions: {},
           definitions: [
             ...cadDocumentPinDefinitions,
             ...cadEntityAliasDefinitions,
@@ -132,7 +121,7 @@ export const createCadAliasObservationPreparer =
             ...cadDocumentTypingSources.filter(({ symbol }) =>
               ["_CAD_FUSION", "Callable", "_CadProducts"].includes(symbol)
             ),
-            ...cadEntityAliasTypingSources,
+            ...cadEntityRootBodyContextPlan.typingSources,
           ],
           buildWrapper: () => wrapper,
         },

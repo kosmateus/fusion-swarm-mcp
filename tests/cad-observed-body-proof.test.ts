@@ -86,15 +86,20 @@ test("actual observed body consumer has one import per type and no generic item"
     (request.code.match(/ {4}import adsk.fusion\n/g) ?? []).length,
     1
   );
-  assert.doesNotMatch(request.code, / {4}import adsk.core\n/);
-  assert.equal((request.code.match(/^import adsk.core$/gm) ?? []).length, 1);
+  assert.equal((request.code.match(/ {4}import adsk.core\n/g) ?? []).length, 1);
+  assert.doesNotMatch(request.code, /^import adsk.core$/m);
+  assert.doesNotMatch(request.code, /Application\.get|_cad_document_pin_/);
+  assert.equal(request.activateDocument, false);
+  assert.equal(request.documentBinding, "__swarm_document__");
   assert.doesNotMatch(request.code, /_CadItem|TypeVar/);
   assert.match(request.code, /def _cad_unique\(/);
   assert.match(request.code, /adsk\.fusion\.BRepBody/);
   const native = preparePinnedPython(
     request.code,
     request.document,
-    request.resultMode
+    request.resultMode,
+    request.activateDocument,
+    request.documentBinding
   );
   assert.doesNotMatch(native.code, /_swarm_scope\.get/);
   const admission = createPythonAdmission({

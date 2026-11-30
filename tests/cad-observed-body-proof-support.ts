@@ -36,18 +36,15 @@ export const prepareObservedBodyProof = (
     throw new Error(
       "Observed body proof differs from its concrete source plan."
     );
-  const pin = doc.cadDocumentPinPlan(root.input.document, {
-    narrowNameCID: true,
-    knownPinDictionary: true,
-  });
   return createCadRuntime({
     sourceRoot,
     methods: [
       {
         operation: "fixture.observed-alias",
         resultMode: "none",
+        activateDocument: false,
+        documentBinding: "__swarm_document__",
         roots: [
-          ...pin.roots,
           "_cad_document_cast",
           "_cad_document_design",
           "_CadDocumentContext",
@@ -56,7 +53,7 @@ export const prepareObservedBodyProof = (
           "_cad_unique",
           "_cad_entity_assert_body_valid",
         ],
-        conditions: pin.conditions,
+        conditions: {},
         definitions: [
           ...doc.cadDocumentPinDefinitions,
           ...context.cadEntityContextDefinitions,
@@ -94,17 +91,12 @@ export const prepareObservedBodyProof = (
           ...doc.cadDocumentTypingSources.filter(({ symbol }) =>
             ["Callable", "_CadProducts"].includes(symbol)
           ),
-          ...context.cadEntityRootBodyContextPlan.typingSources.filter(
-            ({ importName }) => importName !== "adsk.core"
-          ),
+          ...context.cadEntityRootBodyContextPlan.typingSources,
         ],
         buildWrapper: () =>
           [
             "import json",
-            "import adsk.core",
-            "app = adsk.core.Application.get()",
-            ...pin.selectionLines({ pin: JSON.stringify(root.input.document) }),
-            'doc = _cad_document_cast("adsk.core.Document", doc)',
+            'doc = _cad_document_cast("adsk.core.Document", globals()["__swarm_document__"])',
             "ctx = _CadDocumentContext(doc, _cad_document_design(doc))",
             "ctx.assert_identity()",
             ...cadAliasObservationGuardLines(snapshot),
