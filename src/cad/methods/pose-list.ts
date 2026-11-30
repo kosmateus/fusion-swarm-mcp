@@ -1,19 +1,12 @@
-import type { CadMethodBuildInput, CadMethodModule } from "../types";
-import type { DocumentPin, JsonValue } from "../../contracts";
+import type { CadMethodModule } from "../types";
+import type { JsonValue } from "../../contracts";
 import {
   cadDocumentPinDefinitions,
-  cadDocumentPinPlan,
   cadDocumentPinSources,
-  cadDocumentPinTypingSources,
   cadDocumentTypingSources,
 } from "./shared/document";
 
 const filename = "src/cad/methods/pose-list.py";
-const pinPlan = (document: DocumentPin) =>
-  cadDocumentPinPlan(document, {
-    narrowNameCID: true,
-    knownPinDictionary: true,
-  });
 
 const validatePoseListInput = (data: JsonValue): void => {
   if (data === null || typeof data !== "object" || Array.isArray(data))
@@ -34,17 +27,13 @@ const validatePoseListInput = (data: JsonValue): void => {
     );
 };
 
-const poseListPinPlan = (input: CadMethodBuildInput) => pinPlan(input.document);
-
 export const cadMethod: CadMethodModule = {
   operation: "pose.list",
   resultMode: "none",
-  roots: (input) => [
-    ...poseListPinPlan(input).roots,
-    "_cad_document_design",
-    "pose_list",
-  ],
-  conditions: (input) => poseListPinPlan(input).conditions,
+  activateDocument: false,
+  documentBinding: "__swarm_document__",
+  roots: ["_cad_document_design", "pose_list"],
+  conditions: {},
   definitions: [
     ...cadDocumentPinDefinitions,
     {
@@ -84,33 +73,15 @@ export const cadMethod: CadMethodModule = {
     },
   ],
   typingSources: [
-    ...cadDocumentPinTypingSources,
     ...cadDocumentTypingSources.filter(({ symbol }) =>
-      ["Callable", "_CadProducts"].includes(symbol)
+      ["_CAD_PROTOCOL", "Callable", "_CadProducts"].includes(symbol)
     ),
   ],
-  buildWrapper: ({ data, document }) => {
+  buildWrapper: ({ data }) => {
     validatePoseListInput(data);
-    const pin = JSON.stringify(document);
-    const plan = pinPlan(document);
-    const narrowNameCID = plan.conditions.documentPinNarrowNameCID;
-    const documentType =
-      document.version !== undefined && document.version !== null
-        ? "_CadPinVersionDocument"
-        : document.fileId !== undefined && document.fileId !== null
-          ? "_CadPinFileIdDocument"
-          : "_CadPinDocument";
-    const selection = plan.selectionLines({
-      app: narrowNameCID
-        ? "app"
-        : `_cad_document_cast("_CadPinApplication[${documentType}]", app)`,
-      pin: narrowNameCID ? pin : "pin",
-    });
     return [
       "import adsk.core",
-      ...(narrowNameCID ? [] : [`pin: dict[str, object] = ${pin}`]),
-      "app = adsk.core.Application.get()",
-      ...selection,
+      'doc = _pose_list_cast("adsk.core.Document", globals()["__swarm_document__"])',
       "design = _cad_document_design(doc)",
       "print(json.dumps(pose_list(design.rootComponent, doc.name, doc.creationId), allow_nan=False))",
       "",
