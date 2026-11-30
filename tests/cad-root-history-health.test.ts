@@ -7,8 +7,9 @@ import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import type { CadMethodModule } from "../src/cad/types";
 import {
-  cadDocumentPinDefinitions,
-  cadDocumentPinSources,
+  cadDocumentDefinitions,
+  cadDocumentSources,
+  cadDocumentTypingSources,
 } from "../src/cad/methods/shared/document";
 import { cadRootHistoryHealthPlan } from "../src/cad/methods/shared/root-history-health";
 import { createPythonAdmission } from "../src/python";
@@ -28,10 +29,10 @@ const harnessMethod: CadMethodModule = {
   roots: cadRootHistoryHealthPlan.roots,
   conditions: {},
   definitions: [
-    ...cadDocumentPinDefinitions,
+    ...cadDocumentDefinitions,
     ...cadRootHistoryHealthPlan.definitions,
   ],
-  sources: [...cadDocumentPinSources, ...cadRootHistoryHealthPlan.sources],
+  sources: [...cadDocumentSources, ...cadRootHistoryHealthPlan.sources],
   typingSources: cadRootHistoryHealthPlan.typingSources,
   buildWrapper: ({ data }) => {
     if (typeof data !== "boolean")
@@ -43,9 +44,37 @@ const harnessMethod: CadMethodModule = {
   },
 };
 
+const backgroundHarnessMethod: CadMethodModule = {
+  operation: "test.root-history-health.background",
+  resultMode: "none",
+  activateDocument: false,
+  documentBinding: "__swarm_document__",
+  roots: ["_cad_document_design", ...cadRootHistoryHealthPlan.roots],
+  conditions: {},
+  definitions: [
+    ...cadDocumentDefinitions,
+    ...cadRootHistoryHealthPlan.definitions,
+  ],
+  sources: [...cadDocumentSources, ...cadRootHistoryHealthPlan.sources],
+  typingSources: cadDocumentTypingSources.filter(({ symbol }) =>
+    ["Callable", "_CAD_PROTOCOL", "_CadProducts"].includes(symbol)
+  ),
+  buildWrapper: () =>
+    [
+      "import json",
+      'design = _cad_document_design(_cad_document_cast(object, globals()["__swarm_document__"]))',
+      "_report = _cad_root_history_health_report(design, False)",
+      "print(json.dumps(_report, allow_nan=False))",
+    ].join("\n"),
+};
+
 const runtime = createCadRuntime({
   sourceRoot,
   methods: [harnessMethod],
+});
+const backgroundRuntime = createCadRuntime({
+  sourceRoot,
+  methods: [backgroundHarnessMethod],
 });
 
 const prepare = (recomputed = false) =>
@@ -54,6 +83,14 @@ const prepare = (recomputed = false) =>
     data: recomputed,
     document,
     requestId: "root-history-health-offline-request",
+  });
+
+const prepareBackgroundReport = () =>
+  backgroundRuntime.prepare({
+    operation: backgroundHarnessMethod.operation,
+    data: {},
+    document,
+    requestId: "root-history-health-background-offline-request",
   });
 
 const runPython = (code: string, fixture: JsonValue, recomputed = false) =>
@@ -281,6 +318,54 @@ test("the root health source plan compiles only its reporter closure and is not 
       .map(({ operation }) => operation)
       .includes("test.root-history-health"),
     false
+  );
+});
+
+test("a background report consumes the Native document binding without reselection or pin types", async () => {
+  const prepared = prepareBackgroundReport();
+  const code = prepared.request.code;
+  assert.equal(prepared.request.resultMode, "none");
+  assert.equal(prepared.request.activateDocument, false);
+  assert.equal(prepared.request.documentBinding, "__swarm_document__");
+  assert.match(
+    code,
+    /_cad_document_design\(_cad_document_cast\(object, globals\(\)\["__swarm_document__"\]\)\)/
+  );
+  assert.doesNotMatch(
+    code,
+    /app\.documents|_cad_document_(?:pin|target)|_CadPin|_CadDocument|_CAD_(?:GENERIC|TYPEVAR)/
+  );
+  const functions = [...code.matchAll(/^def ([A-Za-z_][A-Za-z_0-9]*)\(/gm)]
+    .map((match) => match[1])
+    .sort();
+  assert.deepEqual(
+    functions,
+    [
+      "_cad_document_design",
+      "_cad_root_history_health_items",
+      "_cad_root_history_health_kind",
+      "_cad_root_history_health_owner",
+      "_cad_root_history_health_ref",
+      "_cad_root_history_health_key",
+      "_cad_root_history_health_state_name",
+      "_cad_root_history_health_measure",
+      "_cad_root_history_health_passed",
+      "_cad_root_history_health_report",
+    ].sort()
+  );
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  const checked = await admission.check(admission.prepare(code));
+  assert.equal(
+    checked.report.status,
+    "passed",
+    JSON.stringify(checked.report, null, 2)
+  );
+  assert.deepEqual(
+    checked.report.diagnostics,
+    [],
+    JSON.stringify(checked.report.diagnostics, null, 2)
   );
 });
 
