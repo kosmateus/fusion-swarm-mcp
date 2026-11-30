@@ -85,10 +85,16 @@ def _cad_parameter_snapshot(parameter: '_EntityFusionTypes.Parameter') -> 'JsonR
 def _cad_parameter_numeric_snapshot(parameter: '_EntityFusionTypes.Parameter') -> 'JsonRecord':
     attribute = _cad_cast('_EntityCoreTypes.Attribute | None', parameter.attributes.itemByName(_ENTITY_PARAMETER_GROUP, 'metadata'))
     unit = parameter.unit
-    return _cad_parameter_snapshot_record(
-        parameter.name, parameter.expression, unit, parameter.value,
-        'numeric', 'Fusion internal units (cm, rad, kg, s)',
-        parameter.comment, attribute)
+    return {
+        'name': parameter.name,
+        'expression': parameter.expression,
+        'unit': unit,
+        'value': parameter.value,
+        'valueType': 'numeric',
+        'valueUnits': 'Fusion internal units (cm, rad, kg, s)',
+        'comment': parameter.comment,
+        'metadata': _cad_cast('JsonValue', json.loads(attribute.value)) if attribute else {},
+    }
 
 
 def _cad_parameter_snapshot_record(name: 'str', expression: 'str', unit: 'str',

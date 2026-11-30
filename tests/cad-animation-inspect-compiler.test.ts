@@ -8,7 +8,7 @@ import type { DocumentPin, JsonValue } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
 
 const sourceRoot = resolve(__dirname, "../..");
-const document: DocumentPin = {
+const document: DocumentPin & { readonly creationId: string } = {
   name: "Animation inspect compiler fixture",
   creationId: "animation-inspect-compiler",
 };
@@ -18,7 +18,7 @@ const runtime = createCadRuntime({
 });
 
 const prepare = (
-  pin: DocumentPin = document,
+  pin: DocumentPin & { readonly creationId: string } = document,
   data: JsonValue = {
     storyboard: { document: pin.creationId, index: 0 },
   }

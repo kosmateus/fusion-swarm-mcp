@@ -57,7 +57,11 @@ export const tools = [
         document: {
           type: "object",
           additionalProperties: false,
-          required: ["name", "creationId"],
+          required: ["name"],
+          anyOf: [
+            { required: ["creationId"], not: { required: ["version"] } },
+            { required: ["fileId"] },
+          ],
           properties: {
             name: { type: "string", minLength: 1, maxLength: 1024 },
             creationId: { type: "string", minLength: 1, maxLength: 256 },
