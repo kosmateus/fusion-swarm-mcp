@@ -15,6 +15,11 @@ import {
   cadEntityQueryFacetTypingSources,
   entityGeometrySourceSymbol,
 } from "../src/cad/methods/shared/entity-query";
+import {
+  cadEntityStatisticsDefinitions,
+  cadEntityStatisticsSources,
+  cadEntityStatisticsTypingSources,
+} from "../src/cad/methods/shared/query-statistics";
 import { createPythonAdmission } from "../src/python";
 
 test("name-filter preparation emits no unrelated query or context capabilities", async () => {
@@ -82,9 +87,12 @@ test("one metric aggregates known and missing values without geometry or query c
         operation: "fixture.query-metric",
         roots: ["_entity_metric_stats"],
         conditions: {},
-        definitions: cadEntityQueryFacetDefinitions,
-        sources: cadEntityQueryFacetSources,
-        typingSources: cadEntityQueryFacetTypingSources,
+        definitions: cadEntityStatisticsDefinitions,
+        sources: cadEntityStatisticsSources,
+        typingSources: [
+          ...cadEntityQueryFacetTypingSources,
+          ...cadEntityStatisticsTypingSources,
+        ],
         buildWrapper: () =>
           [
             'assert _entity_metric_stats([2, None, 4.0], "cm") == {"count": 2, "missing": 1, "units": "cm", "min": 2, "max": 4, "sum": 6, "mean": 3}',
