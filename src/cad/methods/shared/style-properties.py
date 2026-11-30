@@ -1,7 +1,9 @@
 from typing import TYPE_CHECKING as _CAD_STYLE_PROPERTY_TYPE_CHECKING
 from typing import Protocol as _CAD_STYLE_PROPERTY_PROTOCOL
+from collections.abc import Callable as _CAD_STYLE_PROPERTY_CALLABLE
 import math as _style_math
 import adsk.core
+import adsk.fusion as _cad_style_property_fusion
 
 
 if _CAD_STYLE_PROPERTY_TYPE_CHECKING:
@@ -20,6 +22,14 @@ if _CAD_STYLE_PROPERTY_TYPE_CHECKING:
 
         @property
         def materialProperties(self) -> _CadStylePropertyCollection: ...
+
+    class _CadStylePropertyMaterialCollection(_CAD_STYLE_PROPERTY_PROTOCOL):
+        @property
+        def count(self) -> int: ...
+
+        def item(
+            self, index: int, /
+        ) -> "_CadStylePropertyResource": ...
 
     class _CadStylePropertyCaster(_CAD_STYLE_PROPERTY_PROTOCOL):
         def cast(self, value: "adsk.core.Property", /) -> object | None: ...
@@ -230,3 +240,47 @@ def _cad_style_property_resource_shape(
         "propertyCount": property_count,
         "properties": property_shapes,
     }
+
+
+def _cad_style_property_owned_resource(
+    document: "adsk.core.Document",
+    expected_document_creation_id: str,
+    expected_resource_id: str,
+    expected_resource_name: str,
+) -> "_CadStylePropertyResource":
+    design_cast: "_CAD_STYLE_PROPERTY_CALLABLE[[object], _cad_style_property_fusion.Design | None]" = _cad_cast(
+        "_CAD_STYLE_PROPERTY_CALLABLE[[object], _cad_style_property_fusion.Design | None]",
+        _cad_style_property_fusion.Design.cast,
+    )
+    design: "_cad_style_property_fusion.Design | None" = design_cast(
+        document.products.itemByProductType("DesignProductType")
+    )
+    if design is None:
+        raise RuntimeError("Observed style document has no Design.")
+    materials: "_CadStylePropertyMaterialCollection" = _cad_cast(
+        "_CadStylePropertyMaterialCollection", getattr(design, "materials")
+    )
+    material_count = materials.count
+    found: "_CadStylePropertyResource | None" = None
+    for index in range(material_count):
+        candidate = materials.item(index)
+        candidate_id = candidate.id
+        candidate_name = candidate.name
+        if (
+            candidate_id == expected_resource_id
+            and candidate_name == expected_resource_name
+        ):
+            if found is not None:
+                raise RuntimeError("Observed style material is ambiguous.")
+            found = candidate
+    if found is None:
+        raise RuntimeError("Observed style material is no longer owned.")
+    current_materials: "_CadStylePropertyMaterialCollection" = _cad_cast(
+        "_CadStylePropertyMaterialCollection", getattr(design, "materials")
+    )
+    if (
+        document.creationId != expected_document_creation_id
+        or current_materials.count != material_count
+    ):
+        raise RuntimeError("Observed style material ownership changed.")
+    return found
