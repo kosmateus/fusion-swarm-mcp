@@ -1,0 +1,2275 @@
+{
+  "provenance": {
+    "legacyArtifactRoot": "/tmp/opencode/luna-receipt-intent-artifact-20261126/install/node_modules/fmcad",
+    "registrySource": "dist/src/dist/composition/library-catalog-registry.js",
+    "registrySha256": "13c58b76f2300994dd78afc5ee9417f78874aba832ec00cacf838f0e082d315f",
+    "engineeringLocalSource": "dist/src/engineering-local.js",
+    "engineeringLocalSha256": "4fc559a9108d5f93ee49bfa9df5679ba10ced77b6cbfcc169dbc4315a954c3fe",
+    "counts": {
+      "catalogDeclarations": 321,
+      "contracts": 321,
+      "localOperationKeys": 15,
+      "goldenCases": 37
+    },
+    "historyFixtureComparison": "Registry SHA256 equals the qualified capabilities-history fixture hash specified in task.",
+    "gitCommit": "UNVERIFIED; no Git d4d5 claim",
+    "projection": {
+      "sha256": "63c208614163f70e59768f3a924231ea335097e0e89a9360007e9cb973fc5a54",
+      "fields": "required, inputKeys (only when inputs is present), readOnly, nodeOnly, batchAllowed; plus localOperationKeys"
+    },
+    "oracle": {
+      "entrypoint": "dist/src/dist/composition/cad-execution.js#executeCad",
+      "invocation": "executeCad(null, \"batch.validate\", data, {})",
+      "goldenSha256": "4a4f0b79ee10cae6303ed88b50c6590dcc35dd28e209b706c36eb554a7e13e05",
+      "harnessSha256": "e526441da6ac6e78b3fdfd597ae81b15ca047f065cba37bfc8b79e3bc5d6f08a",
+      "trapResultsSha256": "f2eca26bf03d4657a3c7cdab4165420e220910f872c82b26e5aabd151a6bdf8a",
+      "trapCalls": [],
+      "allCasesCompleted": true
+    },
+    "testSources": [
+      "/home/kamil/IdeaProjects/fmcad/tests/definitions-scoped.test.ts",
+      "/home/kamil/IdeaProjects/fmcad/tests/definitions_recipe_test.py",
+      "/home/kamil/IdeaProjects/fmcad/tests/batch.test.ts",
+      "/home/kamil/IdeaProjects/fmcad/tests/batch-atomic.test.ts"
+    ],
+    "limitation": "Offline legacy oracle only, not new-broker qualification; no SDK or Fusion dispatch."
+  },
+  "schemaVersion": 1,
+  "method": "legacy executeCad(null, \"batch.validate\", data, {})",
+  "cases": [
+    {
+      "id": "legacy-valid-read",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ]
+      },
+      "output": {
+        "success": true,
+        "errors": [],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "legacy-valid-mutation",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "create",
+            "operation": "component.create",
+            "data": {
+              "name": "Oracle"
+            }
+          }
+        ]
+      },
+      "output": {
+        "success": true,
+        "errors": [],
+        "operations": [
+          {
+            "data": {
+              "name": "Oracle"
+            },
+            "id": "create",
+            "operation": "component.create"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 1
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "parameters",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "create",
+            "operation": "component.create",
+            "data": {
+              "name": {
+                "$param": "label"
+              }
+            }
+          }
+        ],
+        "parameters": {
+          "label": "Oracle"
+        }
+      },
+      "output": {
+        "success": true,
+        "errors": [],
+        "operations": [
+          {
+            "data": {
+              "name": "Oracle"
+            },
+            "id": "create",
+            "operation": "component.create"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 1
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "atomic-omitted",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ]
+      },
+      "output": {
+        "success": true,
+        "errors": [],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "atomic-true",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ],
+        "atomic": true
+      },
+      "output": {
+        "success": true,
+        "errors": [],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "requested": true,
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "atomic-false",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ],
+        "atomic": false
+      },
+      "output": {
+        "success": true,
+        "errors": [],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "requested": false,
+          "effective": false
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "atomic-invalid-string",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ],
+        "atomic": "false"
+      },
+      "output": {
+        "success": false,
+        "errors": [
+          "atomic must be a boolean: true for atomic (default) or false for non-atomic"
+        ],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "requested": "false",
+          "effective": "false"
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "atomic-invalid-object",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ],
+        "atomic": {}
+      },
+      "output": {
+        "success": false,
+        "errors": [
+          "atomic must be a boolean: true for atomic (default) or false for non-atomic"
+        ],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "requested": {},
+          "effective": {}
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "empty-operations",
+      "data": {
+        "runId": "oracle",
+        "operations": []
+      },
+      "output": {
+        "success": false,
+        "errors": ["operations must be a nonempty array"],
+        "operations": [],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 0,
+          "backendCalls": 0,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "bad-run-id-number",
+      "data": {
+        "runId": 7,
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ]
+      },
+      "output": {
+        "success": false,
+        "errors": [
+          "runId must contain only letters, digits, underscores, or hyphens"
+        ],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "missing-run-id",
+      "data": {
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ]
+      },
+      "output": {
+        "thrown": {
+          "name": "Error",
+          "message": "Missing CAD inputs: runId"
+        }
+      }
+    },
+    {
+      "id": "missing-operations",
+      "data": {
+        "runId": "oracle"
+      },
+      "output": {
+        "thrown": {
+          "name": "Error",
+          "message": "Missing CAD inputs: operations"
+        }
+      }
+    },
+    {
+      "id": "unknown-top-key",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ],
+        "typo": true
+      },
+      "output": {
+        "thrown": {
+          "name": "Error",
+          "message": "Unknown CAD inputs: typo"
+        }
+      }
+    },
+    {
+      "id": "unknown-operation",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "not.real",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ]
+      },
+      "output": {
+        "success": false,
+        "errors": ["Unknown or non-CAD operation: not.real"],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "not.real"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 1
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "unknown-step-key",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            },
+            "typo": true
+          }
+        ]
+      },
+      "output": {
+        "success": false,
+        "errors": ["Unknown step field: read.typo"],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list",
+            "typo": true
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "missing-operation-field",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ]
+      },
+      "output": {
+        "success": false,
+        "errors": ["Unknown or non-CAD operation: undefined"],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 1
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "future-reference",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            },
+            "component": {
+              "$ref": "later.result.component"
+            }
+          }
+        ]
+      },
+      "output": {
+        "success": false,
+        "errors": ["Unknown reference: later.result.component"],
+        "operations": [
+          {
+            "component": {
+              "$ref": "later.result.component"
+            },
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "self-reference",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            },
+            "component": {
+              "$ref": "read.result.component"
+            }
+          }
+        ]
+      },
+      "output": {
+        "success": false,
+        "errors": [
+          "Future or self reference: read.result.component",
+          "Reference cycle at step read"
+        ],
+        "operations": [
+          {
+            "component": {
+              "$ref": "read.result.component"
+            },
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "missing-reference",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            },
+            "component": {
+              "$ref": "absent.result.component"
+            }
+          }
+        ]
+      },
+      "output": {
+        "success": false,
+        "errors": ["Unknown reference: absent.result.component"],
+        "operations": [
+          {
+            "component": {
+              "$ref": "absent.result.component"
+            },
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "duplicate-ids",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            }
+          },
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ]
+      },
+      "output": {
+        "success": false,
+        "errors": ["Duplicate step id: read"],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list"
+          },
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 2,
+          "backendCalls": 2,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "prototype-id",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "constructor",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ]
+      },
+      "output": {
+        "success": false,
+        "errors": ["Invalid step id at 0"],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "constructor",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "prototype-operation",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "toString",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ]
+      },
+      "output": {
+        "success": false,
+        "errors": ["Unknown or non-CAD operation: toString"],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "toString"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 1
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "malformed-ref-marker",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            },
+            "component": {
+              "$ref": 3
+            }
+          }
+        ]
+      },
+      "output": {
+        "success": false,
+        "errors": ["$ref must be the sole key with a nonempty string value"],
+        "operations": [
+          {
+            "component": {
+              "$ref": 3
+            },
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "malformed-param-marker",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "x": {
+                "$param": "x",
+                "extra": 1
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "success": false,
+        "errors": ["$param must be the sole key with a nonempty string value"],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "atomic": {
+          "effective": true
+        },
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "invalid-time-budget-zero",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ],
+        "timeBudgetMs": 0
+      },
+      "output": {
+        "success": false,
+        "errors": ["timeBudgetMs must be a positive safe integer"],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": 0,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "invalid-time-budget-string",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ],
+        "timeBudgetMs": "100"
+      },
+      "output": {
+        "success": false,
+        "errors": ["timeBudgetMs must be a positive safe integer"],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": "100",
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "invalid-expansion-high",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ],
+        "formatVersion": 1,
+        "maxExpansion": 100001
+      },
+      "output": {
+        "success": false,
+        "errors": ["maxExpansion must be an integer in 1..100000"],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "atomic": {
+          "effective": true
+        },
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "scoped-use",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "call",
+            "use": "leaf"
+          }
+        ],
+        "formatVersion": 1,
+        "definitions": {
+          "leaf": {
+            "operations": [
+              {
+                "id": "inside",
+                "operation": "entity.list",
+                "data": {
+                  "kind": "body"
+                }
+              }
+            ],
+            "outputs": {
+              "items": {
+                "$ref": "inside.result"
+              }
+            }
+          }
+        },
+        "outputs": {
+          "items": {
+            "$ref": "call.outputs.items"
+          }
+        }
+      },
+      "output": {
+        "success": true,
+        "errors": [],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "scope_4_call_6_inside",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {
+          "items": {
+            "$ref": "scope_4_call_6_inside.result"
+          }
+        },
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": 180000,
+          "mutations": 0,
+          "nodes": 2,
+          "maxExpansion": 10000,
+          "expandedBytes": 216,
+          "maxExpandedBytes": 33554432,
+          "scopes": [
+            {
+              "id": "scope_4_call_6_inside",
+              "path": ["call", "inside"]
+            }
+          ]
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "scoped-repeat",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "rows",
+            "repeat": 2,
+            "operations": [
+              {
+                "id": "read",
+                "operation": "entity.list",
+                "data": {
+                  "kind": "body"
+                }
+              }
+            ]
+          }
+        ],
+        "formatVersion": 1
+      },
+      "output": {
+        "success": true,
+        "errors": [],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "scope_4_rows_1_0_4_read",
+            "operation": "entity.list"
+          },
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "scope_4_rows_1_1_4_read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 2,
+          "backendCalls": 2,
+          "timeBudgetMs": 180000,
+          "mutations": 0,
+          "nodes": 5,
+          "maxExpansion": 10000,
+          "expandedBytes": 168,
+          "maxExpandedBytes": 33554432,
+          "scopes": [
+            {
+              "id": "scope_4_rows_1_0_4_read",
+              "path": ["rows", "0", "read"]
+            },
+            {
+              "id": "scope_4_rows_1_1_4_read",
+              "path": ["rows", "1", "read"]
+            }
+          ]
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "scoped-forEach",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "rows",
+            "forEach": [1, 2],
+            "operations": [
+              {
+                "id": "read",
+                "operation": "entity.list",
+                "data": {
+                  "kind": "body"
+                }
+              }
+            ]
+          }
+        ],
+        "formatVersion": 1
+      },
+      "output": {
+        "success": true,
+        "errors": [],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "scope_4_rows_1_0_4_read",
+            "operation": "entity.list"
+          },
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "scope_4_rows_1_1_4_read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 2,
+          "backendCalls": 2,
+          "timeBudgetMs": 180000,
+          "mutations": 0,
+          "nodes": 5,
+          "maxExpansion": 10000,
+          "expandedBytes": 168,
+          "maxExpandedBytes": 33554432,
+          "scopes": [
+            {
+              "id": "scope_4_rows_1_0_4_read",
+              "path": ["rows", "0", "read"]
+            },
+            {
+              "id": "scope_4_rows_1_1_4_read",
+              "path": ["rows", "1", "read"]
+            }
+          ]
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "scoped-outputs",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ],
+        "formatVersion": 1,
+        "outputs": {
+          "listed": {
+            "$ref": "read.result"
+          }
+        }
+      },
+      "output": {
+        "success": true,
+        "errors": [],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {
+          "listed": {
+            "$ref": "read.result"
+          }
+        },
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": 180000,
+          "mutations": 0,
+          "nodes": 1,
+          "maxExpansion": 10000,
+          "expandedBytes": 95,
+          "maxExpandedBytes": 33554432,
+          "scopes": [
+            {
+              "id": "read",
+              "path": ["read"]
+            }
+          ]
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "definition-cycle",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "run",
+            "use": "a"
+          }
+        ],
+        "formatVersion": 1,
+        "definitions": {
+          "a": {
+            "operations": [
+              {
+                "id": "b",
+                "use": "b"
+              }
+            ]
+          },
+          "b": {
+            "operations": [
+              {
+                "id": "a",
+                "use": "a"
+              }
+            ]
+          }
+        }
+      },
+      "output": {
+        "success": false,
+        "errors": ["Definition cycle: a -> b -> a"],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "atomic": {
+          "effective": true
+        },
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "missing-required-fields",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "create",
+            "operation": "component.create",
+            "data": {}
+          }
+        ]
+      },
+      "output": {
+        "success": false,
+        "errors": ["Missing required field: create.name"],
+        "operations": [
+          {
+            "data": {},
+            "id": "create",
+            "operation": "component.create"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 1
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "node-only-boundary",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "capabilities.inspect",
+            "data": {}
+          }
+        ]
+      },
+      "output": {
+        "success": false,
+        "errors": [
+          "Unknown or non-CAD operation: capabilities.inspect",
+          "Operation must be invoked separately, not in a modeling batch: capabilities.inspect"
+        ],
+        "operations": [
+          {
+            "data": {},
+            "id": "read",
+            "operation": "capabilities.inspect"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "batch-allowed-false-candidate",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "definition.recipe",
+            "data": {
+              "kind": "body"
+            }
+          }
+        ]
+      },
+      "output": {
+        "success": false,
+        "errors": [
+          "Unknown or non-CAD operation: definition.recipe",
+          "Operation must be invoked separately, not in a modeling batch: definition.recipe",
+          "Missing required field: read.action",
+          "Missing required field: read.recipe",
+          "Missing required field: read.sourceHash",
+          "Unknown input field: read.kind"
+        ],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "id": "read",
+            "operation": "definition.recipe"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 1
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "expect-fail-marker",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": "body"
+            },
+            "expectFail": true
+          }
+        ]
+      },
+      "output": {
+        "success": true,
+        "errors": [],
+        "operations": [
+          {
+            "data": {
+              "kind": "body"
+            },
+            "expectFail": true,
+            "id": "read",
+            "operation": "entity.list"
+          }
+        ],
+        "exports": {},
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 1,
+          "timeBudgetMs": null,
+          "mutations": 0
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    },
+    {
+      "id": "recipe-basic",
+      "data": {
+        "runId": "oracle",
+        "operations": [
+          {
+            "id": "solid",
+            "operation": "model.extrude",
+            "data": {
+              "profile": "profile",
+              "distance": {
+                "$param": "height"
+              }
+            }
+          }
+        ],
+        "parameters": {
+          "height": "10 mm"
+        },
+        "recipe": {
+          "id": "oracle-recipe",
+          "bindings": [
+            {
+              "parameter": "height",
+              "input": "distance",
+              "target": {
+                "$ref": "solid.result.feature"
+              },
+              "role": "AlongDistance"
+            }
+          ]
+        }
+      },
+      "output": {
+        "success": true,
+        "errors": [],
+        "operations": [
+          {
+            "data": {
+              "distance": "10 mm",
+              "profile": "profile"
+            },
+            "id": "solid",
+            "operation": "model.extrude"
+          }
+        ],
+        "exports": {},
+        "recipe": {
+          "bindings": [
+            {
+              "input": "distance",
+              "parameter": "height",
+              "role": "AlongDistance",
+              "target": {
+                "$ref": "solid.result.feature"
+              }
+            }
+          ],
+          "id": "oracle-recipe"
+        },
+        "atomic": {
+          "effective": true
+        },
+        "plan": {
+          "steps": 1,
+          "backendCalls": 3,
+          "timeBudgetMs": null,
+          "mutations": 1
+        },
+        "checks": [
+          "JSON structure",
+          "known operations",
+          "required and known input fields",
+          "unique IDs",
+          "reference syntax and ordering",
+          "reference cycles",
+          "parameter substitution"
+        ],
+        "limitations": [
+          "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+          "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+          "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+          "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+        ],
+        "operation": "batch.validate",
+        "mode": "validate",
+        "mutated": false,
+        "atomicCapability": {
+          "addin": true,
+          "mcp": false
+        }
+      }
+    }
+  ]
+}

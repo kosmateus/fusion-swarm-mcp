@@ -114,7 +114,11 @@ export const discoverCadReferenceObservations = (
     if (Object.hasOwn(value, "query")) {
       const query = value["query"];
       // Invalid queries are still a query capability; execution owns validation.
-      queries.push(query ?? null);
+      queries.push(
+        record(query) && requiredKind && !Object.hasOwn(query, "kind")
+          ? { ...query, kind: requiredKind }
+          : (query ?? null)
+      );
       if (!record(query)) return;
       const scope = record(query["scope"]) ? query["scope"] : query;
       for (const key of ["component", "occurrence", "body", "feature"])
@@ -125,8 +129,11 @@ export const discoverCadReferenceObservations = (
           visit(frame[key], key);
       const filters = query["filters"];
       const adjacency = record(filters) ? filters["adjacency"] : undefined;
-      if (record(adjacency) && Array.isArray(adjacency["refs"]))
-        for (const ref of adjacency["refs"]) visit(ref);
+      if (record(adjacency) && Array.isArray(adjacency["refs"])) {
+        const adjacentKind =
+          typeof adjacency["kind"] === "string" ? adjacency["kind"] : undefined;
+        for (const ref of adjacency["refs"]) visit(ref, adjacentKind);
+      }
       return;
     }
     // Scope resolution happens even for token/name/root references.
