@@ -1,7 +1,6 @@
 import type { CadMethodBuildInput, CadMethodModule } from "../types";
 import {
   cadDocumentPinDefinitions,
-  cadDocumentPinPlan,
   cadDocumentPinSources,
   cadDocumentPinTypingSources,
   cadDocumentTypingSources,
@@ -74,41 +73,30 @@ const assertEmptyInput = (data: CadMethodBuildInput["data"]): void => {
   }
 };
 
-const documentPinPlan = (document: CadMethodBuildInput["document"]) =>
-  cadDocumentPinPlan(document, {
-    narrowNameCID: true,
-    knownPinDictionary: true,
-  });
-
-const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
+const buildWrapper = ({ data }: CadMethodBuildInput): string => {
   assertEmptyInput(data);
-  const pin = JSON.stringify(document);
-  const pinPlan = documentPinPlan(document);
-  const documentArgument = '_cad_document_cast("adsk.core.Document", doc)';
   return [
-    "import adsk.core",
     "import json",
-    `pin: dict[str, object] = ${pin}`,
-    "application = adsk.core.Application.get()",
-    ...pinPlan.selectionLines({ app: "application" }),
-    `scoped_document = ${documentArgument}`,
-    "design = _cad_document_design(scoped_document)",
-    `print(json.dumps(_assembly_parts(scoped_document, design, ${JSON.stringify(data)}), allow_nan=False))`,
+    "from typing import cast",
+    "if TYPE_CHECKING:",
+    "    import adsk.core",
+    'doc = cast("adsk.core.Document", globals()["__swarm_document__"])',
+    "design = _cad_document_design(doc)",
+    `print(json.dumps(_assembly_parts(doc, design, ${JSON.stringify(data)}), allow_nan=False))`,
     "",
   ].join("\n");
 };
 
 export const cadMethod: CadMethodModule = {
   operation: "assembly.parts",
+  resultMode: "none",
+  activateDocument: false,
+  documentBinding: "__swarm_document__",
   roots: (input) => {
     assertEmptyInput(input.data);
-    return [
-      "_assembly_parts",
-      "_cad_document_design",
-      ...documentPinPlan(input.document).roots,
-    ];
+    return ["_assembly_parts", "_cad_document_design"];
   },
-  conditions: (input) => documentPinPlan(input.document).conditions,
+  conditions: {},
   definitions: [...cadDocumentPinDefinitions, ...assemblyPartsDefinitions],
   sources: [...cadDocumentPinSources, ...assemblyPartsSources],
   typingSources: [

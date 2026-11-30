@@ -40,6 +40,18 @@ const catalogMetadata = {
   digest: "fixture-digest",
 };
 
+const prepareAssembly = (documentPin: DocumentPin = document) => {
+  const prepared = runtime.prepare({ ...input, document: documentPin });
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding
+  );
+  return { prepared, native };
+};
+
 const pythonHarness = `
 import json, sys, types
 
@@ -49,7 +61,9 @@ class Collection:
     def __init__(self, values):
         self.values = values
         self.count = len(values)
+        self.item_calls = []
     def item(self, index):
+        self.item_calls.append(index)
         return self.values[index]
 
 class Attribute:
@@ -122,10 +136,14 @@ class Document:
         self.products = Products(self.design)
 
 doc = Document()
+peer = Document()
+peer.name = "Peer"
+peer.creationId = "peer-document"
 class Documents(Collection):
     pass
 
-app = types.SimpleNamespace(documents=Documents([doc]))
+documents = Documents([peer, doc])
+app = types.SimpleNamespace(documents=documents, activeDocument=peer)
 adsk = types.ModuleType("adsk")
 core = types.ModuleType("adsk.core")
 fusion = types.ModuleType("adsk.fusion")
@@ -139,7 +157,7 @@ adsk.core = core
 adsk.fusion = fusion
 sys.modules.update({"adsk": adsk, "adsk.core": core, "adsk.fusion": fusion})
 
-scope = {"__name__": "__main__"}
+scope = {"__name__": "__main__", "__swarm_document__": doc}
 exec(compile(request["code"], "<assembly-parts-payload>", "exec"), scope)
 bad_inputs = (None, [], {"component": "Alpha"})
 for bad_input in bad_inputs:
@@ -157,6 +175,18 @@ except json.JSONDecodeError:
     pass
 else:
     raise AssertionError("Invalid stored item metadata was accepted")
+
+leaf.attributes.values[("fmcad.dataImport.v1", "item")] = Attribute(
+    json.dumps(request["catalogMetadata"])
+)
+native_scope = {"__name__": "__main__"}
+exec(compile(request["native"], "<assembly-parts-native>", "exec"), native_scope)
+print(json.dumps({
+    "receipt": json.loads(native_scope["_mcp_result"]),
+    "activeDocument": app.activeDocument.name,
+    "documentItemCalls": documents.item_calls,
+    "hasCallerScope": "_swarm_scope" in native_scope,
+}))
 `;
 
 test("assembly.parts is registered once with a unique minimal source graph", () => {
@@ -170,18 +200,16 @@ test("assembly.parts is registered once with a unique minimal source graph", () 
   );
 });
 
-test("compiled caller pins the document and emits only assembly.parts code", async () => {
-  const prepared = runtime.prepare(input);
-  const native = preparePinnedPython(
-    prepared.request.code,
-    prepared.request.document,
-    prepared.request.resultMode
-  );
+test("compiled caller consumes the exact non-activating Native document binding", async () => {
+  const { prepared, native } = prepareAssembly();
 
   assert.equal(
     prepared.sourceHash,
     createHash("sha256").update(prepared.request.code, "utf8").digest("hex")
   );
+  assert.equal(prepared.request.resultMode, "none");
+  assert.equal(prepared.request.activateDocument, false);
+  assert.equal(prepared.request.documentBinding, "__swarm_document__");
   assert.deepEqual(
     prepared.artifact.units.map(({ id }) => id).sort(),
     [
@@ -194,11 +222,12 @@ test("compiled caller pins the document and emits only assembly.parts code", asy
       "shared.document.cast",
       "shared.document.design",
       "shared.document.fusion",
-      "shared.document.pin.fields",
-      "shared.document.pin.target-identity",
     ].sort()
   );
-  assert.match(prepared.request.code, /_cad_document_target_identity/);
+  assert.match(
+    prepared.request.code,
+    /cast\("adsk\.core\.Document", globals\(\)\["__swarm_document__"\]\)/
+  );
   assert.match(prepared.request.code, /_cad_document_design/);
   assert.match(prepared.request.code, /def _assembly_parts\(/);
   assert.match(
@@ -212,10 +241,18 @@ test("compiled caller pins the document and emits only assembly.parts code", asy
   assert.match(prepared.request.code, /def _assembly_parts_catalog\(/);
   assert.doesNotMatch(
     prepared.request.code,
-    /_assembly_misc|_cad_entity_context|_cad_fields|_di_get|_di_json_object|_data_import|CAD_HANDLERS|assembly\.ground|assembly\.rigid_group|_cad_document_pin_verify_file_id|_cad_document_pin_verify_version/
+    /_assembly_misc|_cad_entity_context|_cad_fields|_di_get|_di_json_object|_data_import|CAD_HANDLERS|assembly\.ground|assembly\.rigid_group|_cad_document_pin_|documents\.item|application =/
   );
   assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
   assert.match(native.code, /swarmSourceHash/);
+  assert.doesNotMatch(
+    native.code,
+    /_swarm_scope|activeDocument|\.activate\(|_swarm_app/
+  );
+  assert.equal(
+    (native.code.match(/_swarm_documents\.item\(i\)/g) ?? []).length,
+    1
+  );
 
   const admission = createPythonAdmission({
     typingRoot: resolve(process.cwd(), "runtime/python/typing"),
@@ -247,13 +284,14 @@ test("removing an emitted dependency fails compilation instead of falling back t
 });
 
 test("assembly.parts counts repeated and nested occurrence paths, excluding root and unused definitions", () => {
-  const prepared = runtime.prepare(input);
+  const { prepared, native } = prepareAssembly();
   const execution = spawnSync(
     "python3",
     ["-I", "-S", "-B", "-c", pythonHarness],
     {
       input: JSON.stringify({
         code: prepared.request.code,
+        native: native.code,
         catalogMetadata,
       }),
       encoding: "utf8",
@@ -261,7 +299,10 @@ test("assembly.parts counts repeated and nested occurrence paths, excluding root
   );
   assert.equal(execution.status, 0, execution.stderr);
 
-  const result = JSON.parse(execution.stdout) as {
+  const [callerOutput, nativeOutput, auditOutput] = execution.stdout
+    .trim()
+    .split("\n");
+  const result = JSON.parse(callerOutput!) as {
     parts: {
       component: Record<string, unknown>;
       quantity: number;
@@ -271,6 +312,18 @@ test("assembly.parts counts repeated and nested occurrence paths, excluding root
     }[];
     scope: string;
   };
+  const nativeResult = JSON.parse(nativeOutput!) as typeof result;
+  const audit = JSON.parse(auditOutput!) as {
+    receipt: { returnValue: string | null };
+    activeDocument: string;
+    documentItemCalls: number[];
+    hasCallerScope: boolean;
+  };
+  assert.deepEqual(nativeResult, result);
+  assert.deepEqual(audit.documentItemCalls, [0, 1]);
+  assert.equal(audit.activeDocument, "Peer");
+  assert.equal(audit.hasCallerScope, false);
+  assert.equal(audit.receipt.returnValue, null);
   assert.equal(
     result.scope,
     "all occurrence paths, including subassemblies; root excluded; not a manufacturing BOM"
@@ -329,7 +382,7 @@ test("the no-input contract rejects all non-empty and non-object data before pay
   }
 });
 
-test("document pin variants include only their required file and version guards", () => {
+test("background Native pin variants include only their required file and version guards", () => {
   const filePin: DocumentPin = {
     ...document,
     fileId: "assembly-parts-file",
@@ -338,15 +391,19 @@ test("document pin variants include only their required file and version guards"
     ...filePin,
     version: 7,
   };
-  const fileCode = runtime.prepare({ ...input, document: filePin }).request
-    .code;
-  const versionCode = runtime.prepare({
-    ...input,
-    document: versionPin,
-  }).request.code;
+  const fileCode = prepareAssembly(filePin).native.code;
+  const versionCode = prepareAssembly(versionPin).native.code;
 
-  assert.match(fileCode, /_cad_document_pin_verify_file_id/);
-  assert.doesNotMatch(fileCode, /_cad_document_pin_verify_version/);
-  assert.match(versionCode, /_cad_document_pin_verify_version/);
-  assert.doesNotMatch(versionCode, /_cad_document_pin_verify_file_id/);
+  assert.match(fileCode, /DOCUMENT_FILE_MISMATCH/);
+  assert.doesNotMatch(fileCode, /versionNumber/);
+  assert.match(versionCode, /DOCUMENT_FILE_MISMATCH/);
+  assert.match(versionCode, /versionNumber/);
+  assert.equal(
+    (fileCode.match(/_swarm_documents\.item\(i\)/g) ?? []).length,
+    1
+  );
+  assert.equal(
+    (versionCode.match(/_swarm_documents\.item\(i\)/g) ?? []).length,
+    1
+  );
 });
