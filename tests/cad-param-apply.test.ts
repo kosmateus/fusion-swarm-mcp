@@ -542,6 +542,57 @@ test("param.apply actual numeric callers omit the text snapshot branch", async (
   }
 });
 
+test("param.apply actual prepared variants emit only required Fusion imports", async () => {
+  const dimensioned = {
+    parameters: [{ name: "length", expression: "12 mm", unit: "mm" }],
+  };
+  const variants: Array<[string, JsonValue]> = [
+    ["default", dimensioned],
+    [
+      "no-op",
+      {
+        parameters: [{ name: "count", expression: "4" }],
+        overwrite: true,
+      },
+    ],
+    ["overwrite", { ...dimensioned, overwrite: true }],
+    ["protected-without-confirm", { ...dimensioned, overwrite: true }],
+    ["confirm", { ...dimensioned, overwrite: true, confirm: true }],
+    ["unitless", { parameters: [{ name: "count", expression: 4, unit: "" }] }],
+  ];
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+
+  for (const [variant, data] of variants) {
+    const code = prepare(data).request.code;
+    const fusionImports = code
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => /^import adsk\.fusion(?: as \w+)?$/.test(line));
+
+    assert.deepEqual(
+      fusionImports,
+      [
+        "import adsk.fusion as _cad_document_fusion",
+        "import adsk.fusion as _EntityFusionTypes",
+      ],
+      `${variant}: only required runtime and typing imports`
+    );
+    assert.ok(
+      !code
+        .replace(/^\s*import adsk\.fusion(?: as \w+)?\s*$/gm, "")
+        .includes("adsk.fusion."),
+      `${variant}: use the selected Fusion aliases`
+    );
+    assert.ok(
+      code.includes("_EntityFusionTypes.Parameter"),
+      `${variant}: required Fusion parameter type`
+    );
+    await admission.check(admission.prepare(code));
+  }
+});
+
 test("param.apply payloads do not repeat identical local casts", () => {
   const parameters = [{ name: "size", expression: "1 mm", unit: "mm" }];
   const inputs: JsonValue[] = [

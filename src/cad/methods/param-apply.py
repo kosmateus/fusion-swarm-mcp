@@ -168,11 +168,11 @@ def _param_apply_expression_input_flexible(
 
 
 def _param_apply_plan(
-    design: "adsk.fusion.Design",
+    design: "_cad_document_fusion.Design",
     data: object,
     prepare_expression: "Callable[[object, str], str]",
 ) -> tuple[
-    dict[str, dict[str, object]], dict[str, "adsk.fusion.Parameter"]
+    dict[str, dict[str, object]], dict[str, "_cad_document_fusion.Parameter"]
 ]:
     if not isinstance(data, dict):
         raise TypeError("Operation data must be an object")
@@ -184,11 +184,11 @@ def _param_apply_plan(
         raise ValueError("parameters must be a nonempty array")
     specifications = _cad_document_cast("list[object]", specifications)
     all_parameters = _cad_document_cast(
-        "list[adsk.fusion.Parameter]",
+        "list[_cad_document_fusion.Parameter]",
         _param_apply_items(design.allParameters),
     )
     user_parameter_items = _cad_document_cast(
-        "list[adsk.fusion.Parameter]",
+        "list[_cad_document_fusion.Parameter]",
         _param_apply_items(design.userParameters),
     )
     all_by_name = {parameter.name: parameter for parameter in all_parameters}
@@ -275,8 +275,10 @@ def _param_apply_plan(
 
 
 def _param_apply_expand(
-    design: "adsk.fusion.Design",
-    plan: tuple[dict[str, dict[str, object]], dict[str, "adsk.fusion.Parameter"]],
+    design: "_cad_document_fusion.Design",
+    plan: tuple[
+        dict[str, dict[str, object]], dict[str, "_cad_document_fusion.Parameter"]
+    ],
 ) -> tuple[dict[str, dict[str, object]], dict[str, str], list[str]]:
     pending, all_by_name = plan
     expressions = {
@@ -328,7 +330,9 @@ def _param_apply_expand(
 
 
 def _param_apply_reject_existing(
-    plan: tuple[dict[str, dict[str, object]], dict[str, "adsk.fusion.Parameter"]],
+    plan: tuple[
+        dict[str, dict[str, object]], dict[str, "_cad_document_fusion.Parameter"]
+    ],
 ) -> None:
     pending, _ = plan
     for name, specification in pending.items():
@@ -337,7 +341,9 @@ def _param_apply_reject_existing(
 
 
 def _param_apply_require_confirm(
-    plan: tuple[dict[str, dict[str, object]], dict[str, "adsk.fusion.Parameter"]],
+    plan: tuple[
+        dict[str, dict[str, object]], dict[str, "_cad_document_fusion.Parameter"]
+    ],
 ) -> None:
     pending, _ = plan
     for specification in pending.values():
@@ -356,7 +362,7 @@ def _param_apply_require_confirm(
 
 
 def _param_apply_validate(
-    design: "adsk.fusion.Design",
+    design: "_cad_document_fusion.Design",
     plan: tuple[dict[str, dict[str, object]], dict[str, str], list[str]],
     expression_validator: "Callable[[adsk.core.UnitsManager, object, str], tuple[str, float]]",
 ) -> None:
@@ -391,11 +397,11 @@ def _param_apply_validate(
 
 
 def _param_apply_create(
-    design: "adsk.fusion.Design", specification: dict[str, object]
-) -> "adsk.fusion.Parameter":
+    design: "_cad_document_fusion.Design", specification: dict[str, object]
+) -> "_cad_document_fusion.Parameter":
     name = _cad_document_cast("str", specification["name"])
     return _cad_document_cast(
-        "adsk.fusion.Parameter",
+        "_cad_document_fusion.Parameter",
         _param_apply_require_result(
             design.userParameters.add(
                 name,
@@ -411,10 +417,10 @@ def _param_apply_create(
 
 
 def _param_apply_upsert(
-    design: "adsk.fusion.Design", specification: dict[str, object]
-) -> "adsk.fusion.Parameter":
+    design: "_cad_document_fusion.Design", specification: dict[str, object]
+) -> "_cad_document_fusion.Parameter":
     parameter = _cad_document_cast(
-        "adsk.fusion.Parameter | None", specification["old"]
+        "_cad_document_fusion.Parameter | None", specification["old"]
     )
     if parameter is None:
         return _param_apply_create(design, specification)
@@ -426,7 +432,7 @@ def _param_apply_upsert(
 
 
 def _param_apply_parameter_result(
-    parameter: "adsk.fusion.Parameter", specification: dict[str, object]
+    parameter: "_cad_document_fusion.Parameter", specification: dict[str, object]
 ) -> dict[str, object]:
     if specification["changed"]:
         metadata = _cad_document_cast(
@@ -448,9 +454,9 @@ def _param_apply_parameter_result(
 
 
 def _param_apply_write(
-    design: "adsk.fusion.Design",
+    design: "_cad_document_fusion.Design",
     plan: tuple[dict[str, dict[str, object]], dict[str, str], list[str]],
-    write_parameter: "Callable[[adsk.fusion.Design, dict[str, object]], adsk.fusion.Parameter]",
+    write_parameter: "Callable[[_cad_document_fusion.Design, dict[str, object]], _cad_document_fusion.Parameter]",
 ) -> dict[str, object]:
     pending, _, order = plan
     result: list[object] = []
@@ -469,7 +475,7 @@ def _param_apply_write(
                 )
         else:
             parameter = _cad_document_cast(
-                "adsk.fusion.Parameter", specification["old"]
+                "_cad_document_fusion.Parameter", specification["old"]
             )
         result.append(_param_apply_parameter_result(parameter, specification))
     return {

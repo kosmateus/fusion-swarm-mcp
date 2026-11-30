@@ -414,7 +414,6 @@ export const cadMethod: CadMethodModule = {
 
     return [
       "import adsk.core",
-      "import adsk.fusion",
       'doc = _cad_document_cast("adsk.core.Document", globals()["__swarm_document__"])',
       "design = _cad_document_design(doc)",
       `data = _cad_document_cast("object", json.loads(${JSON.stringify(serializedData)}))`,
