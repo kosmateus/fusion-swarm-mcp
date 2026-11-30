@@ -408,6 +408,7 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
 export const cadMethod: CadMethodModule = {
   operation: "thread.custom-profile",
   resultMode: "none",
+  activateDocument: false,
   roots: ({ data, document }) => {
     const plan = profileOptions(data);
     return [

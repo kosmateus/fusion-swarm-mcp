@@ -46,6 +46,9 @@ const prepare = (
     requestId,
   });
 
+const prepareNative = (code: string, pin: DocumentPin = document) =>
+  preparePinnedPython(code, pin, "none", false);
+
 const basic: ProfileData = {
   schemaVersion: 1,
   frame: "component",
@@ -173,6 +176,7 @@ test("base profile emits only the required expressions and preserves unresolved 
     createHash("sha256").update(code).digest("hex")
   );
   assert.equal(prepared.request.resultMode, "none");
+  assert.equal(prepared.request.activateDocument, false);
   for (const required of [
     "def _cad_document_pin_fields(",
     "def _cad_document_target_identity(",
@@ -221,12 +225,13 @@ test("base profile emits only the required expressions and preserves unresolved 
   ])
     assert.ok(!code.includes(unnecessary), unnecessary);
 
-  const native = preparePinnedPython(
-    code,
-    prepared.request.document,
-    prepared.request.resultMode
-  );
+  const native = prepareNative(code, prepared.request.document);
   assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
+  assert.match(native.code, /_swarm_assert_target\(\)/);
+  assert.doesNotMatch(
+    native.code,
+    /_swarm_app\.activeDocument|_swarm_document\.activate\(\)/
+  );
   assert.match(native.code, /thread\.custom-profile/);
   assert.doesNotMatch(native.code, /_swarm_scope\.get\("_mcp_result"\)/);
   assert.doesNotMatch(
@@ -300,10 +305,8 @@ test("parameter expressions retain only SDK unit and finite-value checks", async
   ])
     assert.ok(!code.includes(unnecessary), unnecessary);
 
-  await admission.check(
-    admission.prepare(preparePinnedPython(code, document, "none").code)
-  );
-  const native = preparePinnedPython(code, document, "none").code;
+  await admission.check(admission.prepare(prepareNative(code).code));
+  const native = prepareNative(code).code;
   assert.match(native, /manager\.isValidExpression\(expression, units\)/);
   assert.doesNotMatch(native, /_thread_re|constants = \{|_thread_starts/);
   const execution = runPython(code);
@@ -448,7 +451,7 @@ test("each profile option includes only its selected calculation", async () => {
     for (const source of variant.absent)
       assert.ok(!code.includes(source), source);
     assert.doesNotMatch(code, /if major <= 0|if pitch <= 0|if minor <= 0/);
-    const native = preparePinnedPython(code, document, "none").code;
+    const native = prepareNative(code).code;
     assert.doesNotMatch(
       native,
       /def _thread_expression|_thread_starts|_thread_math|_thread_re/
@@ -602,7 +605,7 @@ test("dimension expressions and exact pinned document identity fail closed", asy
     /versionNumber|_cad_document_pin_verify_version/
   );
   await admission.check(
-    admission.prepare(preparePinnedPython(filePinnedCode, filePin, "none").code)
+    admission.prepare(prepareNative(filePinnedCode, filePin).code)
   );
   const verifiedFile = runPython(filePinnedCode, filePin);
   assert.equal(verifiedFile.status, 0, verifiedFile.stderr);
@@ -616,9 +619,7 @@ test("dimension expressions and exact pinned document identity fail closed", asy
   assert.match(versionPinnedCode, /document\.version mismatch/);
   assert.match(versionPinnedCode, /versionNumber/);
   await admission.check(
-    admission.prepare(
-      preparePinnedPython(versionPinnedCode, versionPin, "none").code
-    )
+    admission.prepare(prepareNative(versionPinnedCode, versionPin).code)
   );
   const verifiedVersion = runPython(versionPinnedCode, versionPin);
   assert.equal(verifiedVersion.status, 0, verifiedVersion.stderr);
