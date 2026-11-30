@@ -101,6 +101,12 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       ...(method.resultMode === undefined
         ? {}
         : { resultMode: method.resultMode }),
+      ...(method.activateDocument === undefined
+        ? {}
+        : { activateDocument: method.activateDocument }),
+      ...(method.documentBinding === undefined
+        ? {}
+        : { documentBinding: method.documentBinding }),
     });
     return Object.freeze({
       operation: input.operation,

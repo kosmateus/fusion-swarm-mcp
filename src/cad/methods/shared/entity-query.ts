@@ -1,4 +1,18 @@
 import type { CadSourceDefinition, CadSourceReference } from "../../types";
+import {
+  cadEntityContextDefinitions,
+  cadEntityContextSources,
+  cadEntityContextTypingSources,
+  cadEntityQueryContextDefinitions,
+  cadEntityQueryContextSources,
+} from "./entity-context";
+import {
+  cadEntityStatisticsDefinitions,
+  cadEntityStatisticsDefinitionsForKind,
+  cadEntityStatisticsHasMetrics,
+  cadEntityStatisticsSources,
+  cadEntityStatisticsTypingSources,
+} from "./query-statistics";
 
 const filename = "src/cad/methods/shared/entity-query.py";
 
@@ -107,11 +121,6 @@ export const cadEntityQueryFacetDefinitions: readonly CadSourceDefinition[] = [
     ],
   })),
   {
-    symbol: "_entity_metric_stats",
-    sourceId: "shared.entity-query.metric-stats",
-    dependencies: [],
-  },
-  {
     symbol: "_entity_name_filter",
     sourceId: "shared.entity-query.name-filter",
     dependencies: [],
@@ -181,6 +190,7 @@ export const cadEntityQueryFacetTypingSources: readonly CadSourceReference[] = [
 
 export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
   ...cadEntityQueryFacetDefinitions,
+  ...cadEntityStatisticsDefinitions,
   {
     symbol: "enum",
     sourceId: "shared.entity-query.enum",
@@ -558,11 +568,7 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_entity_stats",
     sourceId: "shared.entity-query.entity-stats",
-    dependencies: [
-      { symbol: "_entity_metric_stats" },
-      { symbol: "_entity_geometry" },
-      { symbol: "_entity_quantity" },
-    ],
+    dependencies: [{ symbol: "_entity_statistics" }],
   },
   {
     symbol: "_entity_group_rows",
@@ -614,6 +620,7 @@ export const cadEntityQueryDefinitions: readonly CadSourceDefinition[] = [
 
 export const cadEntityQuerySources: readonly CadSourceReference[] = [
   ...cadEntityQueryFacetSources,
+  ...cadEntityStatisticsSources,
   {
     id: "shared.entity-query.group-rows",
     filename,
@@ -887,6 +894,7 @@ export const cadEntityParameterSnapshotTypingSources: readonly CadSourceReferenc
 
 export const cadEntityQueryTypingSources: readonly CadSourceReference[] = [
   ...cadEntityParameterSnapshotTypingSources,
+  ...cadEntityStatisticsTypingSources,
   {
     id: "shared.entity-query.type.Iterable",
     filename,
@@ -947,18 +955,6 @@ export const cadEntityQueryTypingSources: readonly CadSourceReference[] = [
     guard: "_CAD_TYPE_CHECKING",
   },
   {
-    id: "shared.entity-query.type._EntityQuantity",
-    filename,
-    symbol: "_EntityQuantity",
-    guard: "_CAD_TYPE_CHECKING",
-  },
-  {
-    id: "shared.entity-query.type._EntityGeometry",
-    filename,
-    symbol: "_EntityGeometry",
-    guard: "_CAD_TYPE_CHECKING",
-  },
-  {
     id: "shared.entity-query.type._EntityAttributePredicate",
     filename,
     symbol: "_EntityAttributePredicate",
@@ -983,3 +979,37 @@ export const cadEntityQueryTypingSources: readonly CadSourceReference[] = [
     guard: "_CAD_TYPE_CHECKING",
   },
 ] as const;
+
+/** Statistics-only plan used when a query's entity kind is known at prepare time. */
+export const cadEntityQueryStatisticsPlan = (kind: unknown) => {
+  const specializedDefinitions = new Map(
+    cadEntityStatisticsDefinitionsForKind(kind).map((definition) => [
+      definition.symbol,
+      definition,
+    ])
+  );
+  return {
+    roots: [
+      cadEntityStatisticsHasMetrics(kind)
+        ? "_entity_stats"
+        : "_entity_statistics_missing",
+    ],
+    definitions: [
+      ...cadEntityContextDefinitions,
+      ...cadEntityQueryContextDefinitions,
+      ...cadEntityQueryDefinitions.map(
+        (definition) =>
+          specializedDefinitions.get(definition.symbol) ?? definition
+      ),
+    ],
+    sources: [
+      ...cadEntityContextSources,
+      ...cadEntityQueryContextSources,
+      ...cadEntityQuerySources,
+    ],
+    typingSources: [
+      ...cadEntityContextTypingSources,
+      ...cadEntityQueryTypingSources,
+    ],
+  } as const;
+};
