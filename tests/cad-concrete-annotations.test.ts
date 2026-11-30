@@ -157,6 +157,45 @@ def _cad_unique(
   assert.doesNotMatch(sharedHelper, /_CadPinApplicationT/);
   assert.match(sharedHelper, /-> 'adsk\.core\.Document'/);
   assert.match(sharedHelper, /document\.allDocumentReferences/);
+  const bodyCheck = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      `
+import ast, json, sys
+source = json.load(sys.stdin)
+class EraseAnnotations(ast.NodeTransformer):
+    def visit_arg(self, node):
+        node.annotation = None
+        return node
+    def visit_FunctionDef(self, node):
+        node.returns = None
+        return self.generic_visit(node)
+    def visit_AnnAssign(self, node):
+        return ast.Assign(targets=[node.target], value=node.value)
+def body(code):
+    tree = ast.parse(code)
+    function = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_cad_document_target_identity"
+    )
+    return ast.dump(EraseAnnotations().visit(function), include_attributes=False)
+assert body(source["canonical"]) == body(source["prepared"])
+`,
+    ],
+    {
+      encoding: "utf8",
+      input: JSON.stringify({
+        canonical: sharedDocumentSource,
+        prepared: sharedHelper,
+      }),
+    }
+  );
+  assert.equal(bodyCheck.status, 0, bodyCheck.stderr);
   const sharedChecked = await admission.check(
     admission.prepare(`import adsk.core\n${sharedHelper}`)
   );
