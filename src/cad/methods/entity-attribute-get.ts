@@ -122,6 +122,13 @@ const attributeCollectionTypingSource = {
   symbol: "_AttributeCollection",
   typeOnly: true,
 } as const;
+const namedAttributeCollectionTypingSource = {
+  id: "entity.attribute.get.type.named-attribute-collection",
+  filename,
+  symbol: "_AttributeCollection",
+  typeOnly: true,
+  members: ["itemByName"],
+} as const;
 
 const referencePlan = (input: CadMethodBuildInput): EntityAttributeGetPlan => {
   if (parameterNameInput(input)) return "parameter-name";
@@ -131,6 +138,11 @@ const referencePlan = (input: CadMethodBuildInput): EntityAttributeGetPlan => {
   );
 };
 
+const hasAttributeName = (input: CadMethodBuildInput): boolean =>
+  referencePlan(input) !== "parameter-name" &&
+  record(input.data) &&
+  Object.hasOwn(input.data, "name");
+
 const attributeDefinitions = [
   {
     symbol: "cast",
@@ -138,16 +150,54 @@ const attributeDefinitions = [
     dependencies: [],
   },
   {
+    symbol: "_attr_operation_data",
+    sourceId: "entity.attribute.get.operation-data",
+    dependencies: [{ symbol: "cast" }],
+  },
+  {
     symbol: "_attr_entity",
     sourceId: "entity.attribute.get.attr_entity",
     dependencies: [{ symbol: "cast" }],
   },
   {
+    symbol: "_attr_get_result",
+    sourceId: "entity.attribute.get.result",
+    dependencies: [],
+  },
+  {
+    symbol: "_attr_get_named",
+    sourceId: "entity.attribute.get.named",
+    dependencies: [
+      { symbol: "_attr_entity" },
+      { symbol: "_attr_get_result" },
+      { symbol: "cast" },
+      { symbol: "_cad_entity_context", when: "entityAttributeGetBasic" },
+      {
+        symbol: "_cad_entity_query_context",
+        when: "entityAttributeGetQuery",
+      },
+      {
+        symbol: "_entity_resolve_reference",
+        when: "entityAttributeGetQuery",
+      },
+    ],
+  },
+  {
+    symbol: "_attr_get_group",
+    sourceId: "entity.attribute.get.group",
+    dependencies: [
+      { symbol: "_attr_entity" },
+      { symbol: "_attr_get_result" },
+      { symbol: "cast" },
+    ],
+  },
+  {
     symbol: "entity_attribute_get",
     sourceId: "entity.attribute.get.handler",
     dependencies: [
-      { symbol: "_attr_entity" },
-      { symbol: "cast" },
+      { symbol: "_attr_operation_data" },
+      { symbol: "_attr_get_named" },
+      { symbol: "_attr_get_group" },
       { symbol: "_cad_entity_context", when: "entityAttributeGetBasic" },
       {
         symbol: "_cad_entity_query_context",
@@ -184,9 +234,29 @@ const attributeSources = [
     importName: "typing.cast",
   },
   {
+    id: "entity.attribute.get.operation-data",
+    filename,
+    symbol: "_attr_operation_data",
+  },
+  {
     id: "entity.attribute.get.attr_entity",
     filename,
     symbol: "_attr_entity",
+  },
+  {
+    id: "entity.attribute.get.result",
+    filename,
+    symbol: "_attr_get_result",
+  },
+  {
+    id: "entity.attribute.get.named",
+    filename,
+    symbol: "_attr_get_named",
+  },
+  {
+    id: "entity.attribute.get.group",
+    filename,
+    symbol: "_attr_get_group",
   },
   {
     id: "entity.attribute.get.handler",
@@ -229,6 +299,9 @@ export const buildEntityAttributeGetWrapper = (
     plan === "query"
       ? "ctx = _cad_entity_query_context(cast('adsk.core.Document', doc), design, _entity_resolve_reference)"
       : "ctx = _cad_entity_context(cast('adsk.core.Document', doc), design)";
+  const handler = hasAttributeName(input)
+    ? "_attr_get_named(ctx, _attr_operation_data(data))"
+    : "entity_attribute_get(ctx, data)";
   return [
     "import adsk.core",
     `data = cast('dict[str, object]', json.loads(${JSON.stringify(JSON.stringify(data))}))`,
@@ -237,7 +310,7 @@ export const buildEntityAttributeGetWrapper = (
     ...pinPlan.selectionLines({ app, pin: "document_pin" }),
     "design = _cad_document_design(doc)",
     context,
-    "result = entity_attribute_get(ctx, data)",
+    `result = ${handler}`,
     "print(json.dumps(result, allow_nan=False))",
     "",
   ].join("\n");
@@ -254,7 +327,9 @@ export const cadMethod: CadMethodModule = {
           "_cad_parameter_by_name",
           "_cad_document_parameter_identity",
         ]
-      : ["entity_attribute_get"]),
+      : hasAttributeName(input)
+        ? ["_attr_operation_data", "_attr_get_named"]
+        : ["entity_attribute_get"]),
     ...documentRoots(input),
   ],
   conditions: (input) => {
@@ -324,7 +399,9 @@ export const cadMethod: CadMethodModule = {
       ...cadEntityContextTypingSources,
       ...cadEntityQueryTypingSources,
       ...parameterAttributeTypingSources,
-      attributeCollectionTypingSource,
+      ...(hasAttributeName(input)
+        ? [namedAttributeCollectionTypingSource]
+        : [attributeCollectionTypingSource]),
     ];
   },
   typeCheckSources: (input) =>
@@ -333,7 +410,9 @@ export const cadMethod: CadMethodModule = {
           ...documentTypingSources,
           ...cadContextProjection.typeCheckSources,
           ...parameterAttributeTypingSources,
-          attributeCollectionTypingSource,
+          ...(hasAttributeName(input)
+            ? [namedAttributeCollectionTypingSource]
+            : [attributeCollectionTypingSource]),
         ]
       : [],
   buildWrapper: (input) => {

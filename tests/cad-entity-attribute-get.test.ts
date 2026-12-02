@@ -20,7 +20,14 @@ import ast, json, sys, types
 
 source = ${JSON.stringify(source)}
 tree = ast.parse(source, filename="runtime/python/cad/entity_attribute_get.py")
-expected_functions = {"_attr_entity", "entity_attribute_get"}
+expected_functions = {
+    "_attr_entity",
+    "_attr_operation_data",
+    "_attr_get_result",
+    "_attr_get_named",
+    "_attr_get_group",
+    "entity_attribute_get",
+}
 functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
 assert functions == expected_functions, (functions, expected_functions)
 classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
@@ -151,12 +158,22 @@ test("registered method compiles its pinned projected basic-reference payload", 
   });
 
   assert.equal(entityAttributeGetReferencePlan(data.ref), "basic");
+  assert.match(prepared.request.code, /def _attr_get_named\(/);
+  assert.doesNotMatch(
+    prepared.request.code,
+    /def entity_attribute_get\(|itemsByGroup\(/
+  );
+  assert.ok(prepared.typeCheckPrelude);
+  assert.deepEqual(
+    classMethods(prepared.typeCheckPrelude, "_AttributeCollection"),
+    ["itemByName"]
+  );
   assert.equal(
     Buffer.byteLength(prepared.request.code),
     basicPayloadSnapshot.byteLength
   );
   assert.equal(prepared.sourceHash, basicPayloadSnapshot.sourceHash);
-  assert.match(prepared.request.code, /def entity_attribute_get\(/);
+  assert.doesNotMatch(prepared.request.code, /def entity_attribute_get\(/);
   assert.match(prepared.request.code, /def _cad_document_pin_fields\(/);
   assert.match(prepared.request.code, /def _cad_document_target_identity\(/);
   assert.doesNotMatch(prepared.request.code, /def _cad_document_target\(/);
@@ -189,6 +206,8 @@ test("registered method compiles its pinned projected basic-reference payload", 
     [],
     prepared.typeCheckPrelude
   );
+  assert.doesNotMatch(native.code, /TYPE_CHECKING|itemsByGroup\(/);
+  assert.match(native.admissionCode, /TYPE_CHECKING/);
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
   });

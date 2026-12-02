@@ -13,7 +13,7 @@ class _AttributeCollection(Protocol):
 
 def _attr_entity(
     ctx: "CadContext", data: dict[str, object]
-) -> "tuple[adsk.core.Base, _AttributeCollection]":
+) -> "tuple[adsk.core.Base, object]":
     entity = ctx.resolve(data["ref"])
     if not hasattr(entity, "attributes"):
         raise ValueError(
@@ -24,12 +24,10 @@ def _attr_entity(
         raise ValueError(
             "Target does not expose attributes; select a component, body, face, occurrence, or parameter"
         )
-    return entity, cast("_AttributeCollection", attributes_value)
+    return entity, attributes_value
 
 
-def entity_attribute_get(
-    ctx: "CadContext", data: object
-) -> dict[str, object]:
+def _attr_operation_data(data: object) -> dict[str, object]:
     if not isinstance(data, dict):
         raise TypeError("Operation data must be an object")
     operation_data = cast("dict[str, object]", data)
@@ -40,27 +38,15 @@ def entity_attribute_get(
             "Missing inputs: %s; unsupported inputs: %s"
             % (sorted(missing), sorted(unknown))
         )
+    return operation_data
 
-    entity, attributes_collection = _attr_entity(ctx, operation_data)
-    group = operation_data["group"]
-    if not isinstance(group, str) or not group.strip():
-        raise ValueError("group (namespace) must be a nonempty string")
-    if "name" in operation_data:
-        name = operation_data["name"]
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError("name must be a nonempty string")
-        attribute = attributes_collection.itemByName(group, name)
-        attributes: list[dict[str, str]] = (
-            []
-            if attribute is None
-            else [{"name": attribute.name, "value": attribute.value}]
-        )
-    else:
-        attributes = [
-            {"name": attribute.name, "value": attribute.value}
-            for attribute in attributes_collection.itemsByGroup(group)
-        ]
 
+def _attr_get_result(
+    ctx: "CadContext",
+    entity: "adsk.core.Base",
+    group: str,
+    attributes: list[dict[str, str]],
+) -> dict[str, object]:
     result: dict[str, object] = {
         "resourceIdentity": ctx.ref(entity),
         "group": group,
@@ -86,3 +72,47 @@ def entity_attribute_get(
         provenance={"requirement": "GM29", "source": "docs/APPEARANCES.md"},
     )
     return result
+
+
+def _attr_get_named(
+    ctx: "CadContext", operation_data: dict[str, object]
+) -> dict[str, object]:
+    entity, attributes_collection = _attr_entity(ctx, operation_data)
+    group = operation_data["group"]
+    if not isinstance(group, str) or not group.strip():
+        raise ValueError("group (namespace) must be a nonempty string")
+    name = operation_data.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("name must be a nonempty string")
+    collection = cast("_AttributeCollection", attributes_collection)
+    attribute = collection.itemByName(group, name)
+    attributes = (
+        []
+        if attribute is None
+        else [{"name": attribute.name, "value": attribute.value}]
+    )
+    return _attr_get_result(ctx, entity, group, attributes)
+
+
+def _attr_get_group(
+    ctx: "CadContext", operation_data: dict[str, object]
+) -> dict[str, object]:
+    entity, attributes_collection = _attr_entity(ctx, operation_data)
+    group = operation_data["group"]
+    if not isinstance(group, str) or not group.strip():
+        raise ValueError("group (namespace) must be a nonempty string")
+    collection = cast("_AttributeCollection", attributes_collection)
+    attributes = [
+        {"name": attribute.name, "value": attribute.value}
+        for attribute in collection.itemsByGroup(group)
+    ]
+    return _attr_get_result(ctx, entity, group, attributes)
+
+
+def entity_attribute_get(
+    ctx: "CadContext", data: object
+) -> dict[str, object]:
+    operation_data = _attr_operation_data(data)
+    if "name" in operation_data:
+        return _attr_get_named(ctx, operation_data)
+    return _attr_get_group(ctx, operation_data)
