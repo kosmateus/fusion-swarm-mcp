@@ -225,7 +225,6 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
   _cad_style_property_owned_resource: [
     "_cad_style_property_fusion",
     "_cad_cast",
-    "_CAD_STYLE_PROPERTY_CALLABLE",
   ],
   adsk: [],
   _cad_style_property_fusion: [],
@@ -264,6 +263,12 @@ export const cadStylePropertyValueSources: readonly CadSourceReference[] = [
 
 export const cadStylePropertyValueTypingSources: readonly CadSourceReference[] =
   [
+    {
+      id: sourceId("typing.callable"),
+      filename,
+      symbol: "_CAD_STYLE_PROPERTY_CALLABLE",
+      importName: "collections.abc.Callable",
+    },
     {
       id: sourceId("typing.protocol"),
       filename,
@@ -518,14 +523,51 @@ export const cadStylePropertyValueGuardPlan = (
 export const cadStylePropertyObservedPlan = (
   observation: CadStylePropertyObservation,
   expectedDocumentCreationId: string
+): CadStylePropertyProjectionPlan =>
+  stylePropertyProjectionPlan({
+    kind: "owned",
+    ...decodeCadStylePropertyObservation(
+      observation,
+      expectedDocumentCreationId
+    ),
+  });
+
+interface CadStylePropertyProjectionPlan {
+  readonly roots: readonly string[];
+  readonly code: (binding: string) => string;
+}
+
+/**
+ * Project a captured collection, not an existing resource identified by ID.
+ * The method wrapper must establish and recheck document/resource ownership;
+ * this plan checks ordered property identity, capabilities, count and values.
+ * The binding is a private host-selected Python variable, never caller code.
+ */
+export const cadStylePropertyCollectionPlan = (
+  shapes: readonly CadStylePropertyShape[]
+): CadStylePropertyProjectionPlan => {
+  const properties = decodeCadStylePropertyShapes(shapes);
+  return stylePropertyProjectionPlan({
+    kind: "collection",
+    properties,
+    propertyCount: properties.length,
+  });
+};
+
+type StylePropertyProjectionBinding =
+  | ({ readonly kind: "owned" } & CadStylePropertyObservation)
+  | {
+      readonly kind: "collection";
+      readonly propertyCount: number;
+      readonly properties: readonly CadStylePropertyShape[];
+    };
+
+const stylePropertyProjectionPlan = (
+  bound: StylePropertyProjectionBinding
 ): {
   readonly roots: readonly string[];
   readonly code: (document: string) => string;
 } => {
-  const bound = decodeCadStylePropertyObservation(
-    observation,
-    expectedDocumentCreationId
-  );
   const propertyTypesInOrder = [...propertyTypes].filter(
     (type) => type !== "Property"
   );
@@ -556,26 +598,29 @@ export const cadStylePropertyObservedPlan = (
       readonly shape: CadStylePropertyShape;
       readonly info: ReturnType<typeof cadStylePropertyInfoPlan>;
       readonly valueGuard?: ReturnType<typeof cadStylePropertyValueGuardPlan>;
+      readonly typeNames: readonly string[];
+      readonly exactSdkType: boolean;
     }
   >();
-  const typePrefixes: string[][] = [];
-  const typePrefixIndexes = new Map<string, number>();
   const rows = bound.properties.map((shape) => {
-    const typeNames =
-      shape.type === "Property"
+    // Autodesk identifies a concrete object's actual class by objectType.
+    // Exact sibling SDK classes cannot win another sibling's cast first.
+    // Unknown/subclass observations still retain canonical cast precedence.
+    const exactSdkType =
+      shape.type !== "Property" &&
+      shape.pythonClass === shape.type &&
+      shape.objectType === `adsk::core::${shape.type}`;
+    const typeNames = exactSdkType
+      ? []
+      : shape.type === "Property"
         ? propertyTypesInOrder
         : propertyTypesInOrder.slice(
             0,
             propertyTypesInOrder.indexOf(shape.type) + 1
           );
-    const typeNamesKey = JSON.stringify(typeNames);
-    let typePrefixIndex = typePrefixIndexes.get(typeNamesKey);
-    if (typePrefixIndex === undefined) {
-      typePrefixIndex = typePrefixes.length;
-      typePrefixes.push(typeNames);
-      typePrefixIndexes.set(typeNamesKey, typePrefixIndex);
-    }
     const key = JSON.stringify([
+      typeNames,
+      exactSdkType ? shape.type : null,
       shape.units && shape.type === "FloatProperty"
         ? "_cad_style_property_float_units"
         : "_cad_style_property_units",
@@ -593,6 +638,8 @@ export const cadStylePropertyObservedPlan = (
       reader = {
         index: readers.size,
         shape,
+        typeNames,
+        exactSdkType,
         info: cadStylePropertyInfoPlan(shape),
         ...(shape.valueShape === null
           ? {}
@@ -606,19 +653,20 @@ export const cadStylePropertyObservedPlan = (
       type: shape.type,
       pythonClass: shape.pythonClass,
       objectType: shape.objectType,
-      typePrefixIndex,
       readerIndex: reader.index,
     };
   });
   const readerPlans = [...readers.values()];
-  const readerRoots = new Set<string>([
-    "_cad_style_property_owned_resource",
-    "_cad_cast",
-    "_CAD_STYLE_PROPERTY_CALLABLE",
-  ]);
+  const readerRoots = new Set<string>(
+    bound.kind === "owned"
+      ? ["_cad_style_property_owned_resource", "_cad_cast"]
+      : []
+  );
   if (readerPlans.length > 0) {
     readerRoots.add("adsk");
-    readerRoots.add("_cad_style_property_type");
+    readerRoots.add("_cad_cast");
+    if (readerPlans.some(({ typeNames }) => typeNames.length > 0))
+      readerRoots.add("_cad_style_property_type");
   }
   for (const { shape, info, valueGuard } of readerPlans) {
     info.roots.forEach((root) => readerRoots.add(root));
@@ -629,10 +677,31 @@ export const cadStylePropertyObservedPlan = (
   return {
     roots: Object.freeze([...readerRoots]),
     code: (document) => {
+      if (bound.kind === "collection") {
+        if (
+          !/^_[A-Za-z][A-Za-z0-9_]*$/.test(document) ||
+          document.startsWith("_cad_style_")
+        )
+          throw new Error("Invalid captured style collection binding.");
+        if (bound.propertyCount === 0)
+          return [
+            `if ${document}.count != 0:`,
+            '    raise RuntimeError("Observed style property collection changed.")',
+            "_cad_style_property_snapshots: list[dict[str, object]] = []",
+            "",
+          ].join("\n");
+      }
       const lines: string[] = [];
-      for (const { index, shape, info, valueGuard } of readerPlans) {
+      for (const {
+        index,
+        shape,
+        info,
+        valueGuard,
+        typeNames,
+        exactSdkType,
+      } of readerPlans) {
         lines.push(
-          `def _cad_style_property_read_${index}(property: "adsk.core.Property", expected_id: str, expected_name: str, expected_type: str, expected_python_class: str, expected_object_type: str, expected_type_names: tuple[str, ...]) -> dict[str, object] | None:`
+          `def _cad_style_property_read_${index}(property: "adsk.core.Property", expected_id: str, expected_name: str, expected_type: str, expected_python_class: str, expected_object_type: str) -> dict[str, object] | None:`
         );
         lines.push(
           "    _cad_style_property_id = property.id",
@@ -642,9 +711,19 @@ export const cadStylePropertyObservedPlan = (
           "    if _cad_style_property_id != expected_id or _cad_style_property_name != expected_name or _cad_style_property_class != expected_python_class or _cad_style_property_object_type != expected_object_type:",
           "        return None",
           `    if hasattr(type(property), "units") is not ${shape.units ? "True" : "False"}:`,
-          "        return None",
-          "    if _cad_style_property_type(property, expected_type_names) != expected_type:",
-          "        return None",
+          "        return None"
+        );
+        if (typeNames.length > 0)
+          lines.push(
+            `    if _cad_style_property_type(property, (${typeNames.map((name) => JSON.stringify(name)).join(", ")}${typeNames.length === 1 ? "," : ""})) != expected_type:`,
+            "        return None"
+          );
+        if (exactSdkType)
+          lines.push(
+            `    if _cad_cast("_CAD_STYLE_PROPERTY_CALLABLE[[object], adsk.core.${shape.type} | None]", adsk.core.${shape.type}.cast)(property) is None:`,
+            "        return None"
+          );
+        lines.push(
           `    _cad_style_property_typed = _cad_cast(${JSON.stringify(shape.type === "Property" ? "_CadStylePropertyValue" : `adsk.core.${shape.type}`)}, property)`
         );
         if (shape.texture) {
@@ -727,53 +806,47 @@ export const cadStylePropertyObservedPlan = (
         lines.push(`    return ${info.project(fields)}`, "");
       }
       const rowLines = rows.map(
-        ({
-          id,
-          name,
-          type,
-          pythonClass,
-          objectType,
-          typePrefixIndex,
-          readerIndex,
-        }) =>
-          `    (_cad_style_property_read_${readerIndex}, ${JSON.stringify(id)}, ${JSON.stringify(name)}, ${JSON.stringify(type)}, ${JSON.stringify(pythonClass)}, ${JSON.stringify(objectType)}, _cad_style_property_type_prefixes[${typePrefixIndex}]),`
+        ({ id, name, type, pythonClass, objectType, readerIndex }) =>
+          `    (_cad_style_property_read_${readerIndex}, ${JSON.stringify(id)}, ${JSON.stringify(name)}, ${JSON.stringify(type)}, ${JSON.stringify(pythonClass)}, ${JSON.stringify(objectType)}),`
       );
       lines.push(
-        ...(typePrefixes.length === 0
-          ? []
-          : [
-              `_cad_style_property_type_prefixes: tuple[tuple[str, ...], ...] = (\n${typePrefixes
-                .map(
-                  (typeNames) =>
-                    `    (${typeNames.map((typeName) => JSON.stringify(typeName)).join(", ")}${typeNames.length === 1 ? "," : ""}),`
-                )
-                .join("\n")}\n)`,
-            ]),
         `_cad_style_property_rows = (\n${rowLines.join("\n")}\n)`,
-        `(_cad_style_resource, _cad_style_materials, _cad_style_design) = _cad_style_property_owned_resource(${document}, ${JSON.stringify(bound.documentCreationId)}, ${JSON.stringify(bound.resourceId)}, ${JSON.stringify(bound.resourceName)})`,
-        "_cad_style_properties = _cad_style_resource.materialProperties",
+        ...(bound.kind === "owned"
+          ? [
+              `(_cad_style_resource, _cad_style_materials, _cad_style_design) = _cad_style_property_owned_resource(${document}, ${JSON.stringify(bound.documentCreationId)}, ${JSON.stringify(bound.resourceId)}, ${JSON.stringify(bound.resourceName)})`,
+              "_cad_style_properties = _cad_style_resource.materialProperties",
+            ]
+          : [`_cad_style_properties = ${document}`]),
         `if _cad_style_properties.count != ${bound.propertyCount}:`,
         '    raise RuntimeError("Observed style property collection changed.")',
         "_cad_style_property_snapshots: list[dict[str, object]] = []",
-        "for _cad_style_property_index, (_cad_style_property_reader, _cad_style_property_expected_id, _cad_style_property_expected_name, _cad_style_property_expected_type, _cad_style_property_expected_class, _cad_style_property_expected_object_type, _cad_style_property_expected_type_names) in enumerate(_cad_style_property_rows):",
+        "for _cad_style_property_index, (_cad_style_property_reader, _cad_style_property_expected_id, _cad_style_property_expected_name, _cad_style_property_expected_type, _cad_style_property_expected_class, _cad_style_property_expected_object_type) in enumerate(_cad_style_property_rows):",
         "    _cad_style_property = _cad_style_properties.item(_cad_style_property_index)",
-        "    _cad_style_property_snapshot = _cad_style_property_reader(_cad_style_property, _cad_style_property_expected_id, _cad_style_property_expected_name, _cad_style_property_expected_type, _cad_style_property_expected_class, _cad_style_property_expected_object_type, _cad_style_property_expected_type_names)",
+        "    _cad_style_property_snapshot = _cad_style_property_reader(_cad_style_property, _cad_style_property_expected_id, _cad_style_property_expected_name, _cad_style_property_expected_type, _cad_style_property_expected_class, _cad_style_property_expected_object_type)",
         "    if _cad_style_property_snapshot is None:",
         '        raise RuntimeError("Observed style property identity or value changed.")',
         "    _cad_style_property_snapshots.append(_cad_style_property_snapshot)",
-        `_mcp_result: dict[str, object] = {"id": ${JSON.stringify(bound.resourceId)}, "name": ${JSON.stringify(bound.resourceName)}, "properties": _cad_style_property_snapshots}`,
+        ...(bound.kind === "owned"
+          ? [
+              `_mcp_result: dict[str, object] = {"id": ${JSON.stringify(bound.resourceId)}, "name": ${JSON.stringify(bound.resourceName)}, "properties": _cad_style_property_snapshots}`,
+            ]
+          : []),
         "_cad_style_final_snapshots: list[dict[str, object]] = []",
-        "for _cad_style_property_index, (_cad_style_property_reader, _cad_style_property_expected_id, _cad_style_property_expected_name, _cad_style_property_expected_type, _cad_style_property_expected_class, _cad_style_property_expected_object_type, _cad_style_property_expected_type_names) in enumerate(_cad_style_property_rows):",
+        "for _cad_style_property_index, (_cad_style_property_reader, _cad_style_property_expected_id, _cad_style_property_expected_name, _cad_style_property_expected_type, _cad_style_property_expected_class, _cad_style_property_expected_object_type) in enumerate(_cad_style_property_rows):",
         "    _cad_style_property = _cad_style_properties.item(_cad_style_property_index)",
-        "    _cad_style_property_snapshot = _cad_style_property_reader(_cad_style_property, _cad_style_property_expected_id, _cad_style_property_expected_name, _cad_style_property_expected_type, _cad_style_property_expected_class, _cad_style_property_expected_object_type, _cad_style_property_expected_type_names)",
+        "    _cad_style_property_snapshot = _cad_style_property_reader(_cad_style_property, _cad_style_property_expected_id, _cad_style_property_expected_name, _cad_style_property_expected_type, _cad_style_property_expected_class, _cad_style_property_expected_object_type)",
         "    if _cad_style_property_snapshot is None:",
         '        raise RuntimeError("Observed style property identity or value changed during projection.")',
         "    _cad_style_final_snapshots.append(_cad_style_property_snapshot)",
         "if _cad_style_final_snapshots != _cad_style_property_snapshots:",
         '    raise RuntimeError("Observed style property values changed during projection.")',
-        `(_cad_style_final_resource, _cad_style_final_materials, _) = _cad_style_property_owned_resource(${document}, ${JSON.stringify(bound.documentCreationId)}, ${JSON.stringify(bound.resourceId)}, ${JSON.stringify(bound.resourceName)}, _cad_style_design)`,
-        "_cad_style_final_properties = _cad_style_final_resource.materialProperties",
-        `if _cad_style_final_resource != _cad_style_resource or _cad_style_final_materials != _cad_style_materials or _cad_style_final_properties != _cad_style_properties or _cad_style_properties.count != ${bound.propertyCount}:`,
+        ...(bound.kind === "owned"
+          ? [
+              `(_cad_style_final_resource, _cad_style_final_materials, _) = _cad_style_property_owned_resource(${document}, ${JSON.stringify(bound.documentCreationId)}, ${JSON.stringify(bound.resourceId)}, ${JSON.stringify(bound.resourceName)}, _cad_style_design)`,
+              "_cad_style_final_properties = _cad_style_final_resource.materialProperties",
+              `if _cad_style_final_resource != _cad_style_resource or _cad_style_final_materials != _cad_style_materials or _cad_style_final_properties != _cad_style_properties or _cad_style_properties.count != ${bound.propertyCount}:`,
+            ]
+          : [`if _cad_style_properties.count != ${bound.propertyCount}:`]),
         '    raise RuntimeError("Observed style property collection changed during projection.")'
       );
       return `${lines.join("\n")}\n`;
