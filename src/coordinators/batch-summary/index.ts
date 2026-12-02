@@ -289,6 +289,7 @@ const validateBatchReport = (
     value["steps"].length !== expanded.length ||
     value["steps"].some((step: unknown, index: number) => {
       const requestStep = record(expanded[index]) ? expanded[index] : null;
+      const requestExpectsFail = requestStep?.["expectFail"] === true;
       return (
         !record(step) ||
         typeof step["id"] !== "string" ||
@@ -296,8 +297,11 @@ const validateBatchReport = (
         step["operation"] !== expanded[index]?.operation ||
         (step["expectFail"] !== undefined &&
           typeof step["expectFail"] !== "boolean") ||
-        (step["expectFail"] === true) !==
-          (requestStep?.["expectFail"] === true) ||
+        (step["expectFail"] !== undefined &&
+          (step["expectFail"] === true) !== requestExpectsFail) ||
+        (value["version"] === 1 &&
+          requestExpectsFail &&
+          step["expectFail"] !== true) ||
         !["pending", "running", "success", "failed", "unknown", "skipped"].some(
           (status) => status === step["status"]
         ) ||
@@ -308,15 +312,16 @@ const validateBatchReport = (
     }) ||
     value["success"] !== (value["status"] === "success") ||
     (value["success"] &&
-      value["steps"].some(
-        (step: Dict) =>
+      value["steps"].some((step: Dict, index: number) => {
+        const expectsFail =
+          record(expanded[index]) && expanded[index]["expectFail"] === true;
+        const output = record(step["output"]) ? step["output"] : null;
+        return (
           step["status"] !== "success" ||
-          (step["expectFail"] === true
-            ? !expectedFailure(step["output"])
-            : !record(step["output"]) ||
-              step["output"]["success"] !== true ||
-              failedOutcome(step["output"]))
-      ))
+          (!(expectsFail && expectedFailure(output)) &&
+            (!output || output["success"] !== true || failedOutcome(output)))
+        );
+      }))
   )
     throw new Error("Invalid version-1 report schema or request/context hash");
   return value;

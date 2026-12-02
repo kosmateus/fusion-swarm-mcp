@@ -49,7 +49,7 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
   ) as {
     request: { operations: Record<string, unknown>[] };
     requestHash: string;
-    steps: { expectFail?: unknown; output?: unknown }[];
+    steps: { expectFail?: unknown; output?: unknown; status?: string }[];
   };
   const digest = (text: string) =>
     createHash("sha256").update(text).digest("hex");
@@ -84,6 +84,56 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
   if (!record(summarizedStep))
     throw new Error("Expected an object step in the summary");
   assert.equal(summarizedStep["expectFail"], true);
+
+  const expectedButSucceeded = structuredClone(expected);
+  expectedButSucceeded.steps[1]!.output = {
+    success: true,
+    result: { passed: true },
+  };
+  const successfulSummary = await invoke(expectedButSucceeded);
+  if (!record(successfulSummary))
+    throw new Error("Expected an object summary for the successful output");
+  assert.equal(successfulSummary["success"], true);
+
+  const v2Pending = structuredClone(expected) as typeof expected & {
+    version: number;
+    success: boolean;
+    status: string;
+  };
+  v2Pending.version = 2;
+  v2Pending.success = false;
+  v2Pending.status = "running";
+  for (const step of v2Pending.steps) {
+    step.expectFail = undefined;
+    step.output = undefined;
+    step.status = "pending";
+  }
+  const pendingSummary = await invoke(v2Pending);
+  if (!record(pendingSummary))
+    throw new Error("Expected an object summary for the v2 report");
+  assert.equal(pendingSummary["success"], false);
+  assert.equal(pendingSummary["status"], "running");
+
+  const v2ExpectedFailure = structuredClone(v2Pending);
+  v2ExpectedFailure.success = true;
+  v2ExpectedFailure.status = "success";
+  for (const step of v2ExpectedFailure.steps) step.status = "success";
+  v2ExpectedFailure.steps[0]!.output = { success: true };
+  v2ExpectedFailure.steps[1]!.output = {
+    success: true,
+    result: { status: "fail", restored: true },
+  };
+  const v2Summary = await invoke(v2ExpectedFailure);
+  if (!record(v2Summary))
+    throw new Error("Expected an object summary for the v2 success report");
+  assert.equal(v2Summary["success"], true);
+
+  const contradictedV2 = structuredClone(v2Pending);
+  contradictedV2.steps[1]!.expectFail = false;
+  await assert.rejects(
+    invoke(contradictedV2),
+    /Invalid version-1 report schema/
+  );
 });
 
 test("batch.summary runs through normal CLI and MCP paths as a local read-only operation", (t) => {
