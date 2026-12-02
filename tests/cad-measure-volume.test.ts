@@ -18,10 +18,34 @@ import {
 } from "../src/cad/observed-advance";
 import { createCadObservedBuildFence } from "../src/cad/observed-build";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const sourcePath = path.resolve("src/cad/measure-volume.py");
 const typingRoot = path.resolve("runtime/python/typing");
 const admission = createPythonAdmission({ typingRoot });
+const checkNativeAdmission = async (request: ExecuteRequest) => {
+  const native = preparePinnedPython(
+    request.code,
+    request.document,
+    request.resultMode,
+    request.activateDocument,
+    request.documentBinding
+  );
+  const certificate = await admission.check(
+    admission.prepare(native.admissionCode)
+  );
+  assert.equal(certificate.report.status, "passed");
+  certificate.fence(native.admissionCode);
+  assert.equal(
+    native.sourceHash,
+    createHash("sha256").update(request.code).digest("hex")
+  );
+  assert.equal(
+    native.wireHash,
+    createHash("sha256").update(native.code).digest("hex")
+  );
+  return native;
+};
 
 const runHandler = (
   data: unknown,
@@ -476,11 +500,7 @@ test("a name alias that reveals a query prepares only its planned resolver", asy
       events: ["entity-high"],
     }
   );
-  const certificate = await admission.check(
-    admission.prepare(second.prepared.request.code)
-  );
-  assert.equal(certificate.report.status, "passed");
-  certificate.fence(second.prepared.request.code);
+  await checkNativeAdmission(second.prepared.request);
 });
 
 test("root candidate payload contains only volume logic plus pinned document identity", async () => {
@@ -509,9 +529,11 @@ test("root candidate payload contains only volume logic plus pinned document ide
   ])
     assert.doesNotMatch(code, new RegExp(unused), unused);
 
-  const certificate = await admission.check(admission.prepare(code));
-  assert.equal(certificate.report.status, "passed");
-  certificate.fence(code);
+  const native = await checkNativeAdmission(prepared.request);
+  assert.doesNotMatch(
+    native.code,
+    /class CadContext|_measure_volume_resolve_query/
+  );
 });
 
 test("prepared candidates execute on the pinned document and return the physical volume", () => {
@@ -581,9 +603,9 @@ test("prepared query reference uses only its selected query plan", async () => {
     },
     events: ["entity-high"],
   });
-  const certificate = await admission.check(admission.prepare(code));
-  assert.equal(certificate.report.status, "passed");
-  certificate.fence(code);
+  const native = await checkNativeAdmission(prepared.request);
+  assert.match(native.code, /_reference_query_candidates_for_plan_0/);
+  assert.doesNotMatch(native.code, /def _entity_query\(/);
 });
 
 test("prepared nested query references compose separate observed plans", async () => {
@@ -616,9 +638,9 @@ test("prepared nested query references compose separate observed plans", async (
   assert.match(code, /_reference_query_resolve_for_plan_1/);
   assert.match(code, /"kind": "edge"/);
   assert.doesNotMatch(code, /def _entity_query\(/);
-  const certificate = await admission.check(admission.prepare(code));
-  assert.equal(certificate.report.status, "passed");
-  certificate.fence(code);
+  const native = await checkNativeAdmission(prepared.request);
+  assert.match(native.code, /_cad_resolve_basic_reference/);
+  assert.doesNotMatch(native.code, /_measure_volume_root|def _entity_query\(/);
 });
 
 test("prepared body-name resolution uses the canonical basic-reference resolver", async () => {
@@ -671,9 +693,12 @@ test("prepared body-name resolution uses the canonical basic-reference resolver"
     },
     events: ["entity-high"],
   });
-  const certificate = await admission.check(admission.prepare(code));
-  assert.equal(certificate.report.status, "passed");
-  certificate.fence(code);
+  const native = await checkNativeAdmission(prepared.request);
+  assert.match(native.code, /_cad_alias_assert_absent/);
+  assert.doesNotMatch(
+    native.code,
+    /_cad_alias_assert_current|def _entity_query\(/
+  );
 });
 
 test("prepared ordinary aliases preserve canonical matches and guard raw snapshot bytes", async () => {
@@ -738,9 +763,9 @@ test("prepared ordinary aliases preserve canonical matches and guard raw snapsho
     }
   );
 
-  const certificate = await admission.check(admission.prepare(code));
-  assert.equal(certificate.report.status, "passed");
-  certificate.fence(code);
+  const native = await checkNativeAdmission(prepared.request);
+  assert.match(native.code, /Component and occurrence contexts disagree/);
+  assert.doesNotMatch(native.code, /_measure_volume_candidates_untyped/);
 });
 
 test("prepared name aliases preserve physical matches and unique resolution", () => {
@@ -799,9 +824,9 @@ test("prepared named body references retain their component scope", async () => 
     },
     events: ["entity-high"],
   });
-  const certificate = await admission.check(admission.prepare(code));
-  assert.equal(certificate.report.status, "passed");
-  certificate.fence(code);
+  const native = await checkNativeAdmission(prepared.request);
+  assert.match(native.code, /root\.allOccurrences/);
+  assert.doesNotMatch(native.code, /_measure_volume_candidates_untyped/);
 });
 
 test("prepared occurrence-name reference selects only occurrences", async () => {
@@ -840,9 +865,9 @@ test("prepared occurrence-name reference selects only occurrences", async () => 
     },
     events: ["entity-high"],
   });
-  const certificate = await admission.check(admission.prepare(code));
-  assert.equal(certificate.report.status, "passed");
-  certificate.fence(code);
+  const native = await checkNativeAdmission(prepared.request);
+  assert.match(native.code, /findEntityByToken/);
+  assert.doesNotMatch(native.code, /_reference_query|TemporaryBRepManager/);
 });
 
 test("prepared body-token reference ships only the token selection path", async () => {
@@ -883,9 +908,9 @@ test("prepared body-token reference ships only the token selection path", async 
     events: ["entity-high"],
   });
 
-  const certificate = await admission.check(admission.prepare(code));
-  assert.equal(certificate.report.status, "passed");
-  certificate.fence(code);
+  const native = await checkNativeAdmission(prepared.request);
+  assert.match(native.code, /Component and occurrence contexts disagree/);
+  assert.doesNotMatch(native.code, /_measure_volume_candidates_untyped/);
 });
 
 test("prepared token references resolve component and occurrence scopes", async () => {
@@ -935,9 +960,9 @@ test("prepared token references resolve component and occurrence scopes", async 
     events: ["entity-high"],
   });
 
-  const certificate = await admission.check(admission.prepare(code));
-  assert.equal(certificate.report.status, "passed");
-  certificate.fence(code);
+  const native = await checkNativeAdmission(prepared.request);
+  assert.match(native.code, /Component and occurrence contexts disagree/);
+  assert.doesNotMatch(native.code, /_measure_volume_candidates_untyped/);
 });
 
 test("measure.volume advances through host-owned observed admission by operation ID", async () => {
