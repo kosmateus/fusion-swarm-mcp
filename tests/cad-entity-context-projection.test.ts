@@ -49,6 +49,53 @@ const prepare = (directory = sourceRoot, wrapper = "pass\n") =>
     document: { name: "Projection test", creationId: "projection-test" },
   });
 
+const prepareRuntimeProjection = (
+  requestedMembers: readonly string[],
+  requestedTypeOnlyMembers: readonly string[] = [],
+  wrapper = "pass\n"
+) => {
+  const projection = cadEntityContextMethodProjection(
+    requestedMembers,
+    requestedTypeOnlyMembers
+  );
+  const operation = "test.cad-entity-context-runtime-projection";
+  return createCadRuntime({
+    sourceRoot,
+    methods: [
+      {
+        operation,
+        ...projection,
+        buildWrapper: () => wrapper,
+      },
+    ],
+    detachTypeCheckSources: true,
+  }).prepare({
+    operation,
+    data: {},
+    document: { name: "Projection test", creationId: "projection-test" },
+  });
+};
+
+const checkStrictAdmission = async (
+  prepared: ReturnType<typeof prepareRuntimeProjection>
+) => {
+  assert.ok(prepared.typeCheckPrelude);
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding,
+    [],
+    prepared.typeCheckPrelude
+  );
+  const admission = createPythonAdmission({
+    typingRoot: join(sourceRoot, "runtime/python/typing"),
+  });
+
+  await admission.check(admission.prepare(native.admissionCode));
+};
+
 const classMethods = (
   source: string,
   className = "CadContext"
@@ -252,6 +299,111 @@ test("projects and type-checks only explicitly selected TYPE_CHECKING members", 
     typingRoot: join(sourceRoot, "runtime/python/typing"),
   });
   await admission.check(admission.prepare(native.admissionCode));
+});
+
+test("projects canonical runtime expression, length, and point closures through the compiler", async () => {
+  const cases = [
+    {
+      requested: ["_expression"],
+      runtime: ["_expression"],
+      typeOnly: [],
+      absent: ["describe", "length", "angle", "point"],
+      absentSymbols: ["adsk", "json", "_CAD_KINDS"],
+      wrapper: ['assert getattr(_CadQueryContext, "_expression")', ""].join(
+        "\n"
+      ),
+    },
+    {
+      requested: ["length"],
+      runtime: ["_expression", "length"],
+      typeOnly: ["length"],
+      absent: ["describe", "angle", "point"],
+      absentSymbols: ["adsk", "json", "_CAD_KINDS"],
+      wrapper: [
+        "assert _CadQueryContext.length",
+        'def _cad_context_interface_probe(ctx: "CadContextInterface", expression: object) -> float:',
+        "    return ctx.length(expression)",
+        "",
+      ].join("\n"),
+    },
+    {
+      requested: ["point"],
+      runtime: ["_expression", "length", "point"],
+      typeOnly: ["length", "point"],
+      absent: ["describe", "angle"],
+      absentSymbols: ["json", "_CAD_KINDS"],
+      wrapper: [
+        "assert _CadQueryContext.point",
+        'def _cad_context_interface_probe(ctx: "CadContextInterface", coordinates: object):',
+        "    return ctx.point(coordinates)",
+        "",
+      ].join("\n"),
+    },
+  ] as const;
+
+  for (const item of cases) {
+    const prepared = prepareRuntimeProjection(item.requested, [], item.wrapper);
+    assert.deepEqual(classMethods(prepared.request.code), [
+      "__init__",
+      "assert_identity",
+    ]);
+    assert.deepEqual(
+      classMethods(prepared.request.code, "_CadQueryContext"),
+      item.runtime
+    );
+    for (const method of item.absent)
+      assert.doesNotMatch(
+        prepared.request.code,
+        new RegExp(`def ${method}\\(`)
+      );
+    const symbols = moduleSymbols(prepared.request.code);
+    for (const symbol of item.absentSymbols)
+      assert.equal(symbols.includes(symbol), false, symbol);
+    assert.ok(symbols.includes("_cad_cast"));
+    assert.ok(symbols.includes("re"));
+    assert.ok(symbols.includes("math"));
+    assert.ok(symbols.includes("_CAD_UNITLESS"));
+    if (item.requested[0] === "point") {
+      assert.ok(symbols.includes("adsk"));
+      assert.match(prepared.request.code, /^import adsk\.core$/m);
+      assert.doesNotMatch(prepared.request.code, /^import adsk\.fusion$/m);
+      assert.ok(prepared.typeCheckPrelude);
+      assert.deepEqual(
+        classMethods(prepared.typeCheckPrelude, "CadContextInterface"),
+        ["length", "point", "__init__", "assert_identity"]
+      );
+    } else {
+      assert.equal(symbols.includes("adsk"), false);
+      assert.doesNotMatch(prepared.request.code, /^import adsk\./m);
+      if (item.typeOnly.length) {
+        assert.ok(prepared.typeCheckPrelude);
+        assert.deepEqual(
+          classMethods(prepared.typeCheckPrelude, "CadContextInterface"),
+          ["length", "__init__", "assert_identity"]
+        );
+      }
+    }
+    await checkStrictAdmission(prepared);
+  }
+});
+
+test("compiler-projected expression, length, and point methods pass the historical offline oracle", () => {
+  const prepared = prepareRuntimeProjection(["point"]);
+  const result = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      join(
+        sourceRoot,
+        "tests/fixtures/entity-context-runtime-projection-test.py"
+      ),
+    ],
+    { encoding: "utf8", input: prepared.request.code }
+  );
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stderr, /Ran 8 tests/);
 });
 
 test("rejects a missing required canonical method", () => {

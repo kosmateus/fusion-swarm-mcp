@@ -1,4 +1,8 @@
 import type { CadSourceDefinition, CadSourceReference } from "../../types";
+import {
+  cadEntityContextRuntimeMethodProjection,
+  isCadEntityContextRuntimeMethod,
+} from "./entity-context-runtime-methods";
 
 const filename = "src/cad/methods/shared/entity-context.py";
 const sourceId = (symbol: string) => `shared.entity-context.${symbol}`;
@@ -352,7 +356,13 @@ export const cadEntityContextMethodProjection = (
 
   const members = new Set(["__init__", "assert_identity"]);
   const sourceSymbols = new Set<string>();
+  const runtimeMethodNames = requestedMembers.filter(
+    isCadEntityContextRuntimeMethod
+  );
+  const runtimeMethodProjection =
+    cadEntityContextRuntimeMethodProjection(runtimeMethodNames);
   const visit = (member: string): void => {
+    if (isCadEntityContextRuntimeMethod(member)) return;
     if (!Object.hasOwn(cadContextMethodDependencies, member))
       throw new Error(`Unknown CadContext method: ${member}`);
     if (members.has(member)) return;
@@ -371,6 +381,9 @@ export const cadEntityContextMethodProjection = (
       throw new Error(`Unknown type-only CadContext method: ${member}`);
   }
   if (selectedMembers.includes("resolve")) selectedTypeOnly.add("resolve");
+  for (const member of runtimeMethodProjection.members) {
+    if (cadContextTypeOnlyMembers.has(member)) selectedTypeOnly.add(member);
+  }
   const selectedDefinitions = cadEntityContextDefinitions.filter(
     ({ symbol }) => symbol !== "CadContext"
   );
@@ -395,7 +408,9 @@ export const cadEntityContextMethodProjection = (
   };
 
   return {
-    roots: ["CadContext"],
+    roots: runtimeMethodProjection.members.length
+      ? ["_CadQueryContext"]
+      : ["CadContext"],
     conditions: {},
     definitions: [
       {
@@ -404,8 +419,13 @@ export const cadEntityContextMethodProjection = (
         dependencies: selectedSourceSymbols.map((symbol) => ({ symbol })),
       },
       ...selectedDefinitions,
+      ...runtimeMethodProjection.definitions,
     ],
-    sources: [...selectedSources, contextSource],
+    sources: [
+      ...selectedSources,
+      contextSource,
+      ...runtimeMethodProjection.sources,
+    ],
     typeCheckSources: [...cadEntityContextTypingSources, contextTypeSource],
   } as const;
 };
