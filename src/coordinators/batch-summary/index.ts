@@ -279,6 +279,7 @@ const validateBatchReport = (
     !value["runId"] ||
     value["sequence"] !== count - 1 ||
     !record(value["request"]) ||
+    value["runId"] !== value["request"]["runId"] ||
     !record(value["context"]) ||
     digest(
       canonical({ request: value["request"], context: value["context"] })

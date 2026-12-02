@@ -49,6 +49,7 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
   ) as {
     request: { operations: Record<string, unknown>[] };
     requestHash: string;
+    runId: string;
     steps: { expectFail?: unknown; output?: unknown; status?: string }[];
   };
   const digest = (text: string) =>
@@ -65,9 +66,28 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
     );
 
   const forged = structuredClone(source);
-  forged.steps[1]!.expectFail = "false";
-  forged.steps[1]!.output = { success: false, status: "fail" };
+  forged.runId = "different-run";
   await assert.rejects(invoke(forged), /Invalid version-1 report schema/);
+
+  const invalidExpectedFailureOutputs = [
+    undefined,
+    { success: false, status: "fail", rollbackVerified: false },
+  ];
+  for (const output of invalidExpectedFailureOutputs) {
+    const invalid = structuredClone(source);
+    invalid.request.operations[1]!["expectFail"] = true;
+    invalid.requestHash = digest(
+      canonical({ request: invalid.request, context: {} })
+    );
+    invalid.steps[1]!.expectFail = true;
+    invalid.steps[1]!.output = output;
+    await assert.rejects(invoke(invalid), /Invalid version-1 report schema/);
+  }
+
+  const forgedMarker = structuredClone(source);
+  forgedMarker.steps[1]!.expectFail = "false";
+  forgedMarker.steps[1]!.output = { success: false, status: "fail" };
+  await assert.rejects(invoke(forgedMarker), /Invalid version-1 report schema/);
 
   const expected = structuredClone(source);
   expected.request.operations[1]!["expectFail"] = true;
