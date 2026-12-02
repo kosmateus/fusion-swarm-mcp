@@ -11,20 +11,31 @@ export interface BatchDeclaration {
 
 export type BatchCatalog = Readonly<Record<string, BatchDeclaration>>;
 
-const limitations = [
+export const limitations = [
   "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
   "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
   "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
   "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems.",
 ];
 
-const errorMessage = (error: unknown): string =>
+export const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-const atomicInfo = (data: unknown) => {
+export const atomicInfo = (data: unknown) => {
   const requested =
     record(data) && Object.hasOwn(data, "atomic") ? data["atomic"] : undefined;
   return { requested, effective: requested === undefined ? true : requested };
+};
+
+export const validateBatchMode = (data: Record<string, unknown>): void => {
+  const mode = data["mode"];
+  if (
+    Object.hasOwn(data, "mode") &&
+    mode !== "validate" &&
+    mode !== "preview" &&
+    mode !== "run"
+  )
+    throw new Error("mode must be validate, preview, or run");
 };
 
 /**

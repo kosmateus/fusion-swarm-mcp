@@ -2,6 +2,7 @@ import { executeCapabilityInspection } from "../catalog/inspect";
 import type { BrokerPort, CoordinatorPort } from "../contracts";
 import { createCoordinatorDispatcher } from "../coordinators/dispatcher";
 import { executeBatchValidation } from "../coordinators/batch-validation";
+import { executeDefinitionExpand } from "../coordinators/definition-expand";
 import { createDocumentStatusReadbackPort } from "./document-status-readback";
 
 const capabilityHandler = (
@@ -34,6 +35,7 @@ export const createLocalCoordinatorPort = (): CoordinatorPort =>
   createCoordinatorDispatcher({
     "capabilities.inspect": capabilityHandler,
     "batch.validate": batchValidationHandler,
+    "definition.expand": executeDefinitionExpand,
   });
 
 export const createCoordinatorPort = (options: {
@@ -49,6 +51,7 @@ export const createCoordinatorPort = (options: {
   return createCoordinatorDispatcher({
     "capabilities.inspect": capabilityHandler,
     "batch.validate": batchValidationHandler,
+    "definition.expand": executeDefinitionExpand,
     "document.status.readback": (input) => statusReadback.read(input),
   });
 };
