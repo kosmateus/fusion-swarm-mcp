@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +7,8 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { capabilityInventory } from "../src/catalog/inventory";
 import { batchCatalog } from "../src/coordinators/batch-validation/catalog";
+import { canonical, record } from "../src/coordinators/batch-validation/json";
+import { executeBatchSummary } from "../src/coordinators/batch-summary";
 
 const temporaryRoot = fs.existsSync("/tmp/opencode")
   ? "/tmp/opencode"
@@ -35,6 +38,52 @@ test("batch.summary is declared local and keeps filesystem and digest adapters i
   );
   assert.match(composition, /node:fs\/promises/);
   assert.match(composition, /node:crypto/);
+});
+
+test("batch.summary binds expected-failure markers to the hashed request and failing result", async () => {
+  const source = JSON.parse(
+    fs.readFileSync(
+      path.resolve("tests/fixtures/batch-summary-history/00000000.json"),
+      "utf8"
+    )
+  ) as {
+    request: { operations: Record<string, unknown>[] };
+    requestHash: string;
+    steps: { expectFail?: unknown; output?: unknown }[];
+  };
+  const digest = (text: string) =>
+    createHash("sha256").update(text).digest("hex");
+  const invoke = (report: typeof source) =>
+    executeBatchSummary(
+      { reportPath: "reports" },
+      {
+        resolve: (reportPath) => reportPath,
+        readdir: async () => ["00000000.json"],
+        readFile: async () => JSON.stringify(report),
+      },
+      digest
+    );
+
+  const forged = structuredClone(source);
+  forged.steps[1]!.expectFail = "false";
+  forged.steps[1]!.output = { success: false, status: "fail" };
+  await assert.rejects(invoke(forged), /Invalid version-1 report schema/);
+
+  const expected = structuredClone(source);
+  expected.request.operations[1]!["expectFail"] = true;
+  expected.requestHash = digest(
+    canonical({ request: expected.request, context: {} })
+  );
+  expected.steps[1]!.expectFail = true;
+  expected.steps[1]!.output = { success: false, status: "fail" };
+  const summary = await invoke(expected);
+  if (!record(summary)) throw new Error("Expected an object summary");
+  assert.equal(summary["success"], true);
+  assert.ok(Array.isArray(summary["steps"]));
+  const summarizedStep = summary["steps"][1];
+  if (!record(summarizedStep))
+    throw new Error("Expected an object step in the summary");
+  assert.equal(summarizedStep["expectFail"], true);
 });
 
 test("batch.summary runs through normal CLI and MCP paths as a local read-only operation", (t) => {
@@ -445,6 +494,7 @@ test("batch.summary rejects missing, incomplete, corrupt, and malformed inputs w
       ],
       {
         encoding: "utf8",
+        timeout: 5000,
         env: {
           ...process.env,
           XDG_STATE_HOME: stateHome,
@@ -503,6 +553,19 @@ test("batch.summary rejects missing, incomplete, corrupt, and malformed inputs w
     fs.readFileSync(path.join(incomplete, "00000002.json"), "utf8"),
     "not read"
   );
+
+  if (process.platform !== "win32") {
+    const fifoReports = path.join(directory, "fifo");
+    const fifoFile = path.join(fifoReports, "00000000.json");
+    fs.mkdirSync(fifoReports);
+    const fifo = spawnSync("mkfifo", [fifoFile], { encoding: "utf8" });
+    assert.equal(fifo.error, undefined, fifo.stderr);
+    assert.equal(fifo.status, 0, fifo.stderr);
+    assert.match(
+      invoke({ reportPath: fifoReports }, "fifo").stderr,
+      /Corrupt batch report 00000000\.json: Batch report entry must be a regular file/
+    );
+  }
 
   const corrupt = path.join(directory, "corrupt");
   fs.mkdirSync(corrupt);

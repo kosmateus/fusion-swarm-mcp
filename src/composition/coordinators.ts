@@ -1,3 +1,4 @@
+import { constants as fsConstants } from "node:fs";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -17,8 +18,19 @@ import { createDocumentStatusReadbackPort } from "./document-status-readback";
 const batchSummaryFiles: BatchSummaryFilePort = {
   resolve: (reportPath) => path.resolve(reportPath),
   readdir: (reportPath) => fs.readdir(reportPath),
-  readFile: (reportPath, name) =>
-    fs.readFile(path.join(reportPath, name), "utf8"),
+  readFile: async (reportPath, name) => {
+    const file = await fs.open(
+      path.join(reportPath, name),
+      fsConstants.O_RDONLY | fsConstants.O_NONBLOCK
+    );
+    try {
+      if (!(await file.stat()).isFile())
+        throw new Error("Batch report entry must be a regular file");
+      return await file.readFile("utf8");
+    } finally {
+      await file.close();
+    }
+  },
 };
 
 const batchSummaryDigest = (text: string) =>
