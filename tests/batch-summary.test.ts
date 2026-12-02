@@ -1,0 +1,583 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import test from "node:test";
+import { capabilityInventory } from "../src/catalog/inventory";
+import { batchCatalog } from "../src/coordinators/batch-validation/catalog";
+
+const temporaryRoot = fs.existsSync("/tmp/opencode")
+  ? "/tmp/opencode"
+  : os.tmpdir();
+
+test("batch.summary is declared local and keeps filesystem and digest adapters in composition", () => {
+  const declaration = batchCatalog["batch.summary"];
+  assert.deepEqual(declaration?.required, ["reportPath"]);
+  assert.deepEqual(declaration?.inputKeys, ["reportPath", "step"]);
+  const publicEntry = capabilityInventory.find(
+    ({ item }) => item.id === "batch.summary"
+  );
+  assert.equal(publicEntry?.item.service, "local:batch-summary");
+  assert.deepEqual(publicEntry?.item.prerequisites.requiredInputs, [
+    "reportPath",
+  ]);
+
+  const coordinator = fs.readFileSync(
+    path.resolve("src/coordinators/batch-summary/index.ts"),
+    "utf8"
+  );
+  assert.doesNotMatch(coordinator, /from ["']node:/);
+  assert.doesNotMatch(coordinator, /\brequire\s*\(|\bimport\s*\(/);
+  const composition = fs.readFileSync(
+    path.resolve("src/composition/coordinators.ts"),
+    "utf8"
+  );
+  assert.match(composition, /node:fs\/promises/);
+  assert.match(composition, /node:crypto/);
+});
+
+test("batch.summary runs through normal CLI and MCP paths as a local read-only operation", (t) => {
+  const directory = fs.mkdtempSync(
+    path.join(temporaryRoot, "batch-summary-public-")
+  );
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const reportPath = path.join(directory, "reports");
+  const stateHome = path.join(directory, "state");
+  const trace = path.join(directory, "trace.json");
+  const fixture = fs.readFileSync(
+    path.resolve("tests/fixtures/batch-summary-history/00000000.json"),
+    "utf8"
+  );
+  const report = JSON.parse(fixture) as {
+    sequence: number;
+    steps: {
+      id: string;
+      operation: string;
+      status: string;
+      output: { success: boolean; result: Record<string, unknown> };
+    }[];
+  };
+  const latest = {
+    ...report,
+    sequence: 1,
+    steps: report.steps.map((step, index) => ({
+      ...step,
+      output: {
+        ...step.output,
+        result: {
+          ...step.output.result,
+          ...(index === 0 ? { value: 33, healthState: "x".repeat(257) } : {}),
+        },
+      },
+    })),
+  };
+  fs.mkdirSync(reportPath);
+  fs.writeFileSync(path.join(reportPath, "00000000.json"), fixture);
+  fs.writeFileSync(
+    path.join(reportPath, "00000001.json"),
+    JSON.stringify(latest)
+  );
+  fs.writeFileSync(path.join(reportPath, "run.lock"), "stale lock");
+  fs.writeFileSync(path.join(reportPath, ".incomplete.tmp"), "{");
+  const before = fs
+    .readdirSync(reportPath)
+    .sort()
+    .map((name) => [
+      name,
+      fs.readFileSync(path.join(reportPath, name), "utf8"),
+    ]);
+  const input = JSON.stringify({ reportPath });
+  const expected = {
+    operation: "batch.summary",
+    historical: true,
+    modelValidated: false,
+    success: true,
+    status: "success",
+    runId: "summary-fixture",
+    reportPath,
+    sequence: 1,
+    steps: [
+      {
+        step: 1,
+        id: "step-1",
+        status: "success",
+        result: { value: 33, units: "mm", count: 0, passed: true },
+      },
+      {
+        step: 2,
+        id: "step-2",
+        status: "success",
+        result: { passed: true, checkOutcome: "pass" },
+      },
+    ],
+  };
+  const environment = {
+    ...process.env,
+    XDG_STATE_HOME: stateHome,
+    FS_BATCH_SUMMARY_TRACE: trace,
+  };
+  const cli = spawnSync(
+    process.execPath,
+    [
+      "-r",
+      path.resolve("tests/fixtures/batch-summary-zero-dispatch.cjs"),
+      path.resolve("dist/cli/index.js"),
+      "coordinator",
+      "batch.summary",
+      "--input",
+      input,
+      "--json",
+    ],
+    { encoding: "utf8", env: environment }
+  );
+  assert.equal(cli.error, undefined);
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.deepEqual(JSON.parse(cli.stdout), expected);
+  assert.equal(cli.stderr, "");
+  assert.deepEqual(JSON.parse(fs.readFileSync(trace, "utf8")), {
+    exitCode: 0,
+    externalCalls: [],
+    brokerCalls: [],
+    legacyImports: [],
+  });
+  assert.equal(fs.existsSync(path.join(stateHome, "fusion-swarm-mcp")), false);
+
+  const textTrace = path.join(directory, "text-trace.json");
+  const text = spawnSync(
+    process.execPath,
+    [
+      "-r",
+      path.resolve("tests/fixtures/batch-summary-zero-dispatch.cjs"),
+      path.resolve("dist/cli/index.js"),
+      "coordinator",
+      "batch.summary",
+      "--input",
+      input,
+    ],
+    {
+      encoding: "utf8",
+      env: { ...environment, FS_BATCH_SUMMARY_TRACE: textTrace },
+    }
+  );
+  assert.equal(text.error, undefined);
+  assert.equal(text.status, 0, text.stderr);
+  assert.equal(text.stderr, "");
+  assert.equal(
+    text.stdout,
+    `Historical reported outcome; not current model validation (modelValidated=false).\nstatus=success runId="summary-fixture" reportPath=${JSON.stringify(reportPath)}\nstep=1 id="step-1" status=success result={"value":33,"units":"mm","count":0,"passed":true}\nstep=2 id="step-2" status=success result={"passed":true,"checkOutcome":"pass"}\n`
+  );
+  assert.deepEqual(JSON.parse(fs.readFileSync(textTrace, "utf8")), {
+    exitCode: 0,
+    externalCalls: [],
+    brokerCalls: [],
+    legacyImports: [],
+  });
+
+  const stepTrace = path.join(directory, "step-trace.json");
+  const selected = spawnSync(
+    process.execPath,
+    [
+      "-r",
+      path.resolve("tests/fixtures/batch-summary-zero-dispatch.cjs"),
+      path.resolve("dist/cli/index.js"),
+      "coordinator",
+      "batch.summary",
+      "--input",
+      JSON.stringify({ reportPath, step: 2 }),
+      "--json",
+    ],
+    {
+      encoding: "utf8",
+      env: { ...environment, FS_BATCH_SUMMARY_TRACE: stepTrace },
+    }
+  );
+  assert.equal(selected.error, undefined);
+  assert.equal(selected.status, 0, selected.stderr);
+  assert.deepEqual(JSON.parse(selected.stdout), {
+    ...expected,
+    steps: [expected.steps[1]],
+  });
+
+  const mcpTrace = path.join(directory, "mcp-trace.json");
+  const request = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 21,
+    method: "tools/call",
+    params: {
+      name: "run_coordinator",
+      arguments: { operationId: "batch.summary", input: { reportPath } },
+    },
+  });
+  const mcp = spawnSync(
+    process.execPath,
+    [
+      "-r",
+      path.resolve("tests/fixtures/batch-summary-zero-dispatch.cjs"),
+      path.resolve("dist/cli/index.js"),
+      "mcp",
+    ],
+    {
+      encoding: "utf8",
+      env: { ...environment, FS_BATCH_SUMMARY_TRACE: mcpTrace },
+      input: request + "\n",
+      timeout: 10000,
+    }
+  );
+  assert.equal(mcp.error, undefined);
+  assert.equal(mcp.status, 0, mcp.stderr);
+  assert.equal(mcp.stderr, "");
+  const frames = mcp.stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(frames, [
+    {
+      jsonrpc: "2.0",
+      id: 21,
+      result: {
+        content: [{ type: "text", text: JSON.stringify(expected) }],
+        structuredContent: expected,
+      },
+    },
+  ]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(mcpTrace, "utf8")), {
+    exitCode: 0,
+    externalCalls: [],
+    brokerCalls: [],
+    legacyImports: [],
+  });
+  assert.deepEqual(
+    fs
+      .readdirSync(reportPath)
+      .sort()
+      .map((name) => [
+        name,
+        fs.readFileSync(path.join(reportPath, name), "utf8"),
+      ]),
+    before
+  );
+  assert.equal(fs.existsSync(path.join(stateHome, "fusion-swarm-mcp")), false);
+});
+
+test("batch.summary preserves stored failure and returns a failing CLI exit code", (t) => {
+  const directory = fs.mkdtempSync(
+    path.join(temporaryRoot, "batch-summary-failed-")
+  );
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const reportPath = path.join(directory, "reports");
+  const fixture = JSON.parse(
+    fs.readFileSync(
+      path.resolve("tests/fixtures/batch-summary-history/00000000.json"),
+      "utf8"
+    )
+  ) as {
+    success: boolean;
+    status: string;
+    steps: {
+      status: string;
+      error?: { message: string };
+      output: { success: boolean; result: Record<string, unknown> };
+    }[];
+  };
+  fixture.success = false;
+  fixture.status = "failed";
+  fixture.steps[1]!.status = "failed";
+  fixture.steps[1]!.error = { message: "stored failure" };
+  fixture.steps[1]!.output.success = false;
+  fs.mkdirSync(reportPath);
+  fs.writeFileSync(
+    path.join(reportPath, "00000000.json"),
+    JSON.stringify(fixture)
+  );
+  const trace = path.join(directory, "trace.json");
+  const result = spawnSync(
+    process.execPath,
+    [
+      "-r",
+      path.resolve("tests/fixtures/batch-summary-zero-dispatch.cjs"),
+      path.resolve("dist/cli/index.js"),
+      "coordinator",
+      "batch.summary",
+      "--input",
+      JSON.stringify({ reportPath }),
+      "--json",
+    ],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        XDG_STATE_HOME: path.join(directory, "state"),
+        FS_BATCH_SUMMARY_TRACE: trace,
+      },
+    }
+  );
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 1);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    operation: "batch.summary",
+    historical: true,
+    modelValidated: false,
+    success: false,
+    status: "failed",
+    runId: "summary-fixture",
+    reportPath,
+    sequence: 0,
+    steps: [
+      {
+        step: 1,
+        id: "step-1",
+        status: "success",
+        result: { value: 12, units: "mm", count: 0, passed: true },
+      },
+      {
+        step: 2,
+        id: "step-2",
+        status: "failed",
+        result: { passed: true, checkOutcome: "pass" },
+        error: { message: "stored failure" },
+      },
+    ],
+  });
+  assert.deepEqual(JSON.parse(fs.readFileSync(trace, "utf8")), {
+    exitCode: 1,
+    externalCalls: [],
+    brokerCalls: [],
+    legacyImports: [],
+  });
+});
+
+test("batch.summary preserves running status and pending steps", (t) => {
+  const directory = fs.mkdtempSync(
+    path.join(temporaryRoot, "batch-summary-running-")
+  );
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const reportPath = path.join(directory, "reports");
+  const report = JSON.parse(
+    fs.readFileSync(
+      path.resolve("tests/fixtures/batch-summary-history/00000000.json"),
+      "utf8"
+    )
+  ) as {
+    success: boolean;
+    status: string;
+    steps: { status: string; output?: unknown }[];
+  };
+  report.success = false;
+  report.status = "running";
+  report.steps[1]!.status = "pending";
+  delete report.steps[1]!.output;
+  fs.mkdirSync(reportPath);
+  fs.writeFileSync(
+    path.join(reportPath, "00000000.json"),
+    JSON.stringify(report)
+  );
+  const trace = path.join(directory, "trace.json");
+  const result = spawnSync(
+    process.execPath,
+    [
+      "-r",
+      path.resolve("tests/fixtures/batch-summary-zero-dispatch.cjs"),
+      path.resolve("dist/cli/index.js"),
+      "coordinator",
+      "batch.summary",
+      "--input",
+      JSON.stringify({ reportPath }),
+      "--json",
+    ],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        XDG_STATE_HOME: path.join(directory, "state"),
+        FS_BATCH_SUMMARY_TRACE: trace,
+      },
+    }
+  );
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 1);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    operation: "batch.summary",
+    historical: true,
+    modelValidated: false,
+    success: false,
+    status: "running",
+    runId: "summary-fixture",
+    reportPath,
+    sequence: 0,
+    steps: [
+      {
+        step: 1,
+        id: "step-1",
+        status: "success",
+        result: { value: 12, units: "mm", count: 0, passed: true },
+      },
+      { step: 2, id: "step-2", status: "pending" },
+    ],
+  });
+  assert.deepEqual(JSON.parse(fs.readFileSync(trace, "utf8")), {
+    exitCode: 1,
+    externalCalls: [],
+    brokerCalls: [],
+    legacyImports: [],
+  });
+});
+
+test("batch.summary rejects missing, incomplete, corrupt, and malformed inputs without writes", (t) => {
+  const directory = fs.mkdtempSync(
+    path.join(temporaryRoot, "batch-summary-invalid-")
+  );
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const stateHome = path.join(directory, "state");
+  const invoke = (input: unknown, name: string) => {
+    const trace = path.join(directory, `${name}.trace.json`);
+    const result = spawnSync(
+      process.execPath,
+      [
+        "-r",
+        path.resolve("tests/fixtures/batch-summary-zero-dispatch.cjs"),
+        path.resolve("dist/cli/index.js"),
+        "coordinator",
+        "batch.summary",
+        "--input",
+        JSON.stringify(input),
+        "--json",
+      ],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          XDG_STATE_HOME: stateHome,
+          FS_BATCH_SUMMARY_TRACE: trace,
+        },
+      }
+    );
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(result.stdout, "");
+    assert.deepEqual(JSON.parse(fs.readFileSync(trace, "utf8")), {
+      exitCode: 1,
+      externalCalls: [],
+      brokerCalls: [],
+      legacyImports: [],
+    });
+    return result;
+  };
+  const empty = path.join(directory, "empty");
+  fs.mkdirSync(empty);
+  fs.writeFileSync(path.join(empty, "run.lock"), "stale");
+  fs.writeFileSync(path.join(empty, ".incomplete.tmp"), "{");
+  const emptyBefore = fs
+    .readdirSync(empty)
+    .sort()
+    .map((name) => [name, fs.readFileSync(path.join(empty, name), "utf8")]);
+  assert.match(
+    invoke({ reportPath: empty }, "empty").stderr,
+    /Missing numbered/
+  );
+  assert.deepEqual(
+    fs
+      .readdirSync(empty)
+      .sort()
+      .map((name) => [name, fs.readFileSync(path.join(empty, name), "utf8")]),
+    emptyBefore
+  );
+  assert.match(
+    invoke({ reportPath: path.join(directory, "absent") }, "absent").stderr,
+    /ENOENT/
+  );
+
+  const incomplete = path.join(directory, "incomplete");
+  fs.mkdirSync(incomplete);
+  fs.writeFileSync(path.join(incomplete, "00000000.json"), "not read");
+  fs.writeFileSync(path.join(incomplete, "00000002.json"), "not read");
+  assert.match(
+    invoke({ reportPath: incomplete }, "incomplete").stderr,
+    /Incomplete report history/
+  );
+  assert.equal(
+    fs.readFileSync(path.join(incomplete, "00000000.json"), "utf8"),
+    "not read"
+  );
+  assert.equal(
+    fs.readFileSync(path.join(incomplete, "00000002.json"), "utf8"),
+    "not read"
+  );
+
+  const corrupt = path.join(directory, "corrupt");
+  fs.mkdirSync(corrupt);
+  const corruptFile = path.join(corrupt, "00000000.json");
+  fs.writeFileSync(corruptFile, "opaque-unlabeled-fragment");
+  const syntaxBefore = fs.readFileSync(corruptFile, "utf8");
+  const syntaxError = invoke({ reportPath: corrupt }, "syntax");
+  assert.match(
+    syntaxError.stderr,
+    /^Corrupt batch report 00000000\.json: Invalid JSON/
+  );
+  assert.doesNotMatch(syntaxError.stderr, /opaque-unlabeled-fragment/);
+  assert.equal(fs.readFileSync(corruptFile, "utf8"), syntaxBefore);
+
+  fs.writeFileSync(corruptFile, "{}");
+  const schemaBefore = fs.readFileSync(corruptFile, "utf8");
+  assert.match(
+    invoke({ reportPath: corrupt }, "schema").stderr,
+    /Corrupt batch report 00000000\.json: Invalid version-1 report schema or request\/context hash/
+  );
+  assert.equal(fs.readFileSync(corruptFile, "utf8"), schemaBefore);
+  const invalidHash = JSON.parse(
+    fs.readFileSync(
+      path.resolve("tests/fixtures/batch-summary-history/00000000.json"),
+      "utf8"
+    )
+  ) as { requestHash: string };
+  invalidHash.requestHash = "not-the-report-hash";
+  fs.writeFileSync(corruptFile, JSON.stringify(invalidHash));
+  const hashBefore = fs.readFileSync(corruptFile, "utf8");
+  assert.match(
+    invoke({ reportPath: corrupt }, "hash").stderr,
+    /Corrupt batch report 00000000\.json: Invalid version-1 report schema or request\/context hash/
+  );
+  assert.equal(fs.readFileSync(corruptFile, "utf8"), hashBefore);
+
+  const valid = path.join(directory, "valid");
+  fs.mkdirSync(valid);
+  fs.copyFileSync(
+    path.resolve("tests/fixtures/batch-summary-history/00000000.json"),
+    path.join(valid, "00000000.json")
+  );
+  const validBefore = fs.readFileSync(
+    path.join(valid, "00000000.json"),
+    "utf8"
+  );
+  for (const [name, input, pattern] of [
+    ["missing-input", {}, /Missing CAD inputs: reportPath/],
+    ["empty-path", { reportPath: " " }, /reportPath must be a nonempty/],
+    [
+      "unknown-input",
+      { reportPath: valid, json: true },
+      /Unknown CAD inputs: json/,
+    ],
+    [
+      "invalid-step",
+      { reportPath: valid, step: 0 },
+      /step must be a 1-based positive integer/,
+    ],
+    [
+      "fractional-step",
+      { reportPath: valid, step: 1.5 },
+      /step must be a 1-based positive integer/,
+    ],
+    [
+      "out-of-range",
+      { reportPath: valid, step: 3 },
+      /step out of range: expected 1\.\.2/,
+    ],
+  ] as const) {
+    assert.match(invoke(input, name).stderr, pattern);
+  }
+  assert.equal(
+    fs.readFileSync(path.join(valid, "00000000.json"), "utf8"),
+    validBefore
+  );
+  assert.equal(fs.existsSync(path.join(stateHome, "fusion-swarm-mcp")), false);
+});
