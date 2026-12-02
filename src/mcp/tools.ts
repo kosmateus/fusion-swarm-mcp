@@ -32,6 +32,13 @@ export const cadOperationTool = {
   },
 } as const;
 
+export const observedCadOperationTool = {
+  ...cadOperationTool,
+  name: "advance_cad",
+  description:
+    "Advance a registered host-owned observed CAD operation by at most one new child submission. Repeat the same root input to read progress until finished. Never replay or replace a needs_reconciliation request. Supply no observations, Python, planner or typing context.",
+} as const;
+
 export const tools = [
   {
     name: "fmcad_cad_capabilities_probe",

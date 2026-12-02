@@ -4,7 +4,7 @@ import type { ExecuteRequest, OperationRequest } from "../contracts";
 export type BrokerIpcRequest =
   | {
       readonly version: 1;
-      readonly method: "cad-submit";
+      readonly method: "cad-submit" | "cad-advance";
       readonly clientId: string;
       readonly input: OperationRequest;
     }
@@ -65,11 +65,12 @@ export const decodeBrokerIpcRequest = (input: unknown): BrokerIpcRequest => {
   if (value["version"] !== 1) return fail();
   switch (value["method"]) {
     case "cad-submit":
+    case "cad-advance":
       if (!text(value["clientId"]) || !("input" in value)) return fail();
       try {
         return Object.freeze({
           version: 1,
-          method: "cad-submit",
+          method: value["method"],
           clientId: value["clientId"],
           input: decodeOperationRequest(value["input"]),
         });

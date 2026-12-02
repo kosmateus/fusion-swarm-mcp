@@ -4,6 +4,7 @@ import type {
   BrokerSdkProbePort,
   CapabilityProbeInvocation,
 } from "../catalog/capability-probe";
+import type { ObservedOperationPort } from "../contracts";
 
 export interface McpStdioOptions {
   input?: Readable;
@@ -11,6 +12,7 @@ export interface McpStdioOptions {
   stderr?: Pick<Writable, "write">;
   createCoordinatorPort: (clientId: string) => CoordinatorPort;
   operations?: OperationPort;
+  observedOperations?: ObservedOperationPort;
   createCapabilityProbePort?: (
     clientId: string,
     invocation: CapabilityProbeInvocation

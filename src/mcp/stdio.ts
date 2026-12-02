@@ -37,12 +37,17 @@ export const serveStdio = (
     clientId,
     coordinators,
     options.operations,
-    createCapabilityProbePort
-      ? {
-          createCapabilityProbePort: (invocation) =>
-            createCapabilityProbePort(clientId, invocation),
-        }
-      : {}
+    {
+      ...(options.observedOperations
+        ? { observedOperations: options.observedOperations }
+        : {}),
+      ...(createCapabilityProbePort
+        ? {
+            createCapabilityProbePort: (invocation) =>
+              createCapabilityProbePort(clientId, invocation),
+          }
+        : {}),
+    }
   );
   const decoder = new JsonLineDecoder();
   const pending = new Set<Promise<void>>();

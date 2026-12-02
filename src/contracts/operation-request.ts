@@ -30,6 +30,24 @@ export interface OperationPort {
   ): Promise<JobView>;
 }
 
+export type ObservedOperationView =
+  | {
+      readonly state: "pending" | "observed" | "finished";
+      readonly job: JobView;
+    }
+  | {
+      readonly state: "needs_reconciliation";
+      readonly requestId: string;
+    };
+
+/** One call advances a host-owned plan by at most one newly submitted child. */
+export interface ObservedOperationPort {
+  advanceOperation(
+    clientId: string,
+    request: OperationRequest
+  ): Promise<ObservedOperationView>;
+}
+
 const fail = (): never => {
   throw new TypeError("Invalid source-free operation request");
 };

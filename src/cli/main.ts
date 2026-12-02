@@ -14,6 +14,7 @@ import {
   decodeExecuteRequest,
   decodeOperationRequest,
   type OperationPort,
+  type ObservedOperationPort,
 } from "../contracts";
 import { serveStdio } from "../mcp";
 import {
@@ -36,6 +37,7 @@ const help = `Usage: fs-cli <command> [--directory PATH]
   capabilities probe     Request one read-only Fusion SDK capability probe through the broker
   execute REQUEST.json    Submit pinned Python (code, requestId, document)
   cad REQUEST.json        Submit operation/data for host-side CAD compilation
+  cad-advance REQUEST.json Advance a registered host-owned observed CAD plan
   get REQUEST_ID          Read this CLI client's request
   cancel REQUEST_ID       Cancel without replaying execution
   status                  Read queue status
@@ -173,6 +175,7 @@ export const main = async (source: SourceFence) => {
       "mcp",
       "execute",
       "cad",
+      "cad-advance",
       "get",
       "cancel",
       "status",
@@ -185,6 +188,7 @@ export const main = async (source: SourceFence) => {
   const needsArgument = [
     "execute",
     "cad",
+    "cad-advance",
     "get",
     "cancel",
     "pause",
@@ -204,7 +208,7 @@ export const main = async (source: SourceFence) => {
         )
       : undefined;
   const operation =
-    command === "cad"
+    command === "cad" || command === "cad-advance"
       ? decodeOperationRequest(
           JSON.parse(await fs.readFile(argument!, "utf8")) as unknown
         )
@@ -216,9 +220,14 @@ export const main = async (source: SourceFence) => {
     submitOperation: async (clientId, input) =>
       (await connect()).submitOperation(clientId, input),
   };
+  const observedOperations: ObservedOperationPort = {
+    advanceOperation: async (clientId, input) =>
+      (await connect()).advanceOperation(clientId, input),
+  };
   if (command === "mcp") {
     await serveStdio(broker, {
       operations,
+      observedOperations,
       createCoordinatorPort: (clientId) =>
         createCoordinatorPort({
           broker,
@@ -243,6 +252,9 @@ export const main = async (source: SourceFence) => {
   switch (command) {
     case "cad":
       result = await operations.submitOperation(clientId, operation!);
+      break;
+    case "cad-advance":
+      result = await observedOperations.advanceOperation(clientId, operation!);
       break;
     case "coordinator":
       result = await coordinators!.execute(coordinatorRequest!);
