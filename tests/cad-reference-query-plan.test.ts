@@ -5,7 +5,6 @@ import test from "node:test";
 import { createCadRuntime } from "../src/cad";
 import {
   cadObservedReferenceQueryPlans,
-  cadReferenceQueryCandidateResolverSource,
   cadReferenceQueryPlan,
   cadReferenceQueryResolverSource,
   type CadReferenceQueryPlan,
@@ -27,8 +26,7 @@ const preparePlan = (
     definitions: plan.definitions,
     sources: plan.sources,
     typingSources: plan.typingSources,
-    buildWrapper: () =>
-      `${plan.componentSelection ? cadReferenceQueryCandidateResolverSource(plan) : cadReferenceQueryResolverSource(plan)}pass\n`,
+    buildWrapper: () => `${cadReferenceQueryResolverSource(plan)}pass\n`,
   };
   return createCadRuntime({ sourceRoot, methods: [method] }).prepare({
     operation: method.operation,
@@ -1102,7 +1100,7 @@ test("reference cardinality selects the exact count helper and filters stay sepa
   ]);
 });
 
-test("component references reuse the component selector's concrete candidate and filter plan", () => {
+test("component references reuse the component selector's concrete candidate and filter plan", async () => {
   const query = {
     kind: "component",
     instances: true,
@@ -1136,15 +1134,18 @@ test("component references reuse the component selector's concrete candidate and
       "def _component_target_instance_candidates",
       "def _component_scope_target",
       "def _component_position_reasons",
-      "_ENTITY_GEOMETRY_CYLINDER =",
+      "def _reference_query_query_for_plan",
+      '_entity_geometry_filter(filters["geometry"], ("cylinder",))',
     ],
     [
       "def _entity_query",
       "def _entity_candidates",
       "def _entity_reasons",
       "def _reference_query_filter_adjacency_reasons",
+      "_ENTITY_GEOMETRY_CYLINDER =",
     ]
   );
+  await admission.check(admission.prepare(prepared.request.code));
 });
 
 test("observed alias queries add only discovered filter plans and missing snapshots fail closed", async () => {
