@@ -290,12 +290,18 @@ const validateBatchReport = (
     value["steps"].length !== expanded.length ||
     value["steps"].some((step: unknown, index: number) => {
       const requestStep = record(expanded[index]) ? expanded[index] : null;
+      const requestOperation = requestStep?.["operation"];
       const requestExpectsFail = requestStep?.["expectFail"] === true;
       return (
         !record(step) ||
+        !requestStep ||
         typeof step["id"] !== "string" ||
         step["id"] !== expanded[index]?.id ||
-        step["operation"] !== expanded[index]?.operation ||
+        typeof step["operation"] !== "string" ||
+        !step["operation"] ||
+        typeof requestOperation !== "string" ||
+        !requestOperation ||
+        step["operation"] !== requestOperation ||
         (step["expectFail"] !== undefined &&
           typeof step["expectFail"] !== "boolean") ||
         (step["expectFail"] !== undefined &&
@@ -317,8 +323,15 @@ const validateBatchReport = (
         const expectsFail =
           record(expanded[index]) && expanded[index]["expectFail"] === true;
         const output = record(step["output"]) ? step["output"] : null;
+        const rollbackUnsafe =
+          expectsFail &&
+          !!output &&
+          (output["restored"] === false ||
+            output["rollbackVerified"] === false ||
+            object(output["result"])?.["restored"] === false);
         return (
           step["status"] !== "success" ||
+          rollbackUnsafe ||
           (!(expectsFail && expectedFailure(output)) &&
             (!output || output["success"] !== true || failedOutcome(output)))
         );
