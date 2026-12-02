@@ -1,7 +1,10 @@
 import { executeCapabilityInspection } from "../catalog/inspect";
 import type { BrokerPort, CoordinatorPort } from "../contracts";
 import { createCoordinatorDispatcher } from "../coordinators/dispatcher";
-import { executeBatchValidation } from "../coordinators/batch-validation";
+import {
+  executeBatchPreview,
+  executeBatchValidation,
+} from "../coordinators/batch-validation";
 import { executeDefinitionExpand } from "../coordinators/definition-expand";
 import { createDocumentStatusReadbackPort } from "./document-status-readback";
 
@@ -31,10 +34,24 @@ const batchValidationHandler = (
   }
 };
 
+const batchPreviewHandler = (
+  input: Parameters<typeof executeBatchPreview>[0]
+) => {
+  try {
+    return executeBatchPreview(input);
+  } catch (error) {
+    throw new TypeError(
+      error instanceof Error ? error.message : "Invalid batch invocation",
+      { cause: error }
+    );
+  }
+};
+
 export const createLocalCoordinatorPort = (): CoordinatorPort =>
   createCoordinatorDispatcher({
     "capabilities.inspect": capabilityHandler,
     "batch.validate": batchValidationHandler,
+    "batch.preview": batchPreviewHandler,
     "definition.expand": executeDefinitionExpand,
   });
 
@@ -51,6 +68,7 @@ export const createCoordinatorPort = (options: {
   return createCoordinatorDispatcher({
     "capabilities.inspect": capabilityHandler,
     "batch.validate": batchValidationHandler,
+    "batch.preview": batchPreviewHandler,
     "definition.expand": executeDefinitionExpand,
     "document.status.readback": (input) => statusReadback.read(input),
   });
