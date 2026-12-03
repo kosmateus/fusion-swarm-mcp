@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "success": true,
+  "operation": "batch.run",
+  "runId": "summary-fixture",
+  "requestHash": "9d9b8f0c35d939f83a8b61e817c2a95323753fc69fc105cb53ff5a627333c20f",
+  "request": {
+    "runId": "summary-fixture",
+    "operations": [
+      {
+        "id": "step-1",
+        "operation": "fixture.local",
+        "data": {}
+      },
+      {
+        "id": "step-2",
+        "operation": "fixture.local",
+        "data": {}
+      }
+    ]
+  },
+  "context": {},
+  "status": "success",
+  "reportPath": "/fixture/not-used",
+  "sequence": 0,
+  "steps": [
+    {
+      "id": "step-1",
+      "operation": "fixture.local",
+      "status": "success",
+      "output": {
+        "success": true,
+        "result": {
+          "value": 12,
+          "units": "mm",
+          "count": 0,
+          "passed": true,
+          "metadata": {
+            "excluded": "must not appear in the summary"
+          },
+          "geometry": "must not appear in the summary"
+        }
+      }
+    },
+    {
+      "id": "step-2",
+      "operation": "fixture.local",
+      "status": "success",
+      "output": {
+        "success": true,
+        "result": {
+          "passed": true,
+          "checkOutcome": "pass",
+          "metadata": {
+            "excluded": "must not appear in the summary"
+          }
+        }
+      }
+    }
+  ]
+}
