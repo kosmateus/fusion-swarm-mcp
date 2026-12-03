@@ -1,5 +1,7 @@
 export type {
   BrokerHashes,
+  ApplicationDocumentsDiscoveryExecutor,
+  ApplicationDocumentsDiscoveryInvocation,
   DispatchRequest,
   ExecutionOutcome,
   ExecutorPort,

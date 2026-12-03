@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFile, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -25,6 +26,7 @@ test("public fs-cli help is available without a broker, SDK execution or queue c
   assert.match(result.stdout, /Usage: fs-cli/);
   assert.match(result.stdout, /serve \[--start-paused\]/);
   assert.match(result.stdout, /execute REQUEST.json/);
+  assert.match(result.stdout, /discover-open-documents REQUEST_ID/);
   assert.equal(result.stderr, "");
 });
 
@@ -154,6 +156,7 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-cli-ipc-"));
   const lifetime = claimBrokerLifetime({ dir: directory, store: records });
   let dispatches = 0;
+  let discoveries = 0;
   const broker = await createBroker({
     snapshotStore: createSnapshotStore(directory),
     evidenceStore: createBrokerEvidenceStore(directory),
@@ -174,6 +177,26 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
         turn: { kind: "released" },
       }),
     },
+    applicationDocumentsDiscovery: {
+      execute: async ({ requestId }) => {
+        discoveries++;
+        return {
+          kind: "completed",
+          result: {
+            requestId,
+            documents: [
+              {
+                name: "Open design",
+                creationId: "creation-1",
+                fileId: "file-1",
+                version: 3,
+              },
+            ],
+          },
+          turn: { kind: "released" },
+        };
+      },
+    },
   });
   const server = await listenBrokerIpc(
     resolveBrokerIpcEndpoint(directory),
@@ -187,6 +210,11 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
           return broker.submit(
             message.clientId,
             decodeExecuteRequest(message.input)
+          );
+        case "discover-open-documents":
+          return broker.discoverOpenDocuments(
+            message.clientId,
+            message.input.requestId
           );
         case "get":
           return broker.get(message.clientId, message.input.requestId);
@@ -219,6 +247,60 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
     return JSON.parse(result.stdout) as Record<string, unknown>;
   };
   assert.equal((await run("status"))["unresolved"], 0);
+  assert.deepEqual(await run("discover-open-documents", "cli-discovery"), {
+    requestId: "cli-discovery",
+    documents: [
+      {
+        name: "Open design",
+        creationId: "creation-1",
+        fileId: "file-1",
+        version: 3,
+      },
+    ],
+  });
+  assert.equal(discoveries, 1);
+  const mcp = spawn(
+    process.execPath,
+    [
+      path.resolve(__dirname, "../../dist/cli/index.js"),
+      "mcp",
+      "--directory",
+      directory,
+    ],
+    { stdio: ["pipe", "pipe", "pipe"] }
+  );
+  const mcpOutput: Buffer[] = [];
+  const mcpDiagnostics: Buffer[] = [];
+  mcp.stdout.on("data", (chunk: Buffer) => mcpOutput.push(Buffer.from(chunk)));
+  mcp.stderr.on("data", (chunk: Buffer) =>
+    mcpDiagnostics.push(Buffer.from(chunk))
+  );
+  const mcpClosed = once(mcp, "close");
+  mcp.stdin.end(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "discover_open_documents",
+        arguments: { requestId: "cli-mcp-discovery" },
+      },
+    }) + "\n"
+  );
+  const [mcpCode] = (await mcpClosed) as [number | null, NodeJS.Signals | null];
+  const mcpStdout = Buffer.concat(mcpOutput).toString("utf8");
+  const mcpStderr = Buffer.concat(mcpDiagnostics).toString("utf8");
+  assert.equal(mcpCode, 0, mcpStderr);
+  assert.equal(mcpStderr, "");
+  const mcpReply = JSON.parse(mcpStdout) as {
+    result: { structuredContent: { requestId: string; documents: unknown[] } };
+  };
+  assert.equal(
+    mcpReply.result.structuredContent.requestId,
+    "cli-mcp-discovery"
+  );
+  assert.equal(mcpReply.result.structuredContent.documents.length, 1);
+  assert.equal(discoveries, 2);
   const request = path.join(directory, "request.json");
   fs.writeFileSync(
     request,

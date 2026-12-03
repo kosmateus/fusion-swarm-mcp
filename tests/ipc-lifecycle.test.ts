@@ -832,6 +832,7 @@ test(
     assert.deepEqual(Object.keys(client).sort(), [
       "cancel",
       "control",
+      "discoverOpenDocuments",
       "get",
       "status",
       "submit",
@@ -855,6 +856,33 @@ test(
       code: "IPC_OUTCOME_UNKNOWN",
     });
     assert.equal(received.length, 3);
+    response = {
+      requestId: "discovery-1",
+      documents: [
+        {
+          name: "Open design",
+          creationId: "creation-1",
+          fileId: "file-1",
+          version: 3,
+        },
+      ],
+    };
+    assert.deepEqual(
+      await client.discoverOpenDocuments("trusted-host-client", "discovery-1"),
+      response
+    );
+    assert.deepEqual(received[3], {
+      version: 1,
+      method: "discover-open-documents",
+      clientId: "trusted-host-client",
+      input: { requestId: "discovery-1" },
+    });
+    response = { requestId: "foreign-request", documents: [] };
+    await assert.rejects(
+      client.discoverOpenDocuments("trusted-host-client", "discovery-1"),
+      { code: "IPC_OUTCOME_UNKNOWN" }
+    );
+    assert.equal(received.length, 5);
 
     const twoCalls = await sendFrame(
       endpoint,
@@ -868,7 +896,7 @@ test(
     );
     assert.equal(
       received.length,
-      4,
+      6,
       "the second frame on one socket is never dispatched"
     );
   }
@@ -941,6 +969,20 @@ test(
     };
     assert.equal(submitReply.ok, false);
     assert.equal(submitReply.error?.code, "INVALID_REQUEST");
+    assert.equal(handled, 1);
+
+    const invalidDiscovery = await sendFrame(
+      endpoint,
+      Buffer.from(
+        '{"version":1,"method":"discover-open-documents","clientId":"client-1","input":{"requestId":"x","code":"pass","scope":"application"}}\n'
+      )
+    );
+    const discoveryReply = JSON.parse(invalidDiscovery.toString("utf8")) as {
+      ok: boolean;
+      error?: { code?: string };
+    };
+    assert.equal(discoveryReply.ok, false);
+    assert.equal(discoveryReply.error?.code, "INVALID_REQUEST");
     assert.equal(handled, 1);
 
     const incomplete = net.createConnection(endpoint);

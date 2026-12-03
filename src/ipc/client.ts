@@ -1,12 +1,15 @@
 import type {
-  BrokerSnapshot,
   BrokerPort,
+  BrokerSnapshot,
+  ApplicationDocumentsDiscoveryPort,
   JobState,
   JobView,
   JsonValue,
   OperationPort,
 } from "../contracts";
 import {
+  decodeApplicationDocumentsDiscoveryInput,
+  decodeApplicationDocumentsDiscoveryResult,
   decodeExecuteRequest,
   decodeOperationRequest,
   hostOperationRequestId,
@@ -43,7 +46,9 @@ export interface BrokerIpcClientOptions {
 }
 
 /** Typed client-side transport; it exposes no shell, path, or arbitrary RPC call. */
-export type BrokerIpcClient = BrokerPort & OperationPort;
+export type BrokerIpcClient = BrokerPort &
+  OperationPort &
+  ApplicationDocumentsDiscoveryPort;
 
 const fail = (code: string, message: string): WireError =>
   Object.assign(new Error(message), { code });
@@ -323,6 +328,12 @@ export const createBrokerIpcClient = (
       const decoded = decodeExecuteRequest(request);
       return call(clientId, "submit", decoded, (value) =>
         decodeJobView(value, decoded.requestId)
+      );
+    },
+    discoverOpenDocuments: (clientId, requestId) => {
+      const input = decodeApplicationDocumentsDiscoveryInput({ requestId });
+      return call(clientId, "discover-open-documents", input, (value) =>
+        decodeApplicationDocumentsDiscoveryResult(value, input.requestId)
       );
     },
     get: (clientId, requestId) => {

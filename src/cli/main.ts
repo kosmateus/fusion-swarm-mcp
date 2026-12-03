@@ -11,6 +11,7 @@ import { executeCapabilityProbe } from "../catalog/capability-probe";
 import { createBrokerSdkProbePort } from "../cad/capability-probe";
 import {
   decodeCoordinatorRequest,
+  decodeApplicationDocumentsDiscoveryInput,
   decodeExecuteRequest,
   decodeOperationRequest,
   type OperationPort,
@@ -39,6 +40,8 @@ const help = `Usage: fs-cli <command> [--directory PATH]
   execute REQUEST.json    Submit pinned Python (code, requestId, document)
   cad REQUEST.json        Submit operation/data for host-side CAD compilation
   get REQUEST_ID          Read this CLI client's request
+  discover-open-documents REQUEST_ID
+                           Read open Fusion document identities through the shared queue
   cancel REQUEST_ID       Cancel without replaying execution
   status                  Read queue status
   pause REQUEST_ID        Pause dispatch, idempotently
@@ -213,6 +216,7 @@ export const main = async (source: SourceFence) => {
       "mcp",
       "execute",
       "cad",
+      "discover-open-documents",
       "get",
       "cancel",
       "status",
@@ -225,6 +229,7 @@ export const main = async (source: SourceFence) => {
   const needsArgument = [
     "execute",
     "cad",
+    "discover-open-documents",
     "get",
     "cancel",
     "pause",
@@ -248,6 +253,10 @@ export const main = async (source: SourceFence) => {
       ? decodeOperationRequest(
           JSON.parse(await fs.readFile(argument!, "utf8")) as unknown
         )
+      : undefined;
+  const discoveryRequest =
+    command === "discover-open-documents"
+      ? decodeApplicationDocumentsDiscoveryInput({ requestId: argument })
       : undefined;
   let connection: ReturnType<typeof connectBroker> | undefined;
   const connect = () => (connection ??= connectBroker(directory));
@@ -306,6 +315,12 @@ export const main = async (source: SourceFence) => {
     }
     case "execute":
       result = await broker.submit(clientId, request!);
+      break;
+    case "discover-open-documents":
+      result = await broker.discoverOpenDocuments(
+        clientId,
+        discoveryRequest!.requestId
+      );
       break;
     case "get":
       result = await broker.get(clientId, argument!);

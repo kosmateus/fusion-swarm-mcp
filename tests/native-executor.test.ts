@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createCadRuntime } from "../src/cad";
+import { prepareApplicationDocumentsDiscovery } from "../src/cad/application-documents-discovery";
 import { createNativeExecutor } from "../src/runtime/native-executor";
 import { createNativeMcpClient } from "../src/native/mcp-client";
 import { prepareBrokerPhysicalGeneration } from "../src/native/physical-generation-broker";
@@ -189,6 +190,8 @@ test("real checker → private journal → Native protocol → Python → bound 
     admission,
     client,
     assertOwner: () => {},
+    brokerNonce: "fixture",
+    prepareApplicationDocumentsDiscovery,
   });
   const code =
     'import adsk.core\nprint(adsk.core.Application.get().activeDocument.name)\nglobals()["_mcp_" + "result"] = "caller-value"\n';
@@ -782,4 +785,41 @@ test("real checker → private journal → Native protocol → Python → bound 
     createHash("sha256").update(contextWire).digest("hex")
   );
   assert.notEqual(contextRecord.admissionHash, contextRecord.wireHash);
+
+  const discoveryRequestId = "application-documents-read";
+  const discoveryOutcome = await executor.discoverOpenDocuments({
+    jobId: `system:application-documents:${createHash("sha256")
+      .update(JSON.stringify(["discovery-client", discoveryRequestId]))
+      .digest("hex")}`,
+    clientId: "discovery-client",
+    requestId: discoveryRequestId,
+    brokerInstanceId: randomUUID(),
+    attemptId: randomUUID(),
+  });
+  assert.equal(discoveryOutcome.kind, "completed", errors);
+  if (discoveryOutcome.kind === "completed")
+    assert.deepEqual(discoveryOutcome.result, {
+      requestId: discoveryRequestId,
+      documents: [
+        {
+          name: "target-a",
+          creationId: "target-a",
+          fileId: "file-target-a",
+          version: 1,
+        },
+        {
+          name: "target-b",
+          creationId: "target-b",
+          fileId: "file-target-b",
+          version: 1,
+        },
+      ],
+    });
+  const discoveryWire = nativePayloads.at(-1)!;
+  assert.match(discoveryWire, /Application\.get\(\)/);
+  assert.match(discoveryWire, /application-documents\.v1/);
+  assert.doesNotMatch(
+    discoveryWire,
+    /\bexec\s*\(|\bcompile\s*\(|\.activate\s*\(|documents\.add|\.save\s*\(|\.close\s*\(/
+  );
 });

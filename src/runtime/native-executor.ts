@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type {
+  ApplicationDocumentsDiscoveryInvocation,
   DispatchRequest,
   ExecutionOutcome,
   ExecutorPort,
@@ -20,20 +21,29 @@ import type {
   PythonAdmissionCertificate,
 } from "../python";
 import { preparePinnedPython } from "./python";
-import { decodeNativeExecution } from "./execution-result";
+import {
+  decodeNativeApplicationDocuments,
+  decodeNativeExecution,
+} from "./execution-result";
 import { createWireCapture } from "./wire-capture";
 import type { ExecuteRequest } from "../contracts";
 
-interface ExecutionRecord {
+interface ExecutionRecordBase {
   version: 1;
   jobId: string;
   requestId: string;
   attempt: number;
   attemptId: string;
-  hashes: DispatchRequest["hashes"];
-  document: DispatchRequest["document"];
   binding: PhysicalTurnBinding;
   wireHash: string;
+  outcome?: TerminalExecution;
+  notDispatched?: true;
+}
+
+interface DocumentExecutionRecord extends ExecutionRecordBase {
+  kind?: "document";
+  hashes: DispatchRequest["hashes"];
+  document: DispatchRequest["document"];
   admissionHash?: string;
   admissionContext?: {
     readonly buildId: string;
@@ -41,9 +51,17 @@ interface ExecutionRecord {
     readonly operationInputHash?: string;
   };
   quarantinedCreationIds?: readonly string[];
-  outcome?: TerminalExecution;
-  notDispatched?: true;
 }
+
+interface ApplicationDocumentsDiscoveryRecord extends ExecutionRecordBase {
+  kind: "application-documents-discovery";
+  clientId: string;
+  brokerInstanceId: string;
+  sourceHash: string;
+}
+
+type ExecutionRecord =
+  DocumentExecutionRecord | ApplicationDocumentsDiscoveryRecord;
 
 const hash = (value: string | Uint8Array) =>
   createHash("sha256").update(value).digest("hex");
@@ -77,6 +95,14 @@ export const createNativeExecutor = (options: {
   admission: ReturnType<typeof createPythonAdmission>;
   assertOwner(): void;
   client?: ReturnType<typeof createNativeMcpClient>;
+  brokerNonce?: string;
+  prepareApplicationDocumentsDiscovery?: (input: {
+    readonly requestId: string;
+  }) => {
+    readonly code: string;
+    readonly sourceHash: string;
+    readonly wireHash: string;
+  };
   resolveAdmissionContext?: (input: PrepareRequest) => Promise<
     | {
         readonly buildId: string;
@@ -86,7 +112,12 @@ export const createNativeExecutor = (options: {
       }
     | undefined
   >;
-}): ExecutorPort & { needsPhysicalRefresh(): boolean } => {
+}): ExecutorPort & {
+  needsPhysicalRefresh(): boolean;
+  discoverOpenDocuments(
+    input: ApplicationDocumentsDiscoveryInvocation
+  ): Promise<ExecutionOutcome>;
+} => {
   const directory = path.join(options.directory, "native-execution");
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const stat = fs.lstatSync(directory);
@@ -246,6 +277,198 @@ export const createNativeExecutor = (options: {
     if (turn.kind === "released") releaseActive(record.jobId);
     pendingPhysicalTurn = turn.kind !== "released";
     return turn;
+  };
+
+  const discoverOpenDocuments = async (
+    input: ApplicationDocumentsDiscoveryInvocation
+  ): Promise<ExecutionOutcome> => {
+    const notStarted = (message: string): never => {
+      throw Object.assign(new Error(message), { notStarted: true });
+    };
+    options.assertOwner();
+    const preparedSource = options.prepareApplicationDocumentsDiscovery?.({
+      requestId: input.requestId,
+    });
+    if (
+      !preparedSource ||
+      typeof options.brokerNonce !== "string" ||
+      !options.brokerNonce ||
+      !/^[a-f0-9]{64}$/.test(preparedSource.sourceHash) ||
+      !/^[a-f0-9]{64}$/.test(preparedSource.wireHash) ||
+      hash(preparedSource.code) !== preparedSource.wireHash ||
+      !/^[a-f0-9-]{36}$/i.test(input.brokerInstanceId) ||
+      !/^[a-f0-9-]{36}$/i.test(input.attemptId) ||
+      typeof input.clientId !== "string" ||
+      !/^[\x21-\x7e]{1,256}$/.test(input.clientId) ||
+      typeof input.requestId !== "string" ||
+      !/^[\x21-\x7e]{1,256}$/.test(input.requestId) ||
+      input.jobId !==
+        `system:application-documents:${hash(
+          JSON.stringify([input.clientId, input.requestId])
+        )}`
+    )
+      return notStarted("Application discovery host proof is invalid");
+    if (dispatching)
+      return notStarted("Native executor already owns an SDK dispatch");
+
+    dispatching = true;
+    try {
+      const previous = readRecord(input.jobId);
+      if (previous) {
+        if (
+          previous.kind !== "application-documents-discovery" ||
+          previous.requestId !== input.requestId ||
+          previous.clientId !== input.clientId ||
+          previous.brokerInstanceId !== input.brokerInstanceId ||
+          previous.sourceHash !== preparedSource.sourceHash ||
+          previous.wireHash !== preparedSource.wireHash
+        )
+          return {
+            kind: "failed",
+            error: {
+              code: "APPLICATION_DISCOVERY_REQUEST_REUSED",
+              message:
+                "The discovery request ID was already used by another runtime or source",
+            },
+            turn: { kind: "released" },
+          };
+        if (previous.notDispatched) {
+          await recover();
+          return {
+            kind: "failed",
+            error: {
+              code: "APPLICATION_DISCOVERY_NOT_STARTED",
+              message: "The original discovery request was not started",
+            },
+            turn: { kind: "released" },
+          };
+        }
+        const turn = await turnFor(previous.binding);
+        pendingPhysicalTurn = turn.kind !== "released";
+        if (turn.kind === "released") releaseActive(previous.jobId);
+        if (previous.outcome && turn.kind === "released")
+          return { ...previous.outcome, turn };
+        return {
+          kind: "unknown",
+          reason:
+            "The original application discovery has no verified terminal receipt",
+          turn,
+        };
+      }
+
+      const recovered = await recover();
+      if (recovered.kind !== "released")
+        return {
+          kind: "unknown",
+          reason: "The preceding Native SDK turn is not proven released",
+          turn: recovered,
+        };
+      const code = preparedSource.code;
+      if (hash(code) !== preparedSource.wireHash)
+        return notStarted("Application discovery source changed");
+      const certificate = await options.admission.check(
+        options.admission.prepare(code)
+      );
+      options.assertOwner();
+      certificate.fence(code);
+      const attemptId = input.attemptId;
+      const binding = runtime.physical.bindApplicationDiscoveryTurn({
+        physicalRequestId: attemptId,
+        brokerNonce: options.brokerNonce,
+        brokerInstanceId: input.brokerInstanceId,
+        clientId: input.clientId,
+        requestId: input.requestId,
+        sourceHash: preparedSource.sourceHash,
+        wireHash: preparedSource.wireHash,
+      });
+      const record: ApplicationDocumentsDiscoveryRecord = {
+        version: 1,
+        kind: "application-documents-discovery",
+        jobId: input.jobId,
+        requestId: input.requestId,
+        clientId: input.clientId,
+        brokerInstanceId: input.brokerInstanceId,
+        attempt: 1,
+        attemptId,
+        sourceHash: preparedSource.sourceHash,
+        wireHash: preparedSource.wireHash,
+        binding,
+      };
+      const fence = () => {
+        certificate.fence(code);
+        if (hash(code) !== preparedSource.wireHash)
+          throw new Error("Native application discovery wire bytes changed");
+        options.assertOwner();
+      };
+      let intentWritten = false;
+      let outcome: TerminalExecution | undefined;
+      let notDispatched = false;
+      try {
+        const response = await runtime.physical.withPhysicalTurn(binding, () =>
+          client.execute(input.jobId, code, 125_000, () => {
+            options.assertOwner();
+            fence();
+            durable(recordFile(input.jobId), record, true);
+            durable(activeFile, { jobId: input.jobId });
+            outstanding = record;
+            intentWritten = true;
+          })
+        );
+        if (!intentWritten)
+          throw new Error(
+            "Native transport skipped its application-discovery dispatch fence"
+          );
+        const decoded = decodeNativeApplicationDocuments(response, {
+          sourceHash: preparedSource.sourceHash,
+          requestId: input.requestId,
+          pid: runtime.info().physicalRuntime.pid,
+        });
+        options.assertOwner();
+        durable(recordFile(input.jobId), { ...record, outcome: decoded });
+        outcome = decoded;
+      } catch (error) {
+        if (
+          error &&
+          typeof error === "object" &&
+          "notStarted" in error &&
+          error.notStarted === true
+        ) {
+          notDispatched = true;
+          const failure: TerminalExecution = {
+            kind: "failed",
+            error: {
+              code: "NATIVE_NOT_STARTED",
+              message:
+                "Native initialization or dispatch fencing failed before submission",
+            },
+          };
+          if (intentWritten) {
+            options.assertOwner();
+            durable(recordFile(input.jobId), {
+              ...record,
+              outcome: failure,
+              notDispatched: true,
+            });
+          }
+          outcome = failure;
+        }
+      }
+      const turn: PhysicalTurn = notDispatched
+        ? { kind: "released" }
+        : await turnFor(binding);
+      pendingPhysicalTurn = true;
+      if (intentWritten && turn.kind === "released") releaseActive(input.jobId);
+      pendingPhysicalTurn = turn.kind !== "released";
+      if (outcome && turn.kind === "released") return { ...outcome, turn };
+      return {
+        kind: "unknown",
+        reason:
+          "Native application discovery lacks a bound terminal receipt or SDK release",
+        turn,
+      };
+    } finally {
+      dispatching = false;
+    }
   };
 
   return {
@@ -465,6 +688,7 @@ export const createNativeExecutor = (options: {
         dispatching = false;
       }
     },
+    discoverOpenDocuments,
     recover,
     reconcile: async (input) => {
       options.assertOwner();
@@ -477,6 +701,7 @@ export const createNativeExecutor = (options: {
           : await recover();
       if (
         !record ||
+        record.kind === "application-documents-discovery" ||
         record.requestId !== input.requestId ||
         record.attempt !== attempt.attempt ||
         record.attemptId !== attempt.attemptId ||
