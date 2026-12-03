@@ -7,6 +7,7 @@ const coreNames = new Set([
   "requestidentity",
   "request-identity",
   "reference-worker",
+  "reference-layout",
   "scheduler",
   "session",
   "state",
