@@ -46,3 +46,59 @@ test("UI observation contract cannot reach host or native adapters", () => {
     []
   );
 });
+
+test("reference computation and its port cannot depend on process, CAD or Native adapters", () => {
+  for (const source of [
+    "coordinators/reference-worker/index.ts",
+    "coordinators/reference-worker/contracts.ts",
+    "coordinators/reference-worker/diagnostic.ts",
+  ]) {
+    for (const target of [
+      "python/reference/local-worker.ts",
+      "composition/reference-worker.ts",
+      "native/normal-native-runtime.ts",
+      "cad/compiler.ts",
+      "transport/client.ts",
+    ]) {
+      assert.ok(
+        findBoundaryViolations({
+          [source]: [target],
+          [target]: [],
+        }).some((entry) => entry.source === source && entry.target === target)
+      );
+    }
+  }
+});
+
+test("reference process, interpreter and platform adapters cannot reach composition or sibling adapters", () => {
+  for (const source of [
+    "python/reference/local-worker.ts",
+    "python/reference/interpreter.ts",
+    "python/reference/platform.ts",
+  ]) {
+    for (const target of [
+      "composition/reference-worker.ts",
+      "runtime/broker.ts",
+      "native/normal-native-runtime.ts",
+      "transport/client.ts",
+      "ipc/protocol.ts",
+    ]) {
+      assert.ok(
+        findBoundaryViolations({
+          [source]: [target],
+          [target]: [],
+        }).some((entry) => entry.source === source && entry.target === target)
+      );
+    }
+  }
+  assert.deepEqual(
+    findBoundaryViolations({
+      "composition/reference-worker.ts": ["python/reference/local-worker.ts"],
+      "python/reference/local-worker.ts": [
+        "coordinators/reference-worker/contracts.ts",
+      ],
+      "coordinators/reference-worker/contracts.ts": [],
+    }),
+    []
+  );
+});

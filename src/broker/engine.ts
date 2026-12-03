@@ -72,6 +72,8 @@ export interface BrokerOptions {
   readonly evidenceStore: BrokerEvidenceStore;
   readonly executor: ExecutorPort;
   readonly prepareConcurrency?: number;
+  /** Hold dispatch and restored-job admission until an explicit resume. */
+  readonly startPaused?: boolean;
 }
 
 /** One durable queue and one physical execution slot; preparation is parallel. */
@@ -91,7 +93,7 @@ export const createBroker = async (
     instanceId: randomUUID(),
     generation: 0,
     nextQueueOrder: 0,
-    paused: false,
+    paused: options.startPaused ?? false,
     controls: {},
     jobs: {},
   };
@@ -106,6 +108,7 @@ export const createBroker = async (
       instanceId: randomUUID(),
       generation: state.generation + 1,
     };
+  if (options.startPaused) state = { ...state, paused: true };
   const requests = new Map<string, ExecuteRequest>();
   const prepared = new Map<string, PreparedJob>();
   const quarantined = new Map<
@@ -164,6 +167,7 @@ export const createBroker = async (
       throw error;
     }
   };
+  if (restored === null && options.startPaused) commit(state);
 
   const updateJob = (id: string, change: Partial<StoredJob>): BrokerState => {
     const job = state.jobs[id];
@@ -739,10 +743,23 @@ export const createBroker = async (
   });
   wakeScheduler = () => scheduler.wakeup();
 
+  const deferredRestoredPreparations = new Set<string>();
+  const startPreparation = (job: StoredJob): void => {
+    void trackOperation(() => execution.prepareJob(job)).catch(() => {});
+  };
   for (const job of Object.values(state.jobs)) {
-    if (job.state === "preparing")
-      void trackOperation(() => execution.prepareJob(job)).catch(() => {});
+    if (job.state !== "preparing") continue;
+    if (options.startPaused && restored !== null)
+      deferredRestoredPreparations.add(job.id);
+    else startPreparation(job);
   }
+  const resumeRestoredPreparations = (): void => {
+    for (const id of deferredRestoredPreparations) {
+      deferredRestoredPreparations.delete(id);
+      const job = getJob(id);
+      if (job.state === "preparing") startPreparation(job);
+    }
+  };
 
   const findOwned = (clientId: string, requestId: string): StoredJob => {
     const job = Object.values(state.jobs).find(
@@ -976,6 +993,7 @@ export const createBroker = async (
         controls,
       };
       commit(next);
+      if (action === "resume") resumeRestoredPreparations();
       scheduler.wakeup();
       return makeSnapshot();
     },

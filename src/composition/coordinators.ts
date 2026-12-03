@@ -1,5 +1,13 @@
+import { constants as fsConstants } from "node:fs";
+import { createHash } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { executeCapabilityInspection } from "../catalog/inspect";
 import type { BrokerPort, CoordinatorPort } from "../contracts";
+import {
+  executeBatchSummary,
+  type BatchSummaryFilePort,
+} from "../coordinators/batch-summary";
 import { createCoordinatorDispatcher } from "../coordinators/dispatcher";
 import {
   executeBatchPreview,
@@ -7,7 +15,30 @@ import {
 } from "../coordinators/batch-validation";
 import { executeDefinitionExpand } from "../coordinators/definition-expand";
 import { executeDefinitionInspection } from "../coordinators/definition-inspect";
+import { executeBrepBaselineInspection } from "../coordinators/brep-baseline-inspect";
 import { createDocumentStatusReadbackPort } from "./document-status-readback";
+import { createBrepBaselineInspectionPort } from "./brep-baseline-inspection";
+
+const batchSummaryFiles: BatchSummaryFilePort = {
+  resolve: (reportPath) => path.resolve(reportPath),
+  readdir: (reportPath) => fs.readdir(reportPath),
+  readFile: async (reportPath, name) => {
+    const file = await fs.open(
+      path.join(reportPath, name),
+      fsConstants.O_RDONLY | fsConstants.O_NONBLOCK
+    );
+    try {
+      if (!(await file.stat()).isFile())
+        throw new Error("Batch report entry must be a regular file");
+      return await file.readFile("utf8");
+    } finally {
+      await file.close();
+    }
+  },
+};
+
+const batchSummaryDigest = (text: string) =>
+  createHash("sha256").update(text).digest("hex");
 
 const capabilityHandler = (
   input: Parameters<typeof executeCapabilityInspection>[0]
@@ -48,6 +79,23 @@ const batchPreviewHandler = (
   }
 };
 
+const batchSummaryHandler = async (input: unknown) => {
+  try {
+    return await executeBatchSummary(
+      input,
+      batchSummaryFiles,
+      batchSummaryDigest
+    );
+  } catch (error) {
+    throw new TypeError(
+      error instanceof Error
+        ? error.message
+        : "Invalid batch summary invocation",
+      { cause: error }
+    );
+  }
+};
+
 const definitionInspectionHandler = (
   input: Parameters<typeof executeDefinitionInspection>[0]
 ) => {
@@ -63,13 +111,19 @@ const definitionInspectionHandler = (
   }
 };
 
+const brepBaselineInspectionHandler = (
+  input: Parameters<typeof executeBrepBaselineInspection>[0]
+) => executeBrepBaselineInspection(input, createBrepBaselineInspectionPort());
+
 export const createLocalCoordinatorPort = (): CoordinatorPort =>
   createCoordinatorDispatcher({
     "capabilities.inspect": capabilityHandler,
     "batch.validate": batchValidationHandler,
     "batch.preview": batchPreviewHandler,
+    "batch.summary": batchSummaryHandler,
     "definition.expand": executeDefinitionExpand,
     "definition.inspect": definitionInspectionHandler,
+    "measure.baseline.inspect": brepBaselineInspectionHandler,
   });
 
 export const createCoordinatorPort = (options: {
@@ -86,8 +140,10 @@ export const createCoordinatorPort = (options: {
     "capabilities.inspect": capabilityHandler,
     "batch.validate": batchValidationHandler,
     "batch.preview": batchPreviewHandler,
+    "batch.summary": batchSummaryHandler,
     "definition.expand": executeDefinitionExpand,
     "definition.inspect": definitionInspectionHandler,
+    "measure.baseline.inspect": brepBaselineInspectionHandler,
     "document.status.readback": (input) => statusReadback.read(input),
   });
 };
