@@ -72,6 +72,7 @@ export interface BrokerOptions {
   readonly evidenceStore: BrokerEvidenceStore;
   readonly executor: ExecutorPort;
   readonly prepareConcurrency?: number;
+  readonly startPaused?: boolean;
 }
 
 /** One durable queue and one physical execution slot; preparation is parallel. */
@@ -91,7 +92,7 @@ export const createBroker = async (
     instanceId: randomUUID(),
     generation: 0,
     nextQueueOrder: 0,
-    paused: false,
+    paused: options.startPaused ?? false,
     controls: {},
     jobs: {},
   };
@@ -106,6 +107,7 @@ export const createBroker = async (
       instanceId: randomUUID(),
       generation: state.generation + 1,
     };
+  if (options.startPaused) state = { ...state, paused: true };
   const requests = new Map<string, ExecuteRequest>();
   const prepared = new Map<string, PreparedJob>();
   const quarantined = new Map<
@@ -164,6 +166,7 @@ export const createBroker = async (
       throw error;
     }
   };
+  if (restored === null && options.startPaused) commit(state);
 
   const updateJob = (id: string, change: Partial<StoredJob>): BrokerState => {
     const job = state.jobs[id];

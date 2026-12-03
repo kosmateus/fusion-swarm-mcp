@@ -31,12 +31,14 @@ const directory = (t: TestContext): string => {
 const fileBackedBroker = (
   dir: string,
   executor: ExecutorPort,
-  snapshotStore: SnapshotStorePort = createSnapshotStore(dir)
+  snapshotStore: SnapshotStorePort = createSnapshotStore(dir),
+  startPaused = false
 ) => {
   return createBroker({
     snapshotStore,
     evidenceStore: createBrokerEvidenceStore(dir),
     executor,
+    startPaused,
   });
 };
 
@@ -893,6 +895,285 @@ test("cancel only settles work that has not crossed dispatch", async (t) => {
     (await broker.submit("client", request("cancel-me"))).state,
     "cancelled"
   );
+});
+
+test("startPaused gates fresh preparing and queued jobs until explicit resume", async (t) => {
+  const dir = directory(t);
+  const snapshotStore = createSnapshotStore(dir);
+  let releasePreparation!: () => void;
+  let preparationStarted!: () => void;
+  const preparationGate = new Promise<void>((resolve) => {
+    releasePreparation = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    preparationStarted = resolve;
+  });
+  const executor = fakeExecutor({
+    prepare: async (input) => {
+      preparationStarted();
+      await preparationGate;
+      return new TextEncoder().encode(input.request.code);
+    },
+  });
+  const broker = await fileBackedBroker(dir, executor, snapshotStore, true);
+  assert.equal((await broker.status()).paused, true);
+  assert.equal(
+    JSON.parse(snapshotStore.restore() ?? "null").paused,
+    true,
+    "the fresh startup gate is persisted before scheduling"
+  );
+
+  const submitted = broker.submit("owner", request("fresh-start-paused"));
+  await started;
+  assert.equal(
+    (await broker.get("owner", "fresh-start-paused")).state,
+    "preparing"
+  );
+  assert.equal(executor.dispatches.length, 0);
+
+  releasePreparation();
+  assert.equal((await submitted).state, "queued");
+  assert.equal((await broker.status()).paused, true);
+  assert.equal(JSON.parse(snapshotStore.restore() ?? "null").paused, true);
+  assert.equal(executor.dispatches.length, 0);
+
+  await broker.control("resume", "resume-fresh-start-paused");
+  await waitState(broker, "owner", "fresh-start-paused", "succeeded");
+  assert.equal(executor.dispatches.length, 1);
+});
+
+test("startPaused restores a preparing job without dispatch until explicit resume", async (t) => {
+  const dir = directory(t);
+  const diskSnapshot = createSnapshotStore(dir);
+  let preparingSnapshot: string | null = null;
+  const snapshotStore: SnapshotStorePort = {
+    restore: () => diskSnapshot.restore(),
+    commit: (serialized) => {
+      const snapshot = JSON.parse(serialized) as {
+        jobs: Record<string, { state: string }>;
+      };
+      if (
+        preparingSnapshot === null &&
+        Object.values(snapshot.jobs).some((job) => job.state === "preparing")
+      )
+        preparingSnapshot = serialized;
+      diskSnapshot.commit(serialized);
+    },
+  };
+  let releasePreparation!: () => void;
+  let preparationStarted!: () => void;
+  const preparationGate = new Promise<void>((resolve) => {
+    releasePreparation = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    preparationStarted = resolve;
+  });
+  const firstExecutor = fakeExecutor({
+    prepare: async (input) => {
+      preparationStarted();
+      await preparationGate;
+      return new TextEncoder().encode(input.request.code);
+    },
+  });
+  const firstBroker = await createBroker({
+    snapshotStore,
+    evidenceStore: createBrokerEvidenceStore(dir),
+    executor: firstExecutor,
+  });
+  const submitted = firstBroker.submit("owner", request("restored-preparing"));
+  await started;
+  assert.equal(
+    (await firstBroker.get("owner", "restored-preparing")).state,
+    "preparing"
+  );
+  assert.ok(preparingSnapshot);
+  const draining = firstBroker.internal.shutdown();
+  releasePreparation();
+  await submitted;
+  await draining;
+  assert.equal(firstExecutor.dispatches.length, 0);
+
+  const restoredSnapshot = JSON.parse(preparingSnapshot!) as {
+    paused: boolean;
+    jobs: Record<string, { state: string }>;
+  };
+  assert.equal(restoredSnapshot.paused, false);
+  assert.ok(
+    Object.values(restoredSnapshot.jobs).some(
+      (job) => job.state === "preparing"
+    )
+  );
+  diskSnapshot.commit(preparingSnapshot!);
+
+  let releaseRestoredPreparation!: () => void;
+  let restoredPreparationStarted!: () => void;
+  const restoredPreparationGate = new Promise<void>((resolve) => {
+    releaseRestoredPreparation = resolve;
+  });
+  const restoredStarted = new Promise<void>((resolve) => {
+    restoredPreparationStarted = resolve;
+  });
+  const restoredExecutor = fakeExecutor({
+    prepare: async (input) => {
+      restoredPreparationStarted();
+      await restoredPreparationGate;
+      return new TextEncoder().encode(input.request.code);
+    },
+  });
+  const restored = await fileBackedBroker(
+    dir,
+    restoredExecutor,
+    diskSnapshot,
+    true
+  );
+  await restoredStarted;
+  assert.equal((await restored.status()).paused, true);
+  assert.equal(
+    (await restored.get("owner", "restored-preparing")).state,
+    "preparing"
+  );
+  assert.equal(JSON.parse(diskSnapshot.restore() ?? "null").paused, true);
+  assert.equal(restoredExecutor.dispatches.length, 0);
+
+  releaseRestoredPreparation();
+  await waitState(restored, "owner", "restored-preparing", "queued");
+  assert.equal(restoredExecutor.dispatches.length, 0);
+  await restored.control("resume", "resume-restored-preparing");
+  await waitState(restored, "owner", "restored-preparing", "succeeded");
+  assert.equal(restoredExecutor.dispatches.length, 1);
+});
+
+test("startPaused overrides an unpaused restored queued snapshot", async (t) => {
+  const dir = directory(t);
+  const snapshotStore = createSnapshotStore(dir);
+  const firstExecutor = fakeExecutor();
+  const first = await fileBackedBroker(dir, firstExecutor, snapshotStore);
+  await first.control("pause", "pause-before-restore");
+  await first.submit("owner", request("restored-queued"));
+  await waitState(first, "owner", "restored-queued", "queued");
+  await first.internal.shutdown();
+  assert.equal(firstExecutor.dispatches.length, 0);
+
+  const stored = JSON.parse(snapshotStore.restore() ?? "null") as {
+    paused: boolean;
+  };
+  assert.equal(stored.paused, true);
+  snapshotStore.commit(JSON.stringify({ ...stored, paused: false }));
+
+  const restoredExecutor = fakeExecutor();
+  const restored = await fileBackedBroker(
+    dir,
+    restoredExecutor,
+    snapshotStore,
+    true
+  );
+  assert.equal((await restored.status()).paused, true);
+  await waitState(restored, "owner", "restored-queued", "queued");
+  assert.equal(restoredExecutor.dispatches.length, 0);
+  assert.equal(JSON.parse(snapshotStore.restore() ?? "null").paused, true);
+
+  await restored.control("resume", "resume-restored-queued");
+  await waitState(restored, "owner", "restored-queued", "succeeded");
+  assert.equal(restoredExecutor.dispatches.length, 1);
+});
+
+test("startup pause preserves exact cancellation and its restored terminal state", async (t) => {
+  const dir = directory(t);
+  const snapshotStore = createSnapshotStore(dir);
+  const firstExecutor = fakeExecutor();
+  const first = await fileBackedBroker(dir, firstExecutor, snapshotStore, true);
+  await first.submit("owner", request("cancel-after-start-pause"));
+  await first.submit("owner", request("keep-after-start-pause"));
+  await waitState(first, "owner", "cancel-after-start-pause", "queued");
+  await waitState(first, "owner", "keep-after-start-pause", "queued");
+  assert.equal((await first.status()).paused, true);
+  assert.equal(firstExecutor.dispatches.length, 0);
+
+  assert.equal(
+    (await first.cancel("owner", "cancel-after-start-pause")).state,
+    "cancelled"
+  );
+  assert.equal(
+    (await first.get("owner", "keep-after-start-pause")).state,
+    "queued"
+  );
+  await first.internal.shutdown();
+
+  const restartedExecutor = fakeExecutor();
+  const restarted = await fileBackedBroker(
+    dir,
+    restartedExecutor,
+    snapshotStore
+  );
+  assert.equal((await restarted.status()).paused, true);
+  assert.equal(
+    (await restarted.get("owner", "cancel-after-start-pause")).state,
+    "cancelled"
+  );
+  await waitState(restarted, "owner", "keep-after-start-pause", "queued");
+  assert.equal(restartedExecutor.dispatches.length, 0);
+
+  await restarted.control("resume", "resume-after-start-pause-cancel");
+  await waitState(restarted, "owner", "keep-after-start-pause", "succeeded");
+  assert.equal(
+    (await restarted.get("owner", "cancel-after-start-pause")).state,
+    "cancelled"
+  );
+  assert.deepEqual(
+    restartedExecutor.dispatches.map((dispatch) => dispatch.requestId),
+    ["keep-after-start-pause"]
+  );
+});
+
+test("startup pause preserves UNKNOWN quarantine without replay or reconciliation", async (t) => {
+  const dir = directory(t);
+  let reconcileCalls = 0;
+  const firstExecutor = fakeExecutor({
+    execute: async () => ({
+      kind: "unknown",
+      reason: "The execution reply was lost",
+      turn: { kind: "released" },
+    }),
+    reconcile: async () => {
+      reconcileCalls++;
+      throw new Error("UNKNOWN must not be reconciled automatically");
+    },
+  });
+  const first = await fileBackedBroker(dir, firstExecutor);
+  await first.submit("owner", request("unknown-start-pause", "unknown-target"));
+  await waitState(
+    first,
+    "owner",
+    "unknown-start-pause",
+    "needs_reconciliation"
+  );
+  await first.internal.shutdown();
+
+  const restartedExecutor = fakeExecutor({
+    reconcile: async () => {
+      reconcileCalls++;
+      throw new Error("UNKNOWN must not be reconciled automatically");
+    },
+  });
+  const restarted = await fileBackedBroker(
+    dir,
+    restartedExecutor,
+    createSnapshotStore(dir),
+    true
+  );
+  assert.equal((await restarted.status()).paused, true);
+  assert.equal(
+    (await restarted.get("owner", "unknown-start-pause")).state,
+    "needs_reconciliation"
+  );
+  const denied = await restarted.submit(
+    "owner",
+    request("retry-unknown-start-pause", "unknown-target")
+  );
+  assert.equal(denied.state, "failed");
+  assert.equal(denied.error?.code, "DOCUMENT_REQUIRES_UNLOCK");
+  assert.equal(restartedExecutor.dispatches.length, 0);
+  assert.equal(reconcileCalls, 0);
 });
 
 test("shutdown drains preparation and prevents writes after store ownership release", async (t) => {
