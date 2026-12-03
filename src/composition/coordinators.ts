@@ -13,6 +13,8 @@ import {
   executeBatchPreview,
   executeBatchValidation,
 } from "../coordinators/batch-validation";
+import { executeDefinitionExpand } from "../coordinators/definition-expand";
+import { executeDefinitionInspection } from "../coordinators/definition-inspect";
 import { createDocumentStatusReadbackPort } from "./document-status-readback";
 
 const batchSummaryFiles: BatchSummaryFilePort = {
@@ -92,12 +94,29 @@ const batchSummaryHandler = async (input: unknown) => {
   }
 };
 
+const definitionInspectionHandler = (
+  input: Parameters<typeof executeDefinitionInspection>[0]
+) => {
+  try {
+    return executeDefinitionInspection(input);
+  } catch (error) {
+    throw new TypeError(
+      error instanceof Error
+        ? error.message
+        : "Invalid definition inspection invocation",
+      { cause: error }
+    );
+  }
+};
+
 export const createLocalCoordinatorPort = (): CoordinatorPort =>
   createCoordinatorDispatcher({
     "capabilities.inspect": capabilityHandler,
     "batch.validate": batchValidationHandler,
     "batch.preview": batchPreviewHandler,
     "batch.summary": batchSummaryHandler,
+    "definition.expand": executeDefinitionExpand,
+    "definition.inspect": definitionInspectionHandler,
   });
 
 export const createCoordinatorPort = (options: {
@@ -115,6 +134,8 @@ export const createCoordinatorPort = (options: {
     "batch.validate": batchValidationHandler,
     "batch.preview": batchPreviewHandler,
     "batch.summary": batchSummaryHandler,
+    "definition.expand": executeDefinitionExpand,
+    "definition.inspect": definitionInspectionHandler,
     "document.status.readback": (input) => statusReadback.read(input),
   });
 };
