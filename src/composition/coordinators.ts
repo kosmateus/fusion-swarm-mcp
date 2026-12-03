@@ -22,6 +22,7 @@ import { executeBrepBaselineInspection } from "../coordinators/brep-baseline-ins
 import { createDocumentStatusReadbackPort } from "./document-status-readback";
 import { createBrepBaselineInspectionPort } from "./brep-baseline-inspection";
 import { createDrawingArtifactsPort } from "../persistence/drawing-artifacts";
+import { createReferenceCompareHandler } from "./reference-compare";
 import { executeReferenceLayout } from "../coordinators/reference-layout";
 import { createReferenceWorker } from "./reference-worker";
 
@@ -143,6 +144,9 @@ const drawingExportHandler = (
   }
 };
 
+const referenceCompareHandler = () =>
+  createReferenceCompareHandler(createReferenceWorker());
+
 export const createLocalCoordinatorPort = (): CoordinatorPort =>
   createCoordinatorDispatcher({
     "capabilities.inspect": capabilityHandler,
@@ -153,6 +157,7 @@ export const createLocalCoordinatorPort = (): CoordinatorPort =>
     "definition.inspect": definitionInspectionHandler,
     "measure.baseline.inspect": brepBaselineInspectionHandler,
     "drawing.export": drawingExportHandler,
+    "reference.compare": referenceCompareHandler(),
     "reference.layout": (input) =>
       executeReferenceLayout(input, createReferenceWorker()),
     "reference.calibrate": referenceCalibrationHandler,
@@ -181,5 +186,6 @@ export const createCoordinatorPort = (options: {
       executeReferenceLayout(input, createReferenceWorker()),
     "reference.calibrate": referenceCalibrationHandler,
     "document.status.readback": (input) => statusReadback.read(input),
+    "reference.compare": referenceCompareHandler(),
   });
 };
