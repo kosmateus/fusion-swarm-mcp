@@ -339,6 +339,32 @@ test("runtime composition may wire concrete storage", async () => {
   );
 });
 
+test("reference core cannot import filesystem but its composition root may", async () => {
+  const eslint = new ESLint({ cwd: projectRoot });
+  const source =
+    'import path from "node:path"; export const root = path.resolve("owned");';
+  for (const filePath of [
+    "src/coordinators/reference-worker/index.ts",
+    "src/coordinators/reference-layout.ts",
+  ]) {
+    const [core] = await eslint.lintText(source, { filePath });
+    assert.ok(
+      core.messages.some(
+        (message) => message.ruleId === "quality/no-core-storage-import"
+      )
+    );
+  }
+  const [composition] = await eslint.lintText(source, {
+    filePath: "src/composition/reference-worker.ts",
+  });
+  assert.deepEqual(
+    composition.messages.filter(
+      (message) => message.ruleId === "quality/no-core-storage-import"
+    ),
+    []
+  );
+});
+
 test("architecture rule rejects import forms Madge cannot resolve statically", async () => {
   const eslint = new ESLint({ cwd: projectRoot });
   const [dynamicImport] = await eslint.lintText(

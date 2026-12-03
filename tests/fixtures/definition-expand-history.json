@@ -1,0 +1,151 @@
+{
+  "oracle": {
+    "runtimeSourceSHA": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+    "methodSource": "src/composition/batch.ts:definitionInspect"
+  },
+  "input": {
+    "formatVersion": 1,
+    "runId": "definition-expand-oracle",
+    "mode": "preview",
+    "maxExpansion": 20,
+    "definitions": {
+      "listKind": {
+        "inputs": ["kind"],
+        "operations": [
+          {
+            "id": "read",
+            "operation": "entity.list",
+            "data": {
+              "kind": {
+                "$input": "kind"
+              }
+            },
+            "onExisting": "reuse"
+          }
+        ],
+        "outputs": {
+          "entities": {
+            "$ref": "read.result.entities"
+          }
+        }
+      }
+    },
+    "operations": [
+      {
+        "id": "kinds",
+        "forEach": ["body", "component"],
+        "as": "kind",
+        "index": "offset",
+        "operations": [
+          {
+            "id": "query",
+            "use": "listKind",
+            "inputs": {
+              "kind": {
+                "$local": "kind"
+              }
+            }
+          }
+        ],
+        "outputs": {
+          "result": {
+            "$ref": "query.outputs.entities"
+          }
+        }
+      }
+    ],
+    "outputs": {
+      "entities": {
+        "$ref": "kinds.outputs"
+      }
+    },
+    "reportPath": "/tmp/opencode/definition-expand-must-not-be-written"
+  },
+  "output": {
+    "success": true,
+    "errors": [],
+    "operations": [
+      {
+        "data": {
+          "kind": "body"
+        },
+        "id": "scope_5_kinds_1_0_5_query_4_read",
+        "onExisting": "reuse",
+        "operation": "entity.list"
+      },
+      {
+        "data": {
+          "kind": "component"
+        },
+        "id": "scope_5_kinds_1_1_5_query_4_read",
+        "onExisting": "reuse",
+        "operation": "entity.list"
+      }
+    ],
+    "exports": {
+      "entities": [
+        {
+          "result": {
+            "$ref": "scope_5_kinds_1_0_5_query_4_read.result.entities"
+          }
+        },
+        {
+          "result": {
+            "$ref": "scope_5_kinds_1_1_5_query_4_read.result.entities"
+          }
+        }
+      ]
+    },
+    "atomic": {
+      "effective": true
+    },
+    "plan": {
+      "steps": 2,
+      "backendCalls": 2,
+      "timeBudgetMs": 180000,
+      "mutations": 0,
+      "nodes": 7,
+      "maxExpansion": 20,
+      "expandedBytes": 962,
+      "maxExpandedBytes": 33554432,
+      "scopes": [
+        {
+          "id": "scope_5_kinds_1_0_5_query_4_read",
+          "path": ["kinds", "0", "query", "read"]
+        },
+        {
+          "id": "scope_5_kinds_1_1_5_query_4_read",
+          "path": ["kinds", "1", "query", "read"]
+        }
+      ]
+    },
+    "checks": [
+      "JSON structure",
+      "known operations",
+      "required and known input fields",
+      "unique IDs",
+      "reference syntax and ordering",
+      "reference cycles",
+      "parameter substitution"
+    ],
+    "limitations": [
+      "Offline checks cover outer operation keys/required fields and step/reference structure only; nested schemas/types, conditional fields, units, geometry, entity existence, solver behavior and output reference paths are not verified.",
+      "No rollback. Exceptions and unsuccessful mutations may have changed Fusion; inspect before any new run.",
+      "Replay trusts local successful reports, not current model state. CAD CLI --doc accepts open-document names, not file IDs; use doc status to compare actual identity separately. Name-based replay cannot detect document replacement.",
+      "reportPath is a local directory of immutable JSON snapshots. Stale locks require operator inspection; do not use network filesystems."
+    ],
+    "operation": "definition.expand",
+    "status": "pass",
+    "mutated": false,
+    "documentIdentity": null,
+    "associativity": "snapshot",
+    "units": "inherited from leaf operations",
+    "frame": "per-step component/sketch",
+    "provenance": {
+      "sourceHash": "df0e4e1dcacc5f14fb531ccb8762d065f8866bbdb43721aa52c36f9c18fcfbdf",
+      "formatVersion": 1
+    },
+    "definitions": ["listKind"],
+    "warnings": ["Offline expansion is not native model acceptance."]
+  }
+}

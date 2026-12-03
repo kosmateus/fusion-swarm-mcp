@@ -8,7 +8,7 @@ on:
 jobs:
   bootstrap:
     name: CI gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -19,6 +19,15 @@ jobs:
         with:
           node-version: 24.15.0
       - run: npm ci
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare private local-reference test interpreter
+        run: |
+          python3 -m venv "$RUNNER_TEMP/reference-python"
+          "$RUNNER_TEMP/reference-python/bin/python" -m pip install -r scripts/reference/requirements.txt
+          echo "REFERENCE_TEST_PYTHON=$RUNNER_TEMP/reference-python/bin/python" >> "$GITHUB_ENV"
+          echo "FMCAD_REFERENCE_PYTHON=$RUNNER_TEMP/reference-python/bin/python" >> "$GITHUB_ENV"
       - run: npm run bootstrap:python
         env:
           GITHUB_TOKEN: ${{ github.token }}

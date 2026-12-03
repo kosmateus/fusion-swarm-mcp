@@ -1,0 +1,17 @@
+{
+  "runtimeSourceSHA": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+  "operation": "measure.baseline.inspect",
+  "present": {
+    "success": true,
+    "status": "pass",
+    "precision": "exact",
+    "limitations": [
+      "Integrity and manifest were verified offline; this does not qualify native Fusion serialization or geometry."
+    ]
+  },
+  "missing": {
+    "success": false,
+    "status": "missing",
+    "precision": "exact"
+  }
+}

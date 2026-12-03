@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "success": true,
+  "status": "notEvaluated",
+  "operation": "reference.layout",
+  "documentIdentity": null,
+  "result": {
+    "original": {
+      "path": "source.png",
+      "status": "CONFIRMED",
+      "uncertaintyPx": 1.5,
+      "revision": "calibrate-fixture-v1",
+      "sha256": "ab5cfc7ca7e2ca9a719a646119ee2d90bf8d1d910c51c3d70fc3d33141311378",
+      "size": [240, 160]
+    },
+    "originalCopy": {
+      "path": "layout/original.bin",
+      "sha256": "ab5cfc7ca7e2ca9a719a646119ee2d90bf8d1d910c51c3d70fc3d33141311378"
+    },
+    "views": [
+      {
+        "id": "front",
+        "orientation": "front",
+        "crop": [0, 0, 120, 160],
+        "rotation": "0 deg",
+        "camera": {
+          "projection": "orthographic",
+          "orientation": "front",
+          "frame": "root"
+        },
+        "path": "layout/front.png",
+        "sha256": "168baee1270c260d2876a690e001ed37776f193e5a48ea79f36f60bc4cab0b05",
+        "size": [120, 160],
+        "originalToView": [
+          [1.0, 0.0, 0.0],
+          [0.0, 1.0, 0.0],
+          [0.0, 0.0, 1.0]
+        ],
+        "viewToOriginal": [
+          [1.0, 0.0, 0.0],
+          [0.0, 1.0, 0.0],
+          [0.0, 0.0, 1.0]
+        ]
+      },
+      {
+        "id": "side",
+        "orientation": "side",
+        "crop": [120, 0, 120, 160],
+        "rotation": "0 deg",
+        "camera": {
+          "projection": "orthographic",
+          "orientation": "side",
+          "frame": "root"
+        },
+        "path": "layout/side.png",
+        "sha256": "c75ca49acfc40fb65d0fa6566db6f0071928b5a624cc9e43401bf0947aec6ff4",
+        "size": [120, 160],
+        "originalToView": [
+          [1.0, 0.0, -120.0],
+          [0.0, 1.0, 0.0],
+          [0.0, 0.0, 1.0]
+        ],
+        "viewToOriginal": [
+          [1.0, 0.0, 120.0],
+          [0.0, 1.0, 0.0],
+          [0.0, 0.0, 1.0]
+        ]
+      }
+    ],
+    "conflicts": [],
+    "canvases": {
+      "status": "notEvaluated",
+      "representation": "native-handoff",
+      "instructions": "Insert each oriented PNG using Insert > Canvas. Use reference image inspect, measure current canvas-plane segment coordinates, then reference image calibrate. Do not send image pixels as plane lengths."
+    }
+  },
+  "created": ["layout/front.png", "layout/side.png", "layout/original.bin"],
+  "affected": [],
+  "units": {
+    "length": "mm",
+    "image": "px",
+    "angle": "rad"
+  },
+  "frame": {
+    "name": "root",
+    "origin": ["0 mm", "0 mm", "0 mm"],
+    "xAxis": [1, 0, 0],
+    "yAxis": [0, 1, 0],
+    "originMm": [0.0, 0.0, 0.0],
+    "zAxis": [0.0, 0.0, 1.0]
+  },
+  "associativity": "snapshot",
+  "warnings": [],
+  "provenance": [
+    {
+      "path": "source.png",
+      "status": "CONFIRMED",
+      "uncertaintyPx": 1.5,
+      "revision": "calibrate-fixture-v1",
+      "sha256": "ab5cfc7ca7e2ca9a719a646119ee2d90bf8d1d910c51c3d70fc3d33141311378",
+      "size": [240, 160]
+    }
+  ],
+  "method": "Source-preserving raster similarities and sampled image comparison",
+  "limitations": [
+    "No live Fusion validation or native canvas creation.",
+    "Image-space evidence is not orthographic reconstruction or physical geometry acceptance.",
+    "No automatic lens correction, feature matching, per-detail fit or model scaling."
+  ],
+  "nativeAcceptance": "notEvaluated",
+  "reportPath": "layout/report.json"
+}
