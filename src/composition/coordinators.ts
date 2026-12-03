@@ -5,6 +5,7 @@ import {
   executeBatchPreview,
   executeBatchValidation,
 } from "../coordinators/batch-validation";
+import { executeDefinitionExpand } from "../coordinators/definition-expand";
 import { executeDefinitionInspection } from "../coordinators/definition-inspect";
 import { createDocumentStatusReadbackPort } from "./document-status-readback";
 
@@ -67,6 +68,7 @@ export const createLocalCoordinatorPort = (): CoordinatorPort =>
     "capabilities.inspect": capabilityHandler,
     "batch.validate": batchValidationHandler,
     "batch.preview": batchPreviewHandler,
+    "definition.expand": executeDefinitionExpand,
     "definition.inspect": definitionInspectionHandler,
   });
 
@@ -84,6 +86,7 @@ export const createCoordinatorPort = (options: {
     "capabilities.inspect": capabilityHandler,
     "batch.validate": batchValidationHandler,
     "batch.preview": batchPreviewHandler,
+    "definition.expand": executeDefinitionExpand,
     "definition.inspect": definitionInspectionHandler,
     "document.status.readback": (input) => statusReadback.read(input),
   });
