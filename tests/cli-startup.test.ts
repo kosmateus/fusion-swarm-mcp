@@ -23,8 +23,45 @@ test("public fs-cli help is available without a broker, SDK execution or queue c
   );
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Usage: fs-cli/);
+  assert.match(result.stdout, /serve \[--start-paused\]/);
   assert.match(result.stdout, /execute REQUEST.json/);
   assert.equal(result.stderr, "");
+});
+
+test("public fs-cli serve forwards startup pause without loading the Native runtime", (t) => {
+  const root = fs.mkdtempSync(
+    path.join(os.tmpdir(), "swarm-cli-start-paused-")
+  );
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const directory = path.join(root, "queue");
+  const project = path.resolve(__dirname, "../..");
+  const entrypoint = path.resolve(project, "dist/cli/index.js");
+  const runtimeStub = path.resolve(
+    project,
+    "tests/cli-fixtures/stub-runtime.cjs"
+  );
+  const run = (args: readonly string[]) =>
+    spawnSync(
+      process.execPath,
+      ["--require", runtimeStub, entrypoint, ...args, "--directory", directory],
+      { cwd: project, encoding: "utf8", timeout: 5000 }
+    );
+
+  const paused = run(["serve", "--start-paused"]);
+  assert.equal(paused.status, 0, paused.stderr);
+  assert.deepEqual(JSON.parse(paused.stdout), {
+    directory,
+    startPaused: true,
+  });
+  assert.equal(fs.existsSync(directory), false);
+
+  const normal = run(["serve"]);
+  assert.equal(normal.status, 0, normal.stderr);
+  assert.deepEqual(JSON.parse(normal.stdout), {
+    directory,
+    startPaused: false,
+  });
+  assert.equal(fs.existsSync(directory), false);
 });
 
 test("public CLI rejects invalid execution input before autostart or creating a queue", (t) => {

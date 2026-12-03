@@ -34,6 +34,7 @@ export const startBrokerRuntime = async (options: {
   directory: string;
   source: SourceFence;
   prepareConcurrency?: number;
+  startPaused?: boolean;
 }) => {
   const root = path.resolve(options.root);
   const source = options.source;
@@ -187,6 +188,7 @@ export const startBrokerRuntime = async (options: {
       evidenceStore,
       executor,
       prepareConcurrency: options.prepareConcurrency ?? 10,
+      startPaused: options.startPaused ?? false,
     });
     createdBroker = broker;
     monitor = monitorPhysicalTurn({
