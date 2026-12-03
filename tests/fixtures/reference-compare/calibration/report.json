@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 1,
+  "success": true,
+  "status": "unknown",
+  "operation": "reference.calibrate",
+  "documentIdentity": null,
+  "result": {
+    "layout": {
+      "path": "__FIXTURE_ROOT__/layout/report.json",
+      "sha256": "f604ba8597abb21f37b81ebbec98932a9a7bb5245aeb9544d13b1721cb264db1"
+    },
+    "dimension": {
+      "id": "width",
+      "value": "12 mm",
+      "uncertainty": "1 mm",
+      "source": {
+        "path": "__FIXTURE_ROOT__/design-source.md",
+        "status": "ESTIMATED"
+      }
+    },
+    "scaleMmPerPixel": 4,
+    "scaleUncertaintyMmPerPixel": 1.6666666666666667,
+    "calibrations": [
+      {
+        "view": "front",
+        "viewToPlaneMm": [
+          [4, 0, 0],
+          [0, 4, 0],
+          [0, 0, 1]
+        ],
+        "originalToPlaneMm": [
+          [4, 0, 0],
+          [0, 4, 0],
+          [0, 0, 1]
+        ],
+        "control": {
+          "view": "front",
+          "segment": [
+            [0, 0],
+            [3, 0]
+          ],
+          "anchor": ["0 mm", "0 mm"],
+          "angle": "0 deg"
+        },
+        "camera": {
+          "projection": "unknown",
+          "orientation": "front",
+          "frame": "root"
+        },
+        "check": {
+          "id": "width",
+          "view": "front",
+          "measuredMm": 12,
+          "expectedMm": 12,
+          "deviationMm": 0,
+          "uncertaintyMm": 5,
+          "toleranceMm": 0,
+          "status": "pass"
+        }
+      }
+    ],
+    "checks": [
+      {
+        "id": "width",
+        "view": "front",
+        "measuredMm": 12,
+        "expectedMm": 12,
+        "deviationMm": 0,
+        "uncertaintyMm": 5,
+        "toleranceMm": 0,
+        "status": "pass"
+      }
+    ],
+    "conflicts": [],
+    "metricVerified": false,
+    "sourceStatus": "DERIVED",
+    "sourceStatuses": ["ESTIMATED", "ESTIMATED"],
+    "nativeHandoff": {
+      "status": "notEvaluated",
+      "operation": "reference.image",
+      "mode": "calibrate",
+      "instruction": "Use the SAME dimension and measured current-plane endpoints for every inserted canvas; pixel endpoints must first be mapped/verified by the live operator. Matrix values are reference-plane mm, not Canvas.transform cells."
+    }
+  },
+  "created": [],
+  "affected": [],
+  "units": {
+    "length": "mm",
+    "image": "px",
+    "angle": "rad"
+  },
+  "frame": {
+    "name": "root",
+    "origin": ["0 mm", "0 mm", "0 mm"],
+    "xAxis": [1, 0, 0],
+    "yAxis": [0, 1, 0],
+    "originMm": [0, 0, 0],
+    "zAxis": [0, 0, 1]
+  },
+  "associativity": "snapshot",
+  "warnings": [
+    "front: unknown projection; scale is illustrative, not metric reconstruction",
+    "Estimated/derived/open sources and perspective/unknown views cannot establish confirmed dimensions."
+  ],
+  "provenance": [
+    {
+      "path": "__FIXTURE_ROOT__/layout/report.json",
+      "sha256": "f604ba8597abb21f37b81ebbec98932a9a7bb5245aeb9544d13b1721cb264db1"
+    },
+    {
+      "path": "__FIXTURE_ROOT__/original.png",
+      "status": "ESTIMATED",
+      "uncertaintyPx": 0.5,
+      "sha256": "be75093f68e7c6e499bd767630b691d580db777771971d4ecfc48d1ae6797560",
+      "size": [4, 4]
+    },
+    {
+      "path": "__FIXTURE_ROOT__/design-source.md",
+      "status": "ESTIMATED"
+    }
+  ],
+  "method": "Source-preserving raster similarities and sampled image comparison",
+  "limitations": [
+    "No live Fusion validation or native canvas creation.",
+    "Image-space evidence is not orthographic reconstruction or physical geometry acceptance.",
+    "No automatic lens correction, feature matching, per-detail fit or model scaling."
+  ],
+  "nativeAcceptance": "notEvaluated",
+  "reportPath": "__FIXTURE_ROOT__/calibration/report.json"
+}

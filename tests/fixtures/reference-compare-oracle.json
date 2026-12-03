@@ -1,0 +1,197 @@
+{
+  "oracle": {
+    "runtimeSourceSHA": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+    "declarationSource": "src/composition/library-reference-registration.ts:descriptors.compare",
+    "implementationSource": "assets/reference_images.py:compare",
+    "implementationSourceSHA256": "5c8fc68b53ce62131de0e3770826d6b7175f175a6290319a25e5e356c9dbb937",
+    "planSource": "packages/core/src/domain/local-pipeline-plan.ts:planReference"
+  },
+  "cases": {
+    "requiredOnly": {
+      "status": "unknown",
+      "operation": "reference.compare",
+      "comparisons": [
+        {
+          "view": "front",
+          "status": "unknown",
+          "cameraMatches": true,
+          "camera": {
+            "projection": "unknown",
+            "orientation": "front",
+            "frame": "root"
+          },
+          "coverageComplete": true,
+          "render": {
+            "path": "__FIXTURE_ROOT__/render.png",
+            "sha256": "be75093f68e7c6e499bd767630b691d580db777771971d4ecfc48d1ae6797560",
+            "size": [4, 4]
+          },
+          "renderToView": [
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0]
+          ],
+          "tolerancePx": 1.0,
+          "metrics": [],
+          "overlay": "__FIXTURE_ROOT__/oracle-requiredOnly/front-overlay.png"
+        }
+      ],
+      "conflicts": [],
+      "geometryVerified": false,
+      "warnings": [
+        "front: unknown projection; scale is illustrative, not metric reconstruction",
+        "Estimated/derived/open sources and perspective/unknown views cannot establish confirmed dimensions.",
+        "Camera metadata is caller-declared. Comparisons never certify physical geometry."
+      ],
+      "nativeAcceptance": "notEvaluated"
+    },
+    "landmarks": {
+      "status": "fail",
+      "operation": "reference.compare",
+      "comparisons": [
+        {
+          "view": "front",
+          "status": "fail",
+          "cameraMatches": true,
+          "camera": {
+            "projection": "unknown",
+            "orientation": "front",
+            "frame": "root"
+          },
+          "coverageComplete": true,
+          "render": {
+            "path": "__FIXTURE_ROOT__/render.png",
+            "sha256": "be75093f68e7c6e499bd767630b691d580db777771971d4ecfc48d1ae6797560",
+            "size": [4, 4]
+          },
+          "renderToView": [
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0]
+          ],
+          "tolerancePx": 0.5,
+          "metrics": [
+            {
+              "id": "tip",
+              "kind": "landmark",
+              "referenceViewPx": [1.0, 1.0],
+              "renderViewPx": [2.0, 1.0],
+              "deviationPx": 1.0,
+              "status": "fail",
+              "projectedDeviationMm": null,
+              "physicalStatus": "unknown"
+            }
+          ],
+          "overlay": "__FIXTURE_ROOT__/oracle-landmarks/front-overlay.png"
+        }
+      ],
+      "conflicts": [],
+      "geometryVerified": false,
+      "warnings": [
+        "front: unknown projection; scale is illustrative, not metric reconstruction",
+        "Estimated/derived/open sources and perspective/unknown views cannot establish confirmed dimensions.",
+        "Camera metadata is caller-declared. Comparisons never certify physical geometry."
+      ],
+      "nativeAcceptance": "notEvaluated"
+    },
+    "registeredLandmarks": {
+      "status": "unknown",
+      "operation": "reference.compare",
+      "comparisons": [
+        {
+          "view": "front",
+          "status": "unknown",
+          "cameraMatches": true,
+          "camera": {
+            "projection": "unknown",
+            "orientation": "front",
+            "frame": "root"
+          },
+          "coverageComplete": false,
+          "render": {
+            "path": "__FIXTURE_ROOT__/small-render.png",
+            "sha256": "1c024dc4b5180c44c5cfc4f64b2e21de47f75bac0a928dec49b9d26d6dc9fda7",
+            "size": [2, 2]
+          },
+          "renderToView": [
+            [1.0, 0.0, 1.0],
+            [0.0, 1.0, 1.0],
+            [0.0, 0.0, 1.0]
+          ],
+          "tolerancePx": 0.0,
+          "metrics": [
+            {
+              "id": "tip",
+              "kind": "landmark",
+              "referenceViewPx": [1.0, 1.0],
+              "renderViewPx": [1.0, 1.0],
+              "deviationPx": 0.0,
+              "status": "pass",
+              "projectedDeviationMm": null,
+              "physicalStatus": "unknown"
+            }
+          ],
+          "overlay": "__FIXTURE_ROOT__/oracle-registeredLandmarks/front-overlay.png"
+        }
+      ],
+      "conflicts": [],
+      "geometryVerified": false,
+      "warnings": [
+        "front: unknown projection; scale is illustrative, not metric reconstruction",
+        "Estimated/derived/open sources and perspective/unknown views cannot establish confirmed dimensions.",
+        "Camera metadata is caller-declared. Comparisons never certify physical geometry."
+      ],
+      "nativeAcceptance": "notEvaluated"
+    },
+    "silhouetteMasks": {
+      "status": "unknown",
+      "operation": "reference.compare",
+      "comparisons": [
+        {
+          "view": "front",
+          "status": "unknown",
+          "cameraMatches": true,
+          "camera": {
+            "projection": "unknown",
+            "orientation": "front",
+            "frame": "root"
+          },
+          "coverageComplete": true,
+          "render": {
+            "path": "__FIXTURE_ROOT__/render.png",
+            "sha256": "be75093f68e7c6e499bd767630b691d580db777771971d4ecfc48d1ae6797560",
+            "size": [4, 4]
+          },
+          "renderToView": [
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0]
+          ],
+          "tolerancePx": 0.0,
+          "metrics": [
+            {
+              "kind": "silhouette",
+              "status": "pass",
+              "sampleCount": 8,
+              "meanPx": 0.0,
+              "rmsPx": 0.0,
+              "maxPx": 0.0,
+              "iou": 1.0,
+              "projectedDeviationMm": null,
+              "physicalStatus": "unknown"
+            }
+          ],
+          "overlay": "__FIXTURE_ROOT__/oracle-silhouetteMasks/front-overlay.png"
+        }
+      ],
+      "conflicts": [],
+      "geometryVerified": false,
+      "warnings": [
+        "front: unknown projection; scale is illustrative, not metric reconstruction",
+        "Estimated/derived/open sources and perspective/unknown views cannot establish confirmed dimensions.",
+        "Camera metadata is caller-declared. Comparisons never certify physical geometry."
+      ],
+      "nativeAcceptance": "notEvaluated"
+    }
+  }
+}
