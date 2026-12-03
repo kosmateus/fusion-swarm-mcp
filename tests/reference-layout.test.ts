@@ -32,6 +32,26 @@ const input = {
   out: "layout-output",
 };
 
+test("public MCP coordinator metadata does not advertise artifact writes as read-only", () => {
+  const result = spawnSync(process.execPath, ["dist/cli/index.js", "mcp"], {
+    encoding: "utf8",
+    input:
+      JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) + "\n",
+    timeout: 10000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const response = JSON.parse(result.stdout) as {
+    result: {
+      tools: { name: string; annotations?: { readOnlyHint?: boolean } }[];
+    };
+  };
+  const coordinator = response.result.tools.find(
+    (tool) => tool.name === "run_coordinator"
+  );
+  assert.ok(coordinator);
+  assert.equal(coordinator.annotations?.readOnlyHint, false);
+});
+
 test("reference.layout preserves canonical input, uncertainty and worker output", async () => {
   const plans: LocalWorkerPlan[] = [];
   const output = {
