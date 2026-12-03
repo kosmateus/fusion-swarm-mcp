@@ -145,6 +145,13 @@ export const createDrawingExporter = (ports: DrawingArtifactsPort) => {
 
   const emitDxf = (scene: Scene) => {
     const pairs: string[] = [];
+    const textValue = (s: string) =>
+      [...asciiText(s)]
+        .map((c) => {
+          const code = c.charCodeAt(0);
+          return code < 32 || code === 127 ? " " : c;
+        })
+        .join("");
     const put = (...values: (string | number)[]) => {
       pairs.push(...values.map(String));
     };
@@ -242,7 +249,7 @@ export const createDrawingExporter = (ports: DrawingArtifactsPort) => {
           )
         );
       else if (p.type === "text") {
-        const value = asciiText(p.text);
+        const value = textValue(p.text);
         entity("TEXT", () => {
           if (p.align === "middle")
             put(
@@ -461,7 +468,7 @@ export const createDrawingExporter = (ports: DrawingArtifactsPort) => {
               (pdfTextWidth(primitive.text) * size) / 2000
             : primitive.at[0] * MM_TO_PT;
         c(
-          `BT /F1 ${p(primitive.height * MM_TO_PT)} Tf ${p((x * 25.4) / 72)} ${p(primitive.at[1])} Td (${escapePdfText(primitive.text)}) Tj ET`
+          `BT /F1 ${p(primitive.height)} Tf ${p((x * 25.4) / 72)} ${p(primitive.at[1])} Td (${escapePdfText(primitive.text)}) Tj ET`
         );
       }
     }

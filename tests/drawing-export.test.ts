@@ -40,6 +40,8 @@ const pinnedRuntime = {
     "116b8840791e0287ec26c789451d74832e9cf1f50b6d0bee618e3e38877543ac",
   sceneSha256:
     "fef8d59efb10af74c126ad1c010c404313c8be3dd7b9203bf3a96ebba21a2f0b",
+  // The corrected PDF golden intentionally differs from the frozen runtime:
+  // its text height was converted from mm to points twice.
   formats: {
     svg: {
       sha256:
@@ -48,8 +50,8 @@ const pinnedRuntime = {
     },
     pdf: {
       sha256:
-        "b8c0b3693be419f96bd0824181b498165a420107192f93d945eeb31deca257db",
-      sizeBytes: 4338,
+        "69a7c04b7c9cd76bbcd436f36babac3c0afa6f3caf1e38bd1b72ba63fdc5d838",
+      sizeBytes: 4316,
     },
     dxf: {
       sha256:
@@ -135,11 +137,15 @@ test("drawing.export matches the frozen public declaration and accepted inputs",
 const hash = (value: Buffer | string) =>
   crypto.createHash("sha256").update(value).digest("hex");
 
-const writePrivatePackageFixture = (root: string, status = "unknown") => {
+const writePrivatePackageFixture = (
+  root: string,
+  status = "unknown",
+  packageScene: Scene = scene
+) => {
   const sourceDirectory = path.join(root, "source");
   fs.mkdirSync(sourceDirectory);
   const scenePath = path.join(sourceDirectory, "scene.json");
-  const sceneBytes = JSON.stringify(scene, null, 2);
+  const sceneBytes = JSON.stringify(packageScene, null, 2);
   fs.writeFileSync(scenePath, sceneBytes, { flag: "wx" });
   const report = {
     schemaVersion: 1,
@@ -148,7 +154,7 @@ const writePrivatePackageFixture = (root: string, status = "unknown") => {
     result: {
       ...structuredClone(packageModel),
       scene: { path: scenePath, sha256: hash(sceneBytes) },
-      sourceMap: scene.semantics.sourceMap,
+      sourceMap: packageScene.semantics.sourceMap,
     },
   };
   const reportPath = path.join(sourceDirectory, "report.json");
@@ -157,18 +163,19 @@ const writePrivatePackageFixture = (root: string, status = "unknown") => {
   return {
     report,
     identity: { path: reportPath, sha256: hash(reportBytes) },
-    scene,
+    scene: packageScene,
   };
 };
 
 const harness = (
   t: import("node:test").TestContext,
-  reportStatus = "unknown"
+  reportStatus = "unknown",
+  packageScene: Scene = scene
 ) => {
   const parent = fs.existsSync("/tmp/opencode") ? "/tmp/opencode" : os.tmpdir();
   const root = fs.mkdtempSync(path.join(parent, "drawing-export-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const source = writePrivatePackageFixture(root, reportStatus);
+  const source = writePrivatePackageFixture(root, reportStatus, packageScene);
   const events: string[] = [];
   const basePort = createDrawingArtifactsPort();
   const ports: DrawingArtifactsPort = {
@@ -273,6 +280,33 @@ test("drawing.export reproduces every pinned format subset and artifact byte", (
       force: true,
     });
   }
+});
+
+test("drawing.export converts PDF text heights from millimeters to points once", (t) => {
+  const { exporter, request } = harness(t);
+  const output = exporter.execute(request(["pdf"]));
+  const file = (output.result["files"] as { path: string }[])[0]!;
+  const pdf = fs.readFileSync(file.path, "latin1");
+
+  assert.match(pdf, /BT \/F1 9\.92 Tf /);
+  assert.doesNotMatch(pdf, /BT \/F1 28\.12 Tf /);
+});
+
+test("drawing.export sanitizes DXF text line breaks without emitting records", (t) => {
+  const multilineScene = structuredClone(scene);
+  const text = multilineScene.primitives.find(
+    (primitive) => primitive.type === "text"
+  );
+  assert.ok(text && text.type === "text");
+  text.text = "SAFE\r\n0\r\nSECTION\r\n2\r\nINJECTED";
+
+  const { exporter, request } = harness(t, "unknown", multilineScene);
+  const output = exporter.execute(request(["dxf"]));
+  const file = (output.result["files"] as { path: string }[])[0]!;
+  const dxf = fs.readFileSync(file.path, "utf8");
+
+  assert.doesNotMatch(dxf, /\r\n0\r\nSECTION\r\n2\r\nINJECTED\r\n/);
+  assert.ok(dxf.includes("\r\n1\r\nSAFE  0  SECTION  2  INJECTED\r\n"));
 });
 
 test("drawing.export preserves required-field, format, and effect ordering errors", (t) => {
