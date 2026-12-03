@@ -9,8 +9,8 @@ import {
   runReferencePipeline,
   successfulReferenceComputation,
 } from "../src/coordinators/reference-worker";
-import { resolveReferencePython } from "../src/runtime/reference-python";
-import { assertReferencePlatform } from "../src/runtime/reference-platform";
+import { resolveReferencePython } from "../src/python/reference/interpreter";
+import { assertReferencePlatform } from "../src/python/reference/platform";
 import { redactReferenceDiagnostic } from "../src/coordinators/reference-worker/diagnostic";
 
 const python = process.env["REFERENCE_TEST_PYTHON"] ?? "python3";

@@ -7,7 +7,7 @@ import type {
   LocalWorkerPlan,
   LocalWorkerPort,
   LocalWorkerResult,
-} from "../coordinators/reference-worker/contracts";
+} from "../../coordinators/reference-worker/contracts";
 
 export interface LocalProcessOptions {
   resolveWorker(worker: "reference"): string;

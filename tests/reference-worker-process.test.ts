@@ -6,7 +6,7 @@ import test from "node:test";
 import {
   createLocalWorker,
   parseWorkerJson,
-} from "../src/runtime/local-reference-worker";
+} from "../src/python/reference/local-worker";
 import { planReference } from "../src/coordinators/reference-worker";
 
 const temporaryRoot = fs.existsSync("/tmp/opencode")

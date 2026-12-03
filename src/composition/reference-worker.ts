@@ -1,6 +1,6 @@
 import path from "node:path";
-import { createLocalWorker } from "../runtime/local-reference-worker";
-import { resolveReferencePython } from "../runtime/reference-python";
+import { createLocalWorker } from "../python/reference/local-worker";
+import { resolveReferencePython } from "../python/reference/interpreter";
 import type { LocalWorkerPort } from "../coordinators/reference-worker";
 import { redactReferenceDiagnostic } from "../coordinators/reference-worker/diagnostic";
 

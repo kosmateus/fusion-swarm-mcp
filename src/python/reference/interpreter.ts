@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { assertReferencePlatform } from "./reference-platform";
+import { assertReferencePlatform } from "./platform";
 
 /** The reference slice of canonical resolvePython(d4d5b6d); never installs packages. */
 export const resolveReferencePython = (
