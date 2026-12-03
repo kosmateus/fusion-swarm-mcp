@@ -267,6 +267,15 @@ const validateBatchReport = (
     record(value) && record(value["request"])
       ? expandDefinition(value["request"])["operations"]
       : null;
+  const steps =
+    record(value) && Array.isArray(value["steps"]) ? value["steps"] : [];
+  const errorStep = record(value) ? value["errorStep"] : undefined;
+  const failedStepIndex = steps.findIndex(
+    (step) =>
+      record(step) &&
+      (step["status"] === "failed" ||
+        (typeof errorStep === "string" && step["id"] === errorStep))
+  );
   if (
     !record(value) ||
     ![1, 2].some((version) => version === value["version"]) ||
@@ -322,7 +331,7 @@ const validateBatchReport = (
     }) ||
     value["success"] !== (value["status"] === "success") ||
     value["steps"].some((step: Dict, index: number) => {
-      if (step["status"] !== "success") return false;
+      if (step["status"] !== "success") return value["success"] === true;
       const atomicRollbackOmission =
         value["version"] === 2 &&
         value["status"] === "failed" &&
@@ -330,6 +339,7 @@ const validateBatchReport = (
         record(value["atomic"]) &&
         value["atomic"]["effective"] === true &&
         !Object.hasOwn(step, "output") &&
+        (failedStepIndex === -1 || index < failedStepIndex) &&
         ["rolled_back", "unknown"].includes(String(step["mutationStatus"]));
       if (atomicRollbackOmission) return false;
       const expectsFail =
