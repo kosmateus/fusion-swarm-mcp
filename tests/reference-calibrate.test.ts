@@ -11,7 +11,7 @@ import type {
   LocalWorkerPort,
 } from "../src/coordinators/reference-worker";
 import { runReferencePipeline } from "../src/coordinators/reference-worker";
-import { createLocalWorker } from "../src/runtime/local-reference-worker";
+import { createLocalWorker } from "../src/python/reference/local-worker";
 
 interface Oracle {
   runtimeSourceSHA: string;
