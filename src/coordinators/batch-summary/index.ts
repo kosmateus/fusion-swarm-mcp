@@ -209,7 +209,7 @@ const failedOutcome = (output: unknown, operation: unknown): boolean => {
   if (!value || typeof operation !== "string") return true;
   if (value && "version" in value) {
     const validation = object(value["validation"]);
-    return (
+    if (
       value["version"] !== 1 ||
       !validation ||
       typeof value["acceptance"] !== "string" ||
@@ -220,12 +220,13 @@ const failedOutcome = (output: unknown, operation: unknown): boolean => {
       ) ||
       typeof validation["status"] !== "string" ||
       !["not_checked", "pass", "partial"].includes(validation["status"])
-    );
+    )
+      return true;
   }
   if (operation === "parameter.test") {
     const result = object(value["result"]);
     if (result && "version" in result)
-      return !passedParameterTestV2(value, result);
+      if (!passedParameterTestV2(value, result)) return true;
   }
   if (value && acceptedPendingDocumentSave(value)) return false;
   if (
@@ -344,35 +345,43 @@ const validateBatchReport = (
     !Array.isArray(expanded) ||
     value["steps"].length !== expanded.length ||
     value["steps"].some((step: unknown, index: number) => {
+      const storedStep = record(step) ? step : null;
+      const output =
+        storedStep && record(storedStep["output"])
+          ? storedStep["output"]
+          : null;
       const requestStep = record(expanded[index]) ? expanded[index] : null;
       const requestOperation = requestStep?.["operation"];
       const requestExpectFail = requestStep?.["expectFail"];
       const requestExpectsFail = requestStep?.["expectFail"] === true;
       return (
-        !record(step) ||
+        !storedStep ||
         !requestStep ||
-        typeof step["id"] !== "string" ||
-        step["id"] !== expanded[index]?.id ||
-        typeof step["operation"] !== "string" ||
-        !step["operation"] ||
+        typeof storedStep["id"] !== "string" ||
+        storedStep["id"] !== expanded[index]?.id ||
+        typeof storedStep["operation"] !== "string" ||
+        !storedStep["operation"] ||
         typeof requestOperation !== "string" ||
         !requestOperation ||
-        step["operation"] !== requestOperation ||
+        storedStep["operation"] !== requestOperation ||
         (requestExpectFail !== undefined &&
           typeof requestExpectFail !== "boolean") ||
-        (step["expectFail"] !== undefined &&
-          typeof step["expectFail"] !== "boolean") ||
-        (step["expectFail"] !== undefined &&
-          (step["expectFail"] === true) !== requestExpectsFail) ||
+        (storedStep["expectFail"] !== undefined &&
+          typeof storedStep["expectFail"] !== "boolean") ||
+        (storedStep["expectFail"] !== undefined &&
+          (storedStep["expectFail"] === true) !== requestExpectsFail) ||
         (value["version"] === 1 &&
           requestExpectsFail &&
-          step["expectFail"] !== true) ||
+          storedStep["expectFail"] !== true) ||
         !["pending", "running", "success", "failed", "unknown", "skipped"].some(
-          (status) => status === step["status"]
+          (status) => status === storedStep["status"]
         ) ||
-        (step["error"] !== undefined &&
-          (!record(step["error"]) ||
-            typeof step["error"]["message"] !== "string"))
+        (storedStep["error"] !== undefined &&
+          (!record(storedStep["error"]) ||
+            typeof storedStep["error"]["message"] !== "string")) ||
+        (!!output &&
+          output["operation"] !== undefined &&
+          output["operation"] !== storedStep["operation"])
       );
     }) ||
     value["success"] !== (value["status"] === "success") ||
@@ -392,10 +401,6 @@ const validateBatchReport = (
       const expectsFail =
         record(expanded[index]) && expanded[index]["expectFail"] === true;
       const output = record(step["output"]) ? step["output"] : null;
-      const outputOperationMismatch =
-        !!output &&
-        output["operation"] !== undefined &&
-        output["operation"] !== step["operation"];
       const rollbackUnsafe =
         expectsFail &&
         !!output &&
@@ -403,7 +408,6 @@ const validateBatchReport = (
           output["rollbackVerified"] === false ||
           object(output["result"])?.["restored"] === false);
       return (
-        outputOperationMismatch ||
         rollbackUnsafe ||
         (!(expectsFail && expectedFailure(output)) &&
           (!output ||

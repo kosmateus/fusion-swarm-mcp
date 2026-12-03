@@ -101,6 +101,20 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
     /Invalid version-1 report schema/
   );
 
+  const failedMismatchedOutputOperation = structuredClone(source);
+  failedMismatchedOutputOperation.success = false;
+  failedMismatchedOutputOperation.status = "failed";
+  failedMismatchedOutputOperation.steps[0]!.status = "failed";
+  failedMismatchedOutputOperation.steps[0]!.output = {
+    success: false,
+    operation: "parameter.test",
+    result: { status: "fail" },
+  };
+  await assert.rejects(
+    invoke(failedMismatchedOutputOperation),
+    /Invalid version-1 report schema/
+  );
+
   const mismatchedExpectedFailureOperation = structuredClone(source);
   mismatchedExpectedFailureOperation.request.operations[1]!["expectFail"] =
     true;
@@ -137,6 +151,59 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
   };
   await assert.rejects(
     invoke(parameterTestWithoutOutputOperation),
+    /Invalid version-1 report schema/
+  );
+
+  const parameterTestEnvelopeMasksInvalidResult = structuredClone(
+    parameterTestWithoutOutputOperation
+  );
+  parameterTestEnvelopeMasksInvalidResult.steps[0]!.output = {
+    success: true,
+    version: 1,
+    acceptance: "accepted",
+    executionOutcome: "succeeded",
+    validation: { status: "pass" },
+    result: { version: 2, status: "pass", passed: true },
+  };
+  await assert.rejects(
+    invoke(parameterTestEnvelopeMasksInvalidResult),
+    /Invalid version-1 report schema/
+  );
+
+  const parameterTestOutputStatusConflict = structuredClone(
+    parameterTestWithoutOutputOperation
+  );
+  parameterTestOutputStatusConflict.steps[0]!.output = {
+    success: true,
+    operation: "parameter.test",
+    status: "fail",
+    result: {
+      version: 2,
+      status: "pass",
+      passed: true,
+      primaryError: null,
+      restoreErrors: [],
+      restored: true,
+      budgetExhausted: false,
+      coverage: { required: 1, completed: 1, skipped: 0 },
+      cases: [
+        {
+          id: "case-1",
+          status: "pass",
+          passed: true,
+          primaryError: null,
+          restoreErrors: [],
+          restored: true,
+          healthPassed: true,
+          health: [],
+          restoredHealth: [],
+          checks: [{ passed: true, status: "pass" }],
+        },
+      ],
+    },
+  };
+  await assert.rejects(
+    invoke(parameterTestOutputStatusConflict),
     /Invalid version-1 report schema/
   );
 
