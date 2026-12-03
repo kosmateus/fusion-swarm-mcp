@@ -6,7 +6,9 @@ import {
   executeBatchValidation,
 } from "../coordinators/batch-validation";
 import { executeDefinitionInspection } from "../coordinators/definition-inspect";
+import { executeBrepBaselineInspection } from "../coordinators/brep-baseline-inspect";
 import { createDocumentStatusReadbackPort } from "./document-status-readback";
+import { createBrepBaselineInspectionPort } from "./brep-baseline-inspection";
 
 const capabilityHandler = (
   input: Parameters<typeof executeCapabilityInspection>[0]
@@ -62,12 +64,17 @@ const definitionInspectionHandler = (
   }
 };
 
+const brepBaselineInspectionHandler = (
+  input: Parameters<typeof executeBrepBaselineInspection>[0]
+) => executeBrepBaselineInspection(input, createBrepBaselineInspectionPort());
+
 export const createLocalCoordinatorPort = (): CoordinatorPort =>
   createCoordinatorDispatcher({
     "capabilities.inspect": capabilityHandler,
     "batch.validate": batchValidationHandler,
     "batch.preview": batchPreviewHandler,
     "definition.inspect": definitionInspectionHandler,
+    "measure.baseline.inspect": brepBaselineInspectionHandler,
   });
 
 export const createCoordinatorPort = (options: {
@@ -85,6 +92,7 @@ export const createCoordinatorPort = (options: {
     "batch.validate": batchValidationHandler,
     "batch.preview": batchPreviewHandler,
     "definition.inspect": definitionInspectionHandler,
+    "measure.baseline.inspect": brepBaselineInspectionHandler,
     "document.status.readback": (input) => statusReadback.read(input),
   });
 };
