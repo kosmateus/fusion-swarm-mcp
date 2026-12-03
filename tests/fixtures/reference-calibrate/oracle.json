@@ -1,0 +1,384 @@
+{
+  "runtimeSourceSHA": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+  "workerSourceSHA256": "5c8fc68b53ce62131de0e3770826d6b7175f175a6290319a25e5e356c9dbb937",
+  "operation": "reference.calibrate",
+  "cases": {
+    "confirmed": {
+      "schemaVersion": 1,
+      "success": true,
+      "status": "pass",
+      "operation": "reference.calibrate",
+      "documentIdentity": null,
+      "result": {
+        "layout": {
+          "path": "layout/report.json",
+          "sha256": "de4f23cee25a7896277c1862f8abbe3d020c05b72b2a2ff546485db113384c13"
+        },
+        "dimension": {
+          "id": "height",
+          "value": "250 mm",
+          "uncertainty": "5 mm",
+          "source": {
+            "path": "measurements.md",
+            "status": "CONFIRMED"
+          }
+        },
+        "scaleMmPerPixel": 2.043128905981732,
+        "scaleUncertaintyMmPerPixel": 0.11241804765601209,
+        "calibrations": [
+          {
+            "view": "front",
+            "viewToPlaneMm": [
+              [2.043128905981732, -0.0, -112.58773435890393],
+              [0.0, 2.043128905981732, -0.43128905981732046],
+              [0.0, 0.0, 1.0]
+            ],
+            "originalToPlaneMm": [
+              [2.043128905981732, 0.0, -112.58773435890393],
+              [0.0, 2.043128905981732, -0.43128905981732046],
+              [0.0, 0.0, 1.0]
+            ],
+            "control": {
+              "view": "front",
+              "segment": [
+                [60, 10],
+                [60, 149]
+              ],
+              "anchor": ["10 mm", "20 mm"],
+              "angle": "90 deg"
+            },
+            "camera": {
+              "projection": "orthographic",
+              "orientation": "front",
+              "frame": "root"
+            },
+            "check": {
+              "id": "height",
+              "view": "front",
+              "measuredMm": 283.99491793146075,
+              "expectedMm": 250.0,
+              "deviationMm": 33.99491793146075,
+              "uncertaintyMm": 11.129386717945197,
+              "toleranceMm": 50.0,
+              "status": "pass"
+            }
+          },
+          {
+            "view": "side",
+            "viewToPlaneMm": [
+              [1.251055637477981e-16, 2.043128905981732, -45.86257811963465],
+              [-2.043128905981732, 1.251055637477981e-16, 152.58773435890393],
+              [0.0, 0.0, 1.0]
+            ],
+            "originalToPlaneMm": [
+              [1.251055637477981e-16, 2.043128905981732, -45.86257811963466],
+              [-2.043128905981732, 1.251055637477981e-16, 397.76320307671176],
+              [0.0, 0.0, 1.0]
+            ],
+            "control": {
+              "view": "side",
+              "segment": [
+                [180, 20],
+                [180, 119]
+              ],
+              "anchor": ["-5 mm", "30 mm"],
+              "angle": "0 deg"
+            },
+            "camera": {
+              "projection": "orthographic",
+              "orientation": "side",
+              "frame": "root"
+            },
+            "check": {
+              "id": "height",
+              "view": "side",
+              "measuredMm": 202.26976169219148,
+              "expectedMm": 250.0,
+              "deviationMm": -47.73023830780852,
+              "uncertaintyMm": 11.129386717945197,
+              "toleranceMm": 50.0,
+              "status": "pass"
+            }
+          }
+        ],
+        "checks": [
+          {
+            "id": "height",
+            "view": "front",
+            "measuredMm": 283.99491793146075,
+            "expectedMm": 250.0,
+            "deviationMm": 33.99491793146075,
+            "uncertaintyMm": 11.129386717945197,
+            "toleranceMm": 50.0,
+            "status": "pass"
+          },
+          {
+            "id": "height",
+            "view": "side",
+            "measuredMm": 202.26976169219148,
+            "expectedMm": 250.0,
+            "deviationMm": -47.73023830780852,
+            "uncertaintyMm": 11.129386717945197,
+            "toleranceMm": 50.0,
+            "status": "pass"
+          }
+        ],
+        "conflicts": [],
+        "metricVerified": false,
+        "sourceStatus": "DERIVED",
+        "sourceStatuses": ["CONFIRMED", "CONFIRMED"],
+        "nativeHandoff": {
+          "status": "notEvaluated",
+          "operation": "reference.image",
+          "mode": "calibrate",
+          "instruction": "Use the SAME dimension and measured current-plane endpoints for every inserted canvas; pixel endpoints must first be mapped/verified by the live operator. Matrix values are reference-plane mm, not Canvas.transform cells."
+        }
+      },
+      "created": [],
+      "affected": [],
+      "units": {
+        "length": "mm",
+        "image": "px",
+        "angle": "rad"
+      },
+      "frame": {
+        "name": "root",
+        "origin": ["0 mm", "0 mm", "0 mm"],
+        "xAxis": [1, 0, 0],
+        "yAxis": [0, 1, 0],
+        "originMm": [0.0, 0.0, 0.0],
+        "zAxis": [0.0, 0.0, 1.0]
+      },
+      "associativity": "snapshot",
+      "warnings": [],
+      "provenance": [
+        {
+          "path": "layout/report.json",
+          "sha256": "de4f23cee25a7896277c1862f8abbe3d020c05b72b2a2ff546485db113384c13"
+        },
+        {
+          "path": "source.png",
+          "status": "CONFIRMED",
+          "uncertaintyPx": 1.5,
+          "revision": "calibrate-fixture-v1",
+          "sha256": "ab5cfc7ca7e2ca9a719a646119ee2d90bf8d1d910c51c3d70fc3d33141311378",
+          "size": [240, 160]
+        },
+        {
+          "path": "measurements.md",
+          "status": "CONFIRMED"
+        }
+      ],
+      "method": "Source-preserving raster similarities and sampled image comparison",
+      "limitations": [
+        "No live Fusion validation or native canvas creation.",
+        "Image-space evidence is not orthographic reconstruction or physical geometry acceptance.",
+        "No automatic lens correction, feature matching, per-detail fit or model scaling."
+      ],
+      "nativeAcceptance": "notEvaluated",
+      "reportPath": "{{out}}/report.json"
+    },
+    "checks": {
+      "schemaVersion": 1,
+      "success": true,
+      "status": "unknown",
+      "operation": "reference.calibrate",
+      "documentIdentity": null,
+      "result": {
+        "layout": {
+          "path": "layout/report.json",
+          "sha256": "de4f23cee25a7896277c1862f8abbe3d020c05b72b2a2ff546485db113384c13"
+        },
+        "dimension": {
+          "id": "height",
+          "value": "250 mm",
+          "uncertainty": "5 mm",
+          "source": {
+            "path": "measurements.md",
+            "status": "CONFIRMED"
+          }
+        },
+        "scaleMmPerPixel": 2.043128905981732,
+        "scaleUncertaintyMmPerPixel": 0.11241804765601209,
+        "calibrations": [
+          {
+            "view": "front",
+            "viewToPlaneMm": [
+              [2.043128905981732, -0.0, -112.58773435890393],
+              [0.0, 2.043128905981732, -0.43128905981732046],
+              [0.0, 0.0, 1.0]
+            ],
+            "originalToPlaneMm": [
+              [2.043128905981732, 0.0, -112.58773435890393],
+              [0.0, 2.043128905981732, -0.43128905981732046],
+              [0.0, 0.0, 1.0]
+            ],
+            "control": {
+              "view": "front",
+              "segment": [
+                [60, 10],
+                [60, 149]
+              ],
+              "anchor": ["10 mm", "20 mm"],
+              "angle": "90 deg"
+            },
+            "camera": {
+              "projection": "orthographic",
+              "orientation": "front",
+              "frame": "root"
+            },
+            "check": {
+              "id": "height",
+              "view": "front",
+              "measuredMm": 283.99491793146075,
+              "expectedMm": 250.0,
+              "deviationMm": 33.99491793146075,
+              "uncertaintyMm": 11.129386717945197,
+              "toleranceMm": 50.0,
+              "status": "pass"
+            }
+          },
+          {
+            "view": "side",
+            "viewToPlaneMm": [
+              [1.251055637477981e-16, 2.043128905981732, -45.86257811963465],
+              [-2.043128905981732, 1.251055637477981e-16, 152.58773435890393],
+              [0.0, 0.0, 1.0]
+            ],
+            "originalToPlaneMm": [
+              [1.251055637477981e-16, 2.043128905981732, -45.86257811963466],
+              [-2.043128905981732, 1.251055637477981e-16, 397.76320307671176],
+              [0.0, 0.0, 1.0]
+            ],
+            "control": {
+              "view": "side",
+              "segment": [
+                [180, 20],
+                [180, 119]
+              ],
+              "anchor": ["-5 mm", "30 mm"],
+              "angle": "0 deg"
+            },
+            "camera": {
+              "projection": "orthographic",
+              "orientation": "side",
+              "frame": "root"
+            },
+            "check": {
+              "id": "height",
+              "view": "side",
+              "measuredMm": 202.26976169219148,
+              "expectedMm": 250.0,
+              "deviationMm": -47.73023830780852,
+              "uncertaintyMm": 11.129386717945197,
+              "toleranceMm": 50.0,
+              "status": "pass"
+            }
+          }
+        ],
+        "checks": [
+          {
+            "id": "height",
+            "view": "front",
+            "measuredMm": 283.99491793146075,
+            "expectedMm": 250.0,
+            "deviationMm": 33.99491793146075,
+            "uncertaintyMm": 11.129386717945197,
+            "toleranceMm": 50.0,
+            "status": "pass"
+          },
+          {
+            "id": "height",
+            "view": "side",
+            "measuredMm": 202.26976169219148,
+            "expectedMm": 250.0,
+            "deviationMm": -47.73023830780852,
+            "uncertaintyMm": 11.129386717945197,
+            "toleranceMm": 50.0,
+            "status": "pass"
+          },
+          {
+            "id": "width",
+            "view": "front",
+            "measuredMm": 202.26976169219148,
+            "expectedMm": 205.0,
+            "deviationMm": -2.73023830780852,
+            "uncertaintyMm": 8.129386717945197,
+            "toleranceMm": 50.0,
+            "status": "pass",
+            "dimension": {
+              "id": "width",
+              "value": "205 mm",
+              "uncertainty": "2 mm",
+              "source": {
+                "path": "width-estimate.md",
+                "status": "DERIVED",
+                "derivedFrom": ["measurements.md"]
+              }
+            }
+          }
+        ],
+        "conflicts": [],
+        "metricVerified": false,
+        "sourceStatus": "DERIVED",
+        "sourceStatuses": ["CONFIRMED", "CONFIRMED", "DERIVED"],
+        "nativeHandoff": {
+          "status": "notEvaluated",
+          "operation": "reference.image",
+          "mode": "calibrate",
+          "instruction": "Use the SAME dimension and measured current-plane endpoints for every inserted canvas; pixel endpoints must first be mapped/verified by the live operator. Matrix values are reference-plane mm, not Canvas.transform cells."
+        }
+      },
+      "created": [],
+      "affected": [],
+      "units": {
+        "length": "mm",
+        "image": "px",
+        "angle": "rad"
+      },
+      "frame": {
+        "name": "root",
+        "origin": ["0 mm", "0 mm", "0 mm"],
+        "xAxis": [1, 0, 0],
+        "yAxis": [0, 1, 0],
+        "originMm": [0.0, 0.0, 0.0],
+        "zAxis": [0.0, 0.0, 1.0]
+      },
+      "associativity": "snapshot",
+      "warnings": [
+        "Estimated/derived/open sources and perspective/unknown views cannot establish confirmed dimensions."
+      ],
+      "provenance": [
+        {
+          "path": "layout/report.json",
+          "sha256": "de4f23cee25a7896277c1862f8abbe3d020c05b72b2a2ff546485db113384c13"
+        },
+        {
+          "path": "source.png",
+          "status": "CONFIRMED",
+          "uncertaintyPx": 1.5,
+          "revision": "calibrate-fixture-v1",
+          "sha256": "ab5cfc7ca7e2ca9a719a646119ee2d90bf8d1d910c51c3d70fc3d33141311378",
+          "size": [240, 160]
+        },
+        {
+          "path": "measurements.md",
+          "status": "CONFIRMED"
+        },
+        {
+          "path": "width-estimate.md",
+          "status": "DERIVED",
+          "derivedFrom": ["measurements.md"]
+        }
+      ],
+      "method": "Source-preserving raster similarities and sampled image comparison",
+      "limitations": [
+        "No live Fusion validation or native canvas creation.",
+        "Image-space evidence is not orthographic reconstruction or physical geometry acceptance.",
+        "No automatic lens correction, feature matching, per-detail fit or model scaling."
+      ],
+      "nativeAcceptance": "notEvaluated",
+      "reportPath": "{{out}}/report.json"
+    }
+  }
+}

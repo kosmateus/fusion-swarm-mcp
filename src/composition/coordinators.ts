@@ -3,12 +3,14 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { executeCapabilityInspection } from "../catalog/inspect";
-import type { BrokerPort, CoordinatorPort } from "../contracts";
+import type { BrokerPort, CoordinatorPort, JsonValue } from "../contracts";
 import {
   executeBatchSummary,
   type BatchSummaryFilePort,
 } from "../coordinators/batch-summary";
 import { createCoordinatorDispatcher } from "../coordinators/dispatcher";
+import { executeReferenceCalibration } from "../coordinators/reference-calibrate";
+import { runReferencePipeline } from "../coordinators/reference-worker";
 import {
   executeBatchPreview,
   executeBatchValidation,
@@ -18,6 +20,7 @@ import { executeDefinitionInspection } from "../coordinators/definition-inspect"
 import { executeBrepBaselineInspection } from "../coordinators/brep-baseline-inspect";
 import { createDocumentStatusReadbackPort } from "./document-status-readback";
 import { createBrepBaselineInspectionPort } from "./brep-baseline-inspection";
+import { createReferenceWorker } from "./reference-worker";
 
 const batchSummaryFiles: BatchSummaryFilePort = {
   resolve: (reportPath) => path.resolve(reportPath),
@@ -39,6 +42,12 @@ const batchSummaryFiles: BatchSummaryFilePort = {
 
 const batchSummaryDigest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
+
+const referenceWorker = createReferenceWorker();
+const referenceCalibrationHandler = (input: JsonValue) =>
+  executeReferenceCalibration(input, (data) =>
+    runReferencePipeline("reference.calibrate", data, referenceWorker)
+  );
 
 const capabilityHandler = (
   input: Parameters<typeof executeCapabilityInspection>[0]
@@ -124,6 +133,7 @@ export const createLocalCoordinatorPort = (): CoordinatorPort =>
     "definition.expand": executeDefinitionExpand,
     "definition.inspect": definitionInspectionHandler,
     "measure.baseline.inspect": brepBaselineInspectionHandler,
+    "reference.calibrate": referenceCalibrationHandler,
   });
 
 export const createCoordinatorPort = (options: {
@@ -144,6 +154,7 @@ export const createCoordinatorPort = (options: {
     "definition.expand": executeDefinitionExpand,
     "definition.inspect": definitionInspectionHandler,
     "measure.baseline.inspect": brepBaselineInspectionHandler,
+    "reference.calibrate": referenceCalibrationHandler,
     "document.status.readback": (input) => statusReadback.read(input),
   });
 };
