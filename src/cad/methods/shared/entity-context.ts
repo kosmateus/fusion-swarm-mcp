@@ -96,6 +96,25 @@ const cadContextTypeOnlyMembers = new Set([
   "resolve",
 ]);
 
+const cadContextConstructorBindings = new Set([
+  "basic_reference_aliases",
+  "track_profile_selections",
+  "track_reference_scope",
+]);
+
+export interface CadEntityContextProjection {
+  readonly roots: readonly string[];
+  readonly conditions: Readonly<Record<string, boolean>>;
+  readonly definitions: readonly CadSourceDefinition[];
+  readonly sources: readonly CadSourceReference[];
+  readonly typeCheckSources: readonly CadSourceReference[];
+}
+
+export type CadEntityContextMethodProjector = (
+  requestedMembers: readonly string[],
+  constructorBindings?: Readonly<Record<string, null>>
+) => CadEntityContextProjection;
+
 export const cadEntityContextDefinitions: readonly CadSourceDefinition[] =
   Object.entries(dependencies).map(([symbol, requires]) => ({
     symbol,
@@ -341,18 +360,28 @@ export const cadEntityContextTypingSources: readonly CadSourceReference[] = [
 /** Build a runtime closure and a separate host-only Protocol for one context slice. */
 export const cadEntityContextMethodProjection = (
   requestedMembers: readonly string[],
+  constructorBindings: Readonly<Record<string, null>> = {},
   requestedTypeOnlyMembers: readonly string[] = []
-) => {
+): CadEntityContextProjection => {
   if (
     !Array.isArray(requestedMembers) ||
     requestedMembers.length === 0 ||
     requestedMembers.some((member) => typeof member !== "string") ||
     new Set(requestedMembers).size !== requestedMembers.length ||
+    typeof constructorBindings !== "object" ||
+    constructorBindings === null ||
+    Array.isArray(constructorBindings) ||
+    Object.entries(constructorBindings).some(
+      ([parameter, value]) =>
+        !cadContextConstructorBindings.has(parameter) || value !== null
+    ) ||
     !Array.isArray(requestedTypeOnlyMembers) ||
     requestedTypeOnlyMembers.some((member) => typeof member !== "string") ||
     new Set(requestedTypeOnlyMembers).size !== requestedTypeOnlyMembers.length
   )
-    throw new TypeError("Expected unique CadContext method names");
+    throw new TypeError(
+      "Expected unique CadContext methods and valid bindings"
+    );
 
   const members = new Set(["__init__", "assert_identity"]);
   const sourceSymbols = new Set<string>();
@@ -395,6 +424,9 @@ export const cadEntityContextMethodProjection = (
     filename,
     symbol: "CadContext",
     members: selectedMembers,
+    ...(Object.keys(constructorBindings).length
+      ? { bindings: { __init__: constructorBindings } }
+      : {}),
   };
   const contextTypeSource: CadSourceReference = {
     id: sourceId("type-check.CadContext"),
@@ -427,7 +459,7 @@ export const cadEntityContextMethodProjection = (
       ...runtimeMethodProjection.sources,
     ],
     typeCheckSources: [...cadEntityContextTypingSources, contextTypeSource],
-  } as const;
+  };
 };
 
 const cadDocumentContextDefinition: CadSourceDefinition = {

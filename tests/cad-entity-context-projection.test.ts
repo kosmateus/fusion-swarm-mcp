@@ -12,7 +12,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { createCadRuntime, type CadMethodModule } from "../src/cad";
-import { cadEntityContextMethodProjection } from "../src/cad/methods/shared/entity-context";
+import {
+  cadEntityContextMethodProjection,
+  type CadEntityContextMethodProjector,
+} from "../src/cad/methods/shared/entity-context";
 import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
 
@@ -56,6 +59,7 @@ const prepareRuntimeProjection = (
 ) => {
   const projection = cadEntityContextMethodProjection(
     requestedMembers,
+    {},
     requestedTypeOnlyMembers
   );
   const operation = "test.cad-entity-context-runtime-projection";
@@ -248,10 +252,10 @@ test("strict Python admission recognizes the selected host-only CadContext inter
 });
 
 test("projects and type-checks only explicitly selected TYPE_CHECKING members", async () => {
-  const projection = cadEntityContextMethodProjection(
-    ["assert_identity"],
-    ["describe", "length"]
-  );
+  const projection = cadEntityContextMethodProjection(["assert_identity"], {}, [
+    "describe",
+    "length",
+  ]);
   const runtime = createCadRuntime({
     sourceRoot,
     methods: [
@@ -299,6 +303,33 @@ test("projects and type-checks only explicitly selected TYPE_CHECKING members", 
     typingRoot: join(sourceRoot, "runtime/python/typing"),
   });
   await admission.check(admission.prepare(native.admissionCode));
+});
+
+test("exposes the shared constructor-binding projector contract", () => {
+  const project: CadEntityContextMethodProjector =
+    cadEntityContextMethodProjection;
+  const bindings = {
+    basic_reference_aliases: null,
+    track_profile_selections: null,
+    track_reference_scope: null,
+  };
+  const projection = project(["resolve"], bindings);
+  const contextSource = projection.sources.find(
+    ({ symbol }) => symbol === "CadContext"
+  );
+
+  assert.deepEqual(projection.roots, ["CadContext"]);
+  assert.deepEqual(contextSource?.bindings, { __init__: bindings });
+  assert.ok(
+    projection.typeCheckSources.some(({ symbol }) => symbol === "CadContext")
+  );
+  assert.throws(
+    () =>
+      cadEntityContextMethodProjection(["resolve"], {
+        unrecognized_binding: null,
+      }),
+    /Expected unique CadContext methods and valid bindings/
+  );
 });
 
 test("projects canonical runtime expression, length, and point closures through the compiler", async () => {
@@ -446,10 +477,9 @@ test("rejects methods outside the declared canonical source plan", () => {
   );
   assert.throws(
     () =>
-      cadEntityContextMethodProjection(
-        ["assert_identity"],
-        ["not_a_type_method"]
-      ),
+      cadEntityContextMethodProjection(["assert_identity"], {}, [
+        "not_a_type_method",
+      ]),
     /Unknown type-only CadContext method/
   );
 });
