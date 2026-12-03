@@ -529,20 +529,3 @@ export const executeBatchSummary = async (
   }
   return decodeCoordinatorJsonValue(summary);
 };
-
-export const formatBatchSummary = (report: JsonValue): string => {
-  const summary = object(report) ?? {};
-  const text = (value: unknown): string => JSON.stringify(value ?? null);
-  const steps = (summary["steps"] || []) as Dict[];
-  return (
-    [
-      "Historical reported outcome; not current model validation (modelValidated=false).",
-      `status=${String(summary["status"] || (summary["success"] ? "input-validated-only" : "failed"))} runId=${text(summary["runId"])} reportPath=${text(summary["reportPath"])}`,
-      ...(summary["error"] ? [`error=${text(summary["error"])}`] : []),
-      ...steps.map(
-        (step) =>
-          `step=${String(step["step"])} id=${text(step["id"])} status=${String(step["status"])}${step["result"] ? ` result=${text(step["result"])}` : ""}${step["error"] ? ` error=${text(step["error"])}` : ""}`
-      ),
-    ].join("\n") + "\n"
-  );
-};

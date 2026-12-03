@@ -15,7 +15,6 @@ import {
   decodeOperationRequest,
   type OperationPort,
 } from "../contracts";
-import { formatBatchSummary } from "../coordinators/batch-summary";
 import { serveStdio } from "../mcp";
 import {
   createCoordinatorPort,
@@ -53,6 +52,26 @@ Execution request JSON requires document.name and an exact creationId or fileId.
 
 const writeCoordinatorResult = (result: unknown): void =>
   void process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+
+const formatBatchSummaryText = (report: unknown): string => {
+  const summary =
+    report !== null && typeof report === "object" && !Array.isArray(report)
+      ? (report as Record<string, unknown>)
+      : {};
+  const text = (value: unknown): string => JSON.stringify(value ?? null);
+  const steps = (summary["steps"] || []) as Record<string, unknown>[];
+  return (
+    [
+      "Historical reported outcome; not current model validation (modelValidated=false).",
+      `status=${String(summary["status"] || (summary["success"] ? "input-validated-only" : "failed"))} runId=${text(summary["runId"])} reportPath=${text(summary["reportPath"])}`,
+      ...(summary["error"] ? [`error=${text(summary["error"])}`] : []),
+      ...steps.map(
+        (step) =>
+          `step=${String(step["step"])} id=${text(step["id"])} status=${String(step["status"])}${step["result"] ? ` result=${text(step["result"])}` : ""}${step["error"] ? ` error=${text(step["error"])}` : ""}`
+      ),
+    ].join("\n") + "\n"
+  );
+};
 
 const writeCapabilityInspection = async (args: readonly string[]) => {
   const result = await inspectFromCli(args, createLocalCoordinatorPort());
@@ -264,7 +283,7 @@ export const main = async (source: SourceFence) => {
         coordinatorOutput =
           coordinatorRequest!.outputFormat === "json"
             ? JSON.stringify(summary) + "\n"
-            : formatBatchSummary(summary);
+            : formatBatchSummaryText(summary);
         if (
           summary !== null &&
           typeof summary === "object" &&

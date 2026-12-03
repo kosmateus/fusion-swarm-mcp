@@ -32,6 +32,12 @@ test("batch.summary is declared local and keeps filesystem and digest adapters i
   );
   assert.doesNotMatch(coordinator, /from ["']node:/);
   assert.doesNotMatch(coordinator, /\brequire\s*\(|\bimport\s*\(/);
+  assert.doesNotMatch(
+    coordinator,
+    /formatBatchSummary|Historical reported outcome/
+  );
+  const cli = fs.readFileSync(path.resolve("src/cli/main.ts"), "utf8");
+  assert.match(cli, /formatBatchSummaryText/);
   const composition = fs.readFileSync(
     path.resolve("src/composition/coordinators.ts"),
     "utf8"
