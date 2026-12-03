@@ -28,7 +28,7 @@ import type { SourceFence } from "../runtime/source";
 
 const help = `Usage: fs-cli <command> [--directory PATH]
 
-  serve                   Start the shared broker
+  serve [--start-paused]  Start the shared broker, optionally holding dispatch
   mcp                     Serve public MCP over stdin/stdout
   capabilities inspect    Search catalog metadata offline [--data JSON] [--json]
   coordinator OPERATION --input JSON
@@ -133,11 +133,19 @@ export const main = async (source: SourceFence) => {
     await writeCapabilityProbe(args, directory);
     return;
   }
+  const startPausedCount = args.filter(
+    (argument) => argument === "--start-paused"
+  ).length;
+  if (startPausedCount > 1) throw new Error("Duplicate flag: --start-paused");
+  const startPaused = startPausedCount === 1;
+  if (startPaused) args.splice(args.indexOf("--start-paused"), 1);
   if (args.includes("--help") || args.includes("-h")) {
     process.stdout.write(help);
     return;
   }
   const [command, argument] = args;
+  if (startPaused && command !== "serve")
+    throw new Error("--start-paused is only supported by serve");
   const coordinatorRequest =
     command === "coordinator" ? coordinatorRequestFromCli(args) : undefined;
   if (command !== "coordinator" && args.length > 2)
@@ -149,6 +157,7 @@ export const main = async (source: SourceFence) => {
       root: path.resolve(__dirname, "../.."),
       directory,
       source,
+      startPaused,
     });
     const stop = () => {
       void runtime.close().then(
