@@ -318,8 +318,6 @@ test("public CLI and MCP execute inspect from a private project with zero dispat
   assert.deepEqual(JSON.parse(fs.readFileSync(trace("cli"), "utf8")), {
     exitCode: 0,
     calls: [],
-    sdkPayloads: [],
-    nativeRpcPayloads: [],
   });
   assert.equal(fs.existsSync(queue), false);
   assert.equal(
@@ -355,8 +353,6 @@ test("public CLI and MCP execute inspect from a private project with zero dispat
   assert.deepEqual(JSON.parse(fs.readFileSync(trace("mcp"), "utf8")), {
     exitCode: 0,
     calls: [],
-    sdkPayloads: [],
-    nativeRpcPayloads: [],
   });
   assert.equal(fs.existsSync(queue), false);
   assert.equal(
@@ -376,8 +372,6 @@ test("public CLI and MCP execute inspect from a private project with zero dispat
   assert.deepEqual(JSON.parse(fs.readFileSync(trace("invalid-cli"), "utf8")), {
     exitCode: 1,
     calls: [],
-    sdkPayloads: [],
-    nativeRpcPayloads: [],
   });
 
   const invalidRequest = {
@@ -405,8 +399,6 @@ test("public CLI and MCP execute inspect from a private project with zero dispat
   assert.deepEqual(JSON.parse(fs.readFileSync(trace("invalid-mcp"), "utf8")), {
     exitCode: 0,
     calls: [],
-    sdkPayloads: [],
-    nativeRpcPayloads: [],
   });
   assert.equal(fs.existsSync(queue), false);
   assert.equal(

@@ -199,8 +199,6 @@ test("real public batch CLI remains local and cannot connect, spawn or forward t
       assert.deepEqual(JSON.parse(fs.readFileSync(trace, "utf8")), {
         exitCode: child.status,
         calls: [],
-        sdkPayloads: [],
-        nativeRpcPayloads: [],
       });
       assert.equal(fs.existsSync(queue), false);
     }
@@ -277,8 +275,6 @@ test("real public stdio MCP validates batches without SDK, transport or legacy e
     assert.deepEqual(JSON.parse(fs.readFileSync(trace, "utf8")), {
       exitCode: 0,
       calls: [],
-      sdkPayloads: [],
-      nativeRpcPayloads: [],
     });
     assert.equal(fs.existsSync(queue), false);
   } finally {

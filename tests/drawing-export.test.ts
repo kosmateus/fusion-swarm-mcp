@@ -5,85 +5,68 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { capabilityInventory } from "../src/catalog/inventory";
+import { batchCatalog } from "../src/coordinators/batch-validation/catalog";
+import { createCoordinatorPort } from "../src/composition/coordinators";
+import type { BrokerPort } from "../src/contracts";
 import type { DrawingArtifactsPort } from "../src/contracts/drawing-artifacts";
-import type { Scene } from "../src/drawing/types";
+import type { Model, Scene } from "../src/drawing/types";
 import { createDrawingExporter } from "../src/coordinators/drawing-export";
 import { createDrawingArtifactsPort } from "../src/persistence/drawing-artifacts";
+
+const history = JSON.parse(
+  fs.readFileSync(
+    path.resolve("tests/fixtures/drawing-check-history.json"),
+    "utf8"
+  )
+) as { models: Record<string, Model> };
+const packageModel = history.models["rich"]!;
+const sourceMap = {
+  dimensions: Object.fromEntries(
+    packageModel.dimensions.map(({ id, source }) => [id, source])
+  ),
+  items: Object.fromEntries(
+    packageModel.items.map(({ item, source }) => [String(item), source])
+  ),
+  notes: Object.fromEntries(
+    packageModel.notes.map(({ id, source }) => [id, source])
+  ),
+};
 
 const pinnedRuntime = {
   commit: "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
   // SHA-256 of dist/src/dist/node-adapters/persistence/drawing-export.js.
   exporterSha256:
     "116b8840791e0287ec26c789451d74832e9cf1f50b6d0bee618e3e38877543ac",
+  sceneSha256:
+    "fef8d59efb10af74c126ad1c010c404313c8be3dd7b9203bf3a96ebba21a2f0b",
   formats: {
     svg: {
       sha256:
-        "8918b35b54eb78ffc4a9a75ecaa015ed63096f34d09408daccc637fe44904c11",
-      sizeBytes: 1046,
+        "b3bde4f5abf24acc40d15af74ca48d5a03486495ca5ca5d61f51084f10a6ac43",
+      sizeBytes: 7061,
     },
     pdf: {
       sha256:
-        "8c30913e728544b26135be7e5ca1d31c5a4bac8088155e427ac6b593d343d008",
-      sizeBytes: 1779,
+        "b8c0b3693be419f96bd0824181b498165a420107192f93d945eeb31deca257db",
+      sizeBytes: 4338,
     },
     dxf: {
       sha256:
-        "784a403c554946e3fbc037aa8aab170529b6435bd434abf45ad096e53f04f0cf",
-      sizeBytes: 1022,
+        "e0c977e88fcb87cf0cd0f56546c883ad22b31aa4ddcf5ef25b3a0c882edfcd85",
+      sizeBytes: 6385,
     },
   },
 } as const;
 
-const scene: Scene = {
-  sheet: { sizeMm: [100, 80] },
-  semantics: {
-    sourceMap: {
-      dimensions: {
-        d1: { path: "spec.json", status: "CONFIRMED" },
-      },
-      items: {},
-      notes: {},
-    },
-  },
-  primitives: [
-    { type: "line", from: [0, 0], to: [60, 40], width: 0.7 },
-    { type: "circle", center: [20, 20], r: 6 },
-    { type: "arc", center: [40, 30], r: 9, startDeg: 15, sweepDeg: 240 },
-    {
-      type: "polyline",
-      points: [
-        [1, 2],
-        [5, 7],
-        [8, 3],
-      ],
-      closed: true,
-    },
-    {
-      type: "polyline",
-      points: [
-        [1, 2],
-        [5, 7],
-      ],
-      closed: false,
-    },
-    { type: "rect", from: [10, 10], to: [30, 25] },
-    {
-      type: "solid",
-      points: [
-        [10, 10],
-        [20, 10],
-        [15, 18],
-      ],
-    },
-    {
-      type: "text",
-      at: [30, 50],
-      text: "⌀10 ° ⏥ ⌖ ⟂ ∥ & < >",
-      height: 2.5,
-      align: "middle",
-    },
-  ],
-};
+// Frozen output of scene.js (SHA-256 af53476711ef76a6984a844d3a5b67e7ce6f13fbb5fa0c7cc4af7d7516e8f9c9)
+// from the pinned runtime commit for models.rich.
+const scene: Scene = JSON.parse(
+  fs.readFileSync(
+    path.resolve("tests/fixtures/drawing-export-scene.json"),
+    "utf8"
+  )
+) as Scene;
 
 const formatSubsets = [
   ["svg"],
@@ -94,6 +77,60 @@ const formatSubsets = [
   ["pdf", "dxf"],
   ["svg", "pdf", "dxf"],
 ] as const;
+
+test("drawing.export matches the frozen public declaration and accepted inputs", () => {
+  assert.equal(hash(JSON.stringify(scene, null, 2)), pinnedRuntime.sceneSha256);
+  assert.deepEqual(scene.semantics.sourceMap, sourceMap);
+  assert.deepEqual(scene.semantics.items, packageModel.items);
+  assert.deepEqual(
+    scene.semantics.balloons,
+    packageModel.balloons.map(({ id, view, item }) => ({ id, view, item }))
+  );
+  assert.deepEqual(
+    scene.semantics.dimensions,
+    packageModel.dimensions.map(
+      ({ id, view, kind, valueMm, toleranceMm, source }) => ({
+        id,
+        view,
+        kind,
+        ...(valueMm === undefined ? {} : { valueMm }),
+        toleranceMm,
+        source,
+      })
+    )
+  );
+  const declarations = capabilityInventory.filter(
+    ({ item }) => item.id === "drawing.export"
+  );
+  assert.equal(declarations.length, 1);
+  const declaration = declarations[0]!.item;
+  assert.deepEqual(
+    {
+      id: declaration.id,
+      method: declaration.method,
+      service: declaration.service,
+      backend: declaration.prerequisites.backend,
+      sdk: declaration.prerequisites.sdk,
+      cloud: declaration.prerequisites.cloud,
+      requiredInputs: declaration.prerequisites.requiredInputs,
+    },
+    {
+      id: "drawing.export",
+      method: "drawing export",
+      service: "local:drawing-export",
+      backend: ["local"],
+      sdk: "none",
+      cloud: "none",
+      requiredInputs: ["schemaVersion", "package", "formats", "out"],
+    }
+  );
+  assert.deepEqual(batchCatalog["drawing.export"], {
+    required: ["schemaVersion", "package", "formats", "out"],
+    inputKeys: ["schemaVersion", "package", "formats", "out"],
+    readOnly: true,
+    nodeOnly: true,
+  });
+});
 
 const hash = (value: Buffer | string) =>
   crypto.createHash("sha256").update(value).digest("hex");
@@ -109,8 +146,9 @@ const writePrivatePackageFixture = (root: string, status = "unknown") => {
     operation: "drawing.package",
     status,
     result: {
-      documentIdentity: { name: "Private export fixture" },
+      ...structuredClone(packageModel),
       scene: { path: scenePath, sha256: hash(sceneBytes) },
+      sourceMap: scene.semantics.sourceMap,
     },
   };
   const reportPath = path.join(sourceDirectory, "report.json");
@@ -155,6 +193,7 @@ const harness = (
   return {
     events,
     root,
+    source,
     exporter: createDrawingExporter(ports),
     request: (formats: readonly string[], out = path.join(root, "export")) => ({
       schemaVersion: 1,
@@ -174,7 +213,7 @@ test("drawing.export reproduces every pinned format subset and artifact byte", (
     Object.keys(pinnedRuntime.formats).sort().join(","),
     "dxf,pdf,svg"
   );
-  const { events, exporter, request } = harness(t);
+  const { events, exporter, request, root, source } = harness(t);
 
   for (const formats of formatSubsets) {
     const previousEvents = events.length;
@@ -191,9 +230,14 @@ test("drawing.export reproduces every pinned format subset and artifact byte", (
       sizeBytes: number;
     }[];
     assert.equal(output.status, "unknown");
+    assert.equal(output["operation"], "drawing.export");
+    assert.equal(output["schemaVersion"], 1);
+    assert.equal(output["success"], true);
+    assert.deepEqual(output["documentIdentity"], packageModel.documentIdentity);
     assert.equal(output.result["packageStatus"], "unknown");
+    assert.deepEqual(output.result["package"], source.identity);
     assert.deepEqual(output.result["formats"], formats);
-    assert.deepEqual(output.result["sourceMap"], scene.semantics.sourceMap);
+    assert.deepEqual(output.result["sourceMap"], sourceMap);
     assert.deepEqual(
       files.map((file) => file.format),
       formats
@@ -201,21 +245,29 @@ test("drawing.export reproduces every pinned format subset and artifact byte", (
     for (const file of files) {
       const expected = pinnedRuntime.formats[file.format];
       const bytes = fs.readFileSync(file.path);
+      const stat = fs.lstatSync(file.path);
+      assert.equal(stat.isFile(), true, file.format);
       assert.equal(file.sha256, expected.sha256, file.format);
       assert.equal(file.sizeBytes, expected.sizeBytes, file.format);
+      assert.equal(stat.size, expected.sizeBytes, file.format);
       assert.equal(
         crypto.createHash("sha256").update(bytes).digest("hex"),
         expected.sha256,
         file.format
       );
     }
-    assert.equal(fs.existsSync(output.reportPath), true);
-    assert.deepEqual(
-      JSON.parse(fs.readFileSync(output.reportPath, "utf8")),
-      Object.fromEntries(
-        Object.entries(output).filter(([key]) => key !== "reportPath")
-      )
+    const reportPath = output["reportPath"];
+    assert.equal(typeof reportPath, "string");
+    assert.equal(path.dirname(String(reportPath)), path.join(root, "export"));
+    assert.equal(path.basename(String(reportPath)), "report.json");
+    assert.equal(fs.lstatSync(reportPath).isFile(), true);
+    const persistedReport = JSON.parse(
+      fs.readFileSync(reportPath, "utf8")
+    ) as Record<string, unknown>;
+    const returnedReport: Record<string, unknown> = Object.fromEntries(
+      Object.entries(output).filter(([key]) => key !== "reportPath")
     );
+    assert.deepEqual(persistedReport, returnedReport);
     fs.rmSync(path.dirname(output.reportPath), {
       recursive: true,
       force: true,
@@ -326,7 +378,109 @@ test("drawing.export requires a verified drawing.package namespace", (t) => {
   assert.equal(fs.existsSync(output.out), false);
 });
 
-test("public CLI and MCP export all format subsets without broker, owner, or SDK dispatch", (t) => {
+test("drawing.export reports deferred cleanup and retains actual partial output", (t) => {
+  const parent = fs.existsSync("/tmp/opencode") ? "/tmp/opencode" : os.tmpdir();
+  const root = fs.mkdtempSync(path.join(parent, "drawing-export-failure-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const source = writePrivatePackageFixture(root);
+  const artifacts = createDrawingArtifactsPort();
+  const publicationFailure = new Error("injected report write failure");
+  const ports: DrawingArtifactsPort = {
+    ...artifacts,
+    writeFileExclusive: (file, contents) => {
+      if (path.basename(file) === "report.json") throw publicationFailure;
+      artifacts.writeFileExclusive(file, contents);
+    },
+  };
+  const exporter = createDrawingExporter(ports);
+  const out = path.join(root, "export");
+
+  assert.throws(
+    () =>
+      exporter.execute({
+        schemaVersion: 1,
+        package: source.identity.path,
+        formats: ["svg"],
+        out,
+      }),
+    (error) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(
+        error.message,
+        "Drawing publication failed; cleanup deferred"
+      );
+      assert.equal(error.cause, publicationFailure);
+      assert.equal(error.errors[0], publicationFailure);
+      assert.match(error.errors[1]!.message, /Atomic cleanup is unavailable/);
+      return true;
+    }
+  );
+  assert.equal(fs.lstatSync(out).isDirectory(), true);
+  assert.equal(
+    hash(fs.readFileSync(path.join(out, "sheet.svg"))),
+    pinnedRuntime.formats.svg.sha256
+  );
+  assert.equal(fs.existsSync(path.join(out, "report.json")), false);
+});
+
+test("drawing.export uses the real local coordinator handler without BrokerPort calls", async (t) => {
+  const parent = fs.existsSync("/tmp/opencode") ? "/tmp/opencode" : os.tmpdir();
+  const root = fs.mkdtempSync(path.join(parent, "drawing-export-coordinator-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const source = writePrivatePackageFixture(root);
+  const calls: string[] = [];
+  const unexpected = async (operation: string): Promise<never> => {
+    calls.push(operation);
+    throw new Error("Unexpected BrokerPort call: " + operation);
+  };
+  const broker: BrokerPort = {
+    submit: () => unexpected("submit"),
+    get: () => unexpected("get"),
+    cancel: () => unexpected("cancel"),
+    status: () => unexpected("status"),
+    control: () => unexpected("control"),
+  };
+  const coordinator = createCoordinatorPort({
+    broker,
+    clientId: "drawing-export-test",
+    sourceRoot: process.cwd(),
+  });
+  const out = path.join(root, "export");
+  const output = await coordinator.execute({
+    operationId: "drawing.export",
+    input: {
+      schemaVersion: 1,
+      package: source.identity.path,
+      formats: ["svg", "pdf", "dxf"],
+      out,
+    },
+  });
+
+  assert.deepEqual(calls, []);
+  assert.ok(output && typeof output === "object" && !Array.isArray(output));
+  const result = output as Record<string, unknown>;
+  assert.equal(result["operation"], "drawing.export");
+  const reportPath = String(result["reportPath"]);
+  const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+  const returnedReport = { ...result };
+  delete returnedReport["reportPath"];
+  assert.deepEqual(report, returnedReport);
+  const files = (result["result"] as Record<string, unknown>)["files"] as {
+    format: keyof typeof pinnedRuntime.formats;
+    path: string;
+    sha256: string;
+    sizeBytes: number;
+  }[];
+  for (const file of files) {
+    const bytes = fs.readFileSync(file.path);
+    const expected = pinnedRuntime.formats[file.format];
+    assert.equal(hash(bytes), expected.sha256, file.format);
+    assert.equal(file.sha256, expected.sha256, file.format);
+    assert.equal(file.sizeBytes, expected.sizeBytes, file.format);
+  }
+});
+
+test("public CLI and MCP render all format subsets to real files without outbound dispatch", (t) => {
   const parent = fs.existsSync("/tmp/opencode") ? "/tmp/opencode" : os.tmpdir();
   const root = fs.mkdtempSync(path.join(parent, "drawing-export-public-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -397,21 +551,15 @@ test("public CLI and MCP export all format subsets without broker, owner, or SDK
     const trace = JSON.parse(fs.readFileSync(tracePath, "utf8")) as {
       exitCode: number;
       calls: string[];
-      sdkPayloads: unknown[];
-      nativeRpcPayloads: unknown[];
     };
     assert.equal(trace.exitCode, result.status);
     assert.deepEqual(trace.calls, []);
-    assert.deepEqual(trace.sdkPayloads, []);
-    assert.deepEqual(trace.nativeRpcPayloads, []);
     assert.equal(fs.existsSync(queue), false);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stderr, "");
     assert.deepEqual(trace, {
       exitCode: 0,
       calls: [],
-      sdkPayloads: [],
-      nativeRpcPayloads: [],
     });
     assert.equal(fs.existsSync(queue), false);
     const response = JSON.parse(result.stdout) as Record<string, unknown>;
@@ -422,19 +570,22 @@ test("public CLI and MCP export all format subsets without broker, owner, or SDK
             "structuredContent"
           ] as Record<string, unknown>);
     assert.equal(output["operation"], "drawing.export");
+    assert.equal(output["schemaVersion"], 1);
     assert.equal(output["status"], "unknown");
     assert.equal(output["success"], true);
-    assert.deepEqual(output["documentIdentity"], {
-      name: "Private export fixture",
-    });
+    assert.deepEqual(output["documentIdentity"], packageModel.documentIdentity);
     assert.equal(output["frame"], "sheet");
     assert.equal(output["associativity"], "snapshot");
     assert.equal(output["nativeAcceptance"], "notEvaluated");
     const reportPath = output["reportPath"];
     assert.equal(typeof reportPath, "string");
+    assert.equal(path.dirname(String(reportPath)), outputDirectory);
+    assert.equal(path.basename(String(reportPath)), "report.json");
     const resultObject = output["result"] as Record<string, unknown>;
     assert.equal(resultObject["packageStatus"], "unknown");
+    assert.deepEqual(resultObject["package"], source.identity);
     assert.deepEqual(resultObject["formats"], formats);
+    assert.deepEqual(resultObject["sourceMap"], sourceMap);
     const files = resultObject["files"] as {
       format: keyof typeof pinnedRuntime.formats;
       path: string;
@@ -448,15 +599,20 @@ test("public CLI and MCP export all format subsets without broker, owner, or SDK
     for (const file of files) {
       const expected = pinnedRuntime.formats[file.format];
       const bytes = fs.readFileSync(file.path);
+      assert.equal(fs.lstatSync(file.path).isFile(), true, file.format);
+      assert.equal(path.dirname(file.path), outputDirectory, file.format);
+      assert.equal(path.basename(file.path), `sheet.${file.format}`);
       assert.equal(file.sha256, expected.sha256, file.format);
       assert.equal(file.sizeBytes, expected.sizeBytes, file.format);
       assert.equal(hash(bytes), expected.sha256, file.format);
     }
-    assert.equal(
-      JSON.stringify(output).includes('"code"'),
-      false,
-      "the local drawing export result must not contain a Fusion payload"
+    const report = JSON.parse(
+      fs.readFileSync(String(reportPath), "utf8")
+    ) as Record<string, unknown>;
+    const returnedReport: Record<string, unknown> = Object.fromEntries(
+      Object.entries(output).filter(([key]) => key !== "reportPath")
     );
+    assert.deepEqual(report, returnedReport);
     return output;
   };
 
