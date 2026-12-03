@@ -291,6 +291,7 @@ const validateBatchReport = (
     value["steps"].some((step: unknown, index: number) => {
       const requestStep = record(expanded[index]) ? expanded[index] : null;
       const requestOperation = requestStep?.["operation"];
+      const requestExpectFail = requestStep?.["expectFail"];
       const requestExpectsFail = requestStep?.["expectFail"] === true;
       return (
         !record(step) ||
@@ -302,6 +303,8 @@ const validateBatchReport = (
         typeof requestOperation !== "string" ||
         !requestOperation ||
         step["operation"] !== requestOperation ||
+        (requestExpectFail !== undefined &&
+          typeof requestExpectFail !== "boolean") ||
         (step["expectFail"] !== undefined &&
           typeof step["expectFail"] !== "boolean") ||
         (step["expectFail"] !== undefined &&
@@ -318,24 +321,32 @@ const validateBatchReport = (
       );
     }) ||
     value["success"] !== (value["status"] === "success") ||
-    (value["success"] &&
-      value["steps"].some((step: Dict, index: number) => {
-        const expectsFail =
-          record(expanded[index]) && expanded[index]["expectFail"] === true;
-        const output = record(step["output"]) ? step["output"] : null;
-        const rollbackUnsafe =
-          expectsFail &&
-          !!output &&
-          (output["restored"] === false ||
-            output["rollbackVerified"] === false ||
-            object(output["result"])?.["restored"] === false);
-        return (
-          step["status"] !== "success" ||
-          rollbackUnsafe ||
-          (!(expectsFail && expectedFailure(output)) &&
-            (!output || output["success"] !== true || failedOutcome(output)))
-        );
-      }))
+    value["steps"].some((step: Dict, index: number) => {
+      if (step["status"] !== "success") return false;
+      const atomicRollbackOmission =
+        value["version"] === 2 &&
+        value["status"] === "failed" &&
+        value["outcome"] === "aborted" &&
+        record(value["atomic"]) &&
+        value["atomic"]["effective"] === true &&
+        !Object.hasOwn(step, "output") &&
+        ["rolled_back", "unknown"].includes(String(step["mutationStatus"]));
+      if (atomicRollbackOmission) return false;
+      const expectsFail =
+        record(expanded[index]) && expanded[index]["expectFail"] === true;
+      const output = record(step["output"]) ? step["output"] : null;
+      const rollbackUnsafe =
+        expectsFail &&
+        !!output &&
+        (output["restored"] === false ||
+          output["rollbackVerified"] === false ||
+          object(output["result"])?.["restored"] === false);
+      return (
+        rollbackUnsafe ||
+        (!(expectsFail && expectedFailure(output)) &&
+          (!output || output["success"] !== true || failedOutcome(output)))
+      );
+    })
   )
     throw new Error("Invalid version-1 report schema or request/context hash");
   return value;

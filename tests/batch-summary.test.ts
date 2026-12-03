@@ -47,21 +47,25 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
       "utf8"
     )
   ) as {
+    version: number;
+    success: boolean;
+    status: string;
     request: { operations: Record<string, unknown>[] };
     requestHash: string;
     runId: string;
     steps: {
       expectFail?: unknown;
       operation?: string;
+      mutationStatus?: string;
       output?: unknown;
       status?: string;
     }[];
   };
   const digest = (text: string) =>
     createHash("sha256").update(text).digest("hex");
-  const invoke = (report: typeof source) =>
+  const invoke = (report: typeof source, step?: number) =>
     executeBatchSummary(
-      { reportPath: "reports" },
+      { reportPath: "reports", ...(step === undefined ? {} : { step }) },
       {
         resolve: (reportPath) => reportPath,
         readdir: async () => ["00000000.json"],
@@ -82,6 +86,19 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
   );
   await assert.rejects(
     invoke(missingOperation),
+    /Invalid version-1 report schema/
+  );
+
+  const malformedRequestMarker = structuredClone(source);
+  malformedRequestMarker.request.operations[1]!["expectFail"] = "true";
+  malformedRequestMarker.requestHash = digest(
+    canonical({
+      request: malformedRequestMarker.request,
+      context: {},
+    })
+  );
+  await assert.rejects(
+    invoke(malformedRequestMarker),
     /Invalid version-1 report schema/
   );
 
@@ -124,6 +141,13 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
     throw new Error("Expected an object step in the summary");
   assert.equal(summarizedStep["expectFail"], true);
 
+  const omittedV1Marker = structuredClone(expected);
+  delete omittedV1Marker.steps[1]!.expectFail;
+  await assert.rejects(
+    invoke(omittedV1Marker),
+    /Invalid version-1 report schema/
+  );
+
   const expectedButSucceeded = structuredClone(expected);
   expectedButSucceeded.steps[1]!.output = {
     success: true,
@@ -133,6 +157,26 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
   if (!record(successfulSummary))
     throw new Error("Expected an object summary for the successful output");
   assert.equal(successfulSummary["success"], true);
+
+  const partialWithoutOutput = structuredClone(source);
+  partialWithoutOutput.success = false;
+  partialWithoutOutput.status = "failed";
+  partialWithoutOutput.steps[0]!.output = undefined;
+  await assert.rejects(
+    invoke(partialWithoutOutput, 1),
+    /Invalid version-1 report schema/
+  );
+
+  for (const output of [
+    undefined,
+    { success: false, status: "fail", rollbackVerified: false },
+  ]) {
+    const partial = structuredClone(expected);
+    partial.success = false;
+    partial.status = "failed";
+    partial.steps[1]!.output = output;
+    await assert.rejects(invoke(partial, 2), /Invalid version-1 report schema/);
+  }
 
   const v2Pending = structuredClone(expected) as typeof expected & {
     version: number;
@@ -152,6 +196,22 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
     throw new Error("Expected an object summary for the v2 report");
   assert.equal(pendingSummary["success"], false);
   assert.equal(pendingSummary["status"], "running");
+
+  const v2Aborted = structuredClone(v2Pending) as typeof v2Pending & {
+    atomic: { effective: boolean };
+    outcome: string;
+  };
+  v2Aborted.atomic = { effective: true };
+  v2Aborted.success = false;
+  v2Aborted.status = "failed";
+  v2Aborted.outcome = "aborted";
+  v2Aborted.steps[0]!.status = "success";
+  v2Aborted.steps[0]!.mutationStatus = "rolled_back";
+  v2Aborted.steps[1]!.status = "failed";
+  const abortedSummary = await invoke(v2Aborted);
+  if (!record(abortedSummary))
+    throw new Error("Expected an object summary for the v2 aborted report");
+  assert.equal(abortedSummary["status"], "failed");
 
   const v2ExpectedFailure = structuredClone(v2Pending);
   v2ExpectedFailure.success = true;
