@@ -6,9 +6,11 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
+import { capabilityInventory } from "../src/catalog/inventory";
 import { createLocalCoordinatorPort } from "../src/composition/coordinators";
 import { decodeCoordinatorJsonValue } from "../src/contracts";
 import type { JsonValue } from "../src/contracts";
+import { createDrawingArtifactsPort } from "../src/persistence/drawing-artifacts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -49,6 +51,22 @@ const oracle = (): JsonRecord =>
       )
     ) as unknown
   );
+
+const finalPrepExpected = (): JsonRecord => {
+  const expected = structuredClone(record(oracle()["expected"]));
+  const result = record(expected["result"]);
+  const checks = result["checks"];
+  assert.ok(Array.isArray(checks));
+  const rightAngle = checks.find(
+    (check) => record(check)["id"] === "right-angle"
+  );
+  assert.ok(rightAngle);
+  const row = record(rightAngle);
+  assert.equal(row["detail"], "declared 90 deg vs measured 1.571 deg");
+  // The merged shared prep now reports the measured angle in degrees.
+  row["detail"] = "declared 90 deg vs measured 90 deg";
+  return expected;
+};
 
 const temporaryDirectory = (t: TestContext): string => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "drawing-package-"));
@@ -100,9 +118,20 @@ const reportObservation = (report: JsonRecord): JsonRecord => {
     "report.json",
     "scene.json",
   ]);
+  const reportBytes = fs.readFileSync(output);
   const reportFile = record(
-    JSON.parse(fs.readFileSync(output, "utf8")) as unknown
+    JSON.parse(reportBytes.toString("utf8")) as unknown
   );
+  const readback = createDrawingArtifactsPort().readPackage(
+    output,
+    "drawing.package"
+  );
+  assert.deepEqual(readback.report, reportFile);
+  assert.deepEqual(readback.scene, scene);
+  assert.deepEqual(readback.identity, {
+    path: path.resolve(output),
+    sha256: createHash("sha256").update(reportBytes).digest("hex"),
+  });
   const reportWithoutPath = { ...report };
   delete reportWithoutPath["reportPath"];
   assert.deepEqual(reportWithoutPath, reportFile);
@@ -138,6 +167,25 @@ const reportObservation = (report: JsonRecord): JsonRecord => {
   };
 };
 
+test("drawing.package keeps its declared local operation contract", () => {
+  const declaration = capabilityInventory.find(
+    ({ item }) => item.id === "drawing.package"
+  )?.item;
+
+  assert.ok(declaration);
+  assert.equal(declaration.implementation, "catalog-declared");
+  assert.equal(declaration.service, "local:drawing-package");
+  assert.deepEqual(declaration.prerequisites.backend, ["local"]);
+  assert.equal(declaration.prerequisites.sdk, "none");
+  assert.deepEqual(declaration.prerequisites.requiredInputs, [
+    "schemaVersion",
+    "documentIdentity",
+    "sheet",
+    "views",
+    "out",
+  ]);
+});
+
 test("drawing.package publishes the pinned GM35 report and scene through the local coordinator", async (t) => {
   const root = temporaryDirectory(t);
   const input = fixture();
@@ -148,7 +196,7 @@ test("drawing.package publishes the pinned GM35 report and scene through the loc
   assert.equal(report["operation"], "drawing.package");
   assert.equal(report["status"], "unknown");
   assert.equal(report["success"], true);
-  assert.deepEqual(reportObservation(report), record(oracle()["expected"]));
+  assert.deepEqual(reportObservation(report), finalPrepExpected());
   assert.equal(fs.existsSync(path.join(root, "package", "report.json")), true);
   assert.equal(result["nativeDrawing"] !== undefined, true);
 });
@@ -381,6 +429,7 @@ test("CLI and MCP public coordinator entries complete drawing.package without st
   assert.equal(cliResult.status, 0, cliResult.stderr);
   const cliReport = record(JSON.parse(cliResult.stdout) as unknown);
   assert.equal(cliReport["status"], "unknown");
+  assert.deepEqual(reportObservation(cliReport), finalPrepExpected());
   assert.equal(fs.existsSync(queueDirectory), false);
 
   const mcpInput = fixture();
@@ -417,5 +466,6 @@ test("CLI and MCP public coordinator entries complete drawing.package without st
   const call = record(response["result"]);
   const mcpReport = record(call["structuredContent"]);
   assert.equal(mcpReport["status"], "unknown");
+  assert.deepEqual(reportObservation(mcpReport), finalPrepExpected());
   assert.equal(fs.existsSync(queueDirectory), false);
 });
