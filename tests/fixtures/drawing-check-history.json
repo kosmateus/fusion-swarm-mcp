@@ -1,0 +1,1390 @@
+{
+  "oracle": {
+    "runtimeSourceSHA": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+    "sourcePath": "packages/core/src/application/drawing/model.ts and packages/node-adapters/src/persistence/drawing-check.ts",
+    "method": "drawing.check"
+  },
+  "cases": [
+    {
+      "id": "pass",
+      "model": "pass",
+      "expected": {
+        "checks": [
+          {
+            "id": "balloon-unique",
+            "kind": "balloon-unique",
+            "status": "pass",
+            "detail": "Unique balloon ids and one balloon per item per view"
+          },
+          {
+            "id": "balloon-item-map",
+            "kind": "balloon-item-map",
+            "status": "pass",
+            "detail": "Every balloon references an item table entry"
+          },
+          {
+            "id": "dimension-membership",
+            "kind": "dimension-membership",
+            "status": "pass",
+            "detail": "2 dimensions bound to declared views"
+          },
+          {
+            "id": "width",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 60 mm vs measured 60 mm"
+          },
+          {
+            "id": "width",
+            "kind": "tolerance-source",
+            "view": "front",
+            "status": "pass",
+            "detail": "Production tolerance requires CONFIRMED source"
+          },
+          {
+            "id": "bore-dia",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 10 mm vs measured 10 mm"
+          },
+          {
+            "id": "seal-fit",
+            "kind": "fit-geometry",
+            "view": "front",
+            "status": "pass",
+            "detail": "radial clearance 2 mm in [1.9, 2.1] mm"
+          },
+          {
+            "id": "content-completeness",
+            "kind": "content-completeness",
+            "status": "pass",
+            "detail": "Item table and balloons required for production acceptance"
+          }
+        ],
+        "sources": [
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "BOM.csv",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "tolerance-strategy.md",
+            "status": "CONFIRMED"
+          }
+        ],
+        "status": "pass"
+      }
+    },
+    {
+      "id": "dimension-fail",
+      "model": "pass",
+      "expected": {
+        "checks": [
+          {
+            "id": "balloon-unique",
+            "kind": "balloon-unique",
+            "status": "pass",
+            "detail": "Unique balloon ids and one balloon per item per view"
+          },
+          {
+            "id": "balloon-item-map",
+            "kind": "balloon-item-map",
+            "status": "pass",
+            "detail": "Every balloon references an item table entry"
+          },
+          {
+            "id": "dimension-membership",
+            "kind": "dimension-membership",
+            "status": "pass",
+            "detail": "2 dimensions bound to declared views"
+          },
+          {
+            "id": "width",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "fail",
+            "detail": "declared 55 mm vs measured 60 mm"
+          },
+          {
+            "id": "width",
+            "kind": "tolerance-source",
+            "view": "front",
+            "status": "pass",
+            "detail": "Production tolerance requires CONFIRMED source"
+          },
+          {
+            "id": "bore-dia",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 10 mm vs measured 10 mm"
+          },
+          {
+            "id": "seal-fit",
+            "kind": "fit-geometry",
+            "view": "front",
+            "status": "pass",
+            "detail": "radial clearance 2 mm in [1.9, 2.1] mm"
+          },
+          {
+            "id": "content-completeness",
+            "kind": "content-completeness",
+            "status": "pass",
+            "detail": "Item table and balloons required for production acceptance"
+          }
+        ],
+        "sources": [
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "BOM.csv",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "tolerance-strategy.md",
+            "status": "CONFIRMED"
+          }
+        ],
+        "status": "fail"
+      }
+    },
+    {
+      "id": "estimated",
+      "model": "pass",
+      "expected": {
+        "checks": [
+          {
+            "id": "balloon-unique",
+            "kind": "balloon-unique",
+            "status": "pass",
+            "detail": "Unique balloon ids and one balloon per item per view"
+          },
+          {
+            "id": "balloon-item-map",
+            "kind": "balloon-item-map",
+            "status": "pass",
+            "detail": "Every balloon references an item table entry"
+          },
+          {
+            "id": "dimension-membership",
+            "kind": "dimension-membership",
+            "status": "pass",
+            "detail": "2 dimensions bound to declared views"
+          },
+          {
+            "id": "width",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "unknown",
+            "detail": "declared 60 mm vs measured 60 mm"
+          },
+          {
+            "id": "bore-dia",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 10 mm vs measured 10 mm"
+          },
+          {
+            "id": "seal-fit",
+            "kind": "fit-geometry",
+            "view": "front",
+            "status": "pass",
+            "detail": "radial clearance 2 mm in [1.9, 2.1] mm"
+          },
+          {
+            "id": "content-completeness",
+            "kind": "content-completeness",
+            "status": "pass",
+            "detail": "Item table and balloons required for production acceptance"
+          }
+        ],
+        "sources": [
+          {
+            "path": "specs/seal.json",
+            "status": "ESTIMATED"
+          },
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "BOM.csv",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "tolerance-strategy.md",
+            "status": "CONFIRMED"
+          }
+        ],
+        "status": "unknown"
+      }
+    },
+    {
+      "id": "open",
+      "model": "pass",
+      "expected": {
+        "checks": [
+          {
+            "id": "balloon-unique",
+            "kind": "balloon-unique",
+            "status": "pass",
+            "detail": "Unique balloon ids and one balloon per item per view"
+          },
+          {
+            "id": "balloon-item-map",
+            "kind": "balloon-item-map",
+            "status": "pass",
+            "detail": "Every balloon references an item table entry"
+          },
+          {
+            "id": "dimension-membership",
+            "kind": "dimension-membership",
+            "status": "pass",
+            "detail": "2 dimensions bound to declared views"
+          },
+          {
+            "id": "width",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "blocked",
+            "detail": "declared 60 mm vs measured 60 mm"
+          },
+          {
+            "id": "bore-dia",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 10 mm vs measured 10 mm"
+          },
+          {
+            "id": "seal-fit",
+            "kind": "fit-geometry",
+            "view": "front",
+            "status": "pass",
+            "detail": "radial clearance 2 mm in [1.9, 2.1] mm"
+          },
+          {
+            "id": "content-completeness",
+            "kind": "content-completeness",
+            "status": "pass",
+            "detail": "Item table and balloons required for production acceptance"
+          }
+        ],
+        "sources": [
+          {
+            "path": "specs/seal.json",
+            "status": "OPEN"
+          },
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "BOM.csv",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "tolerance-strategy.md",
+            "status": "CONFIRMED"
+          }
+        ],
+        "status": "blocked"
+      }
+    },
+    {
+      "id": "fit-fail",
+      "model": "pass",
+      "expected": {
+        "checks": [
+          {
+            "id": "balloon-unique",
+            "kind": "balloon-unique",
+            "status": "pass",
+            "detail": "Unique balloon ids and one balloon per item per view"
+          },
+          {
+            "id": "balloon-item-map",
+            "kind": "balloon-item-map",
+            "status": "pass",
+            "detail": "Every balloon references an item table entry"
+          },
+          {
+            "id": "dimension-membership",
+            "kind": "dimension-membership",
+            "status": "pass",
+            "detail": "2 dimensions bound to declared views"
+          },
+          {
+            "id": "width",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 60 mm vs measured 60 mm"
+          },
+          {
+            "id": "width",
+            "kind": "tolerance-source",
+            "view": "front",
+            "status": "pass",
+            "detail": "Production tolerance requires CONFIRMED source"
+          },
+          {
+            "id": "bore-dia",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 10 mm vs measured 10 mm"
+          },
+          {
+            "id": "seal-fit",
+            "kind": "fit-geometry",
+            "view": "front",
+            "status": "fail",
+            "detail": "radial clearance 2 mm in [1.9, 1.95] mm"
+          },
+          {
+            "id": "content-completeness",
+            "kind": "content-completeness",
+            "status": "pass",
+            "detail": "Item table and balloons required for production acceptance"
+          }
+        ],
+        "sources": [
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "BOM.csv",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "tolerance-strategy.md",
+            "status": "CONFIRMED"
+          }
+        ],
+        "status": "fail"
+      }
+    },
+    {
+      "id": "incomplete",
+      "model": "pass",
+      "expected": {
+        "checks": [
+          {
+            "id": "balloon-unique",
+            "kind": "balloon-unique",
+            "status": "pass",
+            "detail": "Unique balloon ids and one balloon per item per view"
+          },
+          {
+            "id": "balloon-item-map",
+            "kind": "balloon-item-map",
+            "status": "pass",
+            "detail": "Every balloon references an item table entry"
+          },
+          {
+            "id": "dimension-membership",
+            "kind": "dimension-membership",
+            "status": "pass",
+            "detail": "2 dimensions bound to declared views"
+          },
+          {
+            "id": "width",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 60 mm vs measured 60 mm"
+          },
+          {
+            "id": "width",
+            "kind": "tolerance-source",
+            "view": "front",
+            "status": "pass",
+            "detail": "Production tolerance requires CONFIRMED source"
+          },
+          {
+            "id": "bore-dia",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 10 mm vs measured 10 mm"
+          },
+          {
+            "id": "seal-fit",
+            "kind": "fit-geometry",
+            "view": "front",
+            "status": "pass",
+            "detail": "radial clearance 2 mm in [1.9, 2.1] mm"
+          },
+          {
+            "id": "content-completeness",
+            "kind": "content-completeness",
+            "status": "unknown",
+            "detail": "Item table and balloons required for production acceptance"
+          }
+        ],
+        "sources": [
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "tolerance-strategy.md",
+            "status": "CONFIRMED"
+          }
+        ],
+        "status": "unknown"
+      }
+    },
+    {
+      "id": "rich",
+      "model": "rich",
+      "expected": {
+        "checks": [
+          {
+            "id": "balloon-unique",
+            "kind": "balloon-unique",
+            "status": "pass",
+            "detail": "Unique balloon ids and one balloon per item per view"
+          },
+          {
+            "id": "balloon-item-map",
+            "kind": "balloon-item-map",
+            "status": "pass",
+            "detail": "Every balloon references an item table entry"
+          },
+          {
+            "id": "dimension-membership",
+            "kind": "dimension-membership",
+            "status": "pass",
+            "detail": "4 dimensions bound to declared views"
+          },
+          {
+            "id": "width",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 60 mm vs measured 60 mm"
+          },
+          {
+            "id": "width",
+            "kind": "tolerance-source",
+            "view": "front",
+            "status": "pass",
+            "detail": "Production tolerance requires CONFIRMED source"
+          },
+          {
+            "id": "bore-dia",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 10 mm vs measured 10 mm"
+          },
+          {
+            "id": "shaft-radius",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 3 mm vs measured 3 mm"
+          },
+          {
+            "id": "right-angle",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 90 deg vs measured 1.571 deg"
+          },
+          {
+            "id": "flat",
+            "kind": "control-datums",
+            "view": "front",
+            "status": "pass",
+            "detail": "Feature control datums exist in the same view"
+          },
+          {
+            "id": "position",
+            "kind": "control-datums",
+            "view": "front",
+            "status": "pass",
+            "detail": "Feature control datums exist in the same view"
+          },
+          {
+            "id": "seal-fit",
+            "kind": "fit-geometry",
+            "view": "front",
+            "status": "pass",
+            "detail": "radial clearance 2 mm in [1.9, 2.1] mm"
+          },
+          {
+            "id": "content-completeness",
+            "kind": "content-completeness",
+            "status": "pass",
+            "detail": "Item table and balloons required for production acceptance"
+          }
+        ],
+        "sources": [
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "specs/source.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "specs/source.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "datum.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "datum.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "control.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "control.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "BOM.csv",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "tolerance-strategy.md",
+            "status": "CONFIRMED"
+          }
+        ],
+        "status": "pass"
+      }
+    },
+    {
+      "id": "derived",
+      "model": "pass",
+      "expected": {
+        "checks": [
+          {
+            "id": "balloon-unique",
+            "kind": "balloon-unique",
+            "status": "pass",
+            "detail": "Unique balloon ids and one balloon per item per view"
+          },
+          {
+            "id": "balloon-item-map",
+            "kind": "balloon-item-map",
+            "status": "pass",
+            "detail": "Every balloon references an item table entry"
+          },
+          {
+            "id": "dimension-membership",
+            "kind": "dimension-membership",
+            "status": "pass",
+            "detail": "2 dimensions bound to declared views"
+          },
+          {
+            "id": "width",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "unknown",
+            "detail": "declared 60 mm vs measured 60 mm"
+          },
+          {
+            "id": "bore-dia",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 10 mm vs measured 10 mm"
+          },
+          {
+            "id": "seal-fit",
+            "kind": "fit-geometry",
+            "view": "front",
+            "status": "pass",
+            "detail": "radial clearance 2 mm in [1.9, 2.1] mm"
+          },
+          {
+            "id": "content-completeness",
+            "kind": "content-completeness",
+            "status": "pass",
+            "detail": "Item table and balloons required for production acceptance"
+          }
+        ],
+        "sources": [
+          {
+            "path": "derived-spec.json",
+            "status": "DERIVED",
+            "derivedFrom": ["specs/source.json"]
+          },
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "BOM.csv",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "tolerance-strategy.md",
+            "status": "CONFIRMED"
+          }
+        ],
+        "status": "unknown"
+      }
+    },
+    {
+      "id": "item-open",
+      "model": "pass",
+      "expected": {
+        "checks": [
+          {
+            "id": "balloon-unique",
+            "kind": "balloon-unique",
+            "status": "pass",
+            "detail": "Unique balloon ids and one balloon per item per view"
+          },
+          {
+            "id": "balloon-item-map",
+            "kind": "balloon-item-map",
+            "status": "pass",
+            "detail": "Every balloon references an item table entry"
+          },
+          {
+            "id": "dimension-membership",
+            "kind": "dimension-membership",
+            "status": "pass",
+            "detail": "2 dimensions bound to declared views"
+          },
+          {
+            "id": "width",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 60 mm vs measured 60 mm"
+          },
+          {
+            "id": "width",
+            "kind": "tolerance-source",
+            "view": "front",
+            "status": "pass",
+            "detail": "Production tolerance requires CONFIRMED source"
+          },
+          {
+            "id": "bore-dia",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 10 mm vs measured 10 mm"
+          },
+          {
+            "id": "seal-fit",
+            "kind": "fit-geometry",
+            "view": "front",
+            "status": "pass",
+            "detail": "radial clearance 2 mm in [1.9, 2.1] mm"
+          },
+          {
+            "id": "item-1",
+            "kind": "item-source",
+            "status": "blocked",
+            "detail": "Item 1 has an OPEN source"
+          },
+          {
+            "id": "content-completeness",
+            "kind": "content-completeness",
+            "status": "pass",
+            "detail": "Item table and balloons required for production acceptance"
+          }
+        ],
+        "sources": [
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "BOM.csv",
+            "status": "OPEN"
+          },
+          {
+            "path": "tolerance-strategy.md",
+            "status": "CONFIRMED"
+          }
+        ],
+        "status": "blocked"
+      }
+    },
+    {
+      "id": "fit-open",
+      "model": "pass",
+      "expected": {
+        "checks": [
+          {
+            "id": "balloon-unique",
+            "kind": "balloon-unique",
+            "status": "pass",
+            "detail": "Unique balloon ids and one balloon per item per view"
+          },
+          {
+            "id": "balloon-item-map",
+            "kind": "balloon-item-map",
+            "status": "pass",
+            "detail": "Every balloon references an item table entry"
+          },
+          {
+            "id": "dimension-membership",
+            "kind": "dimension-membership",
+            "status": "pass",
+            "detail": "2 dimensions bound to declared views"
+          },
+          {
+            "id": "width",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 60 mm vs measured 60 mm"
+          },
+          {
+            "id": "width",
+            "kind": "tolerance-source",
+            "view": "front",
+            "status": "pass",
+            "detail": "Production tolerance requires CONFIRMED source"
+          },
+          {
+            "id": "bore-dia",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 10 mm vs measured 10 mm"
+          },
+          {
+            "id": "seal-fit",
+            "kind": "fit-geometry",
+            "view": "front",
+            "status": "blocked",
+            "detail": "radial clearance 2 mm in [1.9, 2.1] mm"
+          },
+          {
+            "id": "content-completeness",
+            "kind": "content-completeness",
+            "status": "pass",
+            "detail": "Item table and balloons required for production acceptance"
+          }
+        ],
+        "sources": [
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "BOM.csv",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "tolerance-strategy.md",
+            "status": "OPEN"
+          }
+        ],
+        "status": "blocked"
+      }
+    },
+    {
+      "id": "duplicate-balloon",
+      "model": "pass",
+      "expected": {
+        "checks": [
+          {
+            "id": "balloon-unique",
+            "kind": "balloon-unique",
+            "status": "fail",
+            "detail": "Unique balloon ids and one balloon per item per view"
+          },
+          {
+            "id": "balloon-item-map",
+            "kind": "balloon-item-map",
+            "status": "pass",
+            "detail": "Every balloon references an item table entry"
+          },
+          {
+            "id": "dimension-membership",
+            "kind": "dimension-membership",
+            "status": "pass",
+            "detail": "2 dimensions bound to declared views"
+          },
+          {
+            "id": "width",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 60 mm vs measured 60 mm"
+          },
+          {
+            "id": "width",
+            "kind": "tolerance-source",
+            "view": "front",
+            "status": "pass",
+            "detail": "Production tolerance requires CONFIRMED source"
+          },
+          {
+            "id": "bore-dia",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 10 mm vs measured 10 mm"
+          },
+          {
+            "id": "seal-fit",
+            "kind": "fit-geometry",
+            "view": "front",
+            "status": "pass",
+            "detail": "radial clearance 2 mm in [1.9, 2.1] mm"
+          },
+          {
+            "id": "content-completeness",
+            "kind": "content-completeness",
+            "status": "pass",
+            "detail": "Item table and balloons required for production acceptance"
+          }
+        ],
+        "sources": [
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "BOM.csv",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "tolerance-strategy.md",
+            "status": "CONFIRMED"
+          }
+        ],
+        "status": "fail"
+      }
+    },
+    {
+      "id": "unknown-balloon-item",
+      "model": "pass",
+      "expected": {
+        "checks": [
+          {
+            "id": "balloon-unique",
+            "kind": "balloon-unique",
+            "status": "pass",
+            "detail": "Unique balloon ids and one balloon per item per view"
+          },
+          {
+            "id": "balloon-item-map",
+            "kind": "balloon-item-map",
+            "status": "fail",
+            "detail": "Every balloon references an item table entry"
+          },
+          {
+            "id": "dimension-membership",
+            "kind": "dimension-membership",
+            "status": "pass",
+            "detail": "2 dimensions bound to declared views"
+          },
+          {
+            "id": "width",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 60 mm vs measured 60 mm"
+          },
+          {
+            "id": "width",
+            "kind": "tolerance-source",
+            "view": "front",
+            "status": "pass",
+            "detail": "Production tolerance requires CONFIRMED source"
+          },
+          {
+            "id": "bore-dia",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 10 mm vs measured 10 mm"
+          },
+          {
+            "id": "seal-fit",
+            "kind": "fit-geometry",
+            "view": "front",
+            "status": "pass",
+            "detail": "radial clearance 2 mm in [1.9, 2.1] mm"
+          },
+          {
+            "id": "content-completeness",
+            "kind": "content-completeness",
+            "status": "pass",
+            "detail": "Item table and balloons required for production acceptance"
+          }
+        ],
+        "sources": [
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "BOM.csv",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "tolerance-strategy.md",
+            "status": "CONFIRMED"
+          }
+        ],
+        "status": "fail"
+      }
+    },
+    {
+      "id": "tolerance-unconfirmed",
+      "model": "pass",
+      "expected": {
+        "checks": [
+          {
+            "id": "balloon-unique",
+            "kind": "balloon-unique",
+            "status": "pass",
+            "detail": "Unique balloon ids and one balloon per item per view"
+          },
+          {
+            "id": "balloon-item-map",
+            "kind": "balloon-item-map",
+            "status": "pass",
+            "detail": "Every balloon references an item table entry"
+          },
+          {
+            "id": "dimension-membership",
+            "kind": "dimension-membership",
+            "status": "pass",
+            "detail": "2 dimensions bound to declared views"
+          },
+          {
+            "id": "width",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "unknown",
+            "detail": "declared 60 mm vs measured 60 mm"
+          },
+          {
+            "id": "width",
+            "kind": "tolerance-source",
+            "view": "front",
+            "status": "fail",
+            "detail": "Production tolerance requires CONFIRMED source"
+          },
+          {
+            "id": "bore-dia",
+            "kind": "dimension-consistency",
+            "view": "front",
+            "status": "pass",
+            "detail": "declared 10 mm vs measured 10 mm"
+          },
+          {
+            "id": "seal-fit",
+            "kind": "fit-geometry",
+            "view": "front",
+            "status": "pass",
+            "detail": "radial clearance 2 mm in [1.9, 2.1] mm"
+          },
+          {
+            "id": "content-completeness",
+            "kind": "content-completeness",
+            "status": "pass",
+            "detail": "Item table and balloons required for production acceptance"
+          }
+        ],
+        "sources": [
+          {
+            "path": "specs/seal.json",
+            "status": "ESTIMATED"
+          },
+          {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "BOM.csv",
+            "status": "CONFIRMED"
+          },
+          {
+            "path": "tolerance-strategy.md",
+            "status": "CONFIRMED"
+          }
+        ],
+        "status": "fail"
+      }
+    }
+  ],
+  "models": {
+    "pass": {
+      "documentIdentity": {
+        "name": "Seal Subassembly",
+        "revision": "A"
+      },
+      "sheet": {
+        "format": "A3",
+        "orientation": "landscape",
+        "sizeMm": [420, 297],
+        "titleBlock": {
+          "drawingNumber": "CW-100",
+          "scale": "1:1"
+        }
+      },
+      "views": [
+        {
+          "id": "front",
+          "kind": "projection",
+          "scale": 1,
+          "origin": [40, 40],
+          "orientation": "front",
+          "entities": [
+            {
+              "kind": "polyline",
+              "id": "plate",
+              "points": [
+                [0, 0],
+                [60, 0],
+                [60, 40],
+                [0, 40]
+              ],
+              "closed": true
+            },
+            {
+              "kind": "circle",
+              "id": "bore",
+              "center": [30, 20],
+              "r": 5
+            },
+            {
+              "kind": "circle",
+              "id": "shaft",
+              "center": [30, 20],
+              "r": 3
+            }
+          ]
+        }
+      ],
+      "dimensions": [
+        {
+          "id": "width",
+          "view": "front",
+          "kind": "linear",
+          "source": {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          "toleranceMm": {
+            "upper": 0.1,
+            "lower": -0.1
+          },
+          "a": [0, 0],
+          "b": [60, 0],
+          "offset": -10,
+          "valueMm": 60
+        },
+        {
+          "id": "bore-dia",
+          "view": "front",
+          "kind": "diameter",
+          "source": {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          "toleranceMm": null,
+          "circle": "bore",
+          "valueMm": 10
+        }
+      ],
+      "datums": [],
+      "controls": [],
+      "notes": [],
+      "items": [
+        {
+          "item": 1,
+          "partId": "P020",
+          "description": "Housing",
+          "qty": 1,
+          "purchased": false,
+          "source": {
+            "path": "BOM.csv",
+            "status": "CONFIRMED"
+          }
+        }
+      ],
+      "balloons": [
+        {
+          "id": "b1",
+          "view": "front",
+          "item": 1,
+          "at": [70, 55],
+          "anchor": [60, 40]
+        }
+      ],
+      "fits": [
+        {
+          "id": "seal-fit",
+          "view": "front",
+          "shaft": "shaft",
+          "bore": "bore",
+          "clearance": {
+            "minMm": 1.9,
+            "maxMm": 2.1,
+            "source": {
+              "path": "tolerance-strategy.md",
+              "status": "CONFIRMED"
+            }
+          }
+        }
+      ],
+      "axisToleranceMm": 0.05
+    },
+    "rich": {
+      "documentIdentity": {
+        "name": "Seal Subassembly",
+        "revision": "A"
+      },
+      "sheet": {
+        "format": "A3",
+        "orientation": "landscape",
+        "sizeMm": [420, 297],
+        "titleBlock": {
+          "drawingNumber": "CW-100",
+          "scale": "1:1"
+        }
+      },
+      "views": [
+        {
+          "id": "front",
+          "kind": "projection",
+          "scale": 1,
+          "origin": [40, 40],
+          "orientation": "front",
+          "entities": [
+            {
+              "kind": "polyline",
+              "id": "plate",
+              "points": [
+                [0, 0],
+                [60, 0],
+                [60, 40],
+                [0, 40]
+              ],
+              "closed": true
+            },
+            {
+              "kind": "circle",
+              "id": "bore",
+              "center": [30, 20],
+              "r": 5
+            },
+            {
+              "kind": "circle",
+              "id": "shaft",
+              "center": [30, 20],
+              "r": 3
+            }
+          ]
+        }
+      ],
+      "dimensions": [
+        {
+          "id": "width",
+          "view": "front",
+          "kind": "linear",
+          "source": {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          "toleranceMm": {
+            "upper": 0.1,
+            "lower": -0.1
+          },
+          "a": [0, 0],
+          "b": [60, 0],
+          "offset": -10,
+          "valueMm": 60
+        },
+        {
+          "id": "bore-dia",
+          "view": "front",
+          "kind": "diameter",
+          "source": {
+            "path": "specs/seal.json",
+            "status": "CONFIRMED"
+          },
+          "toleranceMm": null,
+          "circle": "bore",
+          "valueMm": 10
+        },
+        {
+          "id": "shaft-radius",
+          "view": "front",
+          "kind": "radius",
+          "source": {
+            "path": "specs/source.json",
+            "status": "CONFIRMED"
+          },
+          "toleranceMm": null,
+          "circle": "shaft",
+          "valueMm": 3
+        },
+        {
+          "id": "right-angle",
+          "view": "front",
+          "kind": "angle",
+          "source": {
+            "path": "specs/source.json",
+            "status": "CONFIRMED"
+          },
+          "toleranceMm": null,
+          "vertex": [30, 20],
+          "a": [35, 20],
+          "b": [30, 25],
+          "valueRad": 1.5707963267948966
+        }
+      ],
+      "datums": [
+        {
+          "id": "A",
+          "view": "front",
+          "kind": "plane",
+          "at": [0, 0],
+          "label": "A",
+          "source": {
+            "path": "datum.json",
+            "status": "CONFIRMED"
+          },
+          "direction": "horizontal"
+        },
+        {
+          "id": "B",
+          "view": "front",
+          "kind": "axis",
+          "at": [30, 20],
+          "label": "B",
+          "source": {
+            "path": "datum.json",
+            "status": "CONFIRMED"
+          }
+        }
+      ],
+      "controls": [
+        {
+          "id": "flat",
+          "view": "front",
+          "kind": "flatness",
+          "valueMm": 0.1,
+          "source": {
+            "path": "control.json",
+            "status": "CONFIRMED"
+          },
+          "target": "bore"
+        },
+        {
+          "id": "position",
+          "view": "front",
+          "kind": "position",
+          "valueMm": 0.1,
+          "source": {
+            "path": "control.json",
+            "status": "CONFIRMED"
+          },
+          "target": "bore",
+          "datums": ["A", "B"]
+        }
+      ],
+      "notes": [],
+      "items": [
+        {
+          "item": 1,
+          "partId": "P020",
+          "description": "Housing",
+          "qty": 1,
+          "purchased": false,
+          "source": {
+            "path": "BOM.csv",
+            "status": "CONFIRMED"
+          }
+        }
+      ],
+      "balloons": [
+        {
+          "id": "b1",
+          "view": "front",
+          "item": 1,
+          "at": [70, 55],
+          "anchor": [60, 40]
+        }
+      ],
+      "fits": [
+        {
+          "id": "seal-fit",
+          "view": "front",
+          "shaft": "shaft",
+          "bore": "bore",
+          "clearance": {
+            "minMm": 1.9,
+            "maxMm": 2.1,
+            "source": {
+              "path": "tolerance-strategy.md",
+              "status": "CONFIRMED"
+            }
+          }
+        }
+      ],
+      "axisToleranceMm": 0.05
+    }
+  }
+}
