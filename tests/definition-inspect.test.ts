@@ -208,8 +208,6 @@ test("real public CLI and MCP paths execute definition.inspect without broker, o
     assert.deepEqual(JSON.parse(fs.readFileSync(trace("cli"), "utf8")), {
       exitCode: 0,
       calls: [],
-      sdkPayloads: [],
-      nativeRpcPayloads: [],
     });
     assert.equal(fs.existsSync(queue), false);
 
@@ -240,8 +238,6 @@ test("real public CLI and MCP paths execute definition.inspect without broker, o
     assert.deepEqual(JSON.parse(fs.readFileSync(trace("mcp"), "utf8")), {
       exitCode: 0,
       calls: [],
-      sdkPayloads: [],
-      nativeRpcPayloads: [],
     });
     assert.equal(fs.existsSync(queue), false);
     assert.equal(

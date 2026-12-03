@@ -5,7 +5,7 @@ const net = require("node:net");
 const calls = [];
 const deny = (kind) => () => {
   calls.push(kind);
-  throw new Error("Unexpected batch validation dispatch: " + kind);
+  throw new Error("Unexpected process/network dispatch: " + kind);
 };
 for (const key of [
   "spawn",
@@ -43,11 +43,6 @@ process.once("exit", (code) => {
     throw new Error("Missing batch dispatch trace destination");
   fs.writeFileSync(
     process.env.FS_BATCH_DISPATCH_TRACE,
-    JSON.stringify({
-      exitCode: code,
-      calls,
-      sdkPayloads: [],
-      nativeRpcPayloads: [],
-    })
+    JSON.stringify({ exitCode: code, calls })
   );
 });

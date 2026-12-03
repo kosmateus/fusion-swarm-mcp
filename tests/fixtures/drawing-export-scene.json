@@ -1,0 +1,467 @@
+{
+  "schemaVersion": 1,
+  "sheet": {
+    "sizeMm": [420, 297]
+  },
+  "primitives": [
+    {
+      "type": "polyline",
+      "points": [
+        [40, 40],
+        [100, 40],
+        [100, 80],
+        [40, 80]
+      ],
+      "closed": true
+    },
+    {
+      "type": "circle",
+      "center": [70, 60],
+      "r": 5
+    },
+    {
+      "type": "circle",
+      "center": [70, 60],
+      "r": 3
+    },
+    {
+      "type": "text",
+      "at": [40, 33],
+      "text": "FRONT 1:1",
+      "height": 3.5,
+      "align": "start"
+    },
+    {
+      "type": "line",
+      "from": [40, 40],
+      "to": [40, 32],
+      "width": 0.18
+    },
+    {
+      "type": "line",
+      "from": [100, 40],
+      "to": [100, 32],
+      "width": 0.18
+    },
+    {
+      "type": "line",
+      "from": [40, 30],
+      "to": [100, 30],
+      "width": 0.35
+    },
+    {
+      "type": "solid",
+      "points": [
+        [40, 40],
+        [37.5, 41],
+        [37.5, 39]
+      ]
+    },
+    {
+      "type": "solid",
+      "points": [
+        [100, 40],
+        [102.5, 39],
+        [102.5, 41]
+      ]
+    },
+    {
+      "type": "text",
+      "at": [70, 31.5],
+      "text": "60 +0.1/-0.1",
+      "height": 3.5,
+      "align": "middle"
+    },
+    {
+      "type": "line",
+      "from": [68.5, 60],
+      "to": [71.5, 60],
+      "width": 0.18
+    },
+    {
+      "type": "line",
+      "from": [70, 58.5],
+      "to": [70, 61.5],
+      "width": 0.18
+    },
+    {
+      "type": "line",
+      "from": [66.46446609406726, 56.46446609406726],
+      "to": [73.53553390593274, 63.53553390593274],
+      "width": 0.35
+    },
+    {
+      "type": "solid",
+      "points": [
+        [66.46446609406726, 56.46446609406726],
+        [63.98959235991435, 55.40380592228744],
+        [65.40380592228745, 53.98959235991435]
+      ]
+    },
+    {
+      "type": "solid",
+      "points": [
+        [73.53553390593274, 63.53553390593274],
+        [76.01040764008566, 64.59619407771255],
+        [74.59619407771255, 66.01040764008566]
+      ]
+    },
+    {
+      "type": "text",
+      "at": [70, 65],
+      "text": "⌀10",
+      "height": 3.5,
+      "align": "middle"
+    },
+    {
+      "type": "line",
+      "from": [68.5, 60],
+      "to": [71.5, 60],
+      "width": 0.18
+    },
+    {
+      "type": "line",
+      "from": [70, 58.5],
+      "to": [70, 61.5],
+      "width": 0.18
+    },
+    {
+      "type": "line",
+      "from": [70, 60],
+      "to": [72.12132034355965, 62.121320343559645],
+      "width": 0.35
+    },
+    {
+      "type": "solid",
+      "points": [
+        [72.12132034355965, 62.121320343559645],
+        [69.64644660940672, 61.06066017177982],
+        [71.06066017177983, 59.64644660940673]
+      ]
+    },
+    {
+      "type": "text",
+      "at": [73.53553390593274, 63.53553390593274],
+      "text": "R3",
+      "height": 3.5,
+      "align": "start"
+    },
+    {
+      "type": "arc",
+      "center": [70, 60],
+      "r": 3,
+      "startDeg": 0,
+      "sweepDeg": 90
+    },
+    {
+      "type": "solid",
+      "points": [
+        [73, 60],
+        [72, 57.5],
+        [74, 57.5]
+      ]
+    },
+    {
+      "type": "solid",
+      "points": [
+        [70, 63],
+        [67.5, 64],
+        [67.5, 62]
+      ]
+    },
+    {
+      "type": "text",
+      "at": [74.94974746830583, 64.94974746830583],
+      "text": "90°",
+      "height": 3.5,
+      "align": "middle"
+    },
+    {
+      "type": "rect",
+      "from": [37.5, 37.5],
+      "to": [42.5, 42.5]
+    },
+    {
+      "type": "text",
+      "at": [40, 39.1],
+      "text": "A",
+      "height": 3.5,
+      "align": "middle"
+    },
+    {
+      "type": "circle",
+      "center": [70, 60],
+      "r": 2.5
+    },
+    {
+      "type": "line",
+      "from": [68.5, 60],
+      "to": [71.5, 60],
+      "width": 0.18
+    },
+    {
+      "type": "line",
+      "from": [70, 58.5],
+      "to": [70, 61.5],
+      "width": 0.18
+    },
+    {
+      "type": "text",
+      "at": [70, 59.1],
+      "text": "B",
+      "height": 3.5,
+      "align": "middle"
+    },
+    {
+      "type": "rect",
+      "from": [84, 66.5],
+      "to": [90.2, 73.5]
+    },
+    {
+      "type": "text",
+      "at": [87.1, 68.9],
+      "text": "⏥",
+      "height": 3.5,
+      "align": "middle"
+    },
+    {
+      "type": "rect",
+      "from": [90.2, 66.5],
+      "to": [100.80000000000001, 73.5]
+    },
+    {
+      "type": "text",
+      "at": [95.5, 68.9],
+      "text": "0.1",
+      "height": 3.5,
+      "align": "middle"
+    },
+    {
+      "type": "rect",
+      "from": [100.80000000000001, 66.5],
+      "to": [104.80000000000001, 73.5]
+    },
+    {
+      "type": "text",
+      "at": [102.80000000000001, 68.9],
+      "text": "",
+      "height": 3.5,
+      "align": "middle"
+    },
+    {
+      "type": "line",
+      "from": [84, 70],
+      "to": [70, 60],
+      "width": 0.18
+    },
+    {
+      "type": "rect",
+      "from": [84, 66.5],
+      "to": [90.2, 73.5]
+    },
+    {
+      "type": "text",
+      "at": [87.1, 68.9],
+      "text": "⌖",
+      "height": 3.5,
+      "align": "middle"
+    },
+    {
+      "type": "rect",
+      "from": [90.2, 66.5],
+      "to": [100.80000000000001, 73.5]
+    },
+    {
+      "type": "text",
+      "at": [95.5, 68.9],
+      "text": "0.1",
+      "height": 3.5,
+      "align": "middle"
+    },
+    {
+      "type": "rect",
+      "from": [100.80000000000001, 66.5],
+      "to": [111.4, 73.5]
+    },
+    {
+      "type": "text",
+      "at": [106.10000000000001, 68.9],
+      "text": "A B",
+      "height": 3.5,
+      "align": "middle"
+    },
+    {
+      "type": "line",
+      "from": [84, 70],
+      "to": [70, 60],
+      "width": 0.18
+    },
+    {
+      "type": "circle",
+      "center": [110, 95],
+      "r": 3.5
+    },
+    {
+      "type": "line",
+      "from": [110, 95],
+      "to": [100, 80],
+      "width": 0.35
+    },
+    {
+      "type": "text",
+      "at": [110, 93.9],
+      "text": "1",
+      "height": 3.5,
+      "align": "middle"
+    },
+    {
+      "type": "rect",
+      "from": [300, 6],
+      "to": [414, 40]
+    },
+    {
+      "type": "line",
+      "from": [300, 28],
+      "to": [414, 28],
+      "width": 0.35
+    },
+    {
+      "type": "line",
+      "from": [350, 28],
+      "to": [350, 40],
+      "width": 0.35
+    },
+    {
+      "type": "text",
+      "at": [304, 32],
+      "text": "Seal Subassembly",
+      "height": 3.5,
+      "align": "start"
+    },
+    {
+      "type": "text",
+      "at": [304, 14],
+      "text": "CW-100  REV A",
+      "height": 3,
+      "align": "start"
+    },
+    {
+      "type": "text",
+      "at": [354, 32],
+      "text": "1:1",
+      "height": 3,
+      "align": "start"
+    },
+    {
+      "type": "text",
+      "at": [304, 22],
+      "text": "",
+      "height": 3,
+      "align": "start"
+    },
+    {
+      "type": "text",
+      "at": [6, 6],
+      "text": "fmcad drawing package v1 - provenance: 10 CONFIRMED, 0 non-confirmed sources; full map in report.json sourceMap",
+      "height": 2.5,
+      "align": "start"
+    }
+  ],
+  "semantics": {
+    "sourceMap": {
+      "dimensions": {
+        "width": {
+          "path": "specs/seal.json",
+          "status": "CONFIRMED"
+        },
+        "bore-dia": {
+          "path": "specs/seal.json",
+          "status": "CONFIRMED"
+        },
+        "shaft-radius": {
+          "path": "specs/source.json",
+          "status": "CONFIRMED"
+        },
+        "right-angle": {
+          "path": "specs/source.json",
+          "status": "CONFIRMED"
+        }
+      },
+      "items": {
+        "1": {
+          "path": "BOM.csv",
+          "status": "CONFIRMED"
+        }
+      },
+      "notes": {}
+    },
+    "items": [
+      {
+        "item": 1,
+        "partId": "P020",
+        "description": "Housing",
+        "qty": 1,
+        "purchased": false,
+        "source": {
+          "path": "BOM.csv",
+          "status": "CONFIRMED"
+        }
+      }
+    ],
+    "balloons": [
+      {
+        "id": "b1",
+        "view": "front",
+        "item": 1
+      }
+    ],
+    "dimensions": [
+      {
+        "id": "width",
+        "view": "front",
+        "kind": "linear",
+        "valueMm": 60,
+        "toleranceMm": {
+          "upper": 0.1,
+          "lower": -0.1
+        },
+        "source": {
+          "path": "specs/seal.json",
+          "status": "CONFIRMED"
+        }
+      },
+      {
+        "id": "bore-dia",
+        "view": "front",
+        "kind": "diameter",
+        "valueMm": 10,
+        "toleranceMm": null,
+        "source": {
+          "path": "specs/seal.json",
+          "status": "CONFIRMED"
+        }
+      },
+      {
+        "id": "shaft-radius",
+        "view": "front",
+        "kind": "radius",
+        "valueMm": 3,
+        "toleranceMm": null,
+        "source": {
+          "path": "specs/source.json",
+          "status": "CONFIRMED"
+        }
+      },
+      {
+        "id": "right-angle",
+        "view": "front",
+        "kind": "angle",
+        "toleranceMm": null,
+        "source": {
+          "path": "specs/source.json",
+          "status": "CONFIRMED"
+        }
+      }
+    ]
+  }
+}
