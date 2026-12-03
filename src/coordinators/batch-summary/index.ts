@@ -207,12 +207,15 @@ const failedOutcome = (output: unknown): boolean => {
     const validation = object(value["validation"]);
     return (
       value["version"] !== 1 ||
-      !["accepted", "unknown"].includes(String(value["acceptance"])) ||
-      !["not_started", "active", "succeeded"].includes(
-        String(value["executionOutcome"])
-      ) ||
       !validation ||
-      !["not_checked", "pass", "partial"].includes(String(validation["status"]))
+      typeof value["acceptance"] !== "string" ||
+      !["accepted", "unknown"].includes(value["acceptance"]) ||
+      typeof value["executionOutcome"] !== "string" ||
+      !["not_started", "active", "succeeded"].includes(
+        value["executionOutcome"]
+      ) ||
+      typeof validation["status"] !== "string" ||
+      !["not_checked", "pass", "partial"].includes(validation["status"])
     );
   }
   if (value && value["operation"] === "parameter.test") {
@@ -270,6 +273,11 @@ const validateBatchReport = (
   const steps =
     record(value) && Array.isArray(value["steps"]) ? value["steps"] : [];
   const errorStep = record(value) ? value["errorStep"] : undefined;
+  const invalidErrorStep =
+    errorStep !== undefined &&
+    errorStep !== null &&
+    (typeof errorStep !== "string" ||
+      !steps.some((step) => record(step) && step["id"] === errorStep));
   const failedStepIndex = steps.findIndex(
     (step) =>
       record(step) &&
@@ -289,6 +297,7 @@ const validateBatchReport = (
     value["sequence"] !== count - 1 ||
     !record(value["request"]) ||
     value["runId"] !== value["request"]["runId"] ||
+    invalidErrorStep ||
     !record(value["context"]) ||
     digest(
       canonical({ request: value["request"], context: value["context"] })
@@ -340,7 +349,8 @@ const validateBatchReport = (
         value["atomic"]["effective"] === true &&
         !Object.hasOwn(step, "output") &&
         (failedStepIndex === -1 || index < failedStepIndex) &&
-        ["rolled_back", "unknown"].includes(String(step["mutationStatus"]));
+        (step["mutationStatus"] === "rolled_back" ||
+          step["mutationStatus"] === "unknown");
       if (atomicRollbackOmission) return false;
       const expectsFail =
         record(expanded[index]) && expanded[index]["expectFail"] === true;

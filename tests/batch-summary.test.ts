@@ -57,7 +57,7 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
       id?: string;
       expectFail?: unknown;
       operation?: string;
-      mutationStatus?: string;
+      mutationStatus?: unknown;
       output?: unknown;
       status?: string;
     }[];
@@ -100,6 +100,19 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
   );
   await assert.rejects(
     invoke(malformedRequestMarker),
+    /Invalid version-1 report schema/
+  );
+
+  const malformedVersionedOutput = structuredClone(source);
+  malformedVersionedOutput.steps[0]!.output = {
+    success: true,
+    version: 1,
+    acceptance: ["accepted"],
+    executionOutcome: ["succeeded"],
+    validation: { status: ["pass"] },
+  };
+  await assert.rejects(
+    invoke(malformedVersionedOutput),
     /Invalid version-1 report schema/
   );
 
@@ -209,7 +222,7 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
 
   const v2Aborted = structuredClone(v2Pending) as typeof v2Pending & {
     atomic: { effective: boolean };
-    errorStep?: string;
+    errorStep?: string | null;
     outcome: string;
   };
   v2Aborted.atomic = { effective: true };
@@ -224,6 +237,13 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
   if (!record(abortedSummary))
     throw new Error("Expected an object summary for the v2 aborted report");
   assert.equal(abortedSummary["status"], "failed");
+
+  const malformedRollbackStatus = structuredClone(v2Aborted);
+  malformedRollbackStatus.steps[0]!.mutationStatus = ["rolled_back"];
+  await assert.rejects(
+    invoke(malformedRollbackStatus, 1),
+    /Invalid version-1 report schema/
+  );
 
   const v2AbortedAfterFailure = structuredClone(v2Aborted);
   v2AbortedAfterFailure.request.operations.push({
@@ -256,6 +276,19 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
       "Expected an object summary for the v2 abort without a failed step"
     );
   assert.equal(unidentifiedAbortSummary["status"], "failed");
+
+  const danglingErrorStep = structuredClone(v2AbortedWithoutFailedStep);
+  danglingErrorStep.errorStep = "missing-step";
+  await assert.rejects(
+    invoke(danglingErrorStep),
+    /Invalid version-1 report schema/
+  );
+
+  const nullErrorStep = structuredClone(v2AbortedWithoutFailedStep);
+  nullErrorStep.errorStep = null;
+  const nullErrorStepSummary = await invoke(nullErrorStep);
+  if (!record(nullErrorStepSummary))
+    throw new Error("Expected an object summary for an unknown v2 error step");
 
   const v2ExpectedFailure = structuredClone(v2Pending);
   v2ExpectedFailure.success = true;
