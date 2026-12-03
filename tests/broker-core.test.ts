@@ -1007,6 +1007,7 @@ test("startPaused restores a preparing job without dispatch until explicit resum
 
   let releaseRestoredPreparation!: () => void;
   let restoredPreparationStarted!: () => void;
+  let restoredPreparationCount = 0;
   const restoredPreparationGate = new Promise<void>((resolve) => {
     releaseRestoredPreparation = resolve;
   });
@@ -1015,6 +1016,7 @@ test("startPaused restores a preparing job without dispatch until explicit resum
   });
   const restoredExecutor = fakeExecutor({
     prepare: async (input) => {
+      restoredPreparationCount++;
       restoredPreparationStarted();
       await restoredPreparationGate;
       return new TextEncoder().encode(input.request.code);
@@ -1026,7 +1028,8 @@ test("startPaused restores a preparing job without dispatch until explicit resum
     diskSnapshot,
     true
   );
-  await restoredStarted;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(restoredPreparationCount, 0);
   assert.equal((await restored.status()).paused, true);
   assert.equal(
     (await restored.get("owner", "restored-preparing")).state,
@@ -1035,11 +1038,13 @@ test("startPaused restores a preparing job without dispatch until explicit resum
   assert.equal(JSON.parse(diskSnapshot.restore() ?? "null").paused, true);
   assert.equal(restoredExecutor.dispatches.length, 0);
 
-  releaseRestoredPreparation();
-  await waitState(restored, "owner", "restored-preparing", "queued");
-  assert.equal(restoredExecutor.dispatches.length, 0);
   await restored.control("resume", "resume-restored-preparing");
+  await restoredStarted;
+  releaseRestoredPreparation();
   await waitState(restored, "owner", "restored-preparing", "succeeded");
+  await restored.control("resume", "resume-restored-preparing");
+  await restored.control("resume", "resume-restored-preparing-again");
+  assert.equal(restoredPreparationCount, 1);
   assert.equal(restoredExecutor.dispatches.length, 1);
 });
 
@@ -1068,7 +1073,10 @@ test("startPaused overrides an unpaused restored queued snapshot", async (t) => 
     true
   );
   assert.equal((await restored.status()).paused, true);
-  await waitState(restored, "owner", "restored-queued", "queued");
+  assert.equal(
+    (await restored.get("owner", "restored-queued")).state,
+    "preparing"
+  );
   assert.equal(restoredExecutor.dispatches.length, 0);
   assert.equal(JSON.parse(snapshotStore.restore() ?? "null").paused, true);
 
