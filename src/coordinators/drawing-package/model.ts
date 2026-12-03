@@ -343,8 +343,12 @@ const validateDimension = (
     toleranceMm: null,
   } as Dimension;
   if (kind === "linear") {
-    dim.a! = resolvePoint(view, value["a"], "dimension " + id + " a");
-    dim.b! = resolvePoint(view, value["b"], "dimension " + id + " b");
+    const a = resolvePoint(view, value["a"], "dimension " + id + " a");
+    const b = resolvePoint(view, value["b"], "dimension " + id + " b");
+    if (a[0] === b[0] && a[1] === b[1])
+      fail("dimension " + id + ": linear dimension endpoints must be distinct");
+    dim.a = a;
+    dim.b = b;
     dim.offset = number(
       value["offset"] === undefined ? 8 : value["offset"],
       undefined,
@@ -353,13 +357,21 @@ const validateDimension = (
     dim.valueMm! = length(value["value"], "dimension " + id + " value");
     if (dim.valueMm! <= 0) fail("dimension " + id + ": value must be positive");
   } else if (kind === "angle") {
-    dim.vertex! = resolvePoint(
+    const vertex = resolvePoint(
       view,
       value["vertex"],
       "dimension " + id + " vertex"
     );
-    dim.a! = resolvePoint(view, value["a"], "dimension " + id + " a");
-    dim.b! = resolvePoint(view, value["b"], "dimension " + id + " b");
+    const a = resolvePoint(view, value["a"], "dimension " + id + " a");
+    const b = resolvePoint(view, value["b"], "dimension " + id + " b");
+    if (
+      Math.hypot(a[0] - vertex[0], a[1] - vertex[1]) === 0 ||
+      Math.hypot(b[0] - vertex[0], b[1] - vertex[1]) === 0
+    )
+      fail("dimension " + id + ": angle rays must have positive length");
+    dim.vertex = vertex;
+    dim.a = a;
+    dim.b = b;
     dim.valueRad! = angleRad(value["value"], "dimension " + id + " value");
     if (!(dim.valueRad! > 0) || dim.valueRad! > Math.PI)
       fail("dimension " + id + ": angle value must be in (0, 180 deg]");
@@ -537,12 +549,15 @@ const validateItem = (raw: unknown, numbers: Set<number>): Item => {
   if (!Number.isInteger(item)) fail("item number must be an integer");
   if (numbers.has(item)) fail("Duplicate item number " + item);
   numbers.add(item);
+  const purchased = value["purchased"];
+  if (typeof purchased !== "boolean")
+    fail("item " + item + ": purchased must be boolean");
   return {
     item,
     partId: text(value["partId"], "item partId"),
     description: text(value["description"], "item description"),
     qty: number(value["qty"], 1, "item qty"),
-    purchased: value["purchased"] === true,
+    purchased,
     source: source(value["source"], "item " + item + " source"),
   };
 };

@@ -7,9 +7,12 @@ import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { capabilityInventory } from "../src/catalog/inventory";
-import { createLocalCoordinatorPort } from "../src/composition/coordinators";
+import {
+  createCoordinatorPort,
+  createLocalCoordinatorPort,
+} from "../src/composition/coordinators";
 import { decodeCoordinatorJsonValue } from "../src/contracts";
-import type { JsonValue } from "../src/contracts";
+import type { BrokerPort, JsonValue } from "../src/contracts";
 import { createDrawingArtifactsPort } from "../src/persistence/drawing-artifacts";
 
 type JsonRecord = Record<string, unknown>;
@@ -340,6 +343,61 @@ test("drawing.package preserves optional fields, status policy and native gate b
   assert.equal(fs.existsSync(native["out"] as string), false);
 });
 
+test("drawing.package native handoff points to a real guide", async (t) => {
+  const root = temporaryDirectory(t);
+  const input = fixture();
+  input["out"] = path.join(root, "external-package");
+  const report = await execute(input);
+  const nativeDrawing = record(record(report["result"])["nativeDrawing"]);
+  const guidePath = string(nativeDrawing["manualWorkflow"]);
+  assert.equal(guidePath, "docs/DRAWING.md");
+  const guide = fs.readFileSync(path.resolve(process.cwd(), guidePath), "utf8");
+  assert.match(guide, /Fusion/i);
+  assert.match(guide, /report\.json/);
+  assert.match(guide, /scene\.json/);
+  assert.match(guide, /supplied\s+by the caller/);
+  assert.match(guide, /native drawing acceptance/i);
+
+  const nativeInput = fixture();
+  nativeInput["representation"] = "native";
+  nativeInput["out"] = path.join(root, "native");
+  const nativeReport = await execute(nativeInput);
+  const blockedResult = record(nativeReport["result"]);
+  assert.match(string(blockedResult["workflow"]), /docs\/DRAWING\.md/);
+});
+
+test("drawing.package does not dispatch work through the broker port", async (t) => {
+  const root = temporaryDirectory(t);
+  const input = fixture();
+  input["out"] = path.join(root, "broker-free-package");
+  let brokerCalls = 0;
+  const unexpectedBrokerCall = async () => {
+    brokerCalls += 1;
+    throw new Error("drawing.package must not use the BrokerPort");
+  };
+  const broker = {
+    submit: unexpectedBrokerCall,
+    get: unexpectedBrokerCall,
+    cancel: unexpectedBrokerCall,
+    status: unexpectedBrokerCall,
+    control: unexpectedBrokerCall,
+  } satisfies BrokerPort;
+
+  const report = record(
+    await createCoordinatorPort({
+      broker,
+      clientId: "drawing-package-test",
+      sourceRoot: process.cwd(),
+    }).execute({
+      operationId: "drawing.package",
+      input: decodeCoordinatorJsonValue(input) as JsonValue,
+    })
+  );
+
+  assert.deepEqual(reportObservation(report), finalPrepExpected());
+  assert.equal(brokerCalls, 0);
+});
+
 test("drawing.package rejects invalid inputs before publishing and retains the measured-radius oracle case", async (t) => {
   const root = temporaryDirectory(t);
   const invalid = fixture();
@@ -399,6 +457,123 @@ test("drawing.package rejects invalid inputs before publishing and retains the m
       .digest("hex"),
     record(measuredExpected["expected"])["sceneSha256"]
   );
+});
+
+test("drawing.package rejects coincident linear dimension endpoints before publishing", async (t) => {
+  const root = temporaryDirectory(t);
+  const input = fixture();
+  const dimensions = input["dimensions"];
+  assert.ok(Array.isArray(dimensions));
+  const width = record(dimensions[0]);
+  width["b"] = { entity: "baseline", role: "start" };
+  const output = path.join(root, "zero-length-dimension");
+  input["out"] = output;
+
+  await assert.rejects(
+    execute(input),
+    /linear dimension endpoints must be distinct/
+  );
+  assert.equal(fs.existsSync(output), false);
+});
+
+test("drawing.package rejects zero-length angle rays before publishing", async (t) => {
+  const root = temporaryDirectory(t);
+  const input = fixture();
+  const dimensions = input["dimensions"];
+  assert.ok(Array.isArray(dimensions));
+  const angle = record(
+    dimensions.find((dimension) => record(dimension)["id"] === "right-angle")
+  );
+  angle["vertex"] = [60, 20];
+  const output = path.join(root, "zero-angle-ray");
+  input["out"] = output;
+
+  await assert.rejects(execute(input), /angle rays must have positive length/);
+  assert.equal(fs.existsSync(output), false);
+});
+
+test("drawing.package rejects non-boolean purchased flags before publishing", async (t) => {
+  const root = temporaryDirectory(t);
+  const input = fixture();
+  const items = input["items"];
+  assert.ok(Array.isArray(items));
+  record(items[1])["purchased"] = "yes";
+  const output = path.join(root, "invalid-purchased");
+  input["out"] = output;
+
+  await assert.rejects(execute(input), /purchased must be boolean/);
+  assert.equal(fs.existsSync(output), false);
+
+  const missing = fixture();
+  const missingItems = missing["items"];
+  assert.ok(Array.isArray(missingItems));
+  delete record(missingItems[1])["purchased"];
+  const missingOutput = path.join(root, "missing-purchased");
+  missing["out"] = missingOutput;
+  await assert.rejects(execute(missing), /purchased must be boolean/);
+  assert.equal(fs.existsSync(missingOutput), false);
+});
+
+test("drawing.package bounds hatch rendering when spacing cannot advance its scan coordinate", async (t) => {
+  const root = temporaryDirectory(t);
+  const input = fixture();
+  const views = input["views"];
+  assert.ok(Array.isArray(views));
+  const geometry = record(views[0])["geometry"];
+  assert.ok(Array.isArray(geometry));
+  const hatch = record(
+    geometry.find((entity) => record(entity)["id"] === "hatch")
+  );
+  hatch["boundary"] = [
+    [0, 10],
+    [1, 10],
+    [1, 11],
+    [0, 11],
+  ];
+  hatch["spacing"] = Number.MIN_VALUE;
+  const output = path.join(root, "unbounded-hatch");
+  input["out"] = output;
+
+  const result = spawnSync(
+    process.execPath,
+    [
+      path.join(process.cwd(), "dist/cli/index.js"),
+      "coordinator",
+      "drawing.package",
+      "--input",
+      JSON.stringify(input),
+    ],
+    { encoding: "utf8", timeout: 1_000 }
+  );
+
+  assert.equal(result.error, undefined, result.error?.message);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stderr, /hatch spacing cannot advance renderer/);
+  assert.equal(fs.existsSync(output), false);
+
+  const dense = fixture();
+  const denseViews = dense["views"];
+  assert.ok(Array.isArray(denseViews));
+  const denseGeometry = record(denseViews[0])["geometry"];
+  assert.ok(Array.isArray(denseGeometry));
+  const denseHatch = record(
+    denseGeometry.find((entity) => record(entity)["id"] === "hatch")
+  );
+  denseHatch["boundary"] = [
+    [0, 0],
+    [1, 0],
+    [1, 10_001],
+    [0, 10_001],
+  ];
+  denseHatch["spacing"] = 1;
+  denseHatch["angleDeg"] = 0;
+  const denseOutput = path.join(root, "overly-dense-hatch");
+  dense["out"] = denseOutput;
+  await assert.rejects(
+    execute(dense),
+    /hatch spacing would produce too many lines/
+  );
+  assert.equal(fs.existsSync(denseOutput), false);
 });
 
 test("CLI and MCP public coordinator entries complete drawing.package without starting or creating a broker queue", async (t) => {

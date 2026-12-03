@@ -9,6 +9,8 @@ import type {
 import { collectSources, measureDimension } from "../../drawing/checks";
 import { fail } from "./model";
 
+const MAX_HATCH_LINES = 10_000;
+
 /** Package-only 2D scene generation; file publication belongs to the composition adapter. */
 export const buildScene = (model: Model): Scene => {
   const primitives: Primitive[] = [];
@@ -49,7 +51,13 @@ export const buildScene = (model: Model): Scene => {
     const yMin = Math.min(...rotated.map((p) => p[1])),
       yMax = Math.max(...rotated.map((p) => p[1]));
     const lines: Primitive[] = [];
-    for (let y = yMin + spacing / 2; y < yMax; y += spacing) {
+    if (!(spacing > 0) || !Number.isFinite(spacing))
+      fail("hatch spacing must be positive and finite");
+    let y = yMin + spacing / 2;
+    let count = 0;
+    while (y < yMax) {
+      if (count >= MAX_HATCH_LINES)
+        fail("hatch spacing would produce too many lines");
       const xs: number[] = [];
       for (let i = 0; i < rotated.length; i++) {
         const p1 = rotated[i]!,
@@ -70,6 +78,10 @@ export const buildScene = (model: Model): Scene => {
           width: 0.18,
         });
       }
+      const nextY = y + spacing;
+      if (!(nextY > y)) fail("hatch spacing cannot advance renderer");
+      y = nextY;
+      count++;
     }
     lines.forEach(put);
   };
