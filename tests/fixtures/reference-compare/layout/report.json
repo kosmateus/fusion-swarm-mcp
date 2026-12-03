@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "success": true,
+  "status": "unknown",
+  "operation": "reference.layout",
+  "documentIdentity": null,
+  "result": {
+    "original": {
+      "path": "__FIXTURE_ROOT__/original.png",
+      "status": "ESTIMATED",
+      "uncertaintyPx": 0.5,
+      "sha256": "be75093f68e7c6e499bd767630b691d580db777771971d4ecfc48d1ae6797560",
+      "size": [4, 4]
+    },
+    "originalCopy": {
+      "path": "__FIXTURE_ROOT__/layout/original.bin",
+      "sha256": "be75093f68e7c6e499bd767630b691d580db777771971d4ecfc48d1ae6797560"
+    },
+    "views": [
+      {
+        "id": "front",
+        "orientation": "front",
+        "crop": [0, 0, 4, 4],
+        "rotation": "0 deg",
+        "camera": {
+          "projection": "unknown",
+          "orientation": "front",
+          "frame": "root"
+        },
+        "path": "__FIXTURE_ROOT__/layout/front.png",
+        "sha256": "be75093f68e7c6e499bd767630b691d580db777771971d4ecfc48d1ae6797560",
+        "size": [4, 4],
+        "originalToView": [
+          [1.0, 0.0, 0.0],
+          [0.0, 1.0, 0.0],
+          [0.0, 0.0, 1.0]
+        ],
+        "viewToOriginal": [
+          [1.0, 0.0, 0.0],
+          [0.0, 1.0, 0.0],
+          [0.0, 0.0, 1.0]
+        ]
+      }
+    ],
+    "conflicts": [],
+    "canvases": {
+      "status": "notEvaluated",
+      "representation": "native-handoff",
+      "instructions": "Insert each oriented PNG using Insert > Canvas. Use reference image inspect, measure current canvas-plane segment coordinates, then reference image calibrate. Do not send image pixels as plane lengths."
+    }
+  },
+  "created": [
+    "__FIXTURE_ROOT__/layout/front.png",
+    "__FIXTURE_ROOT__/layout/original.bin"
+  ],
+  "affected": [],
+  "units": {
+    "length": "mm",
+    "image": "px",
+    "angle": "rad"
+  },
+  "frame": {
+    "name": "root",
+    "origin": ["0 mm", "0 mm", "0 mm"],
+    "xAxis": [1, 0, 0],
+    "yAxis": [0, 1, 0],
+    "originMm": [0.0, 0.0, 0.0],
+    "zAxis": [0.0, 0.0, 1.0]
+  },
+  "associativity": "snapshot",
+  "warnings": [
+    "front: unknown projection; scale is illustrative, not metric reconstruction"
+  ],
+  "provenance": [
+    {
+      "path": "__FIXTURE_ROOT__/original.png",
+      "status": "ESTIMATED",
+      "uncertaintyPx": 0.5,
+      "sha256": "be75093f68e7c6e499bd767630b691d580db777771971d4ecfc48d1ae6797560",
+      "size": [4, 4]
+    }
+  ],
+  "method": "Source-preserving raster similarities and sampled image comparison",
+  "limitations": [
+    "No live Fusion validation or native canvas creation.",
+    "Image-space evidence is not orthographic reconstruction or physical geometry acceptance.",
+    "No automatic lens correction, feature matching, per-detail fit or model scaling."
+  ],
+  "nativeAcceptance": "notEvaluated",
+  "reportPath": "__FIXTURE_ROOT__/layout/report.json"
+}

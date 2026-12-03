@@ -20,6 +20,7 @@ import { executeDefinitionInspection } from "../coordinators/definition-inspect"
 import { executeBrepBaselineInspection } from "../coordinators/brep-baseline-inspect";
 import { createDocumentStatusReadbackPort } from "./document-status-readback";
 import { createBrepBaselineInspectionPort } from "./brep-baseline-inspection";
+import { createReferenceCompareHandler } from "./reference-compare";
 import { executeReferenceLayout } from "../coordinators/reference-layout";
 import { createReferenceWorker } from "./reference-worker";
 
@@ -125,6 +126,9 @@ const brepBaselineInspectionHandler = (
   input: Parameters<typeof executeBrepBaselineInspection>[0]
 ) => executeBrepBaselineInspection(input, createBrepBaselineInspectionPort());
 
+const referenceCompareHandler = () =>
+  createReferenceCompareHandler(createReferenceWorker());
+
 export const createLocalCoordinatorPort = (): CoordinatorPort =>
   createCoordinatorDispatcher({
     "capabilities.inspect": capabilityHandler,
@@ -134,6 +138,7 @@ export const createLocalCoordinatorPort = (): CoordinatorPort =>
     "definition.expand": executeDefinitionExpand,
     "definition.inspect": definitionInspectionHandler,
     "measure.baseline.inspect": brepBaselineInspectionHandler,
+    "reference.compare": referenceCompareHandler(),
     "reference.layout": (input) =>
       executeReferenceLayout(input, createReferenceWorker()),
     "reference.calibrate": referenceCalibrationHandler,
@@ -161,5 +166,6 @@ export const createCoordinatorPort = (options: {
       executeReferenceLayout(input, createReferenceWorker()),
     "reference.calibrate": referenceCalibrationHandler,
     "document.status.readback": (input) => statusReadback.read(input),
+    "reference.compare": referenceCompareHandler(),
   });
 };
