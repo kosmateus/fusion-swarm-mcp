@@ -137,6 +137,31 @@ def project_class(node, members, bindings, overloads, typing_members=(),
                 method = NullSpecializer(names).visit(method)
                 if not method.body:
                     method.body = [ast.Pass()]
+                positional_args = method.args.posonlyargs + method.args.args
+                defaults = method.args.defaults
+                default_start = len(positional_args) - len(defaults)
+                removable = []
+                for index, argument in enumerate(positional_args):
+                    if argument.arg not in names or index < default_start:
+                        continue
+                    default = defaults[index - default_start]
+                    if not isinstance(default, ast.Constant):
+                        continue
+                    if any(isinstance(child, ast.Name) and child.id == argument.arg
+                           for statement in method.body for child in ast.walk(statement)):
+                        continue
+                    removable.append(argument)
+                for argument in removable:
+                    positional_args = method.args.posonlyargs + method.args.args
+                    index = positional_args.index(argument)
+                    default_start = len(positional_args) - len(defaults)
+                    if index < default_start:
+                        raise ValueError('Bound class-method argument is not optional')
+                    if argument in method.args.posonlyargs:
+                        method.args.posonlyargs.remove(argument)
+                    else:
+                        method.args.args.remove(argument)
+                    del defaults[index - default_start]
         methods.append(method)
     if implemented != set(members) or typed != set(typing_members):
         raise ValueError('Missing or ambiguous class member')
