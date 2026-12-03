@@ -4,19 +4,19 @@ const filename = "src/cad/methods/shared/entity-context.py";
 const sourceId = (symbol: string) => `shared.entity-context.${symbol}`;
 
 const dependencies: Readonly<Record<string, readonly string[]>> = {
-  _cad_entity_context: ["CadContext"],
+  _cad_entity_context: [
+    "CadContext",
+    "_cad_resolve_basic_reference_full",
+    "_cad_basic_reference_ref_full",
+  ],
   CadContext: [
     "_cad_cast",
     "_cad_kind",
     "_cad_items",
+    "_cad_entity_proxy",
     "_cad_entity_candidate_bodies",
-    "_cad_owner",
-    "_cad_unique",
     "_cad_require_result",
-    "_cad_alias_snapshot",
     "_CAD_KINDS",
-    "_CAD_ORIGINS",
-    "json",
   ],
   _cad_items: [],
   _cad_entity_candidate_bodies: [],
@@ -27,14 +27,163 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
   _cad_owner: ["_cad_cast", "_cad_kind"],
   _cad_unique: [],
   _cad_require_result: [],
+  _cad_entity_proxy: ["_cad_cast", "_cad_require_result"],
   _cad_alias_snapshot: ["_CAD_ALIAS_GROUP"],
   _cad_alias_assert_current: ["_cad_alias_snapshot"],
   _cad_alias_assert_absent: ["_CAD_ALIAS_GROUP"],
+  _cad_basic_reference_token: [
+    "_cad_cast",
+    "_cad_items",
+    "_cad_entity_proxy",
+    "_cad_owner",
+    "_cad_kind",
+    "_cad_unique",
+  ],
+  _cad_basic_reference_profile: [
+    "_cad_cast",
+    "_cad_entity_proxy",
+    "_cad_items",
+    "_cad_unique",
+  ],
+  _cad_basic_reference_root: [],
+  _cad_basic_reference_ref_root: [],
+  _cad_basic_reference_ref_full: ["_cad_cast", "_cad_kind", "_cad_owner"],
+  _cad_basic_reference_origin_xy: ["_cad_cast", "_cad_entity_proxy"],
+  _cad_basic_reference_origin_xz: ["_cad_cast", "_cad_entity_proxy"],
+  _cad_basic_reference_origin_yz: ["_cad_cast", "_cad_entity_proxy"],
+  _cad_basic_reference_origin_x: ["_cad_cast", "_cad_entity_proxy"],
+  _cad_basic_reference_origin_y: ["_cad_cast", "_cad_entity_proxy"],
+  _cad_basic_reference_origin_z: ["_cad_cast", "_cad_entity_proxy"],
+  _cad_basic_reference_origin_point: ["_cad_cast", "_cad_entity_proxy"],
+  _cad_basic_reference_name: [
+    "_cad_cast",
+    "_cad_basic_reference_name_candidates",
+    "_cad_basic_reference_name_snapshot",
+    "_cad_basic_reference_name_alias_target",
+    "_cad_unique",
+  ],
+  _cad_basic_reference_name_candidates: ["_cad_cast", "_cad_kind"],
+  _cad_basic_reference_name_candidates_components: ["_cad_cast", "_cad_items"],
+  _cad_basic_reference_name_candidates_occurrences: ["_cad_cast", "_cad_items"],
+  _cad_basic_reference_name_candidates_parameters: ["_cad_cast", "_cad_items"],
+  _cad_basic_reference_name_candidates_bodies: [
+    "_cad_cast",
+    "_cad_entity_candidate_bodies",
+    "_cad_entity_proxy",
+  ],
+  _cad_basic_reference_name_candidates_collection: [
+    "_cad_cast",
+    "_cad_items",
+    "_cad_entity_proxy",
+  ],
+  _cad_basic_reference_name_candidates_body_subentities: [
+    "_cad_cast",
+    "_cad_entity_candidate_bodies",
+    "_cad_items",
+    "_cad_entity_proxy",
+  ],
+  _cad_basic_reference_name_candidates_profiles: [
+    "_cad_cast",
+    "_cad_items",
+    "_cad_entity_proxy",
+  ],
+  _cad_basic_reference_name_candidates_points: [
+    "_cad_cast",
+    "_cad_items",
+    "_cad_entity_proxy",
+  ],
+  _cad_basic_reference_name_snapshot: ["_cad_alias_snapshot", "_cad_cast"],
+  _cad_basic_reference_name_absent_snapshot: [
+    "_cad_alias_snapshot",
+    "_cad_cast",
+  ],
+  _cad_basic_reference_name_present_snapshot: [
+    "_cad_alias_snapshot",
+    "_cad_cast",
+  ],
+  _cad_basic_reference_name_alias_target: [
+    "_cad_cast",
+    "_cad_owner",
+    "_cad_kind",
+    "_cad_entity_proxy",
+    "json",
+  ],
+  _cad_basic_reference_name_physical: [
+    "_cad_cast",
+    "_cad_basic_reference_name_absent_snapshot",
+    "_cad_unique",
+  ],
+  _cad_basic_reference_name_alias: [
+    "_cad_cast",
+    "_cad_basic_reference_name_present_snapshot",
+    "_cad_basic_reference_name_alias_target",
+    "_cad_unique",
+  ],
+  _cad_basic_reference_profile_token_check: ["_cad_cast"],
+  _cad_basic_reference_input: [
+    "_cad_cast",
+    "_cad_basic_reference_data",
+    "_cad_basic_reference_scope",
+  ],
+  _cad_basic_reference_data: ["_cad_cast"],
+  _cad_basic_reference_scope: [],
+  _cad_resolve_basic_reference_full: [
+    "_cad_cast",
+    "_cad_kind",
+    "_cad_basic_reference_input",
+    "_cad_basic_reference_token",
+    "_cad_basic_reference_profile",
+    "_cad_basic_reference_root",
+    "_CAD_ORIGINS",
+    "_cad_basic_reference_name",
+    "_cad_basic_reference_profile_token_check",
+  ],
+  _CAD_ORIGINS: [],
   _CAD_ALIAS_GROUP: [],
   _CAD_KINDS: [],
-  _CAD_ORIGINS: [],
   _cad_cast: [],
   json: [],
+};
+
+const cadContextMethodDependencies: Readonly<
+  Record<
+    string,
+    { readonly members: readonly string[]; readonly sources: readonly string[] }
+  >
+> = {
+  __init__: { members: [], sources: [] },
+  assert_identity: { members: [], sources: [] },
+  _scope: {
+    members: ["resolve"],
+    sources: ["_cad_basic_reference_scope"],
+  },
+  proxy: {
+    members: [],
+    sources: ["_cad_cast", "_cad_kind", "_cad_entity_proxy"],
+  },
+  entities: {
+    members: ["proxy"],
+    sources: [
+      "_CAD_KINDS",
+      "_cad_cast",
+      "_cad_entity_candidate_bodies",
+      "_cad_items",
+      "_cad_kind",
+    ],
+  },
+  record_profile_selection: { members: [], sources: [] },
+  resolve: {
+    members: ["_cad_resolve_basic_reference"],
+    sources: ["_cad_cast"],
+  },
+  _cad_resolve_basic_reference: {
+    members: [],
+    sources: [],
+  },
+  ref: {
+    members: [],
+    sources: [],
+  },
 };
 
 export const cadEntityContextDefinitions: readonly CadSourceDefinition[] =
@@ -194,6 +343,8 @@ export const cadEntityQueryContextDefinitions: readonly CadSourceDefinition[] =
       sourceId: sourceId("_CadQueryContext"),
       dependencies: [
         "CadContext",
+        "_cad_resolve_basic_reference_full",
+        "_cad_basic_reference_ref_full",
         "_cad_entity_native_body_snapshot",
         "_cad_json",
         "_cad_geometry",
@@ -228,6 +379,12 @@ export const cadEntityQueryContextSources: readonly CadSourceReference[] = [
 }));
 
 export const cadEntityContextTypingSources: readonly CadSourceReference[] = [
+  {
+    id: `${sourceId("typing")}.adsk.core`,
+    filename,
+    symbol: "adsk",
+    importName: "adsk.core",
+  },
   {
     id: `${sourceId("typing")}.adsk.fusion`,
     filename,
@@ -265,7 +422,106 @@ export const cadEntityContextTypingSources: readonly CadSourceReference[] = [
     filename,
     symbol,
   })),
+  ...[
+    "CadContextScopeInterface",
+    "CadContextRootInterface",
+    "CadContextDesignInterface",
+    "CadContextProxyInterface",
+    "CadContextEntitiesInterface",
+    "CadContextProfileSelectionInterface",
+    "CadContextPhysicalNameInterface",
+    "CadContextProxyNameInterface",
+    "CadContextNameInterface",
+    "CadContextTokenInterface",
+    "CadContextProfileInterface",
+    "CadContextRuntimeInterface",
+  ].map((symbol) => ({
+    id: `${sourceId("typing")}.${symbol}`,
+    filename,
+    symbol,
+    guard: "TYPE_CHECKING",
+  })),
 ];
+
+/** Project the canonical context class to the methods and helpers a plan uses. */
+export const cadEntityContextMethodProjection = (
+  requestedMembers: readonly string[],
+  constructorBindings: Readonly<Record<string, null>> = {}
+) => {
+  if (
+    !Array.isArray(requestedMembers) ||
+    requestedMembers.length === 0 ||
+    requestedMembers.some((member) => typeof member !== "string") ||
+    new Set(requestedMembers).size !== requestedMembers.length ||
+    typeof constructorBindings !== "object" ||
+    constructorBindings === null ||
+    Object.entries(constructorBindings).some(
+      ([parameter, value]) =>
+        ![
+          "basic_reference_aliases",
+          "track_profile_selections",
+          "track_reference_scope",
+        ].includes(parameter) || value !== null
+    )
+  )
+    throw new TypeError(
+      "Expected unique CadContext methods and valid bindings"
+    );
+
+  const members = new Set(["__init__", "assert_identity"]);
+  const sourceSymbols = new Set<string>();
+  const visit = (member: string): void => {
+    if (!Object.hasOwn(cadContextMethodDependencies, member))
+      throw new Error(`Unknown CadContext method: ${member}`);
+    if (members.has(member)) return;
+    members.add(member);
+    const dependency = cadContextMethodDependencies[member]!;
+    dependency.members.forEach(visit);
+    dependency.sources.forEach((symbol) => sourceSymbols.add(symbol));
+  };
+  requestedMembers.forEach(visit);
+
+  const selectedMembers = [...members];
+  const typeReference: CadSourceReference = {
+    id: sourceId("type-check.CadContext"),
+    filename,
+    symbol: "CadContext",
+    typeOnly: true,
+    members: selectedMembers,
+    typingMembers: selectedMembers.includes("resolve") ? ["resolve"] : [],
+    typeOnlyClassName: "CadContextInterface",
+    typeOnlyProtocol: true,
+  };
+  return {
+    roots: ["CadContext"],
+    conditions: {},
+    definitions: [
+      {
+        symbol: "CadContext",
+        sourceId: sourceId("CadContext"),
+        dependencies: [...sourceSymbols].map((symbol) => ({ symbol })),
+      },
+      ...cadEntityContextDefinitions.filter(
+        ({ symbol }) => symbol !== "CadContext"
+      ),
+    ],
+    sources: [
+      ...cadEntityContextSources.filter(
+        ({ symbol }) => symbol !== "CadContext"
+      ),
+      {
+        id: sourceId("CadContext"),
+        filename,
+        symbol: "CadContext",
+        members: selectedMembers,
+        ...(Object.keys(constructorBindings).length
+          ? { bindings: { __init__: constructorBindings } }
+          : {}),
+      },
+    ],
+    typeCheckSources: [...cadEntityContextTypingSources, typeReference],
+  } as const;
+};
 
 const cadDocumentContextDefinition: CadSourceDefinition = {
   symbol: "_CadDocumentContext",
