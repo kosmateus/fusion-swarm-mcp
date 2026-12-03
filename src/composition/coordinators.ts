@@ -13,11 +13,13 @@ import {
   executeBatchPreview,
   executeBatchValidation,
 } from "../coordinators/batch-validation";
+import { createDrawingExporter } from "../coordinators/drawing-export";
 import { executeDefinitionExpand } from "../coordinators/definition-expand";
 import { executeDefinitionInspection } from "../coordinators/definition-inspect";
 import { executeBrepBaselineInspection } from "../coordinators/brep-baseline-inspect";
 import { createDocumentStatusReadbackPort } from "./document-status-readback";
 import { createBrepBaselineInspectionPort } from "./brep-baseline-inspection";
+import { createDrawingArtifactsPort } from "../persistence/drawing-artifacts";
 
 const batchSummaryFiles: BatchSummaryFilePort = {
   resolve: (reportPath) => path.resolve(reportPath),
@@ -39,6 +41,7 @@ const batchSummaryFiles: BatchSummaryFilePort = {
 
 const batchSummaryDigest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
+const drawingExporter = createDrawingExporter(createDrawingArtifactsPort());
 
 const capabilityHandler = (
   input: Parameters<typeof executeCapabilityInspection>[0]
@@ -115,6 +118,21 @@ const brepBaselineInspectionHandler = (
   input: Parameters<typeof executeBrepBaselineInspection>[0]
 ) => executeBrepBaselineInspection(input, createBrepBaselineInspectionPort());
 
+const drawingExportHandler = (
+  input: Parameters<typeof drawingExporter.execute>[0]
+) => {
+  try {
+    return drawingExporter.execute(input);
+  } catch (error) {
+    throw new TypeError(
+      error instanceof Error
+        ? error.message
+        : "Invalid drawing export invocation",
+      { cause: error }
+    );
+  }
+};
+
 export const createLocalCoordinatorPort = (): CoordinatorPort =>
   createCoordinatorDispatcher({
     "capabilities.inspect": capabilityHandler,
@@ -124,6 +142,7 @@ export const createLocalCoordinatorPort = (): CoordinatorPort =>
     "definition.expand": executeDefinitionExpand,
     "definition.inspect": definitionInspectionHandler,
     "measure.baseline.inspect": brepBaselineInspectionHandler,
+    "drawing.export": drawingExportHandler,
   });
 
 export const createCoordinatorPort = (options: {
@@ -144,6 +163,7 @@ export const createCoordinatorPort = (options: {
     "definition.expand": executeDefinitionExpand,
     "definition.inspect": definitionInspectionHandler,
     "measure.baseline.inspect": brepBaselineInspectionHandler,
+    "drawing.export": drawingExportHandler,
     "document.status.readback": (input) => statusReadback.read(input),
   });
 };

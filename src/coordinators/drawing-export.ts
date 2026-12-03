@@ -1,36 +1,6 @@
-import * as defaultFs from "node:fs";
-import * as path from "node:path";
-
-type Point = [number, number];
-
-interface Arc {
-  center: Point;
-  r: number;
-  startDeg: number;
-  sweepDeg: number;
-}
-
-type Primitive =
-  | { type: "line"; from: Point; to: Point; width?: number }
-  | { type: "rect"; from: Point; to: Point; width?: number }
-  | { type: "circle"; center: Point; r: number }
-  | ({ type: "arc" } & Arc)
-  | { type: "polyline"; points: Point[]; closed?: boolean }
-  | { type: "solid"; points: [Point, Point, Point, ...Point[]] }
-  | {
-      type: "text";
-      at: Point;
-      text: string;
-      height: number;
-      align?: string;
-    };
-
-/** Export-only view of the shared scene; it does not parse or build scenes. */
-export interface DrawingExportScene {
-  sheet: { sizeMm: Point };
-  semantics: { sourceMap: unknown };
-  primitives: Primitive[];
-}
+import type { DrawingArtifactsPort } from "../contracts/drawing-artifacts";
+import { envelope } from "../drawing/report";
+import type { Arc, Point, Scene } from "../drawing/types";
 
 export type Format = "svg" | "pdf" | "dxf";
 export interface DrawingRequest {
@@ -39,16 +9,9 @@ export interface DrawingRequest {
   formats?: unknown;
   out?: unknown;
 }
-export interface DrawingReport {
-  status: string;
-  result: { documentIdentity: unknown };
-}
-export interface DrawingEnvelope {
+export interface DrawingExportResult extends Record<string, unknown> {
   status: string;
   result: Record<string, unknown>;
-  [key: string]: unknown;
-}
-export interface DrawingExportResult extends DrawingEnvelope {
   reportPath: string;
 }
 export interface ExportedFile {
@@ -57,45 +20,21 @@ export interface ExportedFile {
   sha256: string;
   sizeBytes: number;
 }
-export interface DrawingExportPorts {
-  FORMATS: readonly string[];
-  fail(message: string): never;
-  readPackage(
-    file: unknown,
-    expected: string
-  ): {
-    report: DrawingReport;
-    identity: unknown;
-    scene: DrawingExportScene;
-  };
-  envelope(
-    operation: string,
-    result: Record<string, unknown>,
-    status: string,
-    warnings: string[],
-    provenance: unknown[],
-    created: string[]
-  ): DrawingEnvelope;
-  outputDirectory(value: unknown): string;
-  digest(value: Buffer): string;
-  publishDirectory<T>(
-    directory: string,
-    io: typeof defaultFs,
-    write: () => T
-  ): T;
-}
-export const createDrawingExporter = (
-  ports: DrawingExportPorts,
-  fs: typeof defaultFs = defaultFs
-) => {
+const FORMATS: readonly Format[] = ["svg", "pdf", "dxf"];
+const fail = (message: string): never => {
+  throw new Error(message);
+};
+const utf8Length = (value: string): number =>
+  new TextEncoder().encode(value).byteLength;
+
+export const createDrawingExporter = (ports: DrawingArtifactsPort) => {
   const {
     readPackage,
-    envelope,
     outputDirectory,
-    FORMATS,
-    fail,
     digest,
+    joinPath,
     publishDirectory,
+    writeFileExclusive,
   } = ports;
   const MM_TO_PT = 72 / 25.4;
 
@@ -120,7 +59,7 @@ export const createDrawingExporter = (
       return fail("formats must be a nonempty array");
     const seen = new Set<string>();
     for (const format of value) {
-      if (!FORMATS.includes(format))
+      if (typeof format !== "string" || !FORMATS.includes(format as Format))
         fail(
           "unsupported format " + format + "; supported: " + FORMATS.join(", ")
         );
@@ -151,7 +90,7 @@ export const createDrawingExporter = (
       })
       .join("");
 
-  const emitSvg = (scene: DrawingExportScene) => {
+  const emitSvg = (scene: Scene) => {
     const [w, h] = scene.sheet.sizeMm;
     const lines: string[] = [];
     const escapeXml = (s: string) =>
@@ -204,7 +143,7 @@ export const createDrawingExporter = (
     return lines.join("\n") + "\n";
   };
 
-  const emitDxf = (scene: DrawingExportScene) => {
+  const emitDxf = (scene: Scene) => {
     const pairs: string[] = [];
     const put = (...values: (string | number)[]) => {
       pairs.push(...values.map(String));
@@ -458,7 +397,7 @@ export const createDrawingExporter = (
       })
       .join("");
 
-  const emitPdf = (scene: DrawingExportScene) => {
+  const emitPdf = (scene: Scene) => {
     const [wMm, hMm] = scene.sheet.sizeMm;
     const content: string[] = [];
     const c = (s: string) => content.push(s);
@@ -532,15 +471,15 @@ export const createDrawingExporter = (
       "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${p(wMm)} ${p(hMm)}] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>`,
       "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
-      `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}endstream`,
+      `<< /Length ${utf8Length(stream)} >>\nstream\n${stream}endstream`,
     ];
     let pdf = "%PDF-1.4\n";
     const offsets: number[] = [];
     objects.forEach((body, i) => {
-      offsets.push(Buffer.byteLength(pdf));
+      offsets.push(utf8Length(pdf));
       pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
     });
-    const xref = Buffer.byteLength(pdf);
+    const xref = utf8Length(pdf);
     pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
     for (const offset of offsets)
       pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
@@ -559,16 +498,16 @@ export const createDrawingExporter = (
       "drawing.package"
     );
     const files: ExportedFile[] = [];
-    return publishDirectory(out, fs, () => {
+    return publishDirectory(out, () => {
       for (const format of formats) {
         const content = EMITTERS[format](scene);
-        const filePath = path.join(out, "sheet." + format);
-        fs.writeFileSync(filePath, content, { flag: "wx" });
+        const filePath = joinPath(out, "sheet." + format);
+        writeFileExclusive(filePath, content);
         files.push({
           format,
           path: filePath,
-          sha256: digest(Buffer.from(content)),
-          sizeBytes: Buffer.byteLength(content),
+          sha256: digest(content),
+          sizeBytes: utf8Length(content),
         });
       }
 
@@ -591,12 +530,9 @@ export const createDrawingExporter = (
         [identity],
         files.map((f) => f.path)
       );
-      fs.writeFileSync(
-        path.join(out, "report.json"),
-        JSON.stringify(result, null, 2),
-        { flag: "wx" }
-      );
-      return { ...result, reportPath: path.join(out, "report.json") };
+      const reportPath = joinPath(out, "report.json");
+      writeFileExclusive(reportPath, JSON.stringify(result, null, 2));
+      return { ...result, reportPath };
     });
   };
 
