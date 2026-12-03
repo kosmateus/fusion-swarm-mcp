@@ -1,0 +1,123 @@
+{
+  "oracle": {
+    "runtimeSourceSHA": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+    "assetSHA256": "5c8fc68b53ce62131de0e3770826d6b7175f175a6290319a25e5e356c9dbb937",
+    "execution": "independent pinned historical asset, CPython3.12.3/Pillow13.0.0, -I -B"
+  },
+  "input": {
+    "schemaVersion": 1,
+    "original": {
+      "path": "$ROOT/source.ppm",
+      "status": "ESTIMATED",
+      "uncertaintyPx": 2
+    },
+    "frame": {
+      "name": "root",
+      "origin": ["0 mm", "0 mm", "0 mm"],
+      "xAxis": [1, 0, 0],
+      "yAxis": [0, 1, 0]
+    },
+    "views": [
+      {
+        "id": "front",
+        "orientation": "front",
+        "crop": [0, 0, 4, 4],
+        "rotation": "0 deg",
+        "camera": {
+          "projection": "unknown",
+          "orientation": "front",
+          "frame": "root"
+        }
+      }
+    ],
+    "out": "$ROOT/layout"
+  },
+  "output": {
+    "schemaVersion": 1,
+    "success": true,
+    "status": "unknown",
+    "operation": "reference.layout",
+    "documentIdentity": null,
+    "result": {
+      "original": {
+        "path": "$ROOT/source.ppm",
+        "status": "ESTIMATED",
+        "uncertaintyPx": 2,
+        "sha256": "54b483f419a1a0299b45bc392706d926d444fa1db9d59d9bb7cd924fb9b21535",
+        "size": [8, 8]
+      },
+      "originalCopy": {
+        "path": "$ROOT/layout/original.bin",
+        "sha256": "54b483f419a1a0299b45bc392706d926d444fa1db9d59d9bb7cd924fb9b21535"
+      },
+      "views": [
+        {
+          "id": "front",
+          "orientation": "front",
+          "crop": [0, 0, 4, 4],
+          "rotation": "0 deg",
+          "camera": {
+            "projection": "unknown",
+            "orientation": "front",
+            "frame": "root"
+          },
+          "path": "$ROOT/layout/front.png",
+          "sha256": "03bd0b7a7d4f1423fbed1e0913af43fba642b47e8ba47972c26ae9da0233f672",
+          "size": [4, 4],
+          "originalToView": [
+            [1, 0, 0],
+            [0, 1, 0],
+            [0, 0, 1]
+          ],
+          "viewToOriginal": [
+            [1, 0, 0],
+            [0, 1, 0],
+            [0, 0, 1]
+          ]
+        }
+      ],
+      "conflicts": [],
+      "canvases": {
+        "status": "notEvaluated",
+        "representation": "native-handoff",
+        "instructions": "Insert each oriented PNG using Insert > Canvas. Use reference image inspect, measure current canvas-plane segment coordinates, then reference image calibrate. Do not send image pixels as plane lengths."
+      }
+    },
+    "created": ["$ROOT/layout/front.png", "$ROOT/layout/original.bin"],
+    "affected": [],
+    "units": { "length": "mm", "image": "px", "angle": "rad" },
+    "frame": {
+      "name": "root",
+      "origin": ["0 mm", "0 mm", "0 mm"],
+      "xAxis": [1, 0, 0],
+      "yAxis": [0, 1, 0],
+      "originMm": [0, 0, 0],
+      "zAxis": [0, 0, 1]
+    },
+    "associativity": "snapshot",
+    "warnings": [
+      "front: unknown projection; scale is illustrative, not metric reconstruction"
+    ],
+    "provenance": [
+      {
+        "path": "$ROOT/source.ppm",
+        "status": "ESTIMATED",
+        "uncertaintyPx": 2,
+        "sha256": "54b483f419a1a0299b45bc392706d926d444fa1db9d59d9bb7cd924fb9b21535",
+        "size": [8, 8]
+      }
+    ],
+    "method": "Source-preserving raster similarities and sampled image comparison",
+    "limitations": [
+      "No live Fusion validation or native canvas creation.",
+      "Image-space evidence is not orthographic reconstruction or physical geometry acceptance.",
+      "No automatic lens correction, feature matching, per-detail fit or model scaling."
+    ],
+    "nativeAcceptance": "notEvaluated",
+    "reportPath": "$ROOT/layout/report.json"
+  },
+  "artifacts": {
+    "original.bin": "54b483f419a1a0299b45bc392706d926d444fa1db9d59d9bb7cd924fb9b21535",
+    "front.png": "03bd0b7a7d4f1423fbed1e0913af43fba642b47e8ba47972c26ae9da0233f672"
+  }
+}
