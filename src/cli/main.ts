@@ -32,7 +32,9 @@ const help = `Usage: fs-cli <command> [--directory PATH]
   mcp                     Serve public MCP over stdin/stdout
   capabilities inspect    Search catalog metadata offline [--data JSON] [--json]
   coordinator OPERATION --input JSON
-                          Run a registered coordinator through the shared entrypoint
+                           Run a registered coordinator through the shared entrypoint
+  coordinator batch.summary --input JSON [--json]
+                           Read local history (TEXT by default)
   capabilities probe     Request one read-only Fusion SDK capability probe through the broker
   execute REQUEST.json    Submit pinned Python (code, requestId, document)
   cad REQUEST.json        Submit operation/data for host-side CAD compilation
@@ -51,6 +53,26 @@ Execution request JSON requires document.name and an exact creationId or fileId.
 const writeCoordinatorResult = (result: unknown): void =>
   void process.stdout.write(JSON.stringify(result, null, 2) + "\n");
 
+const formatBatchSummaryText = (report: unknown): string => {
+  const summary =
+    report !== null && typeof report === "object" && !Array.isArray(report)
+      ? (report as Record<string, unknown>)
+      : {};
+  const text = (value: unknown): string => JSON.stringify(value ?? null);
+  const steps = (summary["steps"] || []) as Record<string, unknown>[];
+  return (
+    [
+      "Historical reported outcome; not current model validation (modelValidated=false).",
+      `status=${String(summary["status"] || (summary["success"] ? "input-validated-only" : "failed"))} runId=${text(summary["runId"])} reportPath=${text(summary["reportPath"])}`,
+      ...(summary["error"] ? [`error=${text(summary["error"])}`] : []),
+      ...steps.map(
+        (step) =>
+          `step=${String(step["step"])} id=${text(step["id"])} status=${String(step["status"])}${step["result"] ? ` result=${text(step["result"])}` : ""}${step["error"] ? ` error=${text(step["error"])}` : ""}`
+      ),
+    ].join("\n") + "\n"
+  );
+};
+
 const writeCapabilityInspection = async (args: readonly string[]) => {
   const result = await inspectFromCli(args, createLocalCoordinatorPort());
   if (result === undefined) process.stdout.write(help);
@@ -62,8 +84,14 @@ const coordinatorRequestFromCli = (args: readonly string[]) => {
   if (!operationId) throw new Error("coordinator requires an operation id");
   let input: unknown;
   let hasInput = false;
+  let json = false;
   for (let index = 2; index < args.length; index++) {
     const flag = args[index];
+    if (flag === "--json" && operationId === "batch.summary") {
+      if (json) throw new Error("Duplicate flag: --json");
+      json = true;
+      continue;
+    }
     if (flag !== "--input")
       throw new Error("Unknown coordinator flag: " + flag);
     if (hasInput) throw new Error("Duplicate flag: --input");
@@ -73,7 +101,10 @@ const coordinatorRequestFromCli = (args: readonly string[]) => {
     hasInput = true;
   }
   if (!hasInput) throw new Error("coordinator requires --input JSON");
-  return decodeCoordinatorRequest({ operationId, input });
+  return {
+    request: decodeCoordinatorRequest({ operationId, input }),
+    outputFormat: operationId === "batch.summary" && !json ? "text" : "json",
+  } as const;
 };
 
 const writeCapabilityProbe = async (
@@ -249,13 +280,30 @@ export const main = async (source: SourceFence) => {
         })
       : undefined;
   let result: unknown;
+  let coordinatorOutput: string | undefined;
   switch (command) {
     case "cad":
       result = await operations.submitOperation(clientId, operation!);
       break;
-    case "coordinator":
-      result = await coordinators!.execute(coordinatorRequest!);
+    case "coordinator": {
+      const summary = await coordinators!.execute(coordinatorRequest!.request);
+      result = summary;
+      if (coordinatorRequest!.request.operationId === "batch.summary") {
+        coordinatorOutput =
+          coordinatorRequest!.outputFormat === "json"
+            ? JSON.stringify(summary) + "\n"
+            : formatBatchSummaryText(summary);
+        if (
+          summary !== null &&
+          typeof summary === "object" &&
+          !Array.isArray(summary) &&
+          "success" in summary &&
+          summary["success"] === false
+        )
+          process.exitCode = 1;
+      }
       break;
+    }
     case "execute":
       result = await broker.submit(clientId, request!);
       break;
@@ -275,5 +323,5 @@ export const main = async (source: SourceFence) => {
       result = await broker.control("resume", argument!);
       break;
   }
-  process.stdout.write(JSON.stringify(result) + "\n");
+  process.stdout.write(coordinatorOutput ?? JSON.stringify(result) + "\n");
 };
