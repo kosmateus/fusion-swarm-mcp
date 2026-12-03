@@ -1,0 +1,421 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import type { TestContext } from "node:test";
+import { createLocalCoordinatorPort } from "../src/composition/coordinators";
+import { decodeCoordinatorJsonValue } from "../src/contracts";
+import type { JsonValue } from "../src/contracts";
+
+type JsonRecord = Record<string, unknown>;
+
+const record = (value: unknown): JsonRecord => {
+  assert.ok(
+    value !== null && typeof value === "object" && !Array.isArray(value)
+  );
+  return value as JsonRecord;
+};
+
+const string = (value: unknown): string => {
+  if (typeof value !== "string") throw new TypeError("Expected a string");
+  return value;
+};
+
+const fixture = (): JsonRecord =>
+  record(
+    JSON.parse(
+      fs.readFileSync(
+        path.join(
+          process.cwd(),
+          "tests/fixtures/drawing-package/all-input-variants.json"
+        ),
+        "utf8"
+      )
+    ) as unknown
+  );
+
+const oracle = (): JsonRecord =>
+  record(
+    JSON.parse(
+      fs.readFileSync(
+        path.join(
+          process.cwd(),
+          "tests/fixtures/drawing-package/all-input-variants.oracle.json"
+        ),
+        "utf8"
+      )
+    ) as unknown
+  );
+
+const temporaryDirectory = (t: TestContext): string => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "drawing-package-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  return root;
+};
+
+const execute = async (input: JsonRecord): Promise<JsonRecord> => {
+  const output = await createLocalCoordinatorPort().execute({
+    operationId: "drawing.package",
+    input: decodeCoordinatorJsonValue(input) as JsonValue,
+  });
+  return record(output);
+};
+
+const reportObservation = (report: JsonRecord): JsonRecord => {
+  const result = record(report["result"]);
+  const sceneInfo = record(result["scene"]);
+  const scenePath = string(sceneInfo["path"]);
+  const sceneBytes = fs.readFileSync(scenePath);
+  const scene = record(JSON.parse(sceneBytes.toString("utf8")) as unknown);
+  const primitives = scene["primitives"];
+  assert.ok(Array.isArray(primitives));
+  assert.equal(
+    createHash("sha256").update(sceneBytes).digest("hex"),
+    sceneInfo["sha256"]
+  );
+  const counts = Object.fromEntries(
+    [
+      "views",
+      "dimensions",
+      "datums",
+      "controls",
+      "notes",
+      "items",
+      "balloons",
+      "fits",
+    ].map((key) => {
+      const values = result[key];
+      assert.ok(Array.isArray(values));
+      return [key, values.length];
+    })
+  );
+  const created = report["created"];
+  assert.ok(Array.isArray(created));
+  const output = string(report["reportPath"]);
+  assert.equal(path.dirname(output), path.dirname(scenePath));
+  assert.deepEqual(fs.readdirSync(path.dirname(output)).sort(), [
+    "report.json",
+    "scene.json",
+  ]);
+  const reportFile = record(
+    JSON.parse(fs.readFileSync(output, "utf8")) as unknown
+  );
+  const reportWithoutPath = { ...report };
+  delete reportWithoutPath["reportPath"];
+  assert.deepEqual(reportWithoutPath, reportFile);
+
+  return {
+    schemaVersion: report["schemaVersion"],
+    success: report["success"],
+    status: report["status"],
+    operation: report["operation"],
+    documentIdentity: report["documentIdentity"],
+    result: {
+      sheet: result["sheet"],
+      counts,
+      checks: result["checks"],
+      statusSummary: result["statusSummary"],
+      sourceMap: result["sourceMap"],
+      scene: {
+        file: path.basename(scenePath),
+        sha256: sceneInfo["sha256"],
+        primitiveCount: primitives.length,
+      },
+      artifacts: result["artifacts"],
+      nativeDrawing: result["nativeDrawing"],
+    },
+    created: created.map((file) => path.basename(string(file))),
+    affected: report["affected"],
+    units: report["units"],
+    frame: report["frame"],
+    associativity: report["associativity"],
+    warnings: report["warnings"],
+    provenance: report["provenance"],
+    nativeAcceptance: report["nativeAcceptance"],
+  };
+};
+
+test("drawing.package publishes the pinned GM35 report and scene through the local coordinator", async (t) => {
+  const root = temporaryDirectory(t);
+  const input = fixture();
+  input["out"] = path.join(root, "package");
+
+  const report = await execute(input);
+  const result = record(report["result"]);
+  assert.equal(report["operation"], "drawing.package");
+  assert.equal(report["status"], "unknown");
+  assert.equal(report["success"], true);
+  assert.deepEqual(reportObservation(report), record(oracle()["expected"]));
+  assert.equal(fs.existsSync(path.join(root, "package", "report.json")), true);
+  assert.equal(result["nativeDrawing"] !== undefined, true);
+});
+
+test("drawing.package accepts every declared sheet and projection orientation variant", async (t) => {
+  const root = temporaryDirectory(t);
+  const formats: [string, [number, number]][] = [
+    ["A0", [1189, 841]],
+    ["A1", [841, 594]],
+    ["A2", [594, 420]],
+    ["A3", [420, 297]],
+    ["A4", [297, 210]],
+    ["LETTER", [279.4, 215.9]],
+  ];
+
+  for (const [format, sizeMm] of formats) {
+    const input = fixture();
+    const sheet = record(input["sheet"]);
+    delete sheet["custom"];
+    sheet["format"] = format;
+    sheet["orientation"] = "landscape";
+    input["out"] = path.join(root, `sheet-${format}`);
+    const report = await execute(input);
+    assert.deepEqual(
+      record(record(report["result"])["sheet"])["sizeMm"],
+      sizeMm
+    );
+  }
+
+  for (const orientation of ["landscape", "portrait"]) {
+    const input = fixture();
+    const sheet = record(input["sheet"]);
+    sheet["orientation"] = orientation;
+    input["out"] = path.join(root, `custom-${orientation}`);
+    const report = await execute(input);
+    assert.deepEqual(
+      record(record(report["result"])["sheet"])["sizeMm"],
+      orientation === "portrait" ? [300, 500] : [500, 300]
+    );
+  }
+
+  for (const orientation of [
+    "front",
+    "side",
+    "rear",
+    "top",
+    "bottom",
+    "left",
+    "right",
+    "custom",
+  ]) {
+    const input = fixture();
+    const views = input["views"];
+    assert.ok(Array.isArray(views));
+    record(views[0])["orientation"] = orientation;
+    input["out"] = path.join(root, `view-${orientation}`);
+    const report = await execute(input);
+    assert.equal(report["status"], "unknown");
+  }
+});
+
+test("drawing.package preserves optional fields, status policy and native gate behavior", async (t) => {
+  const root = temporaryDirectory(t);
+  const confirmed = fixture();
+  const confirmedNotes = confirmed["notes"];
+  assert.ok(Array.isArray(confirmedNotes));
+  const derivedNote = record(
+    confirmedNotes.find((note) => record(note)["id"] === "finish-note")
+  );
+  const derivedSource = record(derivedNote["source"]);
+  delete derivedSource["derivedFrom"];
+  derivedSource["status"] = "CONFIRMED";
+  confirmed["out"] = path.join(root, "confirmed");
+  const confirmedReport = await execute(confirmed);
+  assert.equal(confirmedReport["status"], "pass");
+  assert.equal(confirmedReport["success"], true);
+
+  const inconsistent = fixture();
+  const inconsistentDimensions = inconsistent["dimensions"];
+  assert.ok(Array.isArray(inconsistentDimensions));
+  record(inconsistentDimensions[0])["value"] = "61 mm";
+  inconsistent["out"] = path.join(root, "inconsistent");
+  const failedReport = await execute(inconsistent);
+  assert.equal(failedReport["status"], "fail");
+  assert.equal(failedReport["success"], false);
+  assert.equal(
+    fs.existsSync(path.join(root, "inconsistent", "report.json")),
+    true
+  );
+
+  const optional = fixture();
+  for (const key of [
+    "representation",
+    "dimensions",
+    "datums",
+    "controls",
+    "notes",
+    "items",
+    "balloons",
+    "fits",
+    "axisTolerance",
+  ])
+    delete optional[key];
+  const sheet = record(optional["sheet"]);
+  delete sheet["titleBlock"];
+  const views = optional["views"];
+  assert.ok(Array.isArray(views));
+  delete record(views[0])["scale"];
+  optional["out"] = path.join(root, "optional");
+  const optionalReport = await execute(optional);
+  assert.equal(optionalReport["status"], "unknown");
+
+  const estimated = fixture();
+  const dimensions = estimated["dimensions"];
+  assert.ok(Array.isArray(dimensions));
+  const width = record(dimensions[0]);
+  const widthSource = record(width["source"]);
+  widthSource["status"] = "ESTIMATED";
+  delete width["tolerance"];
+  estimated["out"] = path.join(root, "estimated");
+  assert.equal((await execute(estimated))["status"], "unknown");
+
+  const open = fixture();
+  const openDimensions = open["dimensions"];
+  assert.ok(Array.isArray(openDimensions));
+  const openWidth = record(openDimensions[0]);
+  record(openWidth["source"])["status"] = "OPEN";
+  delete openWidth["tolerance"];
+  open["out"] = path.join(root, "open");
+  const blocked = await execute(open);
+  assert.equal(blocked["status"], "blocked");
+  assert.equal(blocked["success"], false);
+  assert.equal(fs.existsSync(path.join(root, "open", "report.json")), true);
+
+  const native = fixture();
+  native["representation"] = "native";
+  native["out"] = path.join(root, "native");
+  const nativeReport = await execute(native);
+  assert.equal(nativeReport["status"], "blocked");
+  assert.equal(nativeReport["success"], false);
+  assert.equal(fs.existsSync(native["out"] as string), false);
+});
+
+test("drawing.package rejects invalid inputs before publishing and retains the measured-radius oracle case", async (t) => {
+  const root = temporaryDirectory(t);
+  const invalid = fixture();
+  invalid["representation"] = "unlisted";
+  invalid["out"] = path.join(root, "invalid");
+  await assert.rejects(
+    execute(invalid),
+    /representation must be external or native/
+  );
+  assert.equal(fs.existsSync(invalid["out"] as string), false);
+
+  const wrongTolerance = fixture();
+  const dimensions = wrongTolerance["dimensions"];
+  assert.ok(Array.isArray(dimensions));
+  const width = record(dimensions[0]);
+  record(width["source"])["status"] = "ESTIMATED";
+  wrongTolerance["out"] = path.join(root, "wrong-tolerance");
+  await assert.rejects(
+    execute(wrongTolerance),
+    /must not become production tolerances/
+  );
+  assert.equal(fs.existsSync(wrongTolerance["out"] as string), false);
+
+  const measured = fixture();
+  const measuredDimensions = measured["dimensions"];
+  assert.ok(Array.isArray(measuredDimensions));
+  delete record(measuredDimensions[2])["value"];
+  measured["out"] = path.join(root, "measured-radius");
+  const measuredReport = await execute(measured);
+  const measuredExpected = record(
+    JSON.parse(
+      fs.readFileSync(
+        path.join(
+          process.cwd(),
+          "tests/fixtures/drawing-package/optional-radius-value.oracle.json"
+        ),
+        "utf8"
+      )
+    ) as unknown
+  );
+  const measuredResult = record(measuredReport["result"]);
+  const measuredScene = record(measuredResult["scene"]);
+  const checks = measuredResult["checks"];
+  assert.ok(Array.isArray(checks));
+  assert.equal(
+    measuredReport["status"],
+    record(measuredExpected["expected"])["status"]
+  );
+  assert.equal(measuredReport["success"], false);
+  assert.deepEqual(
+    checks.find((check) => record(check)["id"] === "bore-radius"),
+    record(measuredExpected["expected"])["boreRadiusCheck"]
+  );
+  assert.equal(
+    createHash("sha256")
+      .update(fs.readFileSync(measuredScene["path"] as string))
+      .digest("hex"),
+    record(measuredExpected["expected"])["sceneSha256"]
+  );
+});
+
+test("CLI and MCP public coordinator entries complete drawing.package without starting or creating a broker queue", async (t) => {
+  const root = temporaryDirectory(t);
+  const cli = path.join(process.cwd(), "dist/cli/index.js");
+  const queueDirectory = path.join(
+    "/proc",
+    `fs-cli-drawing-package-${process.pid}-${randomUUID()}`
+  );
+  assert.equal(fs.existsSync(queueDirectory), false);
+
+  const cliInput = fixture();
+  cliInput["out"] = path.join(root, "cli-package");
+  const cliResult = spawnSync(
+    process.execPath,
+    [
+      cli,
+      "coordinator",
+      "drawing.package",
+      "--input",
+      JSON.stringify(cliInput),
+      "--directory",
+      queueDirectory,
+    ],
+    { encoding: "utf8", timeout: 10_000 }
+  );
+  assert.equal(cliResult.error, undefined, cliResult.error?.message);
+  assert.equal(cliResult.status, 0, cliResult.stderr);
+  const cliReport = record(JSON.parse(cliResult.stdout) as unknown);
+  assert.equal(cliReport["status"], "unknown");
+  assert.equal(fs.existsSync(queueDirectory), false);
+
+  const mcpInput = fixture();
+  mcpInput["out"] = path.join(root, "mcp-package");
+  const mcpResult = spawnSync(
+    process.execPath,
+    [cli, "mcp", "--directory", queueDirectory],
+    {
+      encoding: "utf8",
+      timeout: 10_000,
+      input:
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: "drawing-package",
+          method: "tools/call",
+          params: {
+            name: "run_coordinator",
+            arguments: {
+              operationId: "drawing.package",
+              input: mcpInput,
+            },
+          },
+        }) + "\n",
+    }
+  );
+  assert.equal(mcpResult.error, undefined, mcpResult.error?.message);
+  assert.equal(mcpResult.status, 0, mcpResult.stderr);
+  const frames = mcpResult.stdout
+    .trim()
+    .split("\n")
+    .map((line) => record(JSON.parse(line) as unknown));
+  assert.equal(frames.length, 1);
+  const response = record(frames[0]);
+  const call = record(response["result"]);
+  const mcpReport = record(call["structuredContent"]);
+  assert.equal(mcpReport["status"], "unknown");
+  assert.equal(fs.existsSync(queueDirectory), false);
+});

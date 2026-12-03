@@ -16,6 +16,8 @@ import {
 import { executeDefinitionExpand } from "../coordinators/definition-expand";
 import { executeDefinitionInspection } from "../coordinators/definition-inspect";
 import { executeBrepBaselineInspection } from "../coordinators/brep-baseline-inspect";
+import { executeDrawingPackage } from "../coordinators/drawing-package";
+import { createDrawingArtifactsPort } from "../persistence/drawing-artifacts";
 import { createDocumentStatusReadbackPort } from "./document-status-readback";
 import { createBrepBaselineInspectionPort } from "./brep-baseline-inspection";
 
@@ -39,6 +41,8 @@ const batchSummaryFiles: BatchSummaryFilePort = {
 
 const batchSummaryDigest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
+
+const drawingArtifacts = createDrawingArtifactsPort();
 
 const capabilityHandler = (
   input: Parameters<typeof executeCapabilityInspection>[0]
@@ -115,6 +119,17 @@ const brepBaselineInspectionHandler = (
   input: Parameters<typeof executeBrepBaselineInspection>[0]
 ) => executeBrepBaselineInspection(input, createBrepBaselineInspectionPort());
 
+const drawingPackageHandler = (input: unknown) => {
+  try {
+    return executeDrawingPackage(input, drawingArtifacts);
+  } catch (error) {
+    throw new TypeError(
+      error instanceof Error ? error.message : "Invalid drawing package",
+      { cause: error }
+    );
+  }
+};
+
 export const createLocalCoordinatorPort = (): CoordinatorPort =>
   createCoordinatorDispatcher({
     "capabilities.inspect": capabilityHandler,
@@ -124,6 +139,7 @@ export const createLocalCoordinatorPort = (): CoordinatorPort =>
     "definition.expand": executeDefinitionExpand,
     "definition.inspect": definitionInspectionHandler,
     "measure.baseline.inspect": brepBaselineInspectionHandler,
+    "drawing.package": drawingPackageHandler,
   });
 
 export const createCoordinatorPort = (options: {
@@ -144,6 +160,7 @@ export const createCoordinatorPort = (options: {
     "definition.expand": executeDefinitionExpand,
     "definition.inspect": definitionInspectionHandler,
     "measure.baseline.inspect": brepBaselineInspectionHandler,
+    "drawing.package": drawingPackageHandler,
     "document.status.readback": (input) => statusReadback.read(input),
   });
 };

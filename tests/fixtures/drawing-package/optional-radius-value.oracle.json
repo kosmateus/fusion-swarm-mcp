@@ -1,0 +1,17 @@
+{
+  "oracleRuntimeSourceSHA": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+  "inputMutation": "Remove dimensions[id=bore-radius].value from all-input-variants.json.",
+  "expected": {
+    "status": "fail",
+    "success": false,
+    "boreRadiusCheck": {
+      "id": "bore-radius",
+      "kind": "dimension-consistency",
+      "view": "front",
+      "status": "fail",
+      "detail": "declared undefined mm vs measured 5 mm"
+    },
+    "sceneSha256": "c682fb42c3e2c67c47ca60fc53f76ec563121404e3e2115dd8629ae4f32c987e",
+    "measuredRadiusLabel": "R5 (measured)"
+  }
+}

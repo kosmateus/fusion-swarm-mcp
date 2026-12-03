@@ -1,0 +1,307 @@
+{
+  "oracle": {
+    "runtimeSourceSHA": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+    "sourceBlobs": {
+      "declaration": "b85ddc457feefe3fa22a83a638587b68f7b50af4",
+      "model": "bc6bb101c2fc0434d037b521073232b9835171d4",
+      "scene": "3f2f150064418c959fdf94af9cc0c05dcdbec802",
+      "report": "6a616d63eabcd06421428ed9d026e08f92e7f78b",
+      "packageAdapter": "be390179dc208af1fee2e28735959ec009a8fe1e",
+      "outputAdapter": "96e24b7ea56c946353f5a71781e15011befdfa61"
+    },
+    "generatedWith": "Pinned compiled Node adapter; no Fusion/backend call."
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "success": true,
+    "status": "unknown",
+    "operation": "drawing.package",
+    "documentIdentity": {
+      "name": "All Drawing Inputs",
+      "revision": "B"
+    },
+    "result": {
+      "sheet": {
+        "format": "custom",
+        "orientation": "portrait",
+        "sizeMm": [300, 500],
+        "titleBlock": {
+          "drawingNumber": "DR-111",
+          "author": "Local Fixture",
+          "date": "2026-12-03",
+          "scale": "1:1"
+        }
+      },
+      "counts": {
+        "views": 3,
+        "dimensions": 5,
+        "datums": 3,
+        "controls": 4,
+        "notes": 4,
+        "items": 2,
+        "balloons": 3,
+        "fits": 1
+      },
+      "checks": [
+        {
+          "id": "balloon-unique",
+          "kind": "balloon-unique",
+          "status": "pass",
+          "detail": "Unique balloon ids and one balloon per item per view"
+        },
+        {
+          "id": "balloon-item-map",
+          "kind": "balloon-item-map",
+          "status": "pass",
+          "detail": "Every balloon references an item table entry"
+        },
+        {
+          "id": "dimension-membership",
+          "kind": "dimension-membership",
+          "status": "pass",
+          "detail": "5 dimensions bound to declared views"
+        },
+        {
+          "id": "width",
+          "kind": "dimension-consistency",
+          "view": "front",
+          "status": "pass",
+          "detail": "declared 60 mm vs measured 60 mm"
+        },
+        {
+          "id": "width",
+          "kind": "tolerance-source",
+          "view": "front",
+          "status": "pass",
+          "detail": "Production tolerance requires CONFIRMED source"
+        },
+        {
+          "id": "height",
+          "kind": "dimension-consistency",
+          "view": "front",
+          "status": "pass",
+          "detail": "declared 40 mm vs measured 40 mm"
+        },
+        {
+          "id": "bore-radius",
+          "kind": "dimension-consistency",
+          "view": "front",
+          "status": "pass",
+          "detail": "declared 5 mm vs measured 5 mm"
+        },
+        {
+          "id": "shaft-diameter",
+          "kind": "dimension-consistency",
+          "view": "front",
+          "status": "pass",
+          "detail": "declared 6 mm vs measured 6 mm"
+        },
+        {
+          "id": "right-angle",
+          "kind": "dimension-consistency",
+          "view": "front",
+          "status": "pass",
+          "detail": "declared 90 deg vs measured 1.571 deg"
+        },
+        {
+          "id": "flatness",
+          "kind": "control-datums",
+          "view": "front",
+          "status": "pass",
+          "detail": "Feature control datums exist in the same view"
+        },
+        {
+          "id": "position",
+          "kind": "control-datums",
+          "view": "front",
+          "status": "pass",
+          "detail": "Feature control datums exist in the same view"
+        },
+        {
+          "id": "parallelism",
+          "kind": "control-datums",
+          "view": "front",
+          "status": "pass",
+          "detail": "Feature control datums exist in the same view"
+        },
+        {
+          "id": "perpendicularity",
+          "kind": "control-datums",
+          "view": "front",
+          "status": "pass",
+          "detail": "Feature control datums exist in the same view"
+        },
+        {
+          "id": "shaft-bore-fit",
+          "kind": "fit-geometry",
+          "view": "front",
+          "status": "pass",
+          "detail": "radial clearance 2 mm in [1.9, 2.1] mm"
+        },
+        {
+          "id": "content-completeness",
+          "kind": "content-completeness",
+          "status": "pass",
+          "detail": "Item table and balloons required for production acceptance"
+        }
+      ],
+      "statusSummary": "unknown",
+      "sourceMap": {
+        "dimensions": {
+          "width": {
+            "path": "specs/drawing.json",
+            "status": "CONFIRMED"
+          },
+          "height": {
+            "path": "specs/drawing.json",
+            "status": "CONFIRMED"
+          },
+          "bore-radius": {
+            "path": "specs/drawing.json",
+            "status": "CONFIRMED"
+          },
+          "shaft-diameter": {
+            "path": "specs/drawing.json",
+            "status": "CONFIRMED"
+          },
+          "right-angle": {
+            "path": "specs/drawing.json",
+            "status": "CONFIRMED"
+          }
+        },
+        "items": {
+          "1": {
+            "path": "BOM.csv",
+            "status": "CONFIRMED"
+          },
+          "2": {
+            "path": "BOM.csv",
+            "status": "CONFIRMED"
+          }
+        },
+        "notes": {
+          "material-note": {
+            "path": "notes/drawing.json",
+            "status": "CONFIRMED"
+          },
+          "process-note": {
+            "path": "notes/drawing.json",
+            "status": "CONFIRMED"
+          },
+          "general-note": {
+            "path": "notes/drawing.json",
+            "status": "CONFIRMED"
+          },
+          "finish-note": {
+            "path": "notes/drawing.json",
+            "status": "DERIVED",
+            "derivedFrom": ["specs/surface.json"]
+          }
+        }
+      },
+      "scene": {
+        "file": "scene.json",
+        "sha256": "07af00dda050615c41c0a7900395e980933432252ef35e4bf1fbe12c79baa583",
+        "primitiveCount": 121
+      },
+      "artifacts": {
+        "status": "pending",
+        "instruction": "Run drawing export --file {\"package\":\"<report.json>\",\"formats\":[\"svg\",\"pdf\",\"dxf\"],\"out\":\"<dir>\"}"
+      },
+      "nativeDrawing": {
+        "status": "blocked",
+        "reason": "SDK gate; external representation was requested or defaulted.",
+        "manualWorkflow": "docs/DRAWING.md"
+      }
+    },
+    "created": ["scene.json", "report.json"],
+    "affected": [],
+    "units": {
+      "length": "mm",
+      "angle": "rad"
+    },
+    "frame": "sheet",
+    "associativity": "snapshot",
+    "warnings": [],
+    "provenance": [
+      {
+        "path": "specs/drawing.json",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "specs/drawing.json",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "specs/drawing.json",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "specs/drawing.json",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "specs/drawing.json",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "datums/drawing.json",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "datums/drawing.json",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "datums/drawing.json",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "gdnt/drawing.json",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "gdnt/drawing.json",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "gdnt/drawing.json",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "gdnt/drawing.json",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "notes/drawing.json",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "notes/drawing.json",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "notes/drawing.json",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "notes/drawing.json",
+        "status": "DERIVED",
+        "derivedFrom": ["specs/surface.json"]
+      },
+      {
+        "path": "BOM.csv",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "BOM.csv",
+        "status": "CONFIRMED"
+      },
+      {
+        "path": "fits/drawing.json",
+        "status": "CONFIRMED"
+      }
+    ],
+    "nativeAcceptance": "notEvaluated"
+  }
+}
