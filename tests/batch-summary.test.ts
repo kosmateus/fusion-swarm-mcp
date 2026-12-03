@@ -103,18 +103,82 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
     /Invalid version-1 report schema/
   );
 
-  const malformedVersionedOutput = structuredClone(source);
-  malformedVersionedOutput.steps[0]!.output = {
-    success: true,
-    version: 1,
-    acceptance: ["accepted"],
-    executionOutcome: ["succeeded"],
-    validation: { status: ["pass"] },
-  };
-  await assert.rejects(
-    invoke(malformedVersionedOutput),
-    /Invalid version-1 report schema/
+  const malformedVersionedOutputs = [
+    {
+      success: true,
+      version: 1,
+      acceptance: ["accepted"],
+      executionOutcome: "succeeded",
+      validation: { status: "pass" },
+    },
+    {
+      success: true,
+      version: 1,
+      acceptance: "accepted",
+      executionOutcome: ["succeeded"],
+      validation: { status: "pass" },
+    },
+    {
+      success: true,
+      version: 1,
+      acceptance: "accepted",
+      executionOutcome: "succeeded",
+      validation: { status: ["pass"] },
+    },
+  ];
+  for (const output of malformedVersionedOutputs) {
+    const malformedVersionedOutput = structuredClone(source);
+    malformedVersionedOutput.steps[0]!.output = output;
+    await assert.rejects(
+      invoke(malformedVersionedOutput),
+      /Invalid version-1 report schema/
+    );
+
+    const malformedExpectedFailure = structuredClone(source);
+    malformedExpectedFailure.request.operations[1]!["expectFail"] = true;
+    malformedExpectedFailure.requestHash = digest(
+      canonical({
+        request: malformedExpectedFailure.request,
+        context: {},
+      })
+    );
+    malformedExpectedFailure.steps[1]!.expectFail = true;
+    malformedExpectedFailure.steps[1]!.output = {
+      ...output,
+      success: false,
+      status: "fail",
+    };
+    await assert.rejects(
+      invoke(malformedExpectedFailure),
+      /Invalid version-1 report schema/
+    );
+  }
+
+  const validVersionedExpectedFailure = structuredClone(source);
+  validVersionedExpectedFailure.request.operations[1]!["expectFail"] = true;
+  validVersionedExpectedFailure.requestHash = digest(
+    canonical({
+      request: validVersionedExpectedFailure.request,
+      context: {},
+    })
   );
+  validVersionedExpectedFailure.steps[1]!.expectFail = true;
+  validVersionedExpectedFailure.steps[1]!.output = {
+    success: false,
+    status: "fail",
+    version: 1,
+    acceptance: "accepted",
+    executionOutcome: "succeeded",
+    validation: { status: "fail" },
+  };
+  const validExpectedFailureSummary = await invoke(
+    validVersionedExpectedFailure
+  );
+  if (!record(validExpectedFailureSummary))
+    throw new Error(
+      "Expected an object summary for the valid expected failure"
+    );
+  assert.equal(validExpectedFailureSummary["success"], true);
 
   const invalidExpectedFailureOutputs = [
     undefined,

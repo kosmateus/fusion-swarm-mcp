@@ -248,9 +248,42 @@ const formatJsonError = (error: unknown): string => {
   return "Invalid JSON" + (line ? ` (line ${line[1]} column ${line[2]})` : "");
 };
 
+const validVersionedOutcome = (value: Dict): boolean => {
+  if (!("version" in value)) return true;
+  const validation = object(value["validation"]);
+  return (
+    value["version"] === 1 &&
+    !!validation &&
+    typeof value["acceptance"] === "string" &&
+    ["accepted", "rejected", "unknown"].includes(value["acceptance"]) &&
+    typeof value["executionOutcome"] === "string" &&
+    [
+      "not_started",
+      "active",
+      "partial",
+      "succeeded",
+      "failed",
+      "unknown",
+    ].includes(value["executionOutcome"]) &&
+    typeof validation["status"] === "string" &&
+    [
+      "not_checked",
+      "pass",
+      "fail",
+      "partial",
+      "unknown",
+      "unsupported",
+      "missing",
+      "stale",
+      "blocked",
+      "unavailable",
+    ].includes(validation["status"])
+  );
+};
+
 const expectedFailure = (output: unknown): boolean => {
   const value = object(output);
-  if (!value) return false;
+  if (!value || !validVersionedOutcome(value)) return false;
   const result = object(value["result"]);
   if (
     value["restored"] === false ||
