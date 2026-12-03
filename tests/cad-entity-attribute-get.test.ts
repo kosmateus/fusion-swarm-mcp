@@ -62,7 +62,7 @@ class AttributeCollection:
 class Context:
     def __init__(self, entity):
         self.entity = entity
-        self.component = object()
+        self.root = object()
         self.doc = types.SimpleNamespace(creationId="target-creation", name="Pinned document")
         self.resolved = []
         self.references = []
@@ -73,7 +73,7 @@ class Context:
         self.references.append(entity)
         if entity is self.entity:
             return {"kind": "body", "token": "actual-owner-token", "name": "Body display"}
-        if entity is self.component:
+        if entity is self.root:
             return {"kind": "component", "token": "root-token"}
         raise AssertionError("Unexpected entity passed to ctx.ref")
 
@@ -174,6 +174,10 @@ test("registered method compiles its pinned projected basic-reference payload", 
   );
   assert.equal(prepared.sourceHash, basicPayloadSnapshot.sourceHash);
   assert.doesNotMatch(prepared.request.code, /def entity_attribute_get\(/);
+  assert.doesNotMatch(
+    prepared.typeCheckPrelude ?? "",
+    /_ParameterAttributeValue|_ParameterAttributeCollection/
+  );
   assert.match(prepared.request.code, /def _cad_document_pin_fields\(/);
   assert.match(prepared.request.code, /def _cad_document_target_identity\(/);
   assert.doesNotMatch(prepared.request.code, /def _cad_document_target\(/);
@@ -184,7 +188,20 @@ test("registered method compiles its pinned projected basic-reference payload", 
   assert.match(prepared.request.code, /eed0494a-6d62-41c8-b9f1-d9d71d32b04d/);
   assert.doesNotMatch(
     prepared.request.code,
-    /_CadQueryContext|_entity_resolve_reference|entity_attribute_set|fmcad\.adapters/
+    /_CadQueryContext|_cad_entity_context\(|_entity_resolve_reference|entity_attribute_set|fmcad\.adapters/
+  );
+  assert.match(prepared.request.code, /def _cad_basic_reference_resolver\(/);
+  assert.match(prepared.request.code, /def _cad_basic_reference_data\(/);
+  assert.match(prepared.request.code, /def _cad_basic_reference_ref_root\(/);
+  assert.match(prepared.request.code, /def _cad_basic_reference_root\(/);
+  assert.match(
+    prepared.request.code,
+    /ctx = CadContext\(cast\('adsk\.core\.Document', doc\), design, _cad_basic_reference_resolver, _cad_basic_reference_ref_root\)/
+  );
+  assert.doesNotMatch(prepared.request.code, /self\.component = self\.root/);
+  assert.doesNotMatch(
+    prepared.request.code,
+    /_cad_resolve_basic_reference_full|_cad_basic_reference_ref_full|def _scope\(|def _proxy\(|def _entities\(|_cad_basic_reference_(?:token|profile|origin|name|alias|scope|input)/
   );
   assert.deepEqual(
     classMethods(prepared.request.code, "CadContext"),
@@ -192,9 +209,13 @@ test("registered method compiles its pinned projected basic-reference payload", 
   );
   assert.doesNotMatch(prepared.request.code, /if TYPE_CHECKING:/);
   assert.ok(prepared.typeCheckPrelude);
-  assert.deepEqual(
-    classMethods(prepared.typeCheckPrelude, "CadContextRuntimeInterface"),
-    ["resolve"]
+  assert.match(
+    prepared.typeCheckPrelude,
+    /class CadContextRootInterface\(Protocol\):\s+root: 'adsk\.fusion\.Component'/
+  );
+  assert.doesNotMatch(
+    prepared.typeCheckPrelude,
+    /CadContextRuntimeInterface|CadContextNameInterface/
   );
 
   const native = preparePinnedPython(
@@ -207,6 +228,14 @@ test("registered method compiles its pinned projected basic-reference payload", 
     prepared.typeCheckPrelude
   );
   assert.doesNotMatch(native.code, /TYPE_CHECKING|itemsByGroup\(/);
+  assert.match(native.code, /def _cad_basic_reference_resolver\(/);
+  assert.match(native.code, /def _cad_basic_reference_data\(/);
+  assert.match(native.code, /def _cad_basic_reference_ref_root\(/);
+  assert.match(native.code, /def _cad_basic_reference_root\(/);
+  assert.doesNotMatch(
+    native.code,
+    /_cad_entity_context\(|_cad_resolve_basic_reference_full|_cad_basic_reference_ref_full|def _scope\(|def _proxy\(|def _entities\(|_cad_basic_reference_(?:token|profile|origin|name|alias|scope|input)/
+  );
   assert.match(native.admissionCode, /TYPE_CHECKING/);
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
@@ -556,8 +585,9 @@ test("registered method binds the exact document and read-only handler", () => {
   assert.match(wrapper, /_cad_document_design\(doc\)/);
   assert.match(
     wrapper,
-    /_cad_entity_context\(cast\('adsk\.core\.Document', doc\), design\)/
+    /ctx = CadContext\(cast\('adsk\.core\.Document', doc\), design, _cad_basic_reference_resolver, _cad_basic_reference_ref_root\)/
   );
+  assert.match(wrapper, /ctx\.assert_identity\(\)/);
   assert.match(wrapper, /data = cast\('dict\[str, object\]', json\.loads\(/);
   assert.match(wrapper, /entity_attribute_get\(ctx, data\)/);
   assert.match(wrapper, /allow_nan=False/);
@@ -629,7 +659,7 @@ assert out["attributes"] == [{"name": "source", "value": "second"}]
 assert out["count"] == 1
 assert out["resourceIdentity"] == {"kind": "body", "token": "actual-owner-token", "name": "Body display"}
 assert ctx.resolved == [ref]
-assert ctx.references == [ctx.entity, ctx.component]
+assert ctx.references == [ctx.entity, ctx.root]
 assert collection.calls == [("itemByName", "coverage", "source")]
 assert out["documentIdentity"] == {"creationId": "target-creation", "name": "Pinned document"}
 assert out["operation"] == "entity.attribute.get" and out["success"] is True

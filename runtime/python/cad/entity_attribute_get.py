@@ -66,7 +66,7 @@ def _attr_get_result(
             "name": ctx.doc.name,
         },
         units={},
-        frame={"space": "component", "component": ctx.ref(ctx.component)},
+        frame={"space": "component", "component": ctx.ref(ctx.root)},
         warnings=[],
         method="Public Fusion Attributes.itemByName/itemsByGroup API (GM29)",
         provenance={"requirement": "GM29", "source": "docs/APPEARANCES.md"},

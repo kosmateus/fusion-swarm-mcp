@@ -1,5 +1,8 @@
+import type { JsonValue } from "../../contracts";
+import { cadObservedBasicReferenceSourcePlan } from "../basic-reference-plan";
 import type { CadMethodBuildInput, CadMethodModule } from "../types";
 import { entityAttributeGetReferencePlan } from "../routing/entity-attribute-get-reference-plan";
+import type { CadAliasSnapshot } from "../routing/alias-observations";
 import type { EntityAttributeGetReferencePlan } from "../routing/entity-attribute-get-reference-plan";
 import {
   cadDocumentPinDefinitions,
@@ -112,10 +115,19 @@ const documentTypingSources = [
     ["Callable", "_CadProducts"].includes(symbol)
   ),
 ];
-const cadContextProjection = cadEntityContextMethodProjection([
-  "resolve",
-  "ref",
-]);
+// Alias-capable names route through query planning and observed snapshots.
+const emptyAliasSnapshot: CadAliasSnapshot = Object.freeze({});
+const basicReferenceSourcePlan = (input: CadMethodBuildInput) => {
+  const data = record(input.data) ? input.data : undefined;
+  const reference = (data?.["ref"] ?? null) as JsonValue;
+  return cadObservedBasicReferenceSourcePlan(
+    reference,
+    emptyAliasSnapshot,
+    cadEntityContextMethodProjection,
+    undefined,
+    true
+  );
+};
 const attributeCollectionTypingSource = {
   id: "entity.attribute.get.type.attribute-collection",
   filename,
@@ -171,7 +183,6 @@ const attributeDefinitions = [
       { symbol: "_attr_entity" },
       { symbol: "_attr_get_result" },
       { symbol: "cast" },
-      { symbol: "_cad_entity_context", when: "entityAttributeGetBasic" },
       {
         symbol: "_cad_entity_query_context",
         when: "entityAttributeGetQuery",
@@ -198,7 +209,6 @@ const attributeDefinitions = [
       { symbol: "_attr_operation_data" },
       { symbol: "_attr_get_named" },
       { symbol: "_attr_get_group" },
-      { symbol: "_cad_entity_context", when: "entityAttributeGetBasic" },
       {
         symbol: "_cad_entity_query_context",
         when: "entityAttributeGetQuery",
@@ -298,7 +308,32 @@ export const buildEntityAttributeGetWrapper = (
   const context =
     plan === "query"
       ? "ctx = _cad_entity_query_context(cast('adsk.core.Document', doc), design, _entity_resolve_reference)"
-      : "ctx = _cad_entity_context(cast('adsk.core.Document', doc), design)";
+      : (() => {
+          const sourcePlan = basicReferenceSourcePlan(input);
+          const serializerSymbol = sourcePlan.referenceSerializerSymbol;
+          if (serializerSymbol === undefined)
+            throw new Error(
+              "Basic reference source plan omitted its requested serializer"
+            );
+          const constructorArguments = [
+            "_cad_basic_reference_resolver",
+            serializerSymbol,
+          ];
+          if (
+            sourcePlan.aliasSnapshotExpression !== undefined ||
+            sourcePlan.trackProfileSelections
+          )
+            constructorArguments.push(
+              sourcePlan.aliasSnapshotExpression ?? "None"
+            );
+          if (sourcePlan.trackProfileSelections)
+            constructorArguments.push("True");
+          return [
+            sourcePlan.resolverSource,
+            `ctx = CadContext(cast('adsk.core.Document', doc), design, ${constructorArguments.join(", ")})`,
+            "ctx.assert_identity()",
+          ].join("\n");
+        })();
   const handler = hasAttributeName(input)
     ? "_attr_get_named(ctx, _attr_operation_data(data))"
     : "entity_attribute_get(ctx, data)";
@@ -319,24 +354,35 @@ export const buildEntityAttributeGetWrapper = (
 export const cadMethod: CadMethodModule = {
   operation: "entity.attribute.get",
   resultMode: "none",
-  roots: (input) => [
-    ...(referencePlan(input) === "parameter-name"
-      ? [
-          "json",
-          "entity_attribute_get_parameter",
-          "_cad_parameter_by_name",
-          "_cad_document_parameter_identity",
-        ]
-      : hasAttributeName(input)
-        ? ["_attr_operation_data", "_attr_get_named"]
-        : ["entity_attribute_get"]),
-    ...documentRoots(input),
-  ],
+  roots: (input) => {
+    const plan = referencePlan(input);
+    if (plan === "basic")
+      return [
+        "json",
+        ...(hasAttributeName(input)
+          ? ["_attr_operation_data", "_attr_get_named"]
+          : ["entity_attribute_get"]),
+        ...basicReferenceSourcePlan(input).roots,
+        ...documentRoots(input),
+      ];
+    return [
+      ...(plan === "parameter-name"
+        ? [
+            "json",
+            "entity_attribute_get_parameter",
+            "_cad_parameter_by_name",
+            "_cad_document_parameter_identity",
+          ]
+        : hasAttributeName(input)
+          ? ["_attr_operation_data", "_attr_get_named"]
+          : ["entity_attribute_get"]),
+      ...documentRoots(input),
+    ];
+  },
   conditions: (input) => {
     const plan = referencePlan(input);
     return {
       ...documentPinPlan(input).conditions,
-      entityAttributeGetBasic: plan === "basic",
       entityAttributeGetQuery: plan === "query",
     };
   },
@@ -360,7 +406,7 @@ export const cadMethod: CadMethodModule = {
       definitions: [
         ...cadDocumentPinDefinitions,
         ...(plan === "basic"
-          ? cadContextProjection.definitions
+          ? basicReferenceSourcePlan(input).definitions
           : plan === "query"
             ? cadEntityContextDefinitions
             : cadEntityContextDefinitions.filter(
@@ -373,7 +419,7 @@ export const cadMethod: CadMethodModule = {
       sources: [
         ...cadDocumentPinSources,
         ...(plan === "basic"
-          ? cadContextProjection.sources
+          ? basicReferenceSourcePlan(input).sources
           : plan === "query"
             ? cadEntityContextSources
             : cadEntityContextSources.filter(
@@ -408,8 +454,7 @@ export const cadMethod: CadMethodModule = {
     referencePlan(input) === "basic"
       ? [
           ...documentTypingSources,
-          ...cadContextProjection.typeCheckSources,
-          ...parameterAttributeTypingSources,
+          ...basicReferenceSourcePlan(input).typeCheckSources,
           ...(hasAttributeName(input)
             ? [namedAttributeCollectionTypingSource]
             : [attributeCollectionTypingSource]),
