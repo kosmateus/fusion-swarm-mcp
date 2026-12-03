@@ -6,6 +6,7 @@ const coreNames = new Set([
   "engine",
   "requestidentity",
   "request-identity",
+  "reference-worker",
   "scheduler",
   "session",
   "state",
@@ -73,6 +74,8 @@ const isFileSystemModule = (name) => {
 
 const isCoreFile = (filename) => {
   const parts = moduleParts(path.relative(process.cwd(), filename));
+  // Composition roots wire concrete ports even when their basename names a core.
+  if (parts[0] === "src" && parts[1] === "composition") return false;
   if (parts.some((part) => nonCoreNames.has(part) || storageNames.has(part))) {
     return false;
   }
