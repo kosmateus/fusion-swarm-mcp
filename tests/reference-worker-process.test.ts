@@ -91,3 +91,54 @@ test("reference worker preserves synchronous interpreter preflight and input bou
     /input exceeds limit/
   );
 });
+
+test("local worker reports a spawn failure once with the selected interpreter", async () => {
+  let failures = 0;
+  const worker = createLocalWorker({
+    resolveWorker: () => "/owned/worker.py",
+    startError: (error, plan) => {
+      failures++;
+      assert.equal(plan.python, "/owned/nonexistent-reference-python");
+      return new Error("Owned interpreter start failed", { cause: error });
+    },
+  });
+  await assert.rejects(
+    worker.run(
+      planReference("reference.layout", {
+        python: "/owned/nonexistent-reference-python",
+      })
+    ),
+    /Owned interpreter start failed/
+  );
+  assert.equal(failures, 1);
+});
+
+test(
+  "an exited local leader cannot leave descendants holding output pipes",
+  { timeout: 10000 },
+  async (t) => {
+    const directory = fs.mkdtempSync(
+      path.join(temporaryRoot, "reference-worker-group-")
+    );
+    t.after(() => fs.rmSync(directory, { recursive: true }));
+    const filename = path.join(directory, "leader.py");
+    fs.writeFileSync(
+      filename,
+      [
+        "import subprocess,sys,json",
+        'child=subprocess.Popen([sys.executable,"-I","-B","-c","import time;time.sleep(30)"])',
+        'print(json.dumps({"ownedChild":child.pid}),flush=True)',
+      ].join("\n")
+    );
+    const result = await createLocalWorker({
+      resolveWorker: () => filename,
+      timeoutMs: 5000,
+    }).run(planReference("reference.layout", {}));
+    assert.equal(result.code, 0);
+    const value = parseWorkerJson(result.stdout);
+    assert.ok(
+      value !== null && typeof value === "object" && "ownedChild" in value
+    );
+    assert.equal(typeof value.ownedChild, "number");
+  }
+);
