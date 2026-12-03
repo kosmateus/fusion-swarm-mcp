@@ -15,6 +15,8 @@ import {
   executeBatchPreview,
   executeBatchValidation,
 } from "../coordinators/batch-validation";
+import { createDrawingCheckCoordinator } from "../coordinators/drawing-check";
+import { createDrawingExporter } from "../coordinators/drawing-export";
 import { executeDefinitionExpand } from "../coordinators/definition-expand";
 import { executeDefinitionInspection } from "../coordinators/definition-inspect";
 import { executeBrepBaselineInspection } from "../coordinators/brep-baseline-inspect";
@@ -46,6 +48,7 @@ const batchSummaryFiles: BatchSummaryFilePort = {
 
 const batchSummaryDigest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
+const drawingExporter = createDrawingExporter(createDrawingArtifactsPort());
 
 const drawingArtifacts = createDrawingArtifactsPort();
 const referenceWorker = createReferenceWorker();
@@ -139,6 +142,38 @@ const drawingPackageHandler = (input: unknown) => {
     );
   }
 };
+
+const drawingCheckCoordinator = createDrawingCheckCoordinator(
+  createDrawingArtifactsPort()
+);
+const drawingCheckHandler = (input: unknown) => {
+  try {
+    return drawingCheckCoordinator(input);
+  } catch (error) {
+    throw new TypeError(
+      error instanceof Error
+        ? error.message
+        : "Invalid drawing check invocation",
+      { cause: error }
+    );
+  }
+};
+
+const drawingExportHandler = (
+  input: Parameters<typeof drawingExporter.execute>[0]
+) => {
+  try {
+    return drawingExporter.execute(input);
+  } catch (error) {
+    throw new TypeError(
+      error instanceof Error
+        ? error.message
+        : "Invalid drawing export invocation",
+      { cause: error }
+    );
+  }
+};
+
 const referenceCompareHandler = () =>
   createReferenceCompareHandler(createReferenceWorker());
 
@@ -152,6 +187,8 @@ export const createLocalCoordinatorPort = (): CoordinatorPort =>
     "definition.inspect": definitionInspectionHandler,
     "measure.baseline.inspect": brepBaselineInspectionHandler,
     "drawing.package": drawingPackageHandler,
+    "drawing.check": drawingCheckHandler,
+    "drawing.export": drawingExportHandler,
     "reference.compare": referenceCompareHandler(),
     "reference.layout": (input) =>
       executeReferenceLayout(input, createReferenceWorker()),
@@ -177,6 +214,8 @@ export const createCoordinatorPort = (options: {
     "definition.inspect": definitionInspectionHandler,
     "measure.baseline.inspect": brepBaselineInspectionHandler,
     "drawing.package": drawingPackageHandler,
+    "drawing.check": drawingCheckHandler,
+    "drawing.export": drawingExportHandler,
     "reference.compare": referenceCompareHandler(),
     "reference.layout": (input) =>
       executeReferenceLayout(input, createReferenceWorker()),
