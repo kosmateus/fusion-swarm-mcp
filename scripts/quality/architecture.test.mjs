@@ -46,3 +46,26 @@ test("UI observation contract cannot reach host or native adapters", () => {
     []
   );
 });
+
+test("reference computation and its port cannot depend on process, CAD or Native adapters", () => {
+  for (const source of [
+    "coordinators/reference-worker/index.ts",
+    "coordinators/reference-worker/contracts.ts",
+    "coordinators/reference-worker/diagnostic.ts",
+  ]) {
+    for (const target of [
+      "runtime/local-reference-worker.ts",
+      "composition/reference-worker.ts",
+      "native/normal-native-runtime.ts",
+      "cad/compiler.ts",
+      "transport/client.ts",
+    ]) {
+      assert.ok(
+        findBoundaryViolations({
+          [source]: [target],
+          [target]: [],
+        }).some((entry) => entry.source === source && entry.target === target)
+      );
+    }
+  }
+});

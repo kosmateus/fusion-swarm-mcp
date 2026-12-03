@@ -25,6 +25,7 @@ const coreNames = new Set([
   "core",
   "engine",
   "request-identity",
+  "reference-worker",
   "scheduler",
   "session",
   "state",
