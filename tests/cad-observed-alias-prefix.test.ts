@@ -13,7 +13,10 @@ import {
 } from "../src/cad";
 import { cadObservedChildRequestId } from "../src/cad/observed-advance";
 import { createCadObservationJournal } from "../src/cad/observed-journal";
-import { reduceCadObservedAliasPrefix } from "../src/cad/observed-alias-prefix";
+import {
+  reduceCadObservedAliasPrefix,
+  reduceCadObservedAliasBatchPrefix,
+} from "../src/cad/observed-alias-prefix";
 
 const document = { name: "Owned", creationId: "owned-cid" };
 const record = (
@@ -115,6 +118,97 @@ test("profile expected-kind discovery retains the sketch alias prefix", () => {
     snapshot: { profile: raw },
     consumed: 1,
   });
+});
+
+test("batch prefixes discover every independent typed reference without flattening queries", () => {
+  const references = [
+    {
+      reference: { sketch: "owned-sketch", index: 0 },
+      expectedKind: "profile",
+    },
+    { reference: "owned-body", expectedKind: "body" },
+  ];
+  assert.deepEqual(
+    reduceCadObservedAliasBatchPrefix(references, document, []),
+    {
+      kind: "observe",
+      names: ["owned-sketch", "owned-body"],
+      snapshot: {},
+      consumed: 0,
+    }
+  );
+  const sketch = { kind: "sketch", filters: { name: "Sketch" } };
+  const body = { kind: "body", filters: { name: "Body" } };
+  const aliases = {
+    "owned-sketch": JSON.stringify({ query: sketch }),
+    "owned-body": JSON.stringify({ query: body }),
+  };
+  assert.deepEqual(
+    reduceCadObservedAliasBatchPrefix(references, document, [
+      observation(aliases),
+      { privateFacts: true },
+    ]),
+    { kind: "closed", snapshot: aliases, queries: [sketch, body], consumed: 1 }
+  );
+  assert.throws(
+    () =>
+      reduceCadObservedAliasBatchPrefix(references, document, [
+        observation({ "owned-body": aliases["owned-body"] }),
+      ]),
+    /exactly the requested/
+  );
+});
+
+test("batch aliases share raw observations but retain each reference's query occurrence", () => {
+  const references = [{ reference: "left" }, { reference: "right" }];
+  const shared = '{"name":"shared"}';
+  const first = observation({ left: shared, right: shared });
+  assert.deepEqual(
+    reduceCadObservedAliasBatchPrefix(references, document, [first]),
+    {
+      kind: "observe",
+      names: ["shared"],
+      snapshot: { left: shared, right: shared },
+      consumed: 1,
+    }
+  );
+  const query = { kind: "body", filters: { name: "Shared" } };
+  const raw = JSON.stringify({ query });
+  assert.deepEqual(
+    reduceCadObservedAliasBatchPrefix(references, document, [
+      first,
+      observation({ shared: raw }),
+    ]),
+    {
+      kind: "closed",
+      snapshot: { left: shared, right: shared, shared: raw },
+      queries: [query, query],
+      consumed: 2,
+    }
+  );
+  assert.throws(
+    () =>
+      reduceCadObservedAliasBatchPrefix(references, document, [
+        observation({ left: '{"name":"right"}', right: '{"name":"left"}' }),
+      ]),
+    /Cyclic/
+  );
+});
+
+test("batch roots are explicit slots, including an empty prefix before method facts", () => {
+  assert.deepEqual(
+    reduceCadObservedAliasBatchPrefix([], document, [{ privateFacts: true }]),
+    { kind: "closed", snapshot: {}, queries: [], consumed: 0 }
+  );
+  // Fail closed on accidental raw-ref arrays rather than treating every
+  // undefined .reference as a permission to omit hidden alias queries.
+  const invalid = JSON.parse('[{"name":"hidden-alias"}]') as {
+    reference: JsonValue;
+  }[];
+  assert.throws(
+    () => reduceCadObservedAliasBatchPrefix(invalid, document, []),
+    /explicit reference slots/
+  );
 });
 
 test("the existing durable advance can continue from guarded aliases to method-owned facts", async () => {
