@@ -1,0 +1,454 @@
+{
+  "schemaVersion": 1,
+  "representation": "external",
+  "documentIdentity": {
+    "name": "All Drawing Inputs",
+    "revision": "B"
+  },
+  "sheet": {
+    "format": "custom",
+    "orientation": "portrait",
+    "custom": [500, 300],
+    "titleBlock": {
+      "drawingNumber": "DR-111",
+      "author": "Local Fixture",
+      "date": "2026-12-03",
+      "scale": "1:1"
+    }
+  },
+  "views": [
+    {
+      "id": "front",
+      "kind": "projection",
+      "orientation": "custom",
+      "scale": 1,
+      "origin": [40, 40],
+      "geometry": [
+        {
+          "id": "baseline",
+          "kind": "line",
+          "from": [0, 0],
+          "to": [60, 0]
+        },
+        {
+          "id": "radial-a",
+          "kind": "line",
+          "from": [30, 20],
+          "to": [60, 20]
+        },
+        {
+          "id": "radial-b",
+          "kind": "line",
+          "from": [30, 20],
+          "to": [30, 50]
+        },
+        {
+          "id": "plate",
+          "kind": "polyline",
+          "points": [
+            [0, 0],
+            [60, 0],
+            [60, 40],
+            [0, 40]
+          ],
+          "closed": true
+        },
+        {
+          "id": "bore",
+          "kind": "circle",
+          "center": [30, 20],
+          "r": 5
+        },
+        {
+          "id": "shaft",
+          "kind": "circle",
+          "center": [30, 20],
+          "r": 3
+        },
+        {
+          "id": "arc",
+          "kind": "arc",
+          "center": [45, 20],
+          "r": 4,
+          "startDeg": 0,
+          "sweepDeg": 180
+        },
+        {
+          "id": "hatch",
+          "kind": "hatch",
+          "boundary": [
+            [2, 2],
+            [12, 2],
+            [12, 12],
+            [2, 12]
+          ],
+          "spacing": 2
+        },
+        {
+          "id": "geometry-note",
+          "kind": "text",
+          "at": [5, 5],
+          "text": "VIEW NOTE",
+          "height": 2.5
+        }
+      ]
+    },
+    {
+      "id": "section",
+      "kind": "section",
+      "parent": "front",
+      "cutFrom": {
+        "entity": "baseline",
+        "role": "start"
+      },
+      "cutTo": {
+        "entity": "baseline",
+        "role": "end"
+      },
+      "origin": [220, 40],
+      "geometry": [
+        {
+          "id": "section-outline",
+          "kind": "polyline",
+          "points": [
+            [0, 0],
+            [40, 0],
+            [40, 20],
+            [0, 20]
+          ]
+        },
+        {
+          "id": "section-hatch",
+          "kind": "hatch",
+          "boundary": [
+            [0, 0],
+            [40, 0],
+            [40, 20],
+            [0, 20]
+          ],
+          "spacing": 3,
+          "angleDeg": 30
+        }
+      ]
+    },
+    {
+      "id": "detail",
+      "kind": "detail",
+      "parent": "front",
+      "detailFrom": {
+        "entity": "bore",
+        "role": "center"
+      },
+      "detailRadius": 8,
+      "scale": 2,
+      "origin": [220, 160],
+      "geometry": [
+        {
+          "id": "detail-bore",
+          "kind": "circle",
+          "center": [0, 0],
+          "r": 5
+        },
+        {
+          "id": "detail-edge",
+          "kind": "line",
+          "from": [-6, 0],
+          "to": [6, 0]
+        }
+      ]
+    }
+  ],
+  "dimensions": [
+    {
+      "id": "width",
+      "view": "front",
+      "kind": "linear",
+      "a": {
+        "entity": "baseline",
+        "role": "start"
+      },
+      "b": {
+        "entity": "baseline",
+        "role": "end"
+      },
+      "value": "60 mm",
+      "tolerance": {
+        "upper": "0.1 mm",
+        "lower": "-0.1 mm"
+      },
+      "source": {
+        "path": "specs/drawing.json",
+        "status": "CONFIRMED"
+      }
+    },
+    {
+      "id": "height",
+      "view": "front",
+      "kind": "linear",
+      "a": [0, 0],
+      "b": [0, 40],
+      "value": "40 mm",
+      "offset": -8,
+      "source": {
+        "path": "specs/drawing.json",
+        "status": "CONFIRMED"
+      }
+    },
+    {
+      "id": "bore-radius",
+      "view": "front",
+      "kind": "radius",
+      "circle": "bore",
+      "value": "5 mm",
+      "source": {
+        "path": "specs/drawing.json",
+        "status": "CONFIRMED"
+      }
+    },
+    {
+      "id": "shaft-diameter",
+      "view": "front",
+      "kind": "diameter",
+      "circle": "shaft",
+      "value": "6 mm",
+      "source": {
+        "path": "specs/drawing.json",
+        "status": "CONFIRMED"
+      }
+    },
+    {
+      "id": "right-angle",
+      "view": "front",
+      "kind": "angle",
+      "vertex": [30, 20],
+      "a": {
+        "entity": "radial-a",
+        "role": "end"
+      },
+      "b": {
+        "entity": "radial-b",
+        "role": "end"
+      },
+      "value": "90 deg",
+      "source": {
+        "path": "specs/drawing.json",
+        "status": "CONFIRMED"
+      }
+    }
+  ],
+  "datums": [
+    {
+      "id": "A",
+      "view": "front",
+      "kind": "plane",
+      "at": {
+        "entity": "baseline",
+        "role": "start"
+      },
+      "source": {
+        "path": "datums/drawing.json",
+        "status": "CONFIRMED"
+      }
+    },
+    {
+      "id": "B",
+      "view": "front",
+      "kind": "axis",
+      "at": {
+        "entity": "bore",
+        "role": "center"
+      },
+      "label": "B",
+      "source": {
+        "path": "datums/drawing.json",
+        "status": "CONFIRMED"
+      }
+    },
+    {
+      "id": "C",
+      "view": "front",
+      "kind": "plane",
+      "at": [0, 40],
+      "direction": 45,
+      "source": {
+        "path": "datums/drawing.json",
+        "status": "CONFIRMED"
+      }
+    }
+  ],
+  "controls": [
+    {
+      "id": "flatness",
+      "view": "front",
+      "kind": "flatness",
+      "target": "plate",
+      "value": "0.1 mm",
+      "anchor": {
+        "entity": "plate",
+        "role": "vertex",
+        "index": 0
+      },
+      "source": {
+        "path": "gdnt/drawing.json",
+        "status": "CONFIRMED"
+      }
+    },
+    {
+      "id": "position",
+      "view": "front",
+      "kind": "position",
+      "target": "bore",
+      "value": "0.2 mm",
+      "datums": ["A", "B"],
+      "anchor": {
+        "entity": "plate",
+        "role": "vertex",
+        "index": 2
+      },
+      "source": {
+        "path": "gdnt/drawing.json",
+        "status": "CONFIRMED"
+      }
+    },
+    {
+      "id": "parallelism",
+      "view": "front",
+      "kind": "parallelism",
+      "target": "width",
+      "value": "0.2 mm",
+      "datums": ["A", "C"],
+      "source": {
+        "path": "gdnt/drawing.json",
+        "status": "CONFIRMED"
+      }
+    },
+    {
+      "id": "perpendicularity",
+      "view": "front",
+      "kind": "perpendicularity",
+      "target": "plate",
+      "value": "0.2 mm",
+      "datums": ["B"],
+      "anchor": [60, 40],
+      "source": {
+        "path": "gdnt/drawing.json",
+        "status": "CONFIRMED"
+      }
+    }
+  ],
+  "notes": [
+    {
+      "id": "material-note",
+      "text": "Material A",
+      "kind": "material",
+      "at": [20, 260],
+      "source": {
+        "path": "notes/drawing.json",
+        "status": "CONFIRMED"
+      }
+    },
+    {
+      "id": "process-note",
+      "text": "Finish machined",
+      "kind": "process",
+      "at": [20, 250],
+      "height": 4,
+      "source": {
+        "path": "notes/drawing.json",
+        "status": "CONFIRMED"
+      }
+    },
+    {
+      "id": "general-note",
+      "text": "Inspect before release",
+      "at": [20, 240],
+      "source": {
+        "path": "notes/drawing.json",
+        "status": "CONFIRMED"
+      }
+    },
+    {
+      "id": "finish-note",
+      "text": "Ra 1.6",
+      "kind": "finish",
+      "at": [20, 230],
+      "source": {
+        "path": "notes/drawing.json",
+        "status": "DERIVED",
+        "derivedFrom": ["specs/surface.json"]
+      }
+    }
+  ],
+  "items": [
+    {
+      "item": 1,
+      "qty": 1,
+      "partId": "P-001",
+      "description": "Housing",
+      "purchased": false,
+      "source": {
+        "path": "BOM.csv",
+        "status": "CONFIRMED"
+      }
+    },
+    {
+      "item": 2,
+      "qty": 2,
+      "partId": "P-002",
+      "description": "Purchased seal",
+      "purchased": true,
+      "source": {
+        "path": "BOM.csv",
+        "status": "CONFIRMED"
+      }
+    }
+  ],
+  "balloons": [
+    {
+      "id": "balloon-1",
+      "view": "front",
+      "item": 1,
+      "at": [70, 55],
+      "anchor": {
+        "entity": "arc",
+        "role": "end"
+      }
+    },
+    {
+      "id": "balloon-2",
+      "view": "front",
+      "item": 2,
+      "at": [80, 65],
+      "anchor": {
+        "entity": "plate",
+        "role": "vertex",
+        "index": 1
+      }
+    },
+    {
+      "id": "balloon-section-1",
+      "view": "section",
+      "item": 1,
+      "at": [270, 70],
+      "anchor": [20, 10]
+    }
+  ],
+  "fits": [
+    {
+      "id": "shaft-bore-fit",
+      "view": "front",
+      "shaft": "shaft",
+      "bore": "bore",
+      "clearance": {
+        "min": "1.9 mm",
+        "max": "2.1 mm",
+        "source": {
+          "path": "fits/drawing.json",
+          "status": "CONFIRMED"
+        }
+      }
+    }
+  ],
+  "axisTolerance": "0.05 mm",
+  "out": "must-be-replaced-by-test"
+}
