@@ -72,6 +72,7 @@ export interface BrokerOptions {
   readonly evidenceStore: BrokerEvidenceStore;
   readonly executor: ExecutorPort;
   readonly prepareConcurrency?: number;
+  /** Hold dispatch and restored-job admission until an explicit resume. */
   readonly startPaused?: boolean;
 }
 
@@ -742,10 +743,23 @@ export const createBroker = async (
   });
   wakeScheduler = () => scheduler.wakeup();
 
+  const deferredRestoredPreparations = new Set<string>();
+  const startPreparation = (job: StoredJob): void => {
+    void trackOperation(() => execution.prepareJob(job)).catch(() => {});
+  };
   for (const job of Object.values(state.jobs)) {
-    if (job.state === "preparing")
-      void trackOperation(() => execution.prepareJob(job)).catch(() => {});
+    if (job.state !== "preparing") continue;
+    if (options.startPaused && restored !== null)
+      deferredRestoredPreparations.add(job.id);
+    else startPreparation(job);
   }
+  const resumeRestoredPreparations = (): void => {
+    for (const id of deferredRestoredPreparations) {
+      deferredRestoredPreparations.delete(id);
+      const job = getJob(id);
+      if (job.state === "preparing") startPreparation(job);
+    }
+  };
 
   const findOwned = (clientId: string, requestId: string): StoredJob => {
     const job = Object.values(state.jobs).find(
@@ -979,6 +993,7 @@ export const createBroker = async (
         controls,
       };
       commit(next);
+      if (action === "resume") resumeRestoredPreparations();
       scheduler.wakeup();
       return makeSnapshot();
     },
