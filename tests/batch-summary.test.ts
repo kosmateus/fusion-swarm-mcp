@@ -90,6 +90,66 @@ test("batch.summary binds expected-failure markers to the hashed request and fai
     /Invalid version-1 report schema/
   );
 
+  const mismatchedOutputOperation = structuredClone(source);
+  mismatchedOutputOperation.steps[0]!.output = {
+    success: true,
+    operation: "parameter.test",
+    result: { passed: true },
+  };
+  await assert.rejects(
+    invoke(mismatchedOutputOperation),
+    /Invalid version-1 report schema/
+  );
+
+  const mismatchedExpectedFailureOperation = structuredClone(source);
+  mismatchedExpectedFailureOperation.request.operations[1]!["expectFail"] =
+    true;
+  mismatchedExpectedFailureOperation.requestHash = digest(
+    canonical({
+      request: mismatchedExpectedFailureOperation.request,
+      context: {},
+    })
+  );
+  mismatchedExpectedFailureOperation.steps[1]!.expectFail = true;
+  mismatchedExpectedFailureOperation.steps[1]!.output = {
+    success: false,
+    status: "fail",
+    operation: "not-the-operation",
+  };
+  await assert.rejects(
+    invoke(mismatchedExpectedFailureOperation),
+    /Invalid version-1 report schema/
+  );
+
+  const parameterTestWithoutOutputOperation = structuredClone(source);
+  parameterTestWithoutOutputOperation.request.operations[0]!["operation"] =
+    "parameter.test";
+  parameterTestWithoutOutputOperation.requestHash = digest(
+    canonical({
+      request: parameterTestWithoutOutputOperation.request,
+      context: {},
+    })
+  );
+  parameterTestWithoutOutputOperation.steps[0]!.operation = "parameter.test";
+  parameterTestWithoutOutputOperation.steps[0]!.output = {
+    success: true,
+    result: { version: 2, status: "pass", passed: true },
+  };
+  await assert.rejects(
+    invoke(parameterTestWithoutOutputOperation),
+    /Invalid version-1 report schema/
+  );
+
+  const inheritedStatusAlias = structuredClone(source);
+  inheritedStatusAlias.steps[0]!.output = {
+    success: true,
+    result: { passed: true, checkOutcome: "constructor" },
+  };
+  await assert.rejects(
+    invoke(inheritedStatusAlias),
+    /Invalid version-1 report schema/
+  );
+
   const malformedRequestMarker = structuredClone(source);
   malformedRequestMarker.request.operations[1]!["expectFail"] = "true";
   malformedRequestMarker.requestHash = digest(

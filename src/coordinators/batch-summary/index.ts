@@ -68,7 +68,10 @@ const classifyEvidence = (value: unknown): string => {
       const raw = evidence[key];
       if (key === "coverage" && object(raw)) return [];
       if (typeof raw !== "string") return ["unknown"];
-      const mapped = statusAliases[raw.toLowerCase()];
+      const normalized = raw.toLowerCase();
+      const mapped = Object.hasOwn(statusAliases, normalized)
+        ? statusAliases[normalized]
+        : undefined;
       if (mapped) return [mapped];
       return ["evidenceStatus", "checkOutcome"].includes(key)
         ? ["unknown"]
@@ -201,8 +204,9 @@ const passedParameterTestV2 = (output: Dict, result: Dict): boolean => {
   });
 };
 
-const failedOutcome = (output: unknown): boolean => {
+const failedOutcome = (output: unknown, operation: unknown): boolean => {
   const value = object(output);
+  if (!value || typeof operation !== "string") return true;
   if (value && "version" in value) {
     const validation = object(value["validation"]);
     return (
@@ -218,7 +222,7 @@ const failedOutcome = (output: unknown): boolean => {
       !["not_checked", "pass", "partial"].includes(validation["status"])
     );
   }
-  if (value && value["operation"] === "parameter.test") {
+  if (operation === "parameter.test") {
     const result = object(value["result"]);
     if (result && "version" in result)
       return !passedParameterTestV2(value, result);
@@ -388,6 +392,10 @@ const validateBatchReport = (
       const expectsFail =
         record(expanded[index]) && expanded[index]["expectFail"] === true;
       const output = record(step["output"]) ? step["output"] : null;
+      const outputOperationMismatch =
+        !!output &&
+        output["operation"] !== undefined &&
+        output["operation"] !== step["operation"];
       const rollbackUnsafe =
         expectsFail &&
         !!output &&
@@ -395,9 +403,12 @@ const validateBatchReport = (
           output["rollbackVerified"] === false ||
           object(output["result"])?.["restored"] === false);
       return (
+        outputOperationMismatch ||
         rollbackUnsafe ||
         (!(expectsFail && expectedFailure(output)) &&
-          (!output || output["success"] !== true || failedOutcome(output)))
+          (!output ||
+            output["success"] !== true ||
+            failedOutcome(output, step["operation"])))
       );
     })
   )
