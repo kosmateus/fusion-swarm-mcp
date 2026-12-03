@@ -140,7 +140,7 @@ test("drawing artifact output paths require a new directory and an existing pare
   );
 });
 
-test("drawing publication is exclusive and removes an owned partial directory after failure", (t) => {
+test("drawing publication is exclusive and retains partial output after failure", (t) => {
   const directory = root();
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const artifacts = createDrawingArtifactsPort();
@@ -164,59 +164,57 @@ test("drawing publication is exclusive and removes an owned partial directory af
       artifacts.publishDirectory(failedOutput, () => {
         throw publication;
       }),
-    (error) => error === publication
+    (error) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.cause, publication);
+      assert.equal(error.errors[0], publication);
+      assert.match(error.errors[1]!.message, /Atomic cleanup is unavailable/);
+      return true;
+    }
   );
-  assert.equal(fs.existsSync(failedOutput), false);
+  assert.equal(fs.statSync(failedOutput).isDirectory(), true);
 });
 
-test("drawing publication preserves foreign replacement contents and both failure causes", (t) => {
+test("drawing publication never recursively removes a replacement directory", (t) => {
   const directory = root();
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  const artifacts = createDrawingArtifactsPort();
   const output = path.join(directory, "replacement");
   const retained = path.join(directory, "retained");
   const publication = new Error("injected report write failure");
+  let recursiveDeletes = 0;
+  const guardedIo = {
+    ...fs,
+    rmSync: (
+      target: Parameters<typeof fs.rmSync>[0],
+      options?: Parameters<typeof fs.rmSync>[1]
+    ) => {
+      recursiveDeletes++;
+      fs.renameSync(target, retained);
+      fs.mkdirSync(target);
+      fs.writeFileSync(path.join(String(target), "foreign"), "do not remove");
+      fs.rmSync(target, options);
+    },
+  };
+  const guardedArtifacts = createDrawingArtifactsPort(guardedIo);
   assert.throws(
     () =>
-      artifacts.publishDirectory(output, () => {
-        fs.renameSync(output, retained);
-        fs.mkdirSync(output);
-        fs.writeFileSync(path.join(output, "foreign"), "do not remove");
+      guardedArtifacts.publishDirectory(output, () => {
+        fs.writeFileSync(path.join(output, "partial"), "retain on failure");
         throw publication;
       }),
     (error) => {
       assert.ok(error instanceof AggregateError);
       assert.equal(error.cause, publication);
       assert.equal(error.errors[0], publication);
-      assert.match(error.errors[1]!.message, /ownership changed/);
+      assert.match(error.errors[1]!.message, /Atomic cleanup is unavailable/);
       return true;
     }
   );
+  assert.equal(recursiveDeletes, 0);
+  assert.equal(fs.statSync(output).isDirectory(), true);
   assert.equal(
-    fs.readFileSync(path.join(output, "foreign"), "utf8"),
-    "do not remove"
+    fs.readFileSync(path.join(output, "partial"), "utf8"),
+    "retain on failure"
   );
-  assert.equal(fs.existsSync(path.join(retained, "foreign")), false);
-
-  const cleanup = new Error("injected cleanup failure");
-  const cleanupArtifacts = createDrawingArtifactsPort({
-    ...fs,
-    rmSync: () => {
-      throw cleanup;
-    },
-  });
-  const failedOutput = path.join(directory, "cleanup-failure");
-  assert.throws(
-    () =>
-      cleanupArtifacts.publishDirectory(failedOutput, () => {
-        throw publication;
-      }),
-    (error) => {
-      assert.ok(error instanceof AggregateError);
-      assert.equal(error.cause, publication);
-      assert.deepEqual(error.errors, [publication, cleanup]);
-      return true;
-    }
-  );
-  assert.equal(fs.existsSync(failedOutput), true);
+  assert.equal(fs.existsSync(retained), false);
 });

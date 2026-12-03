@@ -30,6 +30,11 @@ export interface DrawingArtifactsPort {
     scene: Scene;
   };
   joinPath(...segments: string[]): string;
+  /**
+   * Create a new output directory. If `write` fails, retain partial output and
+   * throw an AggregateError; path-based recursive cleanup cannot prove ownership
+   * atomically.
+   */
   publishDirectory<T>(directory: string, write: () => T): T;
   writeFileExclusive(file: string, contents: string): void;
 }

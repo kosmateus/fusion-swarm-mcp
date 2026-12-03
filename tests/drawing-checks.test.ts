@@ -111,6 +111,41 @@ test("drawing checks match the independent pinned d4d5b6d oracle", () => {
   }
 });
 
+test("angle check displays measured radians in degrees and compares in radians", () => {
+  const model = structuredClone(history.models["rich"]!);
+  const angle = model.dimensions.find(
+    (dimension) => dimension.id === "right-angle"
+  )!;
+  const row = checkRows(model).find((check) => check.id === "right-angle")!;
+
+  assert.equal(row.status, "pass");
+  assert.equal(row.detail, "declared 90 deg vs measured 90 deg");
+
+  angle.valueRad = Math.PI / 2 + 0.1;
+  const mismatch = checkRows(model).find(
+    (check) => check.id === "right-angle"
+  )!;
+  assert.equal(mismatch.status, "fail");
+  assert.match(mismatch.detail!, /measured 90 deg$/);
+});
+
+test("balloon check rejects duplicate IDs on different item/view pairs", () => {
+  const model = structuredClone(history.models["pass"]!);
+  const firstItem = model.items[0]!;
+  const firstBalloon = model.balloons[0]!;
+  model.items.push({ ...structuredClone(firstItem), item: 2 });
+  model.balloons.push({ ...structuredClone(firstBalloon), item: 2 });
+
+  const rows = checkRows(model);
+  assert.deepEqual(rows[0], {
+    id: "balloon-unique",
+    kind: "balloon-unique",
+    status: "fail",
+    detail: "Unique balloon ids and one balloon per item per view",
+  });
+  assert.equal(rows[1]!.status, "pass");
+});
+
 test("the canonical check reports unresolved views instead of silently passing", () => {
   const model = structuredClone(history.models["pass"]!);
   model.dimensions[0]!.view = "missing";

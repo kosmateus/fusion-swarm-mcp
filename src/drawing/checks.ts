@@ -65,14 +65,16 @@ export const collectSources = (
 export const checkRows = (model: Model): CheckRow[] => {
   const rows: CheckRow[] = [];
   const views = model.views;
+  const balloonIds = new Set<string>();
   const balloonPairs = new Set<string>();
   let balloonsUnique = true;
   for (const balloon of model.balloons) {
     const pair = balloon.view + ":" + balloon.item;
-    if (balloonPairs.has(pair)) {
+    if (balloonIds.has(balloon.id) || balloonPairs.has(pair)) {
       balloonsUnique = false;
       break;
     }
+    balloonIds.add(balloon.id);
     balloonPairs.add(pair);
   }
   rows.push({
@@ -105,6 +107,8 @@ export const checkRows = (model: Model): CheckRow[] => {
       dimension.kind === "angle"
         ? (dimension.valueRad! * 180) / Math.PI + " deg"
         : dimension.valueMm! + " mm";
+    const displayedMeasurement =
+      dimension.kind === "angle" ? (measured * 180) / Math.PI : measured;
     rows.push({
       id: dimension.id,
       kind: "dimension-consistency",
@@ -114,7 +118,7 @@ export const checkRows = (model: Model): CheckRow[] => {
         "declared " +
         value +
         " vs measured " +
-        Math.round(measured * 1000) / 1000 +
+        Math.round(displayedMeasurement * 1000) / 1000 +
         (dimension.kind === "angle" ? " deg" : " mm"),
     });
     if (dimension.toleranceMm)

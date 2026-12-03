@@ -2,7 +2,16 @@
   "oracle": {
     "runtimeSourceSHA": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
     "sourcePath": "packages/core/src/application/drawing/model.ts and packages/node-adapters/src/persistence/drawing-check.ts",
-    "method": "drawing.check"
+    "method": "drawing.check",
+    "corrections": [
+      {
+        "case": "rich",
+        "rowId": "right-angle",
+        "pinnedDetail": "declared 90 deg vs measured 1.571 deg",
+        "correctedDetail": "declared 90 deg vs measured 90 deg",
+        "reason": "The pinned oracle compares angle values in radians correctly but labels its measured radians as degrees; display is corrected to degrees without changing comparison semantics."
+      }
+    ]
   },
   "cases": [
     {
@@ -517,7 +526,7 @@
             "kind": "dimension-consistency",
             "view": "front",
             "status": "pass",
-            "detail": "declared 90 deg vs measured 1.571 deg"
+            "detail": "declared 90 deg vs measured 90 deg"
           },
           {
             "id": "flat",

@@ -5,12 +5,7 @@ import type { DrawingArtifactsPort } from "../contracts/drawing-artifacts";
 
 type DrawingFileSystem = Pick<
   typeof defaultFs,
-  | "existsSync"
-  | "readFileSync"
-  | "mkdirSync"
-  | "lstatSync"
-  | "rmSync"
-  | "writeFileSync"
+  "existsSync" | "readFileSync" | "mkdirSync" | "writeFileSync"
 >;
 
 const text = (value: unknown, what: string): string => {
@@ -61,30 +56,17 @@ export const createDrawingArtifactsPort = (
     write
   ) => {
     io.mkdirSync(directory, { recursive: false });
-    const owner = io.lstatSync(directory);
     try {
       return write();
     } catch (original) {
-      try {
-        const current = io.lstatSync(directory);
-        if (
-          !current.isDirectory() ||
-          current.dev !== owner.dev ||
-          current.ino !== owner.ino
-        )
-          // Keep the pinned drawing-output error semantics.
-          // eslint-disable-next-line preserve-caught-error
-          throw new Error("Drawing output ownership changed; cleanup deferred");
-        io.rmSync(directory, { recursive: true, force: true });
-      } catch (cleanup) {
-        throw new AggregateError(
-          [original, cleanup],
-          "Drawing publication failed and cleanup is incomplete",
-          // eslint-disable-next-line preserve-caught-error
-          { cause: original }
-        );
-      }
-      throw original;
+      const cleanup = new Error(
+        "Atomic cleanup is unavailable; partial output was retained"
+      );
+      throw new AggregateError(
+        [original, cleanup],
+        "Drawing publication failed; cleanup deferred",
+        { cause: original }
+      );
     }
   };
 
