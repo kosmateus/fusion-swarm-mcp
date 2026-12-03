@@ -13,9 +13,11 @@ import {
   executeBatchPreview,
   executeBatchValidation,
 } from "../coordinators/batch-validation";
+import { createDrawingCheckCoordinator } from "../coordinators/drawing-check";
 import { executeDefinitionExpand } from "../coordinators/definition-expand";
 import { executeDefinitionInspection } from "../coordinators/definition-inspect";
 import { executeBrepBaselineInspection } from "../coordinators/brep-baseline-inspect";
+import { createDrawingArtifactsPort } from "../persistence/drawing-artifacts";
 import { createDocumentStatusReadbackPort } from "./document-status-readback";
 import { createBrepBaselineInspectionPort } from "./brep-baseline-inspection";
 
@@ -115,6 +117,22 @@ const brepBaselineInspectionHandler = (
   input: Parameters<typeof executeBrepBaselineInspection>[0]
 ) => executeBrepBaselineInspection(input, createBrepBaselineInspectionPort());
 
+const drawingCheckCoordinator = createDrawingCheckCoordinator(
+  createDrawingArtifactsPort()
+);
+const drawingCheckHandler = (input: unknown) => {
+  try {
+    return drawingCheckCoordinator(input);
+  } catch (error) {
+    throw new TypeError(
+      error instanceof Error
+        ? error.message
+        : "Invalid drawing check invocation",
+      { cause: error }
+    );
+  }
+};
+
 export const createLocalCoordinatorPort = (): CoordinatorPort =>
   createCoordinatorDispatcher({
     "capabilities.inspect": capabilityHandler,
@@ -124,6 +142,7 @@ export const createLocalCoordinatorPort = (): CoordinatorPort =>
     "definition.expand": executeDefinitionExpand,
     "definition.inspect": definitionInspectionHandler,
     "measure.baseline.inspect": brepBaselineInspectionHandler,
+    "drawing.check": drawingCheckHandler,
   });
 
 export const createCoordinatorPort = (options: {
@@ -144,6 +163,7 @@ export const createCoordinatorPort = (options: {
     "definition.expand": executeDefinitionExpand,
     "definition.inspect": definitionInspectionHandler,
     "measure.baseline.inspect": brepBaselineInspectionHandler,
+    "drawing.check": drawingCheckHandler,
     "document.status.readback": (input) => statusReadback.read(input),
   });
 };
