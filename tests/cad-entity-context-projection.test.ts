@@ -155,27 +155,12 @@ test("projects only the canonical runtime method closure and keeps type declarat
 
   assert.deepEqual(moduleSymbols(prepared.request.code), [
     "_cad_cast",
-    "_cad_type",
-    "_CAD_KINDS",
-    "_cad_kind",
-    "_cad_require_result",
-    "_cad_entity_candidate_bodies",
-    "_cad_items",
-    "_CAD_ORIGINS",
-    "_CAD_ALIAS_GROUP",
-    "_cad_alias_snapshot",
-    "_cad_owner",
-    "_cad_unique",
-    "json",
     "CadContext",
     "_cad_context_interface_probe",
   ]);
   assert.deepEqual(classMethods(prepared.request.code), [
     "__init__",
     "assert_identity",
-    "_scope",
-    "_proxy",
-    "_entities",
     "resolve",
     "_cad_resolve_basic_reference",
   ]);
@@ -193,9 +178,6 @@ test("projects only the canonical runtime method closure and keeps type declarat
   assert.deepEqual(typingMethods, [
     "__init__",
     "assert_identity",
-    "_scope",
-    "_proxy",
-    "_entities",
     ...Array.from({ length: 15 }, () => "resolve"),
     "_cad_resolve_basic_reference",
   ]);
@@ -205,10 +187,7 @@ test("projects only the canonical runtime method closure and keeps type declarat
     prepared.typeCheckPrelude,
     /class CadContextInterface\(Protocol\)/
   );
-  assert.match(
-    prepared.typeCheckPrelude,
-    /class CadContextRuntimeInterface\(Protocol\):\s+component: 'adsk\.fusion\.Component'\s+occurrence: 'adsk\.fusion\.Occurrence \| None'\s+def resolve\(/
-  );
+  assert.doesNotMatch(prepared.typeCheckPrelude, /CadContextRuntimeInterface/);
   assert.doesNotMatch(
     prepared.request.code,
     /class CadContext(?:RuntimeInterface|Interface)\(Protocol\)/

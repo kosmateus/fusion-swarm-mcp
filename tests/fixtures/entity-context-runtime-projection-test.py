@@ -102,7 +102,7 @@ class RuntimeProjectionTests(unittest.TestCase):
             unitsManager=self.units,
         )
         self.context = namespace['_CadQueryContext'](
-            self.document, self.design)
+            self.document, self.design, lambda *_: None, lambda *_: None)
 
     def test_length_preserves_explicit_units_and_signed_values(self):
         self.assertAlmostEqual(self.context.length(' 2 mm '), 0.2)
