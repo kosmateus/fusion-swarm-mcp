@@ -315,6 +315,7 @@ test("public CLI and MCP execute drawing.check without broker or SDK dispatch", 
       ownerStarts: unknown[];
       cadRuntimeConstruction: { operations: string[] }[];
       sdkPreparation: unknown[];
+      native: unknown[];
       childProcess: unknown[];
       network: unknown[];
     };
@@ -323,6 +324,7 @@ test("public CLI and MCP execute drawing.check without broker or SDK dispatch", 
     assert.deepEqual(calls.connections, []);
     assert.deepEqual(calls.ownerStarts, []);
     assert.deepEqual(calls.sdkPreparation, []);
+    assert.deepEqual(calls.native, []);
     assert.deepEqual(calls.childProcess, []);
     assert.deepEqual(calls.network, []);
     assert.deepEqual(
@@ -362,6 +364,12 @@ test("public CLI and MCP execute drawing.check without broker or SDK dispatch", 
   assert.equal(cliResult["operation"], "drawing.check");
   assert.equal(cliResult["status"], "pass");
   assert.equal(cliResult["reportPath"], path.join(cliOut, "report.json"));
+  const cliArtifact = { ...cliResult };
+  delete cliArtifact["reportPath"];
+  assert.equal(
+    fs.readFileSync(path.join(cliOut, "report.json"), "utf8"),
+    JSON.stringify(cliArtifact, null, 2)
+  );
   assertZeroDispatch("cli");
 
   const mcpOut = path.join(directory, "mcp-output");
@@ -417,6 +425,12 @@ test("public CLI and MCP execute drawing.check without broker or SDK dispatch", 
     },
     reportPath: path.join(mcpOut, "report.json"),
   });
+  const mcpArtifact = { ...response.structuredContent };
+  assert.equal(Reflect.deleteProperty(mcpArtifact, "reportPath"), true);
+  assert.equal(
+    fs.readFileSync(path.join(mcpOut, "report.json"), "utf8"),
+    JSON.stringify(mcpArtifact, null, 2)
+  );
   assertZeroDispatch("mcp");
   assert.deepEqual(fs.readdirSync(cliOut), ["report.json"]);
   assert.deepEqual(fs.readdirSync(mcpOut), ["report.json"]);

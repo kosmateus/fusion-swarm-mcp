@@ -9,6 +9,7 @@ const calls = {
   ownerStarts: [],
   cadRuntimeConstruction: [],
   sdkPreparation: [],
+  native: [],
   childProcess: [],
   network: [],
 };
@@ -50,6 +51,23 @@ lazy.createLazyBrokerPort = (factory) => {
 patchExport("dist/cli/client.js", "connectBroker", "connections");
 patchExport("dist/runtime/broker.js", "startBrokerRuntime", "ownerStarts");
 patchExport("dist/runtime/python.js", "preparePinnedPython", "sdkPreparation");
+patchExport("dist/native/runtime.js", "prepareNativeRuntime", "native");
+patchExport(
+  "dist/native/normal-native-runtime.js",
+  "discoverNormalNativeRuntime",
+  "native"
+);
+patchExport(
+  "dist/native/physical-generation-provision.js",
+  "createNativePhysicalGenerationProvision",
+  "native"
+);
+patchExport("dist/native/mcp-client.js", "createNativeMcpClient", "native");
+patchExport(
+  "dist/runtime/native-executor.js",
+  "createNativeExecutor",
+  "native"
+);
 const compiler = require(path.resolve("dist/cad/compiler.js"));
 const createCadRuntime = compiler.createCadRuntime;
 compiler.createCadRuntime = (options) => {
