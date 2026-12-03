@@ -476,6 +476,64 @@ test("drawing.package rejects coincident linear dimension endpoints before publi
   assert.equal(fs.existsSync(output), false);
 });
 
+test("drawing.package rejects linear dimensions that collapse after view scaling", async (t) => {
+  const root = temporaryDirectory(t);
+  const input = fixture();
+  const views = input["views"];
+  assert.ok(Array.isArray(views));
+  const view = record(views.find((value) => record(value)["id"] === "front"));
+  view["scale"] = Number.MIN_VALUE;
+  view["origin"] = [40, 40];
+  const geometry = view["geometry"];
+  assert.ok(Array.isArray(geometry));
+  view["geometry"] = geometry.filter(
+    (entity) => record(entity)["kind"] !== "hatch"
+  );
+  const dimensions = input["dimensions"];
+  assert.ok(Array.isArray(dimensions));
+  input["dimensions"] = [
+    dimensions.find((value) => record(value)["id"] === "width"),
+  ];
+  input["controls"] = [];
+  const output = path.join(root, "collapsed-linear-dimension");
+  input["out"] = output;
+
+  await assert.rejects(
+    execute(input),
+    /dimension width: transformed linear endpoints must be distinct/
+  );
+  assert.equal(fs.existsSync(output), false);
+});
+
+test("drawing.package rejects angle rays that collapse after view scaling", async (t) => {
+  const root = temporaryDirectory(t);
+  const input = fixture();
+  const views = input["views"];
+  assert.ok(Array.isArray(views));
+  const view = record(views.find((value) => record(value)["id"] === "front"));
+  view["scale"] = Number.MIN_VALUE;
+  view["origin"] = [40, 40];
+  const geometry = view["geometry"];
+  assert.ok(Array.isArray(geometry));
+  view["geometry"] = geometry.filter(
+    (entity) => record(entity)["kind"] !== "hatch"
+  );
+  const dimensions = input["dimensions"];
+  assert.ok(Array.isArray(dimensions));
+  input["dimensions"] = [
+    dimensions.find((value) => record(value)["id"] === "right-angle"),
+  ];
+  input["controls"] = [];
+  const output = path.join(root, "collapsed-angle-dimension");
+  input["out"] = output;
+
+  await assert.rejects(
+    execute(input),
+    /dimension right-angle: transformed angle rays must preserve radius and sweep/
+  );
+  assert.equal(fs.existsSync(output), false);
+});
+
 test("drawing.package rejects zero-length angle rays before publishing", async (t) => {
   const root = temporaryDirectory(t);
   const input = fixture();
@@ -574,6 +632,52 @@ test("drawing.package bounds hatch rendering when spacing cannot advance its sca
     /hatch spacing would produce too many lines/
   );
   assert.equal(fs.existsSync(denseOutput), false);
+});
+
+test("drawing.package budgets hatch line primitives across a multi-span scanline", async (t) => {
+  const root = temporaryDirectory(t);
+  const input = fixture();
+  const views = input["views"];
+  assert.ok(Array.isArray(views));
+  const view = record(views.find((value) => record(value)["id"] === "front"));
+  const geometry = view["geometry"];
+  assert.ok(Array.isArray(geometry));
+  const hatch = record(
+    geometry.find((entity) => record(entity)["id"] === "hatch")
+  );
+  const teeth = 10_000; // The scanline at y=0.5 produces 10,001 disjoint segments.
+  const boundary: number[][] = [
+    [0, 0],
+    [0, 1],
+  ];
+  for (let i = 0; i < teeth; i++) {
+    const x = 2 * i + 1;
+    boundary.push([x, 1], [x, 0], [x + 1, 0], [x + 1, 1]);
+  }
+  boundary.push([2 * teeth + 1, 1], [2 * teeth + 1, -1], [0, -1], [0, 0]);
+  hatch["boundary"] = boundary;
+  hatch["spacing"] = 3;
+  hatch["angleDeg"] = 0;
+  view["geometry"] = [hatch];
+  input["views"] = [view];
+  for (const key of [
+    "dimensions",
+    "datums",
+    "controls",
+    "notes",
+    "items",
+    "balloons",
+    "fits",
+  ])
+    input[key] = [];
+  const output = path.join(root, "over-budget-hatch-primitives");
+  input["out"] = output;
+
+  await assert.rejects(
+    execute(input),
+    /hatch would produce too many line segments/
+  );
+  assert.equal(fs.existsSync(output), false);
 });
 
 test("CLI and MCP public coordinator entries complete drawing.package without starting or creating a broker queue", async (t) => {

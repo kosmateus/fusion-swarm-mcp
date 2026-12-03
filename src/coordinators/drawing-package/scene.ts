@@ -10,6 +10,7 @@ import { collectSources, measureDimension } from "../../drawing/checks";
 import { fail } from "./model";
 
 const MAX_HATCH_LINES = 10_000;
+const MAX_HATCH_SCAN_ROWS = 10_000;
 
 /** Package-only 2D scene generation; file publication belongs to the composition adapter. */
 export const buildScene = (model: Model): Scene => {
@@ -54,9 +55,9 @@ export const buildScene = (model: Model): Scene => {
     if (!(spacing > 0) || !Number.isFinite(spacing))
       fail("hatch spacing must be positive and finite");
     let y = yMin + spacing / 2;
-    let count = 0;
+    let scanRows = 0;
     while (y < yMax) {
-      if (count >= MAX_HATCH_LINES)
+      if (scanRows >= MAX_HATCH_SCAN_ROWS)
         fail("hatch spacing would produce too many lines");
       const xs: number[] = [];
       for (let i = 0; i < rotated.length; i++) {
@@ -67,6 +68,8 @@ export const buildScene = (model: Model): Scene => {
       }
       xs.sort((a, b) => a - b);
       for (let i = 0; i + 1 < xs.length; i += 2) {
+        if (lines.length >= MAX_HATCH_LINES)
+          fail("hatch would produce too many line segments");
         const back = (x: number, yy: number): Point => [
           x * cos - yy * sin,
           x * sin + yy * cos,
@@ -81,7 +84,7 @@ export const buildScene = (model: Model): Scene => {
       const nextY = y + spacing;
       if (!(nextY > y)) fail("hatch spacing cannot advance renderer");
       y = nextY;
-      count++;
+      scanRows++;
     }
     lines.forEach(put);
   };
@@ -215,6 +218,12 @@ export const buildScene = (model: Model): Scene => {
       const dx = b[0] - a[0],
         dy = b[1] - a[1];
       const len = Math.hypot(dx, dy);
+      if (!(len > 0) || !Number.isFinite(len))
+        fail(
+          "dimension " +
+            dim.id +
+            ": transformed linear endpoints must be distinct"
+        );
       const unit: Point = [dx / len, dy / len];
       const perp: Point = [-unit[1], unit[0]];
       const offset = dim.offset! * view.scale;
@@ -247,14 +256,22 @@ export const buildScene = (model: Model): Scene => {
       const vertex = toSheet(view, dim.vertex!),
         a = toSheet(view, dim.a!),
         b = toSheet(view, dim.b!);
+      const radiusA = Math.hypot(a[0] - vertex[0], a[1] - vertex[1]);
+      const radiusB = Math.hypot(b[0] - vertex[0], b[1] - vertex[1]);
+      if (
+        !(radiusA > 0) ||
+        !Number.isFinite(radiusA) ||
+        !(radiusB > 0) ||
+        !Number.isFinite(radiusB)
+      )
+        fail(
+          "dimension " +
+            dim.id +
+            ": transformed angle rays must preserve radius and sweep"
+        );
       const angleOf = (p: Point) =>
         Math.atan2(p[1] - vertex[1], p[0] - vertex[0]);
-      const r =
-        Math.min(
-          Math.hypot(a[0] - vertex[0], a[1] - vertex[1]),
-          Math.hypot(b[0] - vertex[0], b[1] - vertex[1]),
-          12
-        ) * 0.6;
+      const r = Math.min(radiusA, radiusB, 12) * 0.6;
       let a0 = angleOf(a),
         a1 = angleOf(b);
       if (a1 < a0) {
@@ -269,6 +286,17 @@ export const buildScene = (model: Model): Scene => {
         a1 = t;
       }
       const sweep = ((a1 - a0) * 180) / Math.PI;
+      if (
+        !(r > 0) ||
+        !Number.isFinite(r) ||
+        !(sweep > 0) ||
+        !Number.isFinite(sweep)
+      )
+        fail(
+          "dimension " +
+            dim.id +
+            ": transformed angle rays must preserve radius and sweep"
+        );
       put({
         type: "arc",
         center: vertex,
