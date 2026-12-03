@@ -18,6 +18,8 @@ import { executeDefinitionInspection } from "../coordinators/definition-inspect"
 import { executeBrepBaselineInspection } from "../coordinators/brep-baseline-inspect";
 import { createDocumentStatusReadbackPort } from "./document-status-readback";
 import { createBrepBaselineInspectionPort } from "./brep-baseline-inspection";
+import { createReferenceCompareHandler } from "./reference-compare";
+import { createReferenceWorker } from "./reference-worker";
 
 const batchSummaryFiles: BatchSummaryFilePort = {
   resolve: (reportPath) => path.resolve(reportPath),
@@ -115,6 +117,9 @@ const brepBaselineInspectionHandler = (
   input: Parameters<typeof executeBrepBaselineInspection>[0]
 ) => executeBrepBaselineInspection(input, createBrepBaselineInspectionPort());
 
+const referenceCompareHandler = () =>
+  createReferenceCompareHandler(createReferenceWorker());
+
 export const createLocalCoordinatorPort = (): CoordinatorPort =>
   createCoordinatorDispatcher({
     "capabilities.inspect": capabilityHandler,
@@ -124,6 +129,7 @@ export const createLocalCoordinatorPort = (): CoordinatorPort =>
     "definition.expand": executeDefinitionExpand,
     "definition.inspect": definitionInspectionHandler,
     "measure.baseline.inspect": brepBaselineInspectionHandler,
+    "reference.compare": referenceCompareHandler(),
   });
 
 export const createCoordinatorPort = (options: {
@@ -145,5 +151,6 @@ export const createCoordinatorPort = (options: {
     "definition.inspect": definitionInspectionHandler,
     "measure.baseline.inspect": brepBaselineInspectionHandler,
     "document.status.readback": (input) => statusReadback.read(input),
+    "reference.compare": referenceCompareHandler(),
   });
 };
