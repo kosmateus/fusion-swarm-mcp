@@ -20,6 +20,7 @@ import { executeDefinitionInspection } from "../coordinators/definition-inspect"
 import { executeBrepBaselineInspection } from "../coordinators/brep-baseline-inspect";
 import { createDocumentStatusReadbackPort } from "./document-status-readback";
 import { createBrepBaselineInspectionPort } from "./brep-baseline-inspection";
+import { executeReferenceLayout } from "../coordinators/reference-layout";
 import { createReferenceWorker } from "./reference-worker";
 
 const batchSummaryFiles: BatchSummaryFilePort = {
@@ -133,6 +134,8 @@ export const createLocalCoordinatorPort = (): CoordinatorPort =>
     "definition.expand": executeDefinitionExpand,
     "definition.inspect": definitionInspectionHandler,
     "measure.baseline.inspect": brepBaselineInspectionHandler,
+    "reference.layout": (input) =>
+      executeReferenceLayout(input, createReferenceWorker()),
     "reference.calibrate": referenceCalibrationHandler,
   });
 
@@ -154,6 +157,8 @@ export const createCoordinatorPort = (options: {
     "definition.expand": executeDefinitionExpand,
     "definition.inspect": definitionInspectionHandler,
     "measure.baseline.inspect": brepBaselineInspectionHandler,
+    "reference.layout": (input) =>
+      executeReferenceLayout(input, createReferenceWorker()),
     "reference.calibrate": referenceCalibrationHandler,
     "document.status.readback": (input) => statusReadback.read(input),
   });
