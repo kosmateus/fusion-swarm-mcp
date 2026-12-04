@@ -281,6 +281,8 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
           return observed.cancel(message.clientId, message.input.requestId);
         case "submit":
           return assert.fail("Source-free client attempted raw submit");
+        case "discover-open-documents":
+          return assert.fail("Unexpected application document discovery");
         case "status":
           return broker.status();
         case "control":
