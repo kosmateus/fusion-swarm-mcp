@@ -1,4 +1,5 @@
 import type { CadMethodModule } from "../types";
+import { cadDocumentHostBindingTypeCheckSources } from "./shared/document";
 
 const filename = "src/cad/methods/document-status-readback.py";
 
@@ -27,23 +28,7 @@ export const cadMethod: CadMethodModule = {
       symbol: "_document_readback_status",
     },
   ],
-  typeCheckSources: [
-    {
-      id: "document.status.readback.adsk-core",
-      filename,
-      symbol: "adsk",
-      importName: "adsk.core",
-      guard: "_DOCUMENT_STATUS_TYPE_CHECKING",
-      typeOnly: true,
-    },
-    {
-      id: "document.status.readback.document-binding",
-      filename,
-      symbol: "__swarm_document__",
-      guard: "_DOCUMENT_STATUS_TYPE_CHECKING",
-      typeOnly: true,
-    },
-  ],
+  typeCheckSources: cadDocumentHostBindingTypeCheckSources,
   buildWrapper: ({ data, document }) => {
     if (
       data === null ||
