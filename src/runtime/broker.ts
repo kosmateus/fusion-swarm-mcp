@@ -17,6 +17,7 @@ import {
   loadPackagedCadMethodModules,
 } from "../cad/compiler";
 import { createCadObservationJournal } from "../cad/observed-journal";
+import { createObservedCadAdmission } from "./observed-cad-admission";
 import { claimBrokerLifetime } from "../lifecycle";
 import { listenBrokerIpc, resolveBrokerIpcEndpoint } from "../ipc";
 import { prepareNativeRuntime } from "../native/runtime";
@@ -148,9 +149,10 @@ export const startBrokerRuntime = async (options: {
         return evidence.listReconciliations(...args);
       },
     };
+    const methodModules = loadPackagedCadMethodModules();
     const cad = createCadRuntime({
       sourceRoot: root,
-      methods: loadPackagedCadMethodModules(),
+      methods: methodModules,
       detachTypeCheckSources: true,
     });
     const cadAdmission = createCadAdmissionContext({
@@ -191,6 +193,36 @@ export const startBrokerRuntime = async (options: {
       startPaused: options.startPaused ?? false,
     });
     createdBroker = broker;
+    const observedCad = createObservedCadAdmission({
+      sourceRoot: root,
+      buildId: source.hash,
+      methods: methodModules,
+      journal: createCadObservationJournal(
+        path.join(directory, "cad-observed-continuation")
+      ),
+      broker: {
+        submit: async (clientId, request) => {
+          assertOwner();
+          const job = await broker.submit(clientId, request);
+          assertOwner();
+          return job;
+        },
+        get: async (clientId, requestId) => {
+          assertOwner();
+          const job = await broker.get(clientId, requestId);
+          assertOwner();
+          return job;
+        },
+        cancel: async (clientId, requestId) => {
+          assertOwner();
+          const job = await broker.cancel(clientId, requestId);
+          assertOwner();
+          return job;
+        },
+      },
+      fallback: cadAdmission.submit,
+      assertOwner,
+    });
     monitor = monitorPhysicalTurn({
       pending: executor.needsPhysicalRefresh,
       refresh: () => broker.internal.refreshPhysicalTurn(),
@@ -202,16 +234,19 @@ export const startBrokerRuntime = async (options: {
         assertOwner();
         switch (message.method) {
           case "cad-submit":
-            return cadAdmission.submit(message.clientId, message.input);
+            return observedCad.submitOperation(message.clientId, message.input);
           case "submit": {
             const request = decodeExecuteRequest(message.input);
             assertRawCadAdmissionRequest(request);
             return broker.submit(message.clientId, request);
           }
           case "get":
-            return broker.get(message.clientId, message.input.requestId);
+            return observedCad.get(message.clientId, message.input.requestId);
           case "cancel":
-            return broker.cancel(message.clientId, message.input.requestId);
+            return observedCad.cancel(
+              message.clientId,
+              message.input.requestId
+            );
           case "status":
             return broker.status();
           case "control":
