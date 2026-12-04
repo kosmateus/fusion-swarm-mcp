@@ -4,14 +4,23 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createBrokerIpcClient, resolveBrokerIpcEndpoint } from "../ipc";
 import { ensurePrivateDirectory } from "../runtime/paths";
+import { createCallerIpcCapture } from "../runtime/wire-capture";
 
 /** Retries only the read-only readiness probe. It never retries submit/cancel. */
 export const connectBroker = async (directory: string) => {
   const endpoint = resolveBrokerIpcEndpoint(directory);
-  const probe = createBrokerIpcClient(endpoint, { rpcTimeoutMs: 500 });
+  const captureRequestFrame = createCallerIpcCapture(
+    process.env["FS_CLI_TEST_WIRE_DIRECTORY"]
+  );
+  const client = (rpcTimeoutMs?: number) =>
+    createBrokerIpcClient(endpoint, {
+      ...(rpcTimeoutMs === undefined ? {} : { rpcTimeoutMs }),
+      ...(captureRequestFrame === undefined ? {} : { captureRequestFrame }),
+    });
+  const probe = client(500);
   try {
     await probe.status();
-    return createBrokerIpcClient(endpoint);
+    return client();
   } catch {
     // Startup races are resolved by the daemon's exact PID/birth owner lock.
   }
@@ -48,7 +57,7 @@ export const connectBroker = async (directory: string) => {
     if (launchError) throw launchError;
     try {
       await probe.status();
-      return createBrokerIpcClient(endpoint);
+      return client();
     } catch {
       if (exited && !fs.existsSync(path.join(directory, "broker.lock")))
         throw new Error(

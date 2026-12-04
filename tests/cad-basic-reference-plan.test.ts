@@ -160,7 +160,21 @@ test("keeps kind-conflict and malformed-reference paths narrow", () => {
     ),
     ["kind-conflict"]
   );
-  assert.deepEqual(cadObservedBasicReferenceBranches({}, {}), ["invalid"]);
+  const invalid = observedSourcePlan({}, {});
+  assert.deepEqual(invalid.branches, ["invalid"]);
+  assert.ok(invalid.roots.includes("_cad_basic_reference_data"));
+  assert.match(
+    invalid.resolverSource,
+    /data, kind = _cad_basic_reference_data\(ref, required_kind\)/
+  );
+  assert.ok(
+    invalid.resolverSource.indexOf(
+      "_cad_basic_reference_data(ref, required_kind)"
+    ) <
+      invalid.resolverSource.indexOf(
+        "raise ValueError('Reference requires token, name, or a profile sketch')"
+      )
+  );
 });
 
 test("query roots are handled by the query plan, while their scopes stay basic", () => {
@@ -188,8 +202,7 @@ test("source plan closes over only selected canonical handlers", () => {
   const plan = buildCadObservedBasicReferenceSourcePlan(
     { kind: "component", name: "root" },
     {},
-    projectContext,
-    "component"
+    projectContext
   );
   const symbols = planPayloadDependencies(plan.definitions, plan.roots, {});
 
@@ -206,14 +219,82 @@ test("source plan closes over only selected canonical handlers", () => {
     "_cad_cast",
     "CadContext",
     "_cad_basic_reference_root",
-    "_cad_basic_reference_data",
   ]);
+  assert.ok(!plan.roots.includes("_cad_basic_reference_data"));
   assert.equal(plan.aliasSnapshotExpression, undefined);
+  assert.doesNotMatch(
+    plan.resolverSource,
+    /_cad_basic_reference_data|data, kind =/
+  );
   assert.doesNotMatch(
     plan.resolverSource,
     /data\.get\('token'\)|kind == 'profile'/
   );
   assert.match(plan.resolverSource, /_cad_basic_reference_root\(ctx\)/);
+});
+
+test("keeps kind and input validation for root-like references that require it", () => {
+  const conflict = observedSourcePlan(
+    { kind: "component", name: "root" },
+    {},
+    "body"
+  );
+  assert.deepEqual(conflict.branches, ["kind-conflict"]);
+  assert.ok(conflict.roots.includes("_cad_basic_reference_data"));
+  assert.match(
+    conflict.resolverSource,
+    /^def _cad_basic_reference_resolver[\s\S]*data, kind = _cad_basic_reference_data\(ref, required_kind\)/
+  );
+
+  const finalKind = observedSourcePlan({ name: "root" }, {}, "body");
+  assert.deepEqual(finalKind.branches, ["root", "final-kind"]);
+  assert.ok(finalKind.roots.includes("_cad_basic_reference_input"));
+  assert.match(
+    finalKind.resolverSource,
+    /data, kind, component, occurrence = _cad_basic_reference_input\(ctx, ref, required_kind\)/
+  );
+  assert.ok(
+    finalKind.resolverSource.indexOf(
+      "_cad_basic_reference_input(ctx, ref, required_kind)"
+    ) <
+      finalKind.resolverSource.indexOf("if kind and _cad_kind(entity) != kind")
+  );
+
+  const explicitExpectedKind = observedSourcePlan(
+    { kind: "component", name: "root" },
+    {},
+    "component"
+  );
+  assert.deepEqual(explicitExpectedKind.branches, ["root"]);
+  assert.ok(explicitExpectedKind.roots.includes("_cad_basic_reference_data"));
+  assert.match(
+    explicitExpectedKind.resolverSource,
+    /data, kind = _cad_basic_reference_data\(ref, required_kind\)/
+  );
+});
+
+test("a root reached through an observed alias retains alias normalization", () => {
+  const plan = observedSourcePlan("rootAlias", {
+    rootAlias: JSON.stringify({ kind: "component", name: "root" }),
+  });
+  const symbols = planPayloadDependencies(plan.definitions, plan.roots, {});
+
+  assert.deepEqual(plan.branches, ["name:rootAlias", "root"]);
+  assert.ok(plan.roots.includes("_cad_basic_reference_input"));
+  assert.ok(symbols.includes("_cad_basic_reference_data"));
+  assert.match(
+    plan.resolverSource,
+    /_cad_basic_reference_input\(ctx, ref, required_kind\)/
+  );
+  assert.ok(
+    plan.resolverSource.indexOf(
+      "_cad_basic_reference_input(ctx, ref, required_kind)"
+    ) < plan.resolverSource.indexOf("if name ==")
+  );
+  assert.equal(
+    plan.aliasSnapshotExpression,
+    `{"rootAlias": ${JSON.stringify(JSON.stringify({ kind: "component", name: "root" }))}}`
+  );
 });
 
 test("one source plan unions only the branches required by reference arrays", () => {

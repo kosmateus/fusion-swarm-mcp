@@ -123,6 +123,35 @@ test("source-free public DTO detaches JSON and rejects code or typing context", 
       },
     })
   );
+  assert.deepEqual(
+    decodeBrokerIpcRequest({
+      version: 1,
+      method: "discover-open-documents",
+      clientId: "trusted-client",
+      input: { requestId: "read-current-documents" },
+    }),
+    {
+      version: 1,
+      method: "discover-open-documents",
+      clientId: "trusted-client",
+      input: { requestId: "read-current-documents" },
+    }
+  );
+  for (const input of [
+    { requestId: "read", code: "pass" },
+    { requestId: "read", scope: "document" },
+    { requestId: "read", document: { name: "target", creationId: "id" } },
+    { requestId: "read", operationId: "shape.box" },
+  ]) {
+    assert.throws(() =>
+      decodeBrokerIpcRequest({
+        version: 1,
+        method: "discover-open-documents",
+        clientId: "trusted-client",
+        input,
+      })
+    );
+  }
 });
 
 test("typed IPC chooses the host compiler and cannot submit a forged checked intent", async () => {

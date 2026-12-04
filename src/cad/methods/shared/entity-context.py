@@ -846,16 +846,36 @@ class _CadQueryContext(CadContext):
             result.update(_cad_parameter_info(self, _cad_cast('adsk.fusion.Parameter', entity)))
         return result
 
-    def _expression(self, expression: object, units: str | None = None, unitless: bool = False) -> tuple[str, float]:
+    def _expression_text(self, expression: object) -> str:
         if not isinstance(expression, str) or not expression.strip():
             raise ValueError('Dimension expressions must be nonempty strings with units or parameter references')
-        expression = expression.strip()
+        return expression.strip()
+
+    def _expression_require_explicit_units(self, expression: str) -> None:
         words = _cad_cast('list[str]', re.findall(r'[A-Za-z_][A-Za-z_0-9]*', re.sub(
             r'(?<![A-Za-z_0-9])(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?', '', expression)))
         constants = {'pi', 'PI', 'e', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan',
                      'atan2', 'sqrt', 'abs', 'min', 'max', 'floor', 'ceil', 'round', 'exp', 'log', 'ln'}
-        if not unitless and not any(w not in constants for w in words):
+        if not any(w not in constants for w in words):
             raise ValueError('Explicit units or a parameter reference are required: ' + expression)
+
+    def _expression_dimensional(self, expression: object, units: str) -> float:
+        expression = self._expression_text(expression)
+        self._expression_require_explicit_units(expression)
+        manager = self.design.unitsManager
+        if not manager.isValidExpression(expression, units):
+            raise ValueError('Invalid or incompatible expression %r for units %r' % (expression, units))
+        if manager.isValidExpression(expression, _CAD_UNITLESS):
+            raise ValueError('Dimensionless expression cannot implicitly acquire units: ' + expression)
+        value = manager.evaluateExpression(expression, units)
+        if not math.isfinite(value):
+            raise ValueError('Expression evaluated to a non-finite value: ' + expression)
+        return value
+
+    def _expression(self, expression: object, units: str | None = None, unitless: bool = False) -> tuple[str, float]:
+        expression = self._expression_text(expression)
+        if not unitless:
+            self._expression_require_explicit_units(expression)
         manager = self.design.unitsManager
         candidates = [units or _CAD_UNITLESS] if units is not None else ['cm', 'rad', _CAD_UNITLESS, 'cm^2', 'cm^3', 'kg', 's']
         valid = next((u for u in candidates if manager.isValidExpression(expression, u)), None)
@@ -869,10 +889,10 @@ class _CadQueryContext(CadContext):
         return expression, value
 
     def length(self, expression: object) -> float:
-        return self._expression(expression, 'cm')[1]
+        return self._expression_dimensional(expression, 'cm')
 
     def angle(self, expression: object) -> float:
-        return self._expression(expression, 'rad')[1]
+        return self._expression_dimensional(expression, 'rad')
 
     def point(self, coordinates: object) -> 'adsk.core.Point3D':
         if not isinstance(coordinates, (list, tuple)):

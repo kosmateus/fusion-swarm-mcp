@@ -56,6 +56,45 @@ class NullSpecializer(ast.NodeTransformer):
         return self.generic_visit(node) if value is None else self.visit(node.body if value else node.orelse)
 
 
+def omit_basic_reference_resolver(node, method):
+    """Project the resolver out only from the canonical CadContext constructor."""
+    if node.name != 'CadContext' or method.name != '__init__':
+        raise ValueError('Basic reference resolver binding requires CadContext.__init__')
+    arguments = method.args.posonlyargs + method.args.args
+    names = [argument.arg for argument in arguments]
+    if ('basic_reference_resolver' not in names
+            or names.index('basic_reference_serializer') !=
+            names.index('basic_reference_resolver') + 1):
+        raise ValueError('CadContext resolver must precede its serializer')
+    assignments = [
+        statement for statement in ast.walk(method)
+        if isinstance(statement, ast.Assign)
+        and len(statement.targets) == 1
+        and isinstance(statement.targets[0], ast.Attribute)
+        and statement.targets[0].attr == '_basic_reference_resolver'
+        and isinstance(statement.targets[0].value, ast.Name)
+        and statement.targets[0].value.id == 'self'
+        and isinstance(statement.value, ast.Name)
+        and statement.value.id == 'basic_reference_resolver'
+    ]
+    if len(assignments) != 1 or assignments[0] not in method.body:
+        raise ValueError('CadContext resolver assignment needs an explicit source plan')
+    method.body.remove(assignments[0])
+    if any(isinstance(child, ast.Name) and child.id == 'basic_reference_resolver'
+           for child in ast.walk(method)):
+        raise ValueError('Pinned resolver argument is still used')
+    argument = arguments[names.index('basic_reference_resolver')]
+    index = arguments.index(argument)
+    defaults = method.args.defaults
+    default_start = len(arguments) - len(defaults)
+    if argument in method.args.posonlyargs:
+        method.args.posonlyargs.remove(argument)
+    else:
+        method.args.args.remove(argument)
+    if index >= default_start:
+        del defaults[index - default_start]
+
+
 def project_class(node, members, bindings, overloads, typing_members=(),
                   type_checking_names=(), type_only=False,
                   type_only_class_name=None, type_only_protocol=False,
@@ -117,11 +156,36 @@ def project_class(node, members, bindings, overloads, typing_members=(),
                    or decorator.id != 'property' and decorator.id not in overloads
                    for decorator in method.decorator_list):
                 raise ValueError('Unsupported type-only class member decorator')
+            names = dict(bindings.get(method.name, {}))
+            if 'basic_reference_resolver' in names:
+                omit_basic_reference_resolver(node, method)
+                del names['basic_reference_resolver']
+            if names:
+                parameters = {arg.arg for arg in method.args.posonlyargs + method.args.args}
+                if not set(names) <= parameters or any(v is not None for v in names.values()):
+                    raise ValueError('Only known null arguments are supported')
+                positional_args = method.args.posonlyargs + method.args.args
+                defaults = method.args.defaults
+                for argument in tuple(positional_args):
+                    if argument.arg not in names:
+                        continue
+                    index = positional_args.index(argument)
+                    default_start = len(positional_args) - len(defaults)
+                    if index < default_start:
+                        raise ValueError('Bound class-method argument is not optional')
+                    default = defaults[index - default_start]
+                    if not isinstance(default, ast.Constant):
+                        raise ValueError('Bound class-method argument is not optional')
+                    if argument in method.args.posonlyargs:
+                        method.args.posonlyargs.remove(argument)
+                    else:
+                        method.args.args.remove(argument)
+                    del defaults[index - default_start]
             method.body = [ast.Expr(value=ast.Constant(value=Ellipsis))]
         else:
             if method.decorator_list:
                 raise ValueError('Runtime class member decorators need an explicit source plan')
-            names = bindings.get(method.name, {})
+            names = dict(bindings.get(method.name, {}))
             if names:
                 parameters = {arg.arg for arg in method.args.posonlyargs + method.args.args + method.args.kwonlyargs}
                 if not set(names) <= parameters or any(v is not None for v in names.values()):
@@ -134,6 +198,9 @@ def project_class(node, members, bindings, overloads, typing_members=(),
                             or isinstance(child, ast.MatchMapping) and child.rest in names
                             or isinstance(child, ast.alias) and (child.asname or child.name.split('.')[0]) in names):
                         raise ValueError('Pinned argument is rebound')
+                if 'basic_reference_resolver' in names:
+                    omit_basic_reference_resolver(node, method)
+                    del names['basic_reference_resolver']
                 method = NullSpecializer(names).visit(method)
                 if not method.body:
                     method.body = [ast.Pass()]

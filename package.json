@@ -17,7 +17,7 @@
     "lint": "eslint .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
-    "test": "npm run build && tsc -p tsconfig.test.json && node --test .test-build/tests/*.test.js",
+    "test": "npm run build && tsc -p tsconfig.test.json && node --test .test-build/tests/*.test.js && node --experimental-strip-types --test scripts/sdk/refresh.test.mjs",
     "test:quality": "node --test scripts/quality/quality-gates.test.mjs scripts/quality/hooks.test.mjs",
     "test:architecture": "node --test scripts/quality/architecture.test.mjs && npm run check:cycles && npm run check:boundaries",
     "check:cycles": "node scripts/quality/check-cycles.mjs",
