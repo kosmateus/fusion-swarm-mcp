@@ -126,3 +126,35 @@ export const cadEntityArcGeometryDescriptionPlan = {
     ...cadEntityQuerySources.filter(({ symbol }) => symbol === "_cad_xyz"),
   ] satisfies readonly CadSourceReference[],
 } as const;
+
+const lineGeometrySymbol = "_cad_entity_line_geometry_snapshot";
+const lineGeometrySource = "shared.entity-description-profiles.line-geometry";
+const lineGeometryMath = "shared.entity-description-profiles.line-math";
+
+/** Canonical direction validation for the known three-float endpoint delta. */
+export const cadEntityLineGeometryDescriptionPlan = {
+  roots: [lineGeometrySymbol],
+  definitions: [
+    {
+      symbol: lineGeometrySymbol,
+      sourceId: lineGeometrySource,
+      dependencies: [
+        { symbol: "adsk" },
+        { symbol: "_cad_type" },
+        { symbol: "_cad_xyz" },
+        { symbol: "math" },
+      ],
+    },
+    ...cadEntityArcGeometryDescriptionPlan.definitions.filter(
+      ({ symbol }) => symbol !== arcGeometrySymbol
+    ),
+    { symbol: "math", sourceId: lineGeometryMath, dependencies: [] },
+  ] satisfies readonly CadSourceDefinition[],
+  sources: [
+    { id: lineGeometrySource, filename, symbol: lineGeometrySymbol },
+    ...cadEntityArcGeometryDescriptionPlan.sources.filter(
+      ({ symbol }) => symbol !== arcGeometrySymbol
+    ),
+    { id: lineGeometryMath, filename, symbol: "math", importName: "math" },
+  ] satisfies readonly CadSourceReference[],
+} as const;
