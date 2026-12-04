@@ -149,6 +149,9 @@ class Products:
 
 class Document:
     def __init__(self, design):
+        self._name = fixture.get(
+            "actualDocumentName", "Component profile"
+        )
         self._creation_id = fixture.get(
             "actualDocumentCreationId", "component-profile-doc"
         )
@@ -159,7 +162,7 @@ class Document:
     @property
     def name(self):
         events.append("doc.name")
-        return "Component profile"
+        return self._name
 
     @property
     def creationId(self):
