@@ -36,8 +36,10 @@ import { preparePinnedPython } from "../src/runtime/python";
 const hash = (value: string): string =>
   createHash("sha256").update(value).digest("hex");
 const python =
+  process.env["REFERENCE_TEST_PYTHON"] ??
+  process.env["FMCAD_REFERENCE_PYTHON"] ??
   process.env["FMCAD_PYTHON"] ??
-  "/tmp/opencode/reference-python-20261203/bin/python";
+  "python3";
 const entityStatsFixture = path.resolve(
   "tests/fixtures/cad-entity-stats-observed-fake-sdk.py"
 );
