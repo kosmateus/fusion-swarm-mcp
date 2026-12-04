@@ -254,6 +254,52 @@ test("sheet.bends selects and executes only the concrete recipe closure", async 
   }
 });
 
+test("sheet.bends detaches recipe typing sources from Caller and Native", async () => {
+  const detachedRuntime = createCadRuntime({
+    sourceRoot,
+    methods: [cadMethod],
+    detachTypeCheckSources: true,
+  });
+  const typingOnlyDeclarations = [
+    /class _SheetRecipeUnitsManager\b/,
+    /from typing import Protocol as _sheet_recipe_Protocol\b/,
+    /from collections\.abc import Callable as _sheet_recipe_Callable\b/,
+  ];
+
+  for (const [name, oracleCase] of Object.entries(oracle.cases)) {
+    const prepared = detachedRuntime.prepare({
+      operation: "sheet.bends",
+      data: oracleCase.input,
+      document,
+      requestId: `sheet-bends-detached-${name}`,
+    });
+    const caller = prepared.request.code;
+    const native = selectedNative(prepared);
+    const typeCheckPrelude = prepared.typeCheckPrelude;
+
+    for (const declaration of typingOnlyDeclarations) {
+      assert.doesNotMatch(caller, declaration, `${name}: Caller stays lean`);
+      assert.doesNotMatch(
+        native.code,
+        declaration,
+        `${name}: Native stays lean`
+      );
+    }
+
+    assert.ok(typeCheckPrelude, `${name}: host type-check prelude is present`);
+    for (const declaration of typingOnlyDeclarations) {
+      assert.match(
+        typeCheckPrelude,
+        declaration,
+        `${name}: host keeps declarations`
+      );
+    }
+
+    await checkAdmission(`${typeCheckPrelude}\n${caller}`);
+    await checkAdmission(native.admissionCode);
+  }
+});
+
 test("sheet.bends keeps required handlers and rejects overbuilt recipe roots", () => {
   const kCase = oracle.cases["k_only_negative"];
   assert.ok(kCase);
