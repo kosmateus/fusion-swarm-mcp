@@ -2,11 +2,22 @@ from typing import Protocol
 
 
 class _CadJointInspectContext(Protocol):
+    @property
+    def design(self) -> "adsk.fusion.Design": ...
+
+    @property
+    def root(self) -> "adsk.fusion.Component": ...
+
     def resolve(self, reference: object, /) -> object: ...
 
     def ref(self, entity: "adsk.core.Base", /) -> "JsonRecord": ...
 
     def assert_identity(self) -> None: ...
+
+
+class _CadJointInspectTokenContext(Protocol):
+    @property
+    def design(self) -> "adsk.fusion.Design": ...
 
 
 class _CadJointInspectBasicResolver(Protocol):
@@ -23,6 +34,102 @@ class _CadJointInspectQueryResolver(Protocol):
         kind: str | None = None,
         /
     ) -> "CadEntity": ...
+
+
+def _joint_inspect_validate(data: dict[str, object]) -> object:
+    if "schemaVersion" in data and (
+        type(data["schemaVersion"]) is not int or data["schemaVersion"] != 1
+    ):
+        raise ValueError("GM04 schemaVersion must be 1")
+    missing = {"joint"} - data.keys()
+    unsupported = data.keys() - {"joint"}
+    if missing or unsupported:
+        raise ValueError(
+            "Missing inputs: %s; unsupported inputs: %s"
+            % (sorted(missing), sorted(unsupported))
+        )
+    return data["joint"]
+
+
+def _joint_inspect_reference_kind(entity: object) -> str:
+    object_type = getattr(entity, "objectType", None)
+    if not isinstance(object_type, str):
+        return ""
+    name = object_type.split("::")[-1]
+    return {"Component": "component", "Occurrence": "occurrence"}.get(name, name)
+
+
+def _joint_inspect_resolve_token(
+    ctx: "_CadJointInspectTokenContext",
+    reference: object,
+) -> "CadEntity":
+    if not isinstance(reference, dict):
+        raise TypeError("Entity reference must be a token reference object")
+    reference_object = _cad_joint_motion_cast("JsonObject", reference)
+    token = _cad_joint_motion_cast("str", reference_object["token"])
+    reference_kind = _cad_joint_motion_cast(
+        "str | None", reference_object.get("kind")
+    )
+    candidates = ctx.design.findEntityByToken(token)
+    if reference_kind:
+        candidates = [
+            entity
+            for entity in candidates
+            if _joint_inspect_reference_kind(entity) == reference_kind
+        ]
+    return _cad_unique(candidates, "Entity token")
+
+
+def _joint_inspect_reference_owner(
+    entity: "adsk.core.Base",
+) -> "adsk.fusion.Component | None":
+    native = _cad_joint_motion_cast(
+        "adsk.core.Base", getattr(entity, "nativeObject", None) or entity
+    )
+    kind = _joint_inspect_reference_kind(native)
+    if kind == "component":
+        return _cad_joint_motion_cast("adsk.fusion.Component", native)
+    if kind == "occurrence":
+        return _cad_joint_motion_cast(
+            "adsk.fusion.Component | None", getattr(native, "component", None)
+        )
+    return _cad_joint_motion_cast(
+        "adsk.fusion.Component | None",
+        getattr(native, "parentComponent", None),
+    )
+
+
+def _joint_inspect_reference(
+    ctx: "_CadJointInspectContext", entity: "adsk.core.Base"
+) -> "JsonRecord":
+    if entity == ctx.root:
+        return {"kind": "component", "name": "root"}
+    kind = _joint_inspect_reference_kind(entity)
+    result: "JsonRecord" = {
+        "token": _cad_joint_motion_cast(
+            "str | None", getattr(entity, "entityToken", None)
+        ),
+        "kind": kind,
+        "name": _cad_joint_motion_cast("str | None", getattr(entity, "name", None)),
+    }
+    owner = _joint_inspect_reference_owner(entity)
+    if owner is not None and owner != entity:
+        result["component"] = ctx.ref(
+            _cad_joint_motion_cast("adsk.core.Base", owner)
+        )
+    occurrence = _cad_joint_motion_cast(
+        "adsk.fusion.Occurrence | None",
+        getattr(entity, "assemblyContext", None),
+    )
+    if occurrence is not None and kind != "occurrence":
+        result["occurrence"] = ctx.ref(
+            _cad_joint_motion_cast("adsk.core.Base", occurrence)
+        )
+    if kind == "occurrence":
+        result["path"] = _cad_joint_motion_cast(
+            "adsk.fusion.Occurrence", entity
+        ).fullPathName
+    return result
 
 
 def _joint_inspect_resolve_query(
@@ -84,21 +191,6 @@ class _CadJointInspectRotationLimits(Protocol):
 class _CadJointInspectSlideLimits(Protocol):
     @property
     def slideLimits(self) -> "_CadJointMotionLimitRead": ...
-
-
-def _joint_inspect_validate(data: dict[str, object]) -> object:
-    if "schemaVersion" in data and (
-        type(data["schemaVersion"]) is not int or data["schemaVersion"] != 1
-    ):
-        raise ValueError("GM04 schemaVersion must be 1")
-    missing = {"joint"} - data.keys()
-    unsupported = data.keys() - {"joint"}
-    if missing or unsupported:
-        raise ValueError(
-            "Missing inputs: %s; unsupported inputs: %s"
-            % (sorted(missing), sorted(unsupported))
-        )
-    return data["joint"]
 
 
 def _joint_inspect_observe_motion_type(

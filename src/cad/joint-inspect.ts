@@ -17,7 +17,6 @@ import { createCadRuntime } from "./compiler";
 import { reduceCadObservedAliasPrefix } from "./observed-alias-prefix";
 import {
   cadJointMotionDefinitions,
-  cadJointMotionReadRoots,
   cadJointMotionSources,
   cadJointMotionTypingSources,
   type CadJointMotionObservation,
@@ -50,6 +49,7 @@ type DocumentIdentity = { readonly name: string; readonly creationId: string };
 
 const operation = "joint.inspect";
 const filename = "src/cad/methods/joint-inspect.py";
+const jointInspectReferenceSerializer = "_joint_inspect_reference";
 
 const isRecord = (value: JsonValue): value is JsonRecord =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -84,6 +84,13 @@ const dimensionsByMotionType: Readonly<Record<string, readonly Axis[]>> = {
   CylindricalJointMotion: ["rotation", "slide"],
   RigidJointMotion: [],
 };
+
+const isUnscopedTokenReference = (reference: JsonValue): boolean =>
+  isRecord(reference) &&
+  typeof reference["token"] === "string" &&
+  !["path", "component", "occurrence", "query"].some((key) =>
+    Object.hasOwn(reference, key)
+  );
 
 const decodeObservation = (
   result: JsonValue,
@@ -140,6 +147,37 @@ const methodDefinitions: readonly CadSourceDefinition[] = [
     symbol: "_joint_inspect_validate",
     sourceId: "joint.inspect.validate",
     dependencies: [],
+  },
+  {
+    symbol: "_joint_inspect_reference_kind",
+    sourceId: "joint.inspect.reference-kind",
+    dependencies: [],
+  },
+  {
+    symbol: "_joint_inspect_resolve_token",
+    sourceId: "joint.inspect.resolve-token",
+    dependencies: [
+      { symbol: "_cad_joint_motion_cast" },
+      { symbol: "_cad_unique" },
+      { symbol: "_joint_inspect_reference_kind" },
+    ],
+  },
+  {
+    symbol: "_joint_inspect_reference_owner",
+    sourceId: "joint.inspect.reference-owner",
+    dependencies: [
+      { symbol: "_cad_joint_motion_cast" },
+      { symbol: "_joint_inspect_reference_kind" },
+    ],
+  },
+  {
+    symbol: "_joint_inspect_reference",
+    sourceId: "joint.inspect.reference",
+    dependencies: [
+      { symbol: "_cad_joint_motion_cast" },
+      { symbol: "_joint_inspect_reference_kind" },
+      { symbol: "_joint_inspect_reference_owner" },
+    ],
   },
   {
     symbol: "_joint_inspect_describe",
@@ -234,6 +272,7 @@ const methodTypingSources: readonly CadSourceReference[] = [
   },
   ...[
     "_CadJointInspectContext",
+    "_CadJointInspectTokenContext",
     "_CadJointInspectJoint",
     "_CadJointInspectRotationLimits",
     "_CadJointInspectSlideLimits",
@@ -303,8 +342,39 @@ const aliasGuardRoots = (snapshot: CadAliasSnapshot): readonly string[] => [
 ];
 
 const contextConstructionLines = (
-  basicPlan: CadBasicReferenceSourcePlan
+  reference: JsonValue,
+  basicPlan: CadBasicReferenceSourcePlan,
+  includeReferenceSerializer: boolean
 ): readonly string[] => {
+  if (isUnscopedTokenReference(reference))
+    return [
+      "class _JointInspectTokenContext:",
+      "    def __init__(self, doc: 'adsk.core.Document', design: 'adsk.fusion.Design') -> None:",
+      "        self.doc = doc",
+      "        self.design = design",
+      ...(includeReferenceSerializer
+        ? ["        self.root = design.rootComponent"]
+        : []),
+      "        self._document_creation_id = doc.creationId",
+      "",
+      "    def assert_identity(self) -> None:",
+      "        if not self.doc.isValid or self.doc.creationId != self._document_creation_id:",
+      "            raise RuntimeError('Pinned document identity changed during entity reference resolution')",
+      "        if self.design.parentDocument != self.doc:",
+      "            raise RuntimeError('Design no longer belongs to the pinned document')",
+      "",
+      "    def resolve(self, reference: object, /) -> 'CadEntity':",
+      "        return _joint_inspect_resolve_token(self, reference)",
+      ...(includeReferenceSerializer
+        ? [
+            "",
+            "    def ref(self, entity: 'adsk.core.Base') -> 'JsonRecord':",
+            "        return _joint_inspect_reference(self, entity)",
+          ]
+        : []),
+      "",
+      "ctx = _JointInspectTokenContext(doc, design)",
+    ];
   const contextSource = basicPlan.sources.find(
     ({ symbol }) => symbol === "CadContext"
   );
@@ -343,14 +413,37 @@ const selectedContext = (
   reference: JsonValue,
   snapshot: CadAliasSnapshot,
   includeReferenceSerializer: boolean
-): CadBasicReferenceSourcePlan =>
-  cadObservedBasicReferenceSourcePlan(
+): CadBasicReferenceSourcePlan => {
+  const plan = cadObservedBasicReferenceSourcePlan(
     reference,
     snapshot,
     cadEntityContextMethodProjection,
     undefined,
     includeReferenceSerializer
   );
+  const unscopedToken = isUnscopedTokenReference(reference);
+  const contextRoot = plan.roots.find(
+    (root) => root === "CadContext" || root === "_CadQueryContext"
+  );
+  if (!unscopedToken && !contextRoot)
+    throw new Error("joint.inspect requires a projected CadContext.");
+  const roots = unscopedToken
+    ? ["_joint_inspect_resolve_token"]
+    : plan.roots.filter((root) => root !== plan.referenceSerializerSymbol);
+  if (includeReferenceSerializer) roots.push(jointInspectReferenceSerializer);
+  return {
+    ...plan,
+    roots,
+    ...(unscopedToken
+      ? {
+          resolverSource: "",
+        }
+      : {}),
+    ...(includeReferenceSerializer
+      ? { referenceSerializerSymbol: jointInspectReferenceSerializer }
+      : {}),
+  };
+};
 
 const queryPlanSources = (
   reference: JsonValue,
@@ -432,7 +525,7 @@ const observationWrapper = (
     readonly rotationLimits: boolean;
   }
 ): string => {
-  const json = pythonValue({ joint: reference });
+  const json = pythonValue(reference);
   const doc = pythonValue(documentIdentity(root.input.document));
   const queryRoot = queryPlans.plans.length > 0;
   const resolverLines = queryRoot ? queryDispatchLines(queryPlans) : [];
@@ -461,12 +554,11 @@ const observationWrapper = (
     "    raise RuntimeError('Pinned document target changed')",
     ...(queryCode ? [queryCode] : []),
     basicPlan.resolverSource,
-    ...contextConstructionLines(basicPlan),
+    ...contextConstructionLines(reference, basicPlan, false),
     ...resolverLines,
     "ctx.assert_identity()",
     ...cadAliasObservationGuardLines(snapshot),
-    `data: dict[str, object] = _cad_cast("dict[str, object]", json.loads(${pythonString(json)}))`,
-    "joint_ref = _joint_inspect_validate(data)",
+    `joint_ref: object = _cad_joint_motion_cast("object", json.loads(${pythonString(json)}))`,
     `observation = ${observationValue}`,
     "ctx.assert_identity()",
     "print(json.dumps({'document': {'name': doc.name, 'creationId': doc.creationId}, 'observation': observation}, allow_nan=False))",
@@ -509,10 +601,21 @@ const finalWrapper = (
     });
   const valueLines = axes
     .filter((axis) => observation[`${axis}Value`])
-    .map(
-      (axis) =>
-        `joint_inspect_result[${pythonString(`${axis}Value`)}] = _cad_joint_motion_read_${axis}(ctx, joint_ref, expected_motion_type)`
-    );
+    .map((axis) => {
+      const protocol =
+        axis === "rotation"
+          ? "_CadJointMotionRotationRead"
+          : "_CadJointMotionSlideRead";
+      return [
+        `joint_inspect_${axis} = _cad_joint_motion_cast("${protocol}", motion)`,
+        `joint_inspect_result[${pythonString(`${axis}Value`)}] = joint_inspect_${axis}.${axis}Value`,
+      ].join("\n");
+    });
+  const limitsResultLines = axes.some((axis) => observation[`${axis}Limits`])
+    ? [
+        'limits_result = _cad_joint_motion_cast("dict[str, dict[str, float | bool | str]]", joint_inspect_result["limits"])',
+      ]
+    : [];
   const serializer = basicPlan.referenceSerializerSymbol;
   if (!serializer)
     throw new Error("joint.inspect requires reference serialization.");
@@ -524,17 +627,15 @@ const finalWrapper = (
     "    raise RuntimeError('Pinned document target changed')",
     ...(queryPlans.plans.length ? [queryPlans.code] : []),
     basicPlan.resolverSource,
-    ...contextConstructionLines(basicPlan),
+    ...contextConstructionLines(reference, basicPlan, true),
     ...(queryPlans.plans.length ? queryDispatchLines(queryPlans) : []),
     "ctx.assert_identity()",
     ...cadAliasObservationGuardLines(snapshot),
-    `data: dict[str, object] = _cad_cast("dict[str, object]", json.loads(${pythonString(pythonValue({ joint: reference }))}))`,
-    "joint_ref = _joint_inspect_validate(data)",
+    `joint_ref: object = _cad_joint_motion_cast("object", json.loads(${pythonString(pythonValue(reference))}))`,
     `expected_motion_type = ${pythonString(observation.motionType)}`,
     "joint, motion, joint_inspect_result = _joint_inspect_base(ctx, joint_ref, expected_motion_type)",
     ...axisGuards,
-    "limits_result: dict[str, dict[str, float | bool | str]] = {}",
-    'joint_inspect_result["limits"] = limits_result',
+    ...limitsResultLines,
     ...limitLines,
     'joint_inspect_result["units"] = "cm/rad"',
     'joint_inspect_result["parametricExpressions"] = False',
@@ -737,11 +838,7 @@ export const createCadObservedJointInspectPlanner = (
             options.sourceRoot,
             root,
             childIndex,
-            [
-              ...commonRoots,
-              "_joint_inspect_validate",
-              "_joint_inspect_observe_motion_type",
-            ],
+            [...commonRoots, "_joint_inspect_observe_motion_type"],
             definitions,
             sources,
             typingSources,
@@ -781,7 +878,6 @@ export const createCadObservedJointInspectPlanner = (
               : `_joint_inspect_observe_${axis}`;
           const roots = [
             ...commonRoots,
-            "_joint_inspect_validate",
             symbol,
             ...(priorRotation
               ? ["_cad_joint_motion_read_target", "_cad_joint_motion_type_name"]
@@ -847,7 +943,6 @@ export const createCadObservedJointInspectPlanner = (
         "_cad_document_cast",
         "_cad_document_design",
         "json",
-        "_joint_inspect_validate",
         "_joint_inspect_base",
         "_joint_inspect_describe",
         "_cad_joint_motion_read_target",
@@ -856,11 +951,6 @@ export const createCadObservedJointInspectPlanner = (
           axis === "rotation"
             ? "_joint_inspect_rotation_capabilities"
             : "_joint_inspect_slide_capabilities"
-        ),
-        ...axes.flatMap((axis) =>
-          observation[`${axis}Value`]
-            ? cadJointMotionReadRoots(observation, axis)
-            : []
         ),
         ...(axes.some((axis) => observation[`${axis}Limits`])
           ? ["_cad_joint_motion_limit_record", "_cad_joint_motion_cast"]

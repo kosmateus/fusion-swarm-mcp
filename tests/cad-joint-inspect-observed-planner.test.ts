@@ -221,11 +221,73 @@ const assertPayloadMinimum = (
     );
     assert.equal(
       code.includes(`def _cad_joint_motion_read_${axis}(`),
-      supported &&
-        new RegExp(`joint_inspect_result\\["${axis}Value"\\]`).test(code),
-      `${axis} value reader`
+      false,
+      `${axis} value reader is not duplicated`
     );
+    if (supported) {
+      assert.match(
+        code,
+        new RegExp(
+          `joint_inspect_result\\["${axis}Value"\\] = joint_inspect_${axis}\\.${axis}Value`
+        )
+      );
+    }
   }
+  assert.equal(
+    code.includes('joint_inspect_result["limits"] = limits_result'),
+    false
+  );
+  assert.equal(code.includes('"limits": {}'), true);
+  if (axes.length === 0) assert.equal(code.includes("limits_result"), false);
+};
+
+const isRecord = (
+  value: JsonValue | undefined
+): value is { readonly [key: string]: JsonValue } =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const assertTokenOnlyReferenceMinimum = (
+  code: string,
+  includeReferenceSerializer: boolean
+): void => {
+  for (const unnecessary of [
+    "class CadContext:",
+    "_cad_basic_reference_resolver",
+    "basic_reference_serializer",
+    "_joint_inspect_validate",
+    "_cad_basic_reference_scope",
+    "_cad_basic_reference_input",
+    "_cad_entity_proxy",
+    "_cad_require_result",
+    "_cad_owner",
+    "_CAD_KINDS",
+    "_cad_basic_reference_ref_full",
+    "parentSketch",
+    "_profile_selections",
+    "BRepBody",
+    "BRepFace",
+    "ConstructionPlane",
+    "ConstructionAxis",
+    "ConstructionPoint",
+    "track_reference_scope",
+    "required_kind",
+    "Reference kind conflicts with required kind",
+  ])
+    assert.equal(code.includes(unnecessary), false, unnecessary);
+  assert.match(code, /class _JointInspectTokenContext:/);
+  assert.match(code, /def _joint_inspect_resolve_token\(/);
+  assert.match(code, /findEntityByToken/);
+  assert.match(code, /_cad_unique\(/);
+  assert.match(code, /ctx\.assert_identity\(\)/);
+  assert.equal(
+    code.includes("def _joint_inspect_reference("),
+    includeReferenceSerializer
+  );
+  assert.equal(/^\s{4}def ref\(/m.test(code), includeReferenceSerializer);
+  assert.equal(
+    code.includes("self.root = design.rootComponent"),
+    includeReferenceSerializer
+  );
 };
 
 test("joint.inspect preserves staged behavior in the historical offline simulation", async () => {
@@ -343,6 +405,16 @@ test("joint.inspect plans from the independently read actual joint inputs and de
 
     for (const [index, observation] of observationValues.entries()) {
       assert.equal(step.kind, "observe");
+      const inputData = fixture.actualInput.data;
+      const reference = isRecord(inputData) ? inputData["joint"] : undefined;
+      if (
+        isRecord(reference) &&
+        typeof reference["token"] === "string" &&
+        !Object.hasOwn(reference, "path") &&
+        !Object.hasOwn(reference, "component") &&
+        !Object.hasOwn(reference, "occurrence")
+      )
+        assertTokenOnlyReferenceMinimum(step.prepared.request.code, false);
       assert.equal(
         step.prepared.request.requestId,
         cadObservedChildRequestId(root, index)
@@ -369,6 +441,16 @@ test("joint.inspect plans from the independently read actual joint inputs and de
     }
 
     assert.equal(step.kind, "execute");
+    const inputData = fixture.actualInput.data;
+    const reference = isRecord(inputData) ? inputData["joint"] : undefined;
+    if (
+      isRecord(reference) &&
+      typeof reference["token"] === "string" &&
+      !Object.hasOwn(reference, "path") &&
+      !Object.hasOwn(reference, "component") &&
+      !Object.hasOwn(reference, "occurrence")
+    )
+      assertTokenOnlyReferenceMinimum(step.prepared.request.code, true);
     assert.equal(
       step.prepared.request.requestId,
       cadObservedChildRequestId(root, observationValues.length)
