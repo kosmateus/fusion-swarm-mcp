@@ -336,7 +336,7 @@ export const cadMethod: CadMethodModule = {
   conditions: ({ document }) => documentPinPlan(document).conditions,
   definitions: [...cadDocumentPinDefinitions, ...sheetRecipeDefinitions],
   sources: [...cadDocumentPinSources, ...sheetRecipeSources],
-  typingSources: ({ data }) => {
+  typeCheckSources: ({ data }) => {
     const input = readInput(data);
     return [
       ...cadDocumentPinTypingSources,
