@@ -10,11 +10,21 @@ const methodDependencies: Readonly<
     { readonly members: readonly string[]; readonly sources: readonly string[] }
   >
 > = {
-  _expression: {
+  _expression_text: { members: [], sources: [] },
+  _expression_require_explicit_units: {
     members: [],
-    sources: ["_cad_cast", "re", "_CAD_UNITLESS", "math"],
+    sources: ["_cad_cast", "re"],
   },
-  length: { members: ["_expression"], sources: [] },
+  _expression_dimensional: {
+    members: ["_expression_text", "_expression_require_explicit_units"],
+    sources: ["_CAD_UNITLESS", "math"],
+  },
+  _expression: {
+    members: ["_expression_text", "_expression_require_explicit_units"],
+    sources: ["_CAD_UNITLESS", "math"],
+  },
+  length: { members: ["_expression_dimensional"], sources: [] },
+  angle: { members: ["_expression_dimensional"], sources: [] },
   point: { members: ["length"], sources: ["_cad_cast", "adsk"] },
 };
 
