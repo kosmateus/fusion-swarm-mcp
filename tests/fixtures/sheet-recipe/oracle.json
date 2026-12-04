@@ -1,0 +1,186 @@
+{
+  "source": {
+    "checkoutCommit": "c2cc5e6829d1bfae488d4dfe17c66fe2061f5563",
+    "catalogSha256": "e6e930b6323b13479d09277a81ed98c646a84caa2f0a30dafb5cf47da536d4da",
+    "adapterSha256": "814c6fbc15b8445bbac8c1c7968027802770c64b706984a757a27979f47e7e38",
+    "domainSha256": "f245d95375968a2642b8cd8f7d2d6a10c9a7d73b8856b50513bc7b387118a83a",
+    "oracle": "Exact read-only fmcad sheet.bends handler execution through tests/sheetmetal_test.py and fake Context; no Fusion SDK."
+  },
+  "cases": {
+    "k_only_negative": {
+      "input": {
+        "thickness": "1 mm",
+        "segments": [
+          { "type": "flat", "length": "20 mm" },
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "-90 deg",
+            "axis": "y",
+            "K": 0.5
+          },
+          { "type": "flat", "length": "20 mm" }
+        ]
+      },
+      "bendTable": [
+        {
+          "index": 1,
+          "type": "bend",
+          "radius": 0.2,
+          "angle": -1.5707963267948966,
+          "angleDeg": -90,
+          "axis": "y",
+          "K": 0.5,
+          "allowance": 0.39269908169872414,
+          "neutralRadius": 0.25,
+          "developedLength": 0.39269908169872414,
+          "direction": "down"
+        }
+      ],
+      "totalDevelopedLength": 4.392699081698725
+    },
+    "allowance_only_positive": {
+      "input": {
+        "thickness": "1 mm",
+        "segments": [
+          { "type": "flat", "length": "20 mm" },
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "90 deg",
+            "axis": "y",
+            "allowance": "3.9269908169872414 mm"
+          },
+          { "type": "flat", "length": "20 mm" }
+        ]
+      },
+      "bendTable": [
+        {
+          "index": 1,
+          "type": "bend",
+          "radius": 0.2,
+          "angle": 1.5707963267948966,
+          "angleDeg": 90,
+          "axis": "y",
+          "K": null,
+          "allowance": 0.39269908169872414,
+          "neutralRadius": 0.25,
+          "developedLength": 0.39269908169872414,
+          "direction": "up"
+        }
+      ],
+      "totalDevelopedLength": 4.392699081698725
+    },
+    "mixed": {
+      "input": {
+        "thickness": "1 mm",
+        "segments": [
+          { "type": "flat", "length": "20 mm" },
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "90 deg",
+            "axis": "y",
+            "K": 0.5
+          },
+          {
+            "type": "bend",
+            "radius": "1 mm",
+            "angle": "-1 rad",
+            "axis": "x",
+            "allowance": "1.5 mm"
+          }
+        ]
+      },
+      "bendTable": [
+        {
+          "index": 1,
+          "type": "bend",
+          "radius": 0.2,
+          "angle": 1.5707963267948966,
+          "angleDeg": 90,
+          "axis": "y",
+          "K": 0.5,
+          "allowance": 0.39269908169872414,
+          "neutralRadius": 0.25,
+          "developedLength": 0.39269908169872414,
+          "direction": "up"
+        },
+        {
+          "index": 2,
+          "type": "bend",
+          "radius": 0.1,
+          "angle": -1,
+          "angleDeg": -57.29577951308232,
+          "axis": "x",
+          "K": null,
+          "allowance": 0.15000000000000002,
+          "neutralRadius": 0.15000000000000002,
+          "developedLength": 0.15000000000000002,
+          "direction": "down"
+        }
+      ],
+      "totalDevelopedLength": 2.542699081698724,
+      "geometry": {
+        "formedCenterline": [
+          [0, 0, 0],
+          [2, 0, 0],
+          [2.25, 0, -0.24999999999999997],
+          [2.25, 0.06895465411977905, -0.12377935227881548]
+        ],
+        "formedMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [2, 0, 0],
+            "tangent": [1, 0, 0]
+          },
+          {
+            "index": 1,
+            "type": "bend",
+            "position": [2.25, 0, -0.24999999999999997],
+            "tangent": [6.123233995736766e-17, 0, -1],
+            "neutralRadius": 0.25,
+            "angle": 1.5707963267948966
+          },
+          {
+            "index": 2,
+            "type": "bend",
+            "position": [2.25, 0.06895465411977905, -0.12377935227881548],
+            "tangent": [
+              6.123233995736766e-17, -0.8414709848078965, -0.5403023058681398
+            ],
+            "neutralRadius": 0.15000000000000002,
+            "angle": -1
+          }
+        ],
+        "flatCenterline": [
+          [0, 0, 0],
+          [2, 0, 0],
+          [2.392699081698724, 0, 0],
+          [2.542699081698724, 0, 0]
+        ],
+        "flatMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [2, 0, 0],
+            "developedLength": null
+          },
+          {
+            "index": 1,
+            "type": "bend",
+            "position": [2.392699081698724, 0, 0],
+            "developedLength": 0.39269908169872414
+          },
+          {
+            "index": 2,
+            "type": "bend",
+            "position": [2.542699081698724, 0, 0],
+            "developedLength": 0.15000000000000002
+          }
+        ]
+      }
+    }
+  }
+}

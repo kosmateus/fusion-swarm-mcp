@@ -1,0 +1,38 @@
+{
+  "representation": "real section analysis",
+  "limitations": [
+    "If the Analyses folder is hidden, enable it in the browser to see this section."
+  ],
+  "createdRef": {
+    "token": "section-token",
+    "kind": "SectionAnalysis",
+    "name": "Cut"
+  },
+  "createOffset": {
+    "expression": "-2 mm",
+    "centimeters": -0.2
+  },
+  "createPreviousVisibility": {
+    "section": false,
+    "analyses": false
+  },
+  "createIsVisible": false,
+  "helper": {
+    "representation": "construction plane helper, NOT a clipping section",
+    "entity": {
+      "ref": {
+        "token": "helper-token",
+        "kind": "ConstructionPlane",
+        "name": "Helper"
+      }
+    }
+  },
+  "helperRequest": {
+    "name": "Helper",
+    "plane": {
+      "kind": "face",
+      "token": "planar-face-token"
+    },
+    "offset": "-2 mm"
+  }
+}

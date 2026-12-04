@@ -1,0 +1,495 @@
+{
+  "source": {
+    "checkoutCommit": "c2cc5e6829d1bfae488d4dfe17c66fe2061f5563",
+    "catalogSha256": "e6e930b6323b13479d09277a81ed98c646a84caa2f0a30dafb5cf47da536d4da",
+    "adapterSha256": "814c6fbc15b8445bbac8c1c7968027802770c64b706984a757a27979f47e7e38",
+    "domainSha256": "f245d95375968a2642b8cd8f7d2d6a10c9a7d73b8856b50513bc7b387118a83a",
+    "oracle": "Read-only sheet.bends runtime handler execution through fmcad/tests/sheetmetal_test.py and fake context; no Fusion SDK."
+  },
+  "cases": {
+    "k_only_negative": {
+      "input": {
+        "schemaVersion": 1,
+        "thickness": "1 mm",
+        "segments": [
+          {
+            "type": "flat",
+            "length": "20 mm"
+          },
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "-90 deg",
+            "axis": "y",
+            "K": 0.5
+          },
+          {
+            "type": "flat",
+            "length": "20 mm"
+          }
+        ]
+      },
+      "result": {
+        "schemaVersion": 1,
+        "operation": "sheet.bends",
+        "documentIdentity": {
+          "name": "Bend oracle fixture"
+        },
+        "units": {
+          "length": "cm",
+          "angle": "deg"
+        },
+        "frame": {
+          "space": "component",
+          "component": {
+            "kind": "component",
+            "name": "root"
+          }
+        },
+        "associativity": "snapshot",
+        "warnings": [],
+        "method": "GM32 local external sheet-metal recipe evaluation",
+        "limitations": [
+          "Bend allowances are never guessed: every bend must declare a K-factor or an explicit allowance.",
+          "This is an explicit external recipe; the public native flat-pattern API is a gated availability and is reported blocked when requested, never faked as a static solid.",
+          "An arbitrary solid body is not unfolded as sheet metal; a folded PCB (FPC) is not sheet metal and is not unfolded here.",
+          "Flat-pattern export (DXF/SVG) is a documented gap and is not produced."
+        ],
+        "provenance": {
+          "requirement": "GM32",
+          "source": "docs/SHEET_METAL.md"
+        },
+        "affected": [],
+        "bendTable": [
+          {
+            "index": 1,
+            "type": "bend",
+            "radius": 0.2,
+            "angle": -1.5707963267948966,
+            "angleDeg": -90.0,
+            "axis": "y",
+            "K": 0.5,
+            "allowance": 0.39269908169872414,
+            "neutralRadius": 0.25,
+            "developedLength": 0.39269908169872414,
+            "direction": "down"
+          }
+        ],
+        "bendCount": 1,
+        "thickness": 0.1,
+        "totalDevelopedLength": 4.392699081698725,
+        "fixedFace": null,
+        "reliefs": [],
+        "grain": null,
+        "process": null,
+        "status": "pass",
+        "success": true
+      }
+    },
+    "allowance_only_positive": {
+      "input": {
+        "schemaVersion": 1,
+        "thickness": "1 mm",
+        "segments": [
+          {
+            "type": "flat",
+            "length": "20 mm"
+          },
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "90 deg",
+            "axis": "y",
+            "allowance": "3.9269908169872414 mm"
+          },
+          {
+            "type": "flat",
+            "length": "20 mm"
+          }
+        ]
+      },
+      "result": {
+        "schemaVersion": 1,
+        "operation": "sheet.bends",
+        "documentIdentity": {
+          "name": "Bend oracle fixture"
+        },
+        "units": {
+          "length": "cm",
+          "angle": "deg"
+        },
+        "frame": {
+          "space": "component",
+          "component": {
+            "kind": "component",
+            "name": "root"
+          }
+        },
+        "associativity": "snapshot",
+        "warnings": [],
+        "method": "GM32 local external sheet-metal recipe evaluation",
+        "limitations": [
+          "Bend allowances are never guessed: every bend must declare a K-factor or an explicit allowance.",
+          "This is an explicit external recipe; the public native flat-pattern API is a gated availability and is reported blocked when requested, never faked as a static solid.",
+          "An arbitrary solid body is not unfolded as sheet metal; a folded PCB (FPC) is not sheet metal and is not unfolded here.",
+          "Flat-pattern export (DXF/SVG) is a documented gap and is not produced."
+        ],
+        "provenance": {
+          "requirement": "GM32",
+          "source": "docs/SHEET_METAL.md"
+        },
+        "affected": [],
+        "bendTable": [
+          {
+            "index": 1,
+            "type": "bend",
+            "radius": 0.2,
+            "angle": 1.5707963267948966,
+            "angleDeg": 90.0,
+            "axis": "y",
+            "K": null,
+            "allowance": 0.39269908169872414,
+            "neutralRadius": 0.25,
+            "developedLength": 0.39269908169872414,
+            "direction": "up"
+          }
+        ],
+        "bendCount": 1,
+        "thickness": 0.1,
+        "totalDevelopedLength": 4.392699081698725,
+        "fixedFace": null,
+        "reliefs": [],
+        "grain": null,
+        "process": null,
+        "status": "pass",
+        "success": true
+      }
+    },
+    "mixed": {
+      "input": {
+        "schemaVersion": 1,
+        "thickness": "1 mm",
+        "segments": [
+          {
+            "type": "flat",
+            "length": "20 mm"
+          },
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "90 deg",
+            "axis": "y",
+            "K": 0.5
+          },
+          {
+            "type": "bend",
+            "radius": "1 mm",
+            "angle": "-1 rad",
+            "axis": "x",
+            "allowance": "1.5 mm"
+          }
+        ],
+        "fixedFace": "inside",
+        "reliefs": [
+          {
+            "type": "rectangular",
+            "width": "1 mm"
+          }
+        ],
+        "grain": "x",
+        "process": {
+          "name": "air-bend"
+        }
+      },
+      "result": {
+        "schemaVersion": 1,
+        "operation": "sheet.bends",
+        "documentIdentity": {
+          "name": "Bend oracle fixture"
+        },
+        "units": {
+          "length": "cm",
+          "angle": "deg"
+        },
+        "frame": {
+          "space": "component",
+          "component": {
+            "kind": "component",
+            "name": "root"
+          }
+        },
+        "associativity": "snapshot",
+        "warnings": [],
+        "method": "GM32 local external sheet-metal recipe evaluation",
+        "limitations": [
+          "Bend allowances are never guessed: every bend must declare a K-factor or an explicit allowance.",
+          "This is an explicit external recipe; the public native flat-pattern API is a gated availability and is reported blocked when requested, never faked as a static solid.",
+          "An arbitrary solid body is not unfolded as sheet metal; a folded PCB (FPC) is not sheet metal and is not unfolded here.",
+          "Flat-pattern export (DXF/SVG) is a documented gap and is not produced."
+        ],
+        "provenance": {
+          "requirement": "GM32",
+          "source": "docs/SHEET_METAL.md"
+        },
+        "affected": [],
+        "bendTable": [
+          {
+            "index": 1,
+            "type": "bend",
+            "radius": 0.2,
+            "angle": 1.5707963267948966,
+            "angleDeg": 90.0,
+            "axis": "y",
+            "K": 0.5,
+            "allowance": 0.39269908169872414,
+            "neutralRadius": 0.25,
+            "developedLength": 0.39269908169872414,
+            "direction": "up"
+          },
+          {
+            "index": 2,
+            "type": "bend",
+            "radius": 0.1,
+            "angle": -1.0,
+            "angleDeg": -57.29577951308232,
+            "axis": "x",
+            "K": null,
+            "allowance": 0.15000000000000002,
+            "neutralRadius": 0.15000000000000002,
+            "developedLength": 0.15000000000000002,
+            "direction": "down"
+          }
+        ],
+        "bendCount": 2,
+        "thickness": 0.1,
+        "totalDevelopedLength": 2.542699081698724,
+        "fixedFace": "inside",
+        "reliefs": [
+          {
+            "type": "rectangular",
+            "width": "1 mm"
+          }
+        ],
+        "grain": "x",
+        "process": {
+          "name": "air-bend"
+        },
+        "status": "pass",
+        "success": true
+      }
+    },
+    "flat_only": {
+      "input": {
+        "schemaVersion": 1,
+        "thickness": "1 mm",
+        "segments": [
+          {
+            "type": "flat",
+            "length": "20 mm"
+          }
+        ]
+      },
+      "result": {
+        "schemaVersion": 1,
+        "operation": "sheet.bends",
+        "documentIdentity": {
+          "name": "Bend oracle fixture"
+        },
+        "units": {
+          "length": "cm",
+          "angle": "deg"
+        },
+        "frame": {
+          "space": "component",
+          "component": {
+            "kind": "component",
+            "name": "root"
+          }
+        },
+        "associativity": "snapshot",
+        "warnings": [],
+        "method": "GM32 local external sheet-metal recipe evaluation",
+        "limitations": [
+          "Bend allowances are never guessed: every bend must declare a K-factor or an explicit allowance.",
+          "This is an explicit external recipe; the public native flat-pattern API is a gated availability and is reported blocked when requested, never faked as a static solid.",
+          "An arbitrary solid body is not unfolded as sheet metal; a folded PCB (FPC) is not sheet metal and is not unfolded here.",
+          "Flat-pattern export (DXF/SVG) is a documented gap and is not produced."
+        ],
+        "provenance": {
+          "requirement": "GM32",
+          "source": "docs/SHEET_METAL.md"
+        },
+        "affected": [],
+        "bendTable": [],
+        "bendCount": 0,
+        "thickness": 0.1,
+        "totalDevelopedLength": 2.0,
+        "fixedFace": null,
+        "reliefs": [],
+        "grain": null,
+        "process": null,
+        "status": "pass",
+        "success": true
+      }
+    },
+    "bend_only_k": {
+      "input": {
+        "schemaVersion": 1,
+        "thickness": "1 mm",
+        "segments": [
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "90 deg",
+            "K": 0.5
+          }
+        ]
+      },
+      "result": {
+        "schemaVersion": 1,
+        "operation": "sheet.bends",
+        "documentIdentity": {
+          "name": "Bend oracle fixture"
+        },
+        "units": {
+          "length": "cm",
+          "angle": "deg"
+        },
+        "frame": {
+          "space": "component",
+          "component": {
+            "kind": "component",
+            "name": "root"
+          }
+        },
+        "associativity": "snapshot",
+        "warnings": [],
+        "method": "GM32 local external sheet-metal recipe evaluation",
+        "limitations": [
+          "Bend allowances are never guessed: every bend must declare a K-factor or an explicit allowance.",
+          "This is an explicit external recipe; the public native flat-pattern API is a gated availability and is reported blocked when requested, never faked as a static solid.",
+          "An arbitrary solid body is not unfolded as sheet metal; a folded PCB (FPC) is not sheet metal and is not unfolded here.",
+          "Flat-pattern export (DXF/SVG) is a documented gap and is not produced."
+        ],
+        "provenance": {
+          "requirement": "GM32",
+          "source": "docs/SHEET_METAL.md"
+        },
+        "affected": [],
+        "bendTable": [
+          {
+            "index": 0,
+            "type": "bend",
+            "radius": 0.2,
+            "angle": 1.5707963267948966,
+            "angleDeg": 90.0,
+            "axis": "y",
+            "K": 0.5,
+            "allowance": 0.39269908169872414,
+            "neutralRadius": 0.25,
+            "developedLength": 0.39269908169872414,
+            "direction": "up"
+          }
+        ],
+        "bendCount": 1,
+        "thickness": 0.1,
+        "totalDevelopedLength": 0.39269908169872414,
+        "fixedFace": null,
+        "reliefs": [],
+        "grain": null,
+        "process": null,
+        "status": "pass",
+        "success": true
+      }
+    },
+    "bend_only_mixed": {
+      "input": {
+        "schemaVersion": 1,
+        "thickness": "1 mm",
+        "segments": [
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "90 deg",
+            "K": 0.5
+          },
+          {
+            "type": "bend",
+            "radius": "1 mm",
+            "angle": "-1 rad",
+            "allowance": "1.5 mm"
+          }
+        ]
+      },
+      "result": {
+        "schemaVersion": 1,
+        "operation": "sheet.bends",
+        "documentIdentity": {
+          "name": "Bend oracle fixture"
+        },
+        "units": {
+          "length": "cm",
+          "angle": "deg"
+        },
+        "frame": {
+          "space": "component",
+          "component": {
+            "kind": "component",
+            "name": "root"
+          }
+        },
+        "associativity": "snapshot",
+        "warnings": [],
+        "method": "GM32 local external sheet-metal recipe evaluation",
+        "limitations": [
+          "Bend allowances are never guessed: every bend must declare a K-factor or an explicit allowance.",
+          "This is an explicit external recipe; the public native flat-pattern API is a gated availability and is reported blocked when requested, never faked as a static solid.",
+          "An arbitrary solid body is not unfolded as sheet metal; a folded PCB (FPC) is not sheet metal and is not unfolded here.",
+          "Flat-pattern export (DXF/SVG) is a documented gap and is not produced."
+        ],
+        "provenance": {
+          "requirement": "GM32",
+          "source": "docs/SHEET_METAL.md"
+        },
+        "affected": [],
+        "bendTable": [
+          {
+            "index": 0,
+            "type": "bend",
+            "radius": 0.2,
+            "angle": 1.5707963267948966,
+            "angleDeg": 90.0,
+            "axis": "y",
+            "K": 0.5,
+            "allowance": 0.39269908169872414,
+            "neutralRadius": 0.25,
+            "developedLength": 0.39269908169872414,
+            "direction": "up"
+          },
+          {
+            "index": 1,
+            "type": "bend",
+            "radius": 0.1,
+            "angle": -1.0,
+            "angleDeg": -57.29577951308232,
+            "axis": "y",
+            "K": null,
+            "allowance": 0.15000000000000002,
+            "neutralRadius": 0.15000000000000002,
+            "developedLength": 0.15000000000000002,
+            "direction": "down"
+          }
+        ],
+        "bendCount": 2,
+        "thickness": 0.1,
+        "totalDevelopedLength": 0.5426990816987242,
+        "fixedFace": null,
+        "reliefs": [],
+        "grain": null,
+        "process": null,
+        "status": "pass",
+        "success": true
+      }
+    }
+  }
+}

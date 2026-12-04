@@ -1,0 +1,123 @@
+{
+  "runtimeCommit": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+  "runtimePath": "assets/cad/core.py",
+  "runtimeSha256": "35cd446efe4c9d7921972b88a84aa412673c87771291b79381165afba9197014",
+  "compilerBase": "2970166763408db5c9ade33b72f605ac2e46f475",
+  "operation": "entity.list",
+  "input": { "kind": "body" },
+  "cases": [
+    {
+      "name": "root native body uses canonical CadContext.describe fields",
+      "bodies": [
+        {
+          "entityToken": "body-token-a",
+          "name": "Body A",
+          "isValid": true,
+          "isVisible": true,
+          "isSolid": true,
+          "boundingBox": {
+            "min": [-1, 0, 2],
+            "max": [3, 4, 5]
+          },
+          "area": 22,
+          "volume": 6
+        },
+        {
+          "entityToken": "body-token-b",
+          "name": "Body B",
+          "isValid": true,
+          "isVisible": false,
+          "isSolid": false,
+          "boundingBox": {
+            "min": [0, 0, 0],
+            "max": [1, 2, 3]
+          },
+          "area": 7,
+          "volume": 0
+        }
+      ],
+      "result": {
+        "entities": [
+          {
+            "token": "body-token-a",
+            "kind": "body",
+            "name": "Body A",
+            "component": { "kind": "component", "name": "root" },
+            "objectType": "adsk::fusion::BRepBody",
+            "isValid": true,
+            "isVisible": true,
+            "isSolid": true,
+            "boundingBox": {
+              "min": [-1, 0, 2],
+              "max": [3, 4, 5],
+              "units": "cm"
+            },
+            "area": { "value": 22, "units": "cm^2" },
+            "volume": { "value": 6, "units": "cm^3" }
+          },
+          {
+            "token": "body-token-b",
+            "kind": "body",
+            "name": "Body B",
+            "component": { "kind": "component", "name": "root" },
+            "objectType": "adsk::fusion::BRepBody",
+            "isValid": true,
+            "isVisible": false,
+            "isSolid": false,
+            "boundingBox": {
+              "min": [0, 0, 0],
+              "max": [1, 2, 3],
+              "units": "cm"
+            },
+            "area": { "value": 7, "units": "cm^2" },
+            "volume": { "value": 0, "units": "cm^3" }
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid root body is described instead of rejected",
+      "bodies": [
+        {
+          "entityToken": "body-token-invalid",
+          "name": "Invalid Body",
+          "isValid": false,
+          "isVisible": false,
+          "isSolid": true,
+          "boundingBox": {
+            "min": [0, 0, 0],
+            "max": [1, 1, 1]
+          },
+          "area": 1,
+          "volume": 1
+        }
+      ],
+      "result": {
+        "entities": [
+          {
+            "token": "body-token-invalid",
+            "kind": "body",
+            "name": "Invalid Body",
+            "component": { "kind": "component", "name": "root" },
+            "objectType": "adsk::fusion::BRepBody",
+            "isValid": false,
+            "isVisible": false,
+            "isSolid": true,
+            "boundingBox": {
+              "min": [0, 0, 0],
+              "max": [1, 1, 1],
+              "units": "cm"
+            },
+            "area": { "value": 1, "units": "cm^2" },
+            "volume": { "value": 1, "units": "cm^3" }
+          }
+        ]
+      }
+    },
+    {
+      "name": "empty native body collection still returns an empty result",
+      "bodies": [],
+      "result": { "entities": [] }
+    }
+  ]
+}

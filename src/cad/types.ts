@@ -34,6 +34,8 @@ export interface CadSourceReference {
   readonly nullArguments?: readonly string[];
   readonly members?: readonly string[];
   readonly typingMembers?: readonly string[];
+  readonly typeOnlyClassName?: string;
+  readonly typeOnlyProtocol?: boolean;
   readonly bindings?: Readonly<Record<string, Readonly<Record<string, null>>>>;
   /** Explicit type-variable specialization; runtime statements are unchanged. */
   readonly annotationBindings?: readonly {
@@ -67,6 +69,9 @@ export interface CadMethodModule {
     | ((input: CadMethodBuildInput) => Readonly<Record<string, boolean>>);
   readonly definitions: readonly CadSourceDefinition[];
   readonly sources: readonly CadSourceReference[];
+  readonly selectSourcePlan?: (
+    input: CadMethodBuildInput
+  ) => Pick<CadSourcePlan, "definitions" | "sources">;
   readonly typingSources?:
     | readonly CadSourceReference[]
     | ((input: CadMethodBuildInput) => readonly CadSourceReference[]);
@@ -79,7 +84,11 @@ export interface CadMethodModule {
 /** A method whose request-dependent roots and conditions are already resolved. */
 export type CadSourcePlan = Omit<
   CadMethodModule,
-  "conditions" | "roots" | "typingSources" | "typeCheckSources"
+  | "conditions"
+  | "roots"
+  | "selectSourcePlan"
+  | "typingSources"
+  | "typeCheckSources"
 > & {
   readonly roots: readonly string[];
   readonly conditions: Readonly<Record<string, boolean>>;
