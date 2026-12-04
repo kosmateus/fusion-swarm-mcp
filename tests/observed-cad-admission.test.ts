@@ -528,7 +528,7 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
     admissionOrder.push("decodeExecuteRequest");
     const decoded = decodeExecuteRequest(request);
     admissionOrder.push("resolveAdmissionContext");
-    const context = await observed.resolveAdmissionContext({
+    const context = await currentObserved().resolveAdmissionContext({
       jobId: "observed-cad-admission-native-test",
       request: decoded,
       hashes: {
@@ -574,11 +574,20 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
       if (!observed) throw new Error("Observed admission is not initialized");
       switch (message.method) {
         case "cad-submit":
-          return observed.submitOperation(message.clientId, message.input);
+          return currentObserved().submitOperation(
+            message.clientId,
+            message.input
+          );
         case "get":
-          return observed.get(message.clientId, message.input.requestId);
+          return currentObserved().get(
+            message.clientId,
+            message.input.requestId
+          );
         case "cancel":
-          return observed.cancel(message.clientId, message.input.requestId);
+          return currentObserved().cancel(
+            message.clientId,
+            message.input.requestId
+          );
         case "submit":
           return assert.fail("Source-free client attempted raw submit");
         case "discover-open-documents":
