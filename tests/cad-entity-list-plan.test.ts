@@ -90,21 +90,14 @@ const scopeMethod: CadMethodModule = {
     const scope = cadEntityListObservedScopeReferences(buildInput)[0];
     if (!scope)
       throw new Error("The fixture requires a component scope reference");
-    const serializer = plan.basic.referenceSerializerSymbol;
     return [
       "import adsk.core",
       plan.basic.resolverSource,
-      ...(serializer === undefined
-        ? []
-        : [
-            'def _fixture_reference_unavailable(_ctx: "CadContext", _entity: "adsk.core.Base") -> "JsonRecord":',
-            "    return {}",
-          ]),
+      'def _fixture_reference_unavailable(_ctx: "CadContext", _entity: "adsk.core.Base") -> "JsonRecord":',
+      "    return {}",
       'doc = _cad_cast("adsk.core.Document", globals()["__swarm_document__"])',
       'design = _cad_cast("adsk.fusion.Design", None)',
-      `ctx = CadContext(doc, design, _cad_basic_reference_resolver, ${
-        serializer === undefined ? "" : "_fixture_reference_unavailable, "
-      }${plan.basic.aliasSnapshotExpression ?? "{}"})`,
+      `ctx = CadContext(doc, design, _cad_basic_reference_resolver, _fixture_reference_unavailable, ${plan.basic.aliasSnapshotExpression ?? "{}"})`,
       `component = _cad_basic_reference_resolver(ctx, ${JSON.stringify(scope.reference)}, "component")`,
       "print(None)",
       "",
