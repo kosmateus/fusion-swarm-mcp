@@ -381,6 +381,12 @@ const usesAngle = (plan: ReturnType<typeof cadReferenceQueryPlan>): boolean =>
 const usesPoint = (plan: ReturnType<typeof cadReferenceQueryPlan>): boolean =>
   plan.filterKeys.includes("position");
 
+const observedContextConstructorBindings = {
+  basic_reference_serializer: null,
+  basic_reference_aliases: null,
+  track_profile_selections: null,
+} as const;
+
 const queryCodeFor = (
   plan: ReturnType<typeof cadReferenceQueryPlan>
 ): string => {
@@ -401,7 +407,10 @@ const contextPlanFor = (plan: ReturnType<typeof cadReferenceQueryPlan>) => {
   if (usesLength(plan)) members.add("length");
   if (usesAngle(plan)) members.add("angle");
   if (usesPoint(plan)) members.add("point");
-  return cadEntityContextMethodProjection([...members]);
+  return cadEntityContextMethodProjection(
+    [...members],
+    observedContextConstructorBindings
+  );
 };
 
 const contextLines = (
@@ -410,12 +419,7 @@ const contextLines = (
   const className = projection.roots.includes("_CadQueryContext")
     ? "_CadQueryContext"
     : "CadContext";
-  return [
-    `ctx = ${className}(`,
-    "    doc, design,",
-    "    lambda _ctx, _entity: {},",
-    ")",
-  ];
+  return [`ctx = ${className}(doc, design)`];
 };
 
 const queryRunnerCapture = (
@@ -623,8 +627,6 @@ const buildBodyWrapper = (args: {
     'doc = _cad_document_cast("adsk.core.Document", doc)',
     "design = _cad_document_design(doc)",
     ...constants,
-    "def _entity_stats_unavailable_reference(ctx: '_CadRootBodyContext', ref: object, required_kind: str | None) -> 'adsk.core.Base':",
-    "    raise ValueError('Observed entity.stats body planner does not resolve reference values')",
     queryCode,
     "ctx = _cad_entity_root_body_context(doc, design)",
     "setattr(ctx, 'component', ctx.root)",

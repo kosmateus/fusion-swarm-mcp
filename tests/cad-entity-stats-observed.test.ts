@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
-import type { JsonValue } from "../src/contracts";
+import type { ExecuteRequest, JsonValue } from "../src/contracts";
 import {
   cadObservedChildRequestId,
   type CadObservedRoot,
@@ -13,6 +13,7 @@ import { createCadObservedEntityStatsPlanner } from "../src/cad/observed-entity-
 import { cadMethod } from "../src/cad/methods/entity-stats";
 import { capabilityInventory } from "../src/catalog/inventory";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const python =
   process.env["FMCAD_PYTHON"] ??
@@ -104,6 +105,129 @@ const inspectPreparedPayload = (
     typeAliases: string[];
     typeVariables: string[];
   };
+};
+
+type ContextConstructorSummary = {
+  args: string[];
+  targets: string[];
+  branches: string[];
+  lambdas: string[];
+  calls: string[];
+  functions: string[];
+};
+
+const inspectPreparedContextPayload = (
+  request: ExecuteRequest
+): {
+  caller: ContextConstructorSummary;
+  nativeCaller: ContextConstructorSummary;
+} => {
+  const native = preparePinnedPython(
+    request.code,
+    request.document,
+    request.resultMode,
+    request.activateDocument,
+    request.documentBinding
+  );
+  assert.equal(
+    native.sourceHash,
+    createHash("sha256").update(request.code, "utf8").digest("hex")
+  );
+  assert.equal(
+    native.wireHash,
+    createHash("sha256").update(native.code, "utf8").digest("hex")
+  );
+  const result = spawnSync(
+    python,
+    [
+      "-I",
+      "-S",
+      "-c",
+      [
+        "import ast, json, sys",
+        "wire = json.loads(sys.stdin.read())",
+        "native_tree = ast.parse(wire['native'])",
+        "compile_call = next(node for node in ast.walk(native_tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'compile' and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) and node.args[1].value == '<swarm-caller>')",
+        "native_caller = ast.literal_eval(compile_call.args[0])",
+        "def inspect(source):",
+        "    tree = ast.parse(source)",
+        "    context = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'CadContext')",
+        "    init = next(node for node in context.body if isinstance(node, ast.FunctionDef) and node.name == '__init__')",
+        "    args = [argument.arg for argument in init.args.posonlyargs + init.args.args if argument.arg != 'self']",
+        "    targets = sorted(ast.unparse(target) for node in ast.walk(init) if isinstance(node, ast.Assign) for target in node.targets)",
+        "    targets += sorted(ast.unparse(node.target) for node in ast.walk(init) if isinstance(node, ast.AnnAssign))",
+        "    branches = sorted(ast.unparse(node.test) for node in ast.walk(init) if isinstance(node, ast.If))",
+        "    lambdas = sorted(ast.unparse(node) for node in ast.walk(tree) if isinstance(node, ast.Lambda))",
+        "    calls = sorted(ast.unparse(node) for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ('CadContext', '_CadQueryContext'))",
+        "    functions = sorted(node.name for node in tree.body if isinstance(node, ast.FunctionDef))",
+        "    return {'args': args, 'targets': sorted(targets), 'branches': branches, 'lambdas': lambdas, 'calls': calls, 'functions': functions}",
+        "print(json.dumps({'callerMatchesNative': native_caller == wire['caller'], 'caller': inspect(wire['caller']), 'nativeCaller': inspect(native_caller)}))",
+      ].join("\n"),
+    ],
+    {
+      encoding: "utf8",
+      input: JSON.stringify({ caller: request.code, native: native.code }),
+    }
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  const inspected = JSON.parse(result.stdout) as {
+    callerMatchesNative: boolean;
+    caller: ContextConstructorSummary;
+    nativeCaller: ContextConstructorSummary;
+  };
+  assert.equal(inspected.callerMatchesNative, true);
+  assert.deepEqual(inspected.nativeCaller, inspected.caller);
+  return {
+    caller: inspected.caller,
+    nativeCaller: inspected.nativeCaller,
+  };
+};
+
+const assertContextCallbacksOmitted = (request: ExecuteRequest): void => {
+  const inspected = inspectPreparedContextPayload(request);
+  for (const { args, targets, branches, lambdas, calls, functions } of [
+    inspected.caller,
+    inspected.nativeCaller,
+  ]) {
+    assert.deepEqual(
+      {
+        args,
+        targets,
+        branches,
+        lambdas,
+        calls,
+        hasUnavailableResolver: functions.includes(
+          "_entity_stats_unavailable_reference"
+        ),
+      },
+      {
+        args: ["doc", "design", "track_reference_scope"],
+        targets: [
+          "self._document_creation_id",
+          "self.component",
+          "self.design",
+          "self.doc",
+          "self.occurrence",
+          "self.root",
+        ],
+        branches: [
+          "track_reference_scope is not None and track_reference_scope",
+        ],
+        lambdas: [],
+        calls: ["_CadQueryContext(doc, design)"],
+        hasUnavailableResolver: false,
+      }
+    );
+  }
+  assert.doesNotMatch(
+    request.code,
+    /basic_reference_(?:resolver|serializer|aliases)/
+  );
+  assert.doesNotMatch(
+    request.code,
+    /track_profile_selections|_profile_selections/
+  );
 };
 
 const jsonResult = (stdout: string): JsonValue => ({
@@ -212,6 +336,10 @@ test("body continuation uses the native snapshot and matches the canonical query
   });
   const query = planner.next(root, []);
   assert.equal(query.kind, "observe");
+  assert.doesNotMatch(
+    query.prepared.request.code,
+    /_entity_stats_unavailable_reference/
+  );
   assert.equal(
     query.prepared.request.requestId,
     cadObservedChildRequestId(root, 0)
@@ -435,6 +563,7 @@ test("observed edge stages select count/filter/geometry sources for concrete inp
   const observation = planner.next(root, []);
   assert.equal(observation.kind, "observe");
   const observeCode = observation.prepared.request.code;
+  assertContextCallbacksOmitted(observation.prepared.request);
   assert.match(observeCode, /def _reference_query_topology_candidates\(/);
   assert.match(observeCode, /def _reference_query_filter_length_reasons\(/);
   assert.match(observeCode, /def _entity_count_interval_min\(/);
@@ -442,7 +571,7 @@ test("observed edge stages select count/filter/geometry sources for concrete inp
   assert.doesNotMatch(observeCode, /def _entity_resolve_reference_impl\(/);
   assert.doesNotMatch(observeCode, /_entity_stats_unavailable_reference/);
   assert.doesNotMatch(observeCode, /self\._basic_reference_resolver\s*=/);
-  assert.match(observeCode, /doc, design,\s+lambda _ctx, _entity: \{\}/);
+  assert.match(observeCode, /ctx = _CadQueryContext\(doc, design\)/);
   assert.doesNotMatch(
     observeCode,
     /def _reference_query_filter_radius_reasons\(/
@@ -484,6 +613,7 @@ test("observed edge stages select count/filter/geometry sources for concrete inp
     cadObservedChildRequestId(root, 1)
   );
   const geometryCode = geometry.prepared.request.code;
+  assertContextCallbacksOmitted(geometry.prepared.request);
   assert.match(geometryCode, /def _cad_entity_arc_geometry_snapshot\(/);
   assert.doesNotMatch(geometryCode, /def _entity_statistics\(/);
   assert.doesNotMatch(geometryCode, /def _entity_stat_area\(/);
@@ -495,6 +625,7 @@ test("observed edge stages select count/filter/geometry sources for concrete inp
     cadObservedChildRequestId(root, 2)
   );
   const finalCode = final.prepared.request.code;
+  assertContextCallbacksOmitted(final.prepared.request);
   assert.match(finalCode, /def _entity_stats_assert_observed_edges\(/);
   assert.match(finalCode, /def _cad_entity_arc_geometry_snapshot\(/);
   assert.doesNotMatch(finalCode, /def _cad_entity_line_geometry_snapshot\(/);
@@ -631,11 +762,13 @@ test("each observed curve selects only its qualified description profile", async
     const root = rootFor();
     const planner = createPlanner(root);
     const queryStep = planner.next(root, []);
+    assertContextCallbacksOmitted(queryStep.prepared.request);
     const queryObservation = jsonResult(
       runFake(queryStep.prepared.request.code, { geometryType })
     );
     const geometryStep = planner.next(root, [queryObservation]);
     assert.equal(geometryStep.kind, "observe");
+    assertContextCallbacksOmitted(geometryStep.prepared.request);
     const geometryCode = geometryStep.prepared.request.code;
     assert.match(geometryCode, new RegExp(`def ${profileSymbol}\\(`));
     for (const [, otherSymbol] of cases) {
@@ -647,6 +780,7 @@ test("each observed curve selects only its qualified description profile", async
     );
     const final = planner.next(root, [queryObservation, geometryObservation]);
     assert.equal(final.kind, "execute");
+    assertContextCallbacksOmitted(final.prepared.request);
     assert.match(
       final.prepared.request.code,
       new RegExp(`def ${profileSymbol}\\(`)
