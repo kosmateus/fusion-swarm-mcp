@@ -226,15 +226,13 @@ const buildWrapper = (input: CadMethodBuildInput): string => {
   const serializer = plan.root.referenceSerializerSymbol;
   if (serializer !== "_cad_basic_reference_ref_root")
     throw new Error("fastener.schedule requires the root component serializer");
-  const noReferenceResolver =
-    '_cad_document_cast("Callable[[CadContext, object, str | None], CadEntity]", None)';
   const context = plan.stack
     ? [
-        `runtime_ctx = _CadQueryContext(doc, design, ${noReferenceResolver}, ${serializer})`,
+        `runtime_ctx = _CadQueryContext(doc, design, ${serializer})`,
         'ctx: "_FastenerStackContext" = runtime_ctx',
       ]
     : [
-        `ctx: "_FastenerContractContext" = CadContext(doc, design, ${noReferenceResolver}, ${serializer})`,
+        `ctx: "_FastenerContractContext" = CadContext(doc, design, ${serializer})`,
       ];
   const fastenerRows = plan.fasteners.map((fastener, index) => {
     const item = `fasteners[${index}]`;
