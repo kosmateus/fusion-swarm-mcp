@@ -118,6 +118,37 @@ const documentPinPlan = (document: DocumentPin) =>
 
 const isBend = (segment: SheetFormSegment) => segment["type"] === "bend";
 
+const isLiteralLengthExpression = (value: JsonValue) =>
+  typeof value === "string" &&
+  /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*(?:mm|cm|km|m|um|in|ft|yd|mi|mil)$/i.test(
+    value.trim()
+  );
+
+const isLiteralAngleExpression = (value: JsonValue) =>
+  typeof value === "string" &&
+  /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*(?:deg|rad)$/i.test(
+    value.trim()
+  );
+
+const usesLiteralUnitExpressions = (input: SheetFormInput) => {
+  const lengthExpressions: JsonValue[] = [input.thickness];
+  const angleExpressions: JsonValue[] = [];
+  for (const segment of input.segments) {
+    if (isBend(segment)) {
+      lengthExpressions.push(segment["radius"]!);
+      angleExpressions.push(segment["angle"]!);
+      if (segment["allowance"] !== undefined && segment["allowance"] !== null)
+        lengthExpressions.push(segment["allowance"]);
+    } else {
+      lengthExpressions.push(segment["length"]!);
+    }
+  }
+  return (
+    lengthExpressions.every(isLiteralLengthExpression) &&
+    angleExpressions.every(isLiteralAngleExpression)
+  );
+};
+
 const recipeCalculator = (segments: readonly SheetFormSegment[]) => {
   const bends = segments.filter(isBend);
   if (!bends.length) return undefined;
@@ -134,6 +165,18 @@ const recipeCalculator = (segments: readonly SheetFormSegment[]) => {
     : "_sheet_recipe_bend_explicit_allowance";
 };
 
+const missingAllowanceValidationOnly = (
+  segments: readonly SheetFormSegment[]
+) => {
+  const bends = segments.filter(isBend);
+  const bend = bends[0];
+  return (
+    bends.length === 1 &&
+    (bend!["K"] === undefined || bend!["K"] === null) &&
+    (bend!["allowance"] === undefined || bend!["allowance"] === null)
+  );
+};
+
 const roots = ({ data, document }: CadMethodBuildInput): readonly string[] => {
   const input = readInput(data);
   const pinPlan = documentPinPlan(document);
@@ -141,19 +184,29 @@ const roots = ({ data, document }: CadMethodBuildInput): readonly string[] => {
   if (input.representation === "native") return common;
 
   const hasBends = input.segments.some(isBend);
+  const hasFlats = input.segments.some((segment) => !isBend(segment));
+  const literalUnits = usesLiteralUnitExpressions(input);
+  const missingAllowance = missingAllowanceValidationOnly(input.segments);
   const roots = [
-    "_sheet_recipe_length",
-    "_sheet_recipe_flat_segment",
-    "_sheet_recipe_vadd",
-    "_sheet_recipe_vscale",
+    "_sheet_recipe_cast",
+    ...(literalUnits ? ["_sheet_recipe_math"] : ["_sheet_recipe_length"]),
+    ...(hasFlats ? ["_sheet_recipe_flat_segment"] : []),
     ...common,
   ];
-  if (!hasBends) return roots;
+  if (!hasBends)
+    return [...roots, "_sheet_recipe_vadd", "_sheet_recipe_vscale"];
+
+  if (missingAllowance)
+    return [
+      ...roots,
+      "_sheet_recipe_bend_segment",
+      ...(literalUnits ? [] : ["_sheet_recipe_angle"]),
+      recipeCalculator(input.segments)!,
+    ];
 
   const calculator = recipeCalculator(input.segments);
   return [
     ...roots,
-    "_sheet_recipe_angle",
     "_sheet_recipe_bend_segment",
     "_sheet_recipe_degrees",
     "_sheet_recipe_vcross",
@@ -161,6 +214,9 @@ const roots = ({ data, document }: CadMethodBuildInput): readonly string[] => {
     "_sheet_recipe_vnorm",
     "_sheet_recipe_vunit",
     "_sheet_recipe_rotate",
+    "_sheet_recipe_vadd",
+    "_sheet_recipe_vscale",
+    ...(literalUnits ? [] : ["_sheet_recipe_angle"]),
     ...(calculator ? [calculator] : []),
   ];
 };
@@ -211,14 +267,44 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
   }
 
   const hasBends = input.segments.some(isBend);
+  const literalUnits = usesLiteralUnitExpressions(input);
+  const missingAllowance = missingAllowanceValidationOnly(input.segments);
   lines.push(
     "units_manager = design.unitsManager",
-    "def length(expression: object) -> float:",
-    "    return _sheet_recipe_length(units_manager, expression)",
+    ...(literalUnits
+      ? [
+          "def length(expression: object) -> float:",
+          "    expression = _sheet_recipe_cast(str, expression)",
+          "    expression = expression.strip()",
+          '    if not units_manager.isValidExpression(expression, "cm"):',
+          '        raise ValueError("Invalid or incompatible expression %r for units %r" % (expression, "cm"))',
+          '    value = units_manager.evaluateExpression(expression, "cm")',
+          "    if not _sheet_recipe_math.isfinite(value):",
+          '        raise ValueError("Expression evaluated to a non-finite value: " + expression)',
+          "    return value",
+        ]
+      : [
+          "def length(expression: object) -> float:",
+          "    return _sheet_recipe_length(units_manager, expression)",
+        ]),
     `thickness = length(${pythonValue(input.thickness)})`,
+    "if thickness <= 0.0:",
+    '    raise ValueError("thickness must be positive")',
     "segments: list[dict[str, object]] = []"
   );
-  if (hasBends)
+  if (hasBends && literalUnits)
+    lines.push(
+      "def angle(expression: object) -> float:",
+      "    expression = _sheet_recipe_cast(str, expression)",
+      "    expression = expression.strip()",
+      '    if not units_manager.isValidExpression(expression, "rad"):',
+      '        raise ValueError("Invalid or incompatible expression %r for units %r" % (expression, "rad"))',
+      '    value = units_manager.evaluateExpression(expression, "rad")',
+      "    if not _sheet_recipe_math.isfinite(value):",
+      '        raise ValueError("Expression evaluated to a non-finite value: " + expression)',
+      "    return value"
+    );
+  else if (hasBends)
     lines.splice(
       lines.indexOf(`thickness = length(${pythonValue(input.thickness)})`),
       0,
@@ -241,6 +327,15 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
       `if not isinstance(${pythonValue(input.reliefs)}, list):`,
       '    raise ValueError("reliefs must be an array")'
     );
+
+  if (missingAllowance) {
+    const bendIndex = input.segments.findIndex(isBend);
+    lines.push(
+      `_sheet_recipe_bend_explicit_allowance(length, segments[${bendIndex}])`,
+      ""
+    );
+    return lines.join("\n");
+  }
 
   lines.push(
     "bend_table: list[dict[str, object]] = []",
