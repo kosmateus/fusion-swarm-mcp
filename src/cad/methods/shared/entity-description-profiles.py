@@ -1,6 +1,6 @@
 """Input-qualified fragments of the canonical read-only entity context."""
 import adsk.fusion
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 
 def _cad_entities_component(
@@ -53,4 +53,41 @@ def _cad_entity_component_box_snapshot(
     }
     if any(hasattr(component, key) for key in ('geometry', 'area', 'volume', 'length')):
         raise ValueError('Component description shape changed')
+    return result
+
+
+def _cad_entity_native_edge_snapshot(
+        edge: 'adsk.fusion.BRepEdge', reference: 'Mapping[str, object]',
+        describe_geometry: 'Callable[[object], dict[str, object]]'
+        ) -> 'dict[str, object]':
+    object_type = edge.objectType
+    if object_type != 'adsk::fusion::BRepEdge':
+        raise ValueError('Edge description shape changed')
+    valid = edge.isValid
+    if valid is not True:
+        raise ValueError('Invalid edge; re-query current topology')
+    if any(hasattr(edge, key) for key in (
+            'isVisible', 'isSolid', 'isSuppressed', 'errorOrWarningMessage',
+            'healthState', 'worldGeometry', 'area', 'volume')):
+        raise ValueError('Edge description shape changed')
+    if getattr(edge, 'assemblyContext', None) is not None:
+        raise ValueError('Native edge assembly context changed')
+    result = dict(reference)
+    result['objectType'] = object_type
+    result['isValid'] = valid
+    bounds = edge.boundingBox
+    if bounds.objectType != 'adsk::core::BoundingBox3D':
+        raise ValueError('Edge bounding box shape changed')
+    minimum = bounds.minPoint
+    minimum_coordinates = [float(minimum.x), float(minimum.y), float(minimum.z)]
+    maximum = bounds.maxPoint
+    result['boundingBox'] = {
+        'min': minimum_coordinates,
+        'max': [float(maximum.x), float(maximum.y), float(maximum.z)],
+        'units': 'cm',
+    }
+    description = describe_geometry(edge.geometry)
+    description['space'] = 'component local'
+    result['geometry'] = description
+    result['length'] = {'value': float(edge.length), 'units': 'cm'}
     return result

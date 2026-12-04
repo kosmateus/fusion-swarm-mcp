@@ -62,3 +62,23 @@ export const cadEntityComponentBoxDescriptionPlan = {
  * this fragment does not replace it with a query-specific body snapshot.
  */
 export const cadEntityBodyDescriptionPlan = cadEntityBodySnapshotPlan;
+
+/**
+ * Native BRepEdge with the qualified canonical flag/box/geometry shape.
+ * The caller owns identity, reference/frame projection and a separately
+ * selected geometry serializer, including its geometry-shape guards.
+ */
+const nativeEdgeSnapshot = fragmentPlan("_cad_entity_native_edge_snapshot");
+export const cadEntityNativeEdgeDescriptionPlan = {
+  ...nativeEdgeSnapshot,
+  typeCheckSources: [
+    ...nativeEdgeSnapshot.typeCheckSources,
+    ...(["Mapping", "Callable"] as const).map((symbol) => ({
+      id: `shared.entity-description-profiles.edge-typing.${symbol}`,
+      filename,
+      symbol,
+      importName: `collections.abc.${symbol}`,
+      typeOnly: true,
+    })),
+  ] satisfies readonly CadSourceReference[],
+} as const;
