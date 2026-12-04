@@ -311,6 +311,101 @@ const executePayload = (code: string, prelude: string) => {
   return JSON.parse(result.stdout) as unknown;
 };
 
+const assertPayloadFailure = (
+  code: string,
+  prelude: string,
+  expectedError: RegExp
+): void => {
+  const result = spawnSync(
+    python,
+    ["-I", "-S", "-B", "-c", `${prelude}\n${code}`],
+    { encoding: "utf8", timeout: 10_000 }
+  );
+  assert.notEqual(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stderr, expectedError);
+};
+
+const countOccurrences = (text: string, fragment: string): number =>
+  text.split(fragment).length - 1;
+
+const mismatchedEntityPrelude = (
+  kind: "component" | "occurrence" | "parameter",
+  referenceName: string
+): string => {
+  const identityName =
+    kind === "occurrence"
+      ? referenceName.slice(referenceName.lastIndexOf("/") + 1)
+      : referenceName;
+  const objectKind = `${kind[0]!.toUpperCase()}${kind.slice(1)}`;
+  const occurrencePath =
+    kind === "occurrence"
+      ? `    fullPathName = ${JSON.stringify(referenceName)}\n`
+      : "";
+  const rootOccurrences =
+    kind === "occurrence" ? ", allOccurrences=Collection([entity])" : "";
+  const designEntities =
+    kind === "component"
+      ? ", allComponents=Collection([entity])"
+      : kind === "parameter"
+        ? ", allParameters=Collection([entity])"
+        : "";
+  return `
+import sys, types
+adsk = types.ModuleType("adsk")
+core = types.ModuleType("adsk.core")
+fusion = types.ModuleType("adsk.fusion")
+class Design:
+    @staticmethod
+    def cast(value):
+        return value
+fusion.Design = Design
+adsk.core = core
+adsk.fusion = fusion
+sys.modules["adsk"] = adsk
+sys.modules["adsk.core"] = core
+sys.modules["adsk.fusion"] = fusion
+class Collection:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+    def item(self, index):
+        return self.values[index]
+class Attributes:
+    def itemByName(self, _group, _name):
+        return None
+class WrongEntity:
+    objectType = "adsk::fusion::Wrong${objectKind}"
+    entityToken = "entity-token"
+    name = ${JSON.stringify(identityName)}
+${occurrencePath}    def __getattr__(self, field):
+        raise AssertionError("read shape field before objectType rejection: " + field)
+entity = WrongEntity()
+root = types.SimpleNamespace(attributes=Attributes()${rootOccurrences})
+class ProductCollection:
+    def __init__(self, design):
+        self.design = design
+    def itemByProductType(self, _product_type):
+        return self.design
+class Document:
+    name = "Offline entity.inspect fixture"
+    creationId = "entity-inspect-planner-fixture"
+    isValid = True
+design = types.SimpleNamespace(
+    rootComponent=root,
+    parentDocument=None${designEntities},
+)
+doc = Document()
+doc.products = ProductCollection(design)
+design.parentDocument = doc
+__swarm_document__ = doc
+class Application:
+    @staticmethod
+    def get():
+        return types.SimpleNamespace(documents=Collection([doc]))
+core.Application = Application
+`;
+};
+
 const assertPayloadText = (
   code: string,
   required: readonly RegExp[],
@@ -496,11 +591,36 @@ test("named components use only the physical component enumeration and snapshot"
   assert.match(code, /_cad_entity_component_box_snapshot/);
   assert.match(code, /candidate\.name == "Bracket"/);
   assert.match(code, /component\.name != "Bracket"/);
+  for (const payload of [code, native.code]) {
+    assert.equal(
+      countOccurrences(payload, "if object_type != 'adsk::fusion::Component':"),
+      1
+    );
+    assert.doesNotMatch(
+      payload,
+      /component\.objectType != 'adsk::fusion::Component'/
+    );
+    assert.match(
+      payload,
+      /if not hasattr\(component, 'isValid'\):[\s\S]*?if any\(hasattr\(component, key\) for key in \([\s\S]*?'isVisible', 'isSolid', 'isSuppressed', 'errorOrWarningMessage', 'healthState'/
+    );
+    assert.match(payload, /if not hasattr\(component, 'boundingBox'\):/);
+    assert.match(
+      payload,
+      /if any\(hasattr\(component, key\) for key in \('geometry', 'area', 'volume', 'length'\)\):/
+    );
+  }
   assert.doesNotMatch(
     code,
     /_entity_inspect_component_shape|_cad_entity_native_body_snapshot|_cad_entity_native_edge_snapshot|_cad_entity_native_occurrence_snapshot|_cad_parameter_info|_cad_geometry|_CadQueryContext|_cad_entities_occurrence|_cad_entities_edge/
   );
   assert.match(native.code, /_cad_entity_component_box_snapshot/);
+  for (const payload of [code, native.code])
+    assertPayloadFailure(
+      payload,
+      mismatchedEntityPrelude("component", name),
+      /ValueError: Component description shape changed/
+    );
   assert.deepEqual(
     executePayload(
       code,
@@ -1081,6 +1201,32 @@ test("path-pinned occurrences select only the canonical occurrence snapshot", as
     code,
     /occurrence\.name != "Assembly:1\/Part:1" and occurrence\.fullPathName != "Assembly:1\/Part:1"/
   );
+  for (const payload of [code, native.code]) {
+    assert.equal(
+      countOccurrences(
+        payload,
+        "if object_type != 'adsk::fusion::Occurrence':"
+      ),
+      1
+    );
+    assert.doesNotMatch(
+      payload,
+      /occurrence\.objectType != 'adsk::fusion::Occurrence'/
+    );
+    assert.match(
+      payload,
+      /if not hasattr\(occurrence, 'isValid'\):[\s\S]*?if not hasattr\(occurrence, 'isVisible'\):/
+    );
+    assert.match(
+      payload,
+      /for key in \('isSolid', 'isSuppressed', 'errorOrWarningMessage'\):/
+    );
+    assert.match(payload, /if hasattr\(occurrence, key\):/);
+    assert.match(payload, /if hasattr\(occurrence, 'healthState'\):/);
+    assert.match(payload, /if not hasattr\(occurrence, 'boundingBox'\):/);
+    assert.match(payload, /if hasattr\(occurrence, 'geometry'\):/);
+    assert.match(payload, /for key in \('area', 'volume', 'length'\):/);
+  }
   assert.doesNotMatch(
     code,
     /_CadQueryContext|_cad_entity_native_body_snapshot|_cad_entity_native_edge_snapshot|_cad_entity_arc_geometry_snapshot|_cad_parameter_info|_cad_geometry|_cad_entities_edge|_cad_entities_face|_cad_occurrence_value_is_none|class _CadOccurrenceDescriptionInput|import Protocol/
@@ -1152,6 +1298,12 @@ doc.products = ProductCollection(design)
 design.parentDocument = doc
 __swarm_document__ = doc
 `;
+  for (const payload of [code, native.code])
+    assertPayloadFailure(
+      payload,
+      mismatchedEntityPrelude("occurrence", name),
+      /ValueError: Occurrence description shape changed/
+    );
   const occurrenceExpected = {
     token: "occurrence-token",
     kind: "occurrence",
@@ -1436,6 +1588,37 @@ for (const valueType of ["numeric", "text"] as const) {
       1
     );
     assert.equal(native.code.includes("_cad_cast = _cad_document_cast"), true);
+    for (const payload of [code, native.code]) {
+      assert.equal(countOccurrences(payload, "if object_type not in ("), 1);
+      assert.match(payload, /'adsk::fusion::UserParameter'/);
+      assert.match(payload, /'adsk::fusion::ModelParameter'/);
+      assert.match(
+        payload,
+        /if set\(reference\) != \{'token', 'kind', 'name'\}:/
+      );
+      assert.match(payload, /if not hasattr\(parameter, 'isValid'\):/);
+      assert.match(
+        payload,
+        /'healthState', 'boundingBox', 'geometry', 'area', 'volume', 'length'/
+      );
+      assert.match(payload, /parameter.entityToken != token/);
+      assert.match(payload, /parameter.name != name/);
+      assert.match(payload, /parameter.objectType != object_type/);
+      assert.match(
+        payload,
+        /expected_type = 'text' if str.lower\(unit\) == 'text' else 'numeric'/
+      );
+      assert.match(payload, /if expected_type == 'text':/);
+      assert.match(payload, /elif type\(value\) not in \(int, float\)/);
+      assert.match(payload, /ctx\.assert_identity/);
+    }
+    assert.match(native.code, /_swarm_assert_target/);
+    for (const payload of [code, native.code])
+      assertPayloadFailure(
+        payload,
+        mismatchedEntityPrelude("parameter", name),
+        /ValueError: Parameter description shape changed/
+      );
   });
 }
 
