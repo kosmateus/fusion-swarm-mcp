@@ -604,6 +604,7 @@ const observedRootBodyMethod = (
     "_cad_document_design",
   ],
   conditions: () => ({ entityAttributeGetBodyNamed: true }),
+  selectSourcePlan: () => rootBodyNamedSourcePlan,
   definitions: rootBodyNamedSourcePlan.definitions,
   sources: rootBodyNamedSourcePlan.sources,
   typingSources: () => [],

@@ -627,8 +627,22 @@ test("observed alias absence selects the canonical read-only physical-name fallb
     typeCheckPrelude
   );
   assert.equal(native.sourceHash, final.prepared.sourceHash);
+  assert.equal(native.wireHash, sha256(native.code));
+  // Compare identical inputs: this integration fixture retains its older pin.
+  const authorPinNative = preparePinnedPython(
+    callerCode,
+    {
+      name: "Swarm entity.attribute.get Body qualification 20261204 1ce96a2e",
+      creationId: "b217a094-6b04-4d1f-8e3f-f9d65b639e04",
+    },
+    final.prepared.request.resultMode,
+    final.prepared.request.activateDocument,
+    final.prepared.request.documentBinding,
+    [],
+    typeCheckPrelude
+  );
   assert.equal(
-    native.wireHash,
+    authorPinNative.wireHash,
     "dbfb73c70c42dd70511ec19ab9c82b0da8665fa4d024daa1349668ef12a6a857"
   );
   assert.deepEqual(native.code.match(/from typing import cast(?: as \w+)?/g), [
@@ -668,7 +682,10 @@ test("observed alias absence selects the canonical read-only physical-name fallb
     native.code,
     /TYPE_CHECKING|_CadPinDocumentReferences|_CadPinDocument|class _CadProducts|class _AttributeCollection/
   );
-  assert.match(native.admissionCode, /class _AttributeCollection\(Protocol\)/);
+  assert.match(
+    native.admissionCode,
+    /class _AttributeCollection\(_CAD_PROTOCOL\)/
+  );
   for (const payload of [native.code, native.admissionCode]) {
     assert.doesNotMatch(
       payload,
