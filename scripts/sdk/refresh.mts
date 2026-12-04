@@ -45,8 +45,8 @@ export const overlayClaims = [
     id: "document-types-literals",
     upstreamPath: `${prefix}core.py`,
     documentation: [
-      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/DocumentTypes.htm",
-      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/Documents_add.htm",
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_DocumentTypes.htm",
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_Documents_add.htm",
     ],
     facts:
       "The pinned core.py declares only FusionDesignDocumentType = 0 and annotates Documents.add.documentType as DocumentTypes; Autodesk documents that same closed value and parameter contract.",
@@ -57,7 +57,7 @@ export const overlayClaims = [
     id: "design-types-literals",
     upstreamPath: `${prefix}fusion.py`,
     documentation: [
-      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/DesignTypes.htm",
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_DesignTypes.htm",
       "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_Design_designType.htm",
     ],
     facts:

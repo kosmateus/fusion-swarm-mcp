@@ -268,9 +268,28 @@ test("SDK overlay materialization is deterministic, pinned, and tamper-evident",
     path.join(firstRoot, "snapshots", snapshot, "adsk", "fusion.py"),
     "utf8"
   );
+  const manifest = (await verifyCache(firstRoot)).manifest;
   const core = fs.readFileSync(
     path.join(firstRoot, "snapshots", snapshot, "adsk", "core.py"),
     "utf8"
+  );
+  assert.deepEqual(
+    manifest.overlayEvidence.claims.find(
+      ({ id }) => id === "document-types-literals"
+    ).documentation,
+    [
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_DocumentTypes.htm",
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_Documents_add.htm",
+    ]
+  );
+  assert.deepEqual(
+    manifest.overlayEvidence.claims.find(
+      ({ id }) => id === "design-types-literals"
+    ).documentation,
+    [
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_DesignTypes.htm",
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_Design_designType.htm",
+    ]
   );
   assert.match(fusion, /JointDirection = Literal\[0, 1, 2, 3\]/);
   assert.match(fusion, /XAxisJointDirection: Literal\[0\] = 0/);

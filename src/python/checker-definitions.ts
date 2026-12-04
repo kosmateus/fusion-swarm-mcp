@@ -3,7 +3,7 @@ import { lstat, readFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export const sdkDefinitionsSnapshot =
-  "e676b725d5d96e8b45072e66e3aa017798f6a32fb1cf381975a7a232abe0aac2";
+  "43a7177b224960338bd8650ffd175f777a228ef9f4ac74979dda3ca14a044467";
 const sdkCorrectionHash =
   "ed65117ce6079e1df204e1fbe504ce14de941ed6850d2301b36e9ba4880c3ab6";
 
