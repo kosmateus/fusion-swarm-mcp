@@ -76,6 +76,8 @@ const sameSourceDetails = (
   JSON.stringify(left.nullArguments) === JSON.stringify(right.nullArguments) &&
   JSON.stringify(left.members) === JSON.stringify(right.members) &&
   JSON.stringify(left.typingMembers) === JSON.stringify(right.typingMembers) &&
+  left.typeOnlyClassName === right.typeOnlyClassName &&
+  left.typeOnlyProtocol === right.typeOnlyProtocol &&
   JSON.stringify(left.bindings) === JSON.stringify(right.bindings) &&
   JSON.stringify(left.annotationBindings) ===
     JSON.stringify(right.annotationBindings);

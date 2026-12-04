@@ -56,68 +56,206 @@ class NullSpecializer(ast.NodeTransformer):
         return self.generic_visit(node) if value is None else self.visit(node.body if value else node.orelse)
 
 
-def project_class(node, members, bindings, overloads, typing_members=()):
-    if not isinstance(node, ast.ClassDef) or not members or len(set(members)) != len(members):
+def omit_basic_reference_resolver(node, method):
+    """Project the resolver out only from the canonical CadContext constructor."""
+    if node.name != 'CadContext' or method.name != '__init__':
+        raise ValueError('Basic reference resolver binding requires CadContext.__init__')
+    arguments = method.args.posonlyargs + method.args.args
+    names = [argument.arg for argument in arguments]
+    if ('basic_reference_resolver' not in names
+            or names.index('basic_reference_serializer') !=
+            names.index('basic_reference_resolver') + 1):
+        raise ValueError('CadContext resolver must precede its serializer')
+    assignments = [
+        statement for statement in ast.walk(method)
+        if isinstance(statement, ast.Assign)
+        and len(statement.targets) == 1
+        and isinstance(statement.targets[0], ast.Attribute)
+        and statement.targets[0].attr == '_basic_reference_resolver'
+        and isinstance(statement.targets[0].value, ast.Name)
+        and statement.targets[0].value.id == 'self'
+        and isinstance(statement.value, ast.Name)
+        and statement.value.id == 'basic_reference_resolver'
+    ]
+    if len(assignments) != 1 or assignments[0] not in method.body:
+        raise ValueError('CadContext resolver assignment needs an explicit source plan')
+    method.body.remove(assignments[0])
+    if any(isinstance(child, ast.Name) and child.id == 'basic_reference_resolver'
+           for child in ast.walk(method)):
+        raise ValueError('Pinned resolver argument is still used')
+    argument = arguments[names.index('basic_reference_resolver')]
+    index = arguments.index(argument)
+    defaults = method.args.defaults
+    default_start = len(arguments) - len(defaults)
+    if argument in method.args.posonlyargs:
+        method.args.posonlyargs.remove(argument)
+    else:
+        method.args.args.remove(argument)
+    if index >= default_start:
+        del defaults[index - default_start]
+
+
+def project_class(node, members, bindings, overloads, typing_members=(),
+                  type_checking_names=(), type_only=False,
+                  type_only_class_name=None, type_only_protocol=False,
+                  protocol_names=()):
+    if (not isinstance(node, ast.ClassDef) or not members and not typing_members
+            or len(set(members)) != len(members)
+            or len(set(typing_members)) != len(typing_members)):
         raise ValueError('Expected a class and unique requested methods')
-    if set(bindings) - set(members) or set(members) & set(typing_members) or len(set(typing_members)) != len(typing_members):
+    if node.decorator_list or node.keywords:
+        raise ValueError('Class decorators and keywords need an explicit source plan')
+    if type_only_class_name is not None and (
+            not type_only or not isinstance(type_only_class_name, str)
+            or not type_only_class_name.isidentifier()):
+        raise ValueError('Invalid type-only class name')
+    if type_only_protocol and not type_only:
+        raise ValueError('A projected Protocol must be type-only')
+    if set(bindings) - set(members):
         raise ValueError('Bindings for unselected class method')
+    if typing_members and not type_only:
+        raise ValueError('Type-only class members require a type-only source')
     methods = []
-    typing_methods = []
     implemented = set()
+    typed = set()
     for method in node.body:
         if isinstance(method, ast.Expr) and isinstance(method.value, ast.Constant) and isinstance(method.value.value, str):
             continue
+        if isinstance(method, ast.If):
+            if (not isinstance(method.test, ast.Name)
+                    or method.test.id not in type_checking_names or method.orelse):
+                raise ValueError('Class initialization needs an explicit source plan')
+            if any(not isinstance(declaration, ast.FunctionDef)
+                   for declaration in method.body):
+                raise ValueError('Class initialization needs an explicit source plan')
+            if type_only:
+                for declaration in method.body:
+                    if declaration.name not in typing_members:
+                        continue
+                    if (len(declaration.body) != 1
+                            or not isinstance(declaration.body[0], ast.Expr)
+                            or not isinstance(declaration.body[0].value, ast.Constant)
+                            or declaration.body[0].value.value is not Ellipsis):
+                        raise ValueError('Type-only class member must be a declaration')
+                    if any(not isinstance(decorator, ast.Name)
+                           or decorator.id not in overloads
+                           for decorator in declaration.decorator_list):
+                        raise ValueError('Unsupported type-only class member decorator')
+                    methods.append(declaration)
+                    typed.add(declaration.name)
+            continue
         if not isinstance(method, ast.FunctionDef):
             raise ValueError('Class initialization needs an explicit source plan')
-        if method.name not in members and method.name not in typing_members:
+        if method.name not in members:
             continue
-        stub = (len(method.decorator_list) == 1
-                and isinstance(method.decorator_list[0], ast.Name)
-                and method.decorator_list[0].id in overloads
-                and len(method.body) == 1 and isinstance(method.body[0], ast.Expr)
-                and isinstance(method.body[0].value, ast.Constant)
-                and method.body[0].value.value is Ellipsis)
         if method.name in implemented:
             raise ValueError('Rebound class member: ' + method.name)
-        if stub:
-            # Preserved for the checker. Only a real typing.overload stub may
-            # precede the unique implementation; erasure removes these stubs.
-            (typing_methods if method.name in typing_members else methods).append(method)
-            continue
         implemented.add(method.name)
-        if method.name in typing_members:
+        if type_only:
+            if any(not isinstance(decorator, ast.Name)
+                   or decorator.id != 'property' and decorator.id not in overloads
+                   for decorator in method.decorator_list):
+                raise ValueError('Unsupported type-only class member decorator')
+            names = dict(bindings.get(method.name, {}))
+            if 'basic_reference_resolver' in names:
+                omit_basic_reference_resolver(node, method)
+                del names['basic_reference_resolver']
+            if names:
+                parameters = {arg.arg for arg in method.args.posonlyargs + method.args.args}
+                if not set(names) <= parameters or any(v is not None for v in names.values()):
+                    raise ValueError('Only known null arguments are supported')
+                positional_args = method.args.posonlyargs + method.args.args
+                defaults = method.args.defaults
+                for argument in tuple(positional_args):
+                    if argument.arg not in names:
+                        continue
+                    index = positional_args.index(argument)
+                    default_start = len(positional_args) - len(defaults)
+                    if index < default_start:
+                        raise ValueError('Bound class-method argument is not optional')
+                    default = defaults[index - default_start]
+                    if not isinstance(default, ast.Constant):
+                        raise ValueError('Bound class-method argument is not optional')
+                    if argument in method.args.posonlyargs:
+                        method.args.posonlyargs.remove(argument)
+                    else:
+                        method.args.args.remove(argument)
+                    del defaults[index - default_start]
             method.body = [ast.Expr(value=ast.Constant(value=Ellipsis))]
-            typing_methods.append(method)
-            continue
-        names = bindings.get(method.name, {})
-        if names:
-            parameters = {arg.arg for arg in method.args.posonlyargs + method.args.args + method.args.kwonlyargs}
-            if not set(names) <= parameters or any(v is not None for v in names.values()):
-                raise ValueError('Only known null arguments are supported')
-            for child in ast.walk(method):
-                if child is not method and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-                    raise ValueError('Cannot project arguments through nested scopes')
-                if (isinstance(child, ast.Name) and child.id in names and not isinstance(child.ctx, ast.Load)
-                        or isinstance(child, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and child.name in names
-                        or isinstance(child, ast.MatchMapping) and child.rest in names
-                        or isinstance(child, ast.alias) and (child.asname or child.name.split('.')[0]) in names):
-                    raise ValueError('Pinned argument is rebound')
-            method = NullSpecializer(names).visit(method)
-            if not method.body:
-                method.body = [ast.Pass()]
+        else:
+            if method.decorator_list:
+                raise ValueError('Runtime class member decorators need an explicit source plan')
+            names = dict(bindings.get(method.name, {}))
+            if names:
+                parameters = {arg.arg for arg in method.args.posonlyargs + method.args.args + method.args.kwonlyargs}
+                if not set(names) <= parameters or any(v is not None for v in names.values()):
+                    raise ValueError('Only known null arguments are supported')
+                for child in ast.walk(method):
+                    if child is not method and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                        raise ValueError('Cannot project arguments through nested scopes')
+                    if (isinstance(child, ast.Name) and child.id in names and not isinstance(child.ctx, ast.Load)
+                            or isinstance(child, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and child.name in names
+                            or isinstance(child, ast.MatchMapping) and child.rest in names
+                            or isinstance(child, ast.alias) and (child.asname or child.name.split('.')[0]) in names):
+                        raise ValueError('Pinned argument is rebound')
+                if 'basic_reference_resolver' in names:
+                    omit_basic_reference_resolver(node, method)
+                    del names['basic_reference_resolver']
+                method = NullSpecializer(names).visit(method)
+                if not method.body:
+                    method.body = [ast.Pass()]
+                positional_args = method.args.posonlyargs + method.args.args
+                defaults = method.args.defaults
+                default_start = len(positional_args) - len(defaults)
+                removable = []
+                for index, argument in enumerate(positional_args):
+                    if argument.arg not in names or index < default_start:
+                        continue
+                    default = defaults[index - default_start]
+                    if not isinstance(default, ast.Constant):
+                        continue
+                    if any(isinstance(child, ast.Name) and child.id == argument.arg
+                           for statement in method.body for child in ast.walk(statement)):
+                        continue
+                    removable.append(argument)
+                for argument in removable:
+                    positional_args = method.args.posonlyargs + method.args.args
+                    index = positional_args.index(argument)
+                    default_start = len(positional_args) - len(defaults)
+                    if index < default_start:
+                        raise ValueError('Bound class-method argument is not optional')
+                    if argument in method.args.posonlyargs:
+                        method.args.posonlyargs.remove(argument)
+                    else:
+                        method.args.args.remove(argument)
+                    del defaults[index - default_start]
         methods.append(method)
-    if implemented != set(members) | set(typing_members):
+    if implemented != set(members) or typed != set(typing_members):
         raise ValueError('Missing or ambiguous class member')
+    if type_only_class_name is not None:
+        node.name = type_only_class_name
+    if type_only_protocol:
+        if len(protocol_names) != 1:
+            raise ValueError('Type-only Protocol base must be unambiguous')
+        protocol = next(iter(protocol_names))
+        if not any(isinstance(base, ast.Name) and base.id == protocol
+                   for base in node.bases):
+            node.bases.append(ast.Name(id=protocol, ctx=ast.Load()))
     node.body = methods
-    if typing_methods:
-        node.body.append(ast.If(test=ast.Name(id='TYPE_CHECKING', ctx=ast.Load()),body=typing_methods,orelse=[]))
     return ast.unparse(node) + '\n'
 
 
-def extract_definition(source, symbol, import_name=None, guard=None, members=None, bindings_plan=None, type_only=False, null_arguments=None, typing_members=()):
+def extract_definition(source, symbol, import_name=None, guard=None, members=None,
+                       bindings_plan=None, type_only=False, null_arguments=None,
+                       typing_members=(), type_only_class_name=None,
+                       type_only_protocol=False):
     tree = ast.parse(source)
     if bindings_plan is not None and members is None or members is not None and import_name is not None:
         raise ValueError('Invalid class projection reference')
+    if (type_only_class_name is not None or type_only_protocol) and (
+            members is None or not type_only or guard is not None
+            or import_name is not None):
+        raise ValueError('Invalid type-only class projection')
     statements = tree.body
     if guard is not None:
         statements = [child for statement in statements
@@ -175,7 +313,25 @@ def extract_definition(source, symbol, import_name=None, guard=None, members=Non
             overloads = {alias.asname or 'overload' for statement in tree.body
                          if isinstance(statement, ast.ImportFrom) and statement.level == 0
                          and statement.module == 'typing' for alias in statement.names if alias.name == 'overload'}
-            return project_class(node, members, bindings_plan or {}, overloads, typing_members)
+            type_checking_names = {alias.asname or alias.name for statement in tree.body
+                                   if isinstance(statement, ast.ImportFrom) and statement.level == 0
+                                   and statement.module == 'typing' for alias in statement.names
+                                   if alias.name == 'TYPE_CHECKING'}
+            protocol_names = {alias.asname or alias.name for statement in tree.body
+                              if isinstance(statement, ast.ImportFrom) and statement.level == 0
+                              and statement.module == 'typing' for alias in statement.names
+                              if alias.name == 'Protocol'}
+            return project_class(
+                node,
+                members,
+                bindings_plan or {},
+                overloads,
+                typing_members,
+                type_checking_names,
+                type_only,
+                type_only_class_name,
+                type_only_protocol,
+                protocol_names)
         lines = source.splitlines(keepends=True)
         decorators = getattr(node, 'decorator_list', [])
         if decorators:
@@ -381,7 +537,9 @@ def main():
         source = extract_definition(item['source'], item['symbol'],
                                     item.get('importName'), item.get('guard'),
                                     item.get('members'), item.get('bindings'), item.get('typeOnly', False),
-                                    item.get('nullArguments'), item.get('typingMembers', []))
+                                    item.get('nullArguments'), item.get('typingMembers', []),
+                                    item.get('typeOnlyClassName'),
+                                    item.get('typeOnlyProtocol', False))
         if 'annotationBindings' in item:
             if any(item.get(key) for key in ('typeOnly', 'importName', 'guard', 'members', 'bindings',
                                              'nullArguments', 'typingMembers', 'importBindings')):
