@@ -37,7 +37,8 @@ test("component enumeration fragment preserves the pinned SDK collection branch"
       `
 import ast, types
 tree = ast.parse(${JSON.stringify(source)})
-functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
+functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+             and node.name.startswith('_cad_entities_')]
 assert [node.name for node in functions] == [
     '_cad_entities_component', '_cad_entities_occurrence', '_cad_entities_parameter']
 assert not any(isinstance(node, (ast.If, ast.Import, ast.ImportFrom, ast.ClassDef))

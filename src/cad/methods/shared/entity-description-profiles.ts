@@ -3,11 +3,7 @@ import { cadEntityBodySnapshotPlan } from "./entity-context";
 
 const filename = "src/cad/methods/shared/entity-description-profiles.py";
 
-/**
- * The canonical early-return enumerations bypass occurrence proxying.
- * The caller must select the fragment for its qualified kind after preflight.
- */
-const enumerationPlan = (symbol: string) => {
+const fragmentPlan = (symbol: string) => {
   const sourceId = `shared.entity-description-profiles.${symbol}`;
   return {
     roots: [symbol],
@@ -28,15 +24,35 @@ const enumerationPlan = (symbol: string) => {
   } as const;
 };
 
-export const cadEntityComponentEnumerationPlan = enumerationPlan(
+// Canonical early-return branches; caller-owned scope preflight still applies.
+export const cadEntityComponentEnumerationPlan = fragmentPlan(
   "_cad_entities_component"
 );
-export const cadEntityOccurrenceEnumerationPlan = enumerationPlan(
+export const cadEntityOccurrenceEnumerationPlan = fragmentPlan(
   "_cad_entities_occurrence"
 );
-export const cadEntityParameterEnumerationPlan = enumerationPlan(
+export const cadEntityParameterEnumerationPlan = fragmentPlan(
   "_cad_entities_parameter"
 );
+
+/**
+ * Only the observed Component shape with boolean isValid and BoundingBox3D.
+ * The caller owns reference/target identity; the fragment refuses shape drift.
+ * This is not a fallback for other component shapes or other entity kinds.
+ */
+const componentBoxSnapshot = fragmentPlan("_cad_entity_component_box_snapshot");
+export const cadEntityComponentBoxDescriptionPlan = {
+  ...componentBoxSnapshot,
+  typingSources: [
+    ...componentBoxSnapshot.typingSources,
+    {
+      id: "shared.entity-description-profiles.component-description-typing.Mapping",
+      filename,
+      symbol: "Mapping",
+      importName: "collections.abc.Mapping",
+    },
+  ] satisfies readonly CadSourceReference[],
+} as const;
 
 /**
  * For an already-qualified body, describe is ref followed by this snapshot.
