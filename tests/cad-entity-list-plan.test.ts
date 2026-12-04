@@ -311,6 +311,33 @@ test("query-backed scope uses only the observed query plan", () => {
   assert.equal(plans[0]?.queries[0]?.queryKind, "component");
 });
 
+test("entity.list scope source plan binds its closure to observed query facts", () => {
+  const buildInput = input({
+    kind: "body",
+    component: {
+      query: {
+        kind: "component",
+        filters: { name: "Part" },
+      },
+    },
+  });
+  const observed = [
+    {
+      kind: "component",
+      filters: { name: "Part" },
+    },
+  ] satisfies readonly JsonValue[];
+
+  assert.deepEqual(
+    cadEntityListScopeSourcePlan(buildInput, {}, observed).queryValues,
+    observed
+  );
+  assert.throws(
+    () => cadEntityListScopeSourcePlan(buildInput, {}, []),
+    /Observed entity\.list queries do not match/
+  );
+});
+
 test("entity.list combines only observed basic and query scope capabilities", () => {
   const plan = cadEntityListScopeSourcePlan(
     input({

@@ -63,6 +63,7 @@ import {
   type CadAliasSnapshot,
 } from "./routing/alias-observations";
 import { planPayloadDependencies } from "./source-registry";
+import { cadAliasObservationGuardLines } from "./alias-observation-preparer";
 
 const filename = "src/cad/methods/entity-list.py";
 
@@ -395,7 +396,8 @@ export const cadEntityListScopePlans = (
 /** Union only the basic and query capabilities reachable from observed scopes. */
 export const cadEntityListScopeSourcePlan = (
   input: CadMethodBuildInput,
-  snapshot: CadAliasSnapshot
+  snapshot: CadAliasSnapshot,
+  observedQueries?: readonly JsonValue[]
 ): CadEntityListScopeSourcePlan => {
   const references = cadEntityListObservedScopeReferenceBatch(input);
   const graph = discoverCadReferenceGraph(references, snapshot);
@@ -415,6 +417,25 @@ export const cadEntityListScopeSourcePlan = (
     queryPlans.push(allQueries[index]!);
     queryValues.push(query);
   });
+  if (observedQueries !== undefined) {
+    const observedKeys = [
+      ...new Set(
+        observedQueries.flatMap((query) =>
+          record(query) ? [canonicalJson(normalizedObservedQuery(query))] : []
+        )
+      ),
+    ];
+    const plannedKeys = queryValues.map((query) =>
+      canonicalJson(normalizedObservedQuery(query))
+    );
+    if (
+      observedKeys.length !== plannedKeys.length ||
+      observedKeys.some((key, index) => key !== plannedKeys[index])
+    )
+      throw new Error(
+        "Observed entity.list queries do not match its source plan"
+      );
+  }
   const queries = queryPlans;
   const needsReferenceSerializer = queries.some(
     ({ componentSelection }) =>
@@ -1318,6 +1339,10 @@ const resolveGeneralProfile = (
         JSON.stringify(unknown.sort())
     );
 
+  const observedReferences = cadEntityListObservedScopeReferenceBatch(input);
+  if (discoverCadReferenceGraph(observedReferences, snapshot).missing.length)
+    throw new Error("No qualified entity.list profile for this input");
+
   const enumeration = cadEntityListEnumerationPlan(input);
   const kind = enumeration.kind;
   const selectedKinds =
@@ -1350,6 +1375,12 @@ const resolveGeneralProfile = (
   const roots = [
     ...documentPlan.roots,
     "_cad_document_design",
+    ...(Object.values(snapshot).some((value) => value !== null)
+      ? ["_cad_alias_assert_current"]
+      : []),
+    ...(Object.values(snapshot).includes(null)
+      ? ["_cad_alias_assert_absent"]
+      : []),
     ...context.roots,
     "_cad_basic_reference_ref_full",
     ...enumeration.roots,
@@ -1425,7 +1456,9 @@ const resolveProfile = (
   if (
     record(data) &&
     (data["kind"] === "body" || data["kind"] === "component") &&
-    Object.keys(snapshot).length === 0
+    Object.keys(data).some(
+      (key) => !["kind", "component", "occurrence"].includes(key)
+    )
   )
     throw new Error("No qualified entity.list profile for this input");
   return resolveGeneralProfile(input, snapshot);
@@ -1433,7 +1466,8 @@ const resolveProfile = (
 
 const generalWrapper = (
   input: CadMethodBuildInput,
-  plan: EntityListSourcePlan
+  plan: EntityListSourcePlan,
+  snapshot: CadAliasSnapshot
 ): string => {
   const general = plan.general;
   if (!general) throw new Error("Missing general entity.list source plan.");
@@ -1455,6 +1489,7 @@ const generalWrapper = (
   const queryContext = general.queryContextMethods;
   const hasQueryExpression = queryContext.includes("_expression");
   const aliasExpression = general.aliasExpression;
+  const aliasGuards = cadAliasObservationGuardLines(snapshot);
   const profileTracking = general.scope.basic?.trackProfileSelections ?? false;
   const lines = [
     ...(selectedImports.has("adsk.core") ? [] : ["import adsk.core"]),
@@ -1526,9 +1561,18 @@ const generalWrapper = (
       ? "_cad_entity_list_resolve_reference"
       : "_cad_basic_reference_resolver"
     : '_cad_cast("Callable[[CadContext, object, str | None], CadEntity]", None)';
+  const contextArguments = general.hasScope
+    ? [
+        referenceResolver,
+        "_cad_basic_reference_ref_full",
+        aliasExpression,
+        ...(profileTracking ? ["True"] : []),
+      ]
+    : ["_cad_basic_reference_ref_full"];
   lines.push(
-    `ctx = ${contextClass}(doc, design, ${referenceResolver}, _cad_basic_reference_ref_full, ${aliasExpression}${profileTracking ? ", True" : ""})`,
-    "ctx.assert_identity()"
+    `ctx = ${contextClass}(doc, design, ${contextArguments.join(", ")})`,
+    "ctx.assert_identity()",
+    ...aliasGuards
   );
   if (general.hasScope)
     lines.push("component, occurrence = _cad_entity_list_scope(ctx, data)");
@@ -1605,14 +1649,19 @@ const generalWrapper = (
   }
   lines.push(
     "ctx.assert_identity()",
+    ...aliasGuards,
     "print(json.dumps({'entities': entities}, allow_nan=False))",
     ""
   );
   return lines.join("\n");
 };
 
-const wrapper = (input: CadMethodBuildInput, plan: EntityListSourcePlan) => {
-  if (plan.profile === "general") return generalWrapper(input, plan);
+const wrapper = (
+  input: CadMethodBuildInput,
+  plan: EntityListSourcePlan,
+  snapshot: CadAliasSnapshot
+) => {
+  if (plan.profile === "general") return generalWrapper(input, plan, snapshot);
   const pin = JSON.stringify(input.document);
   if (!pin) throw new Error("An exact document pin is required");
   const documentPlan = cadDocumentPinPlan(input.document, {
@@ -1663,7 +1712,8 @@ export const cadEntityListProfileMethodForSnapshot = (
     };
   },
   typeCheckSources: (input) => resolveProfile(input, snapshot).typeCheckSources,
-  buildWrapper: (input) => wrapper(input, resolveProfile(input, snapshot)),
+  buildWrapper: (input) =>
+    wrapper(input, resolveProfile(input, snapshot), snapshot),
 });
 
 /**
