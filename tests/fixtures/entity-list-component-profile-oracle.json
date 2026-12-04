@@ -1,0 +1,78 @@
+{
+  "runtimeCommit": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+  "runtimePath": "assets/cad/core.py",
+  "runtimeSha256": "35cd446efe4c9d7921972b88a84aa412673c87771291b79381165afba9197014",
+  "operation": "entity.list",
+  "input": { "kind": "component" },
+  "cases": [
+    {
+      "name": "root and child components preserve collection order and references",
+      "fixture": {
+        "root": {
+          "name": "Root",
+          "entityToken": "root-token",
+          "isValid": true,
+          "boundingBox": {
+            "min": [-1, 0, 2],
+            "max": [3, 4, 5]
+          }
+        },
+        "components": [
+          { "useRoot": true },
+          {
+            "name": "Part",
+            "entityToken": "component-token-part",
+            "isValid": false,
+            "boundingBox": {
+              "min": [0, 0, 0],
+              "max": [1, 2, 3]
+            }
+          }
+        ]
+      },
+      "result": {
+        "entities": [
+          {
+            "kind": "component",
+            "name": "root",
+            "objectType": "adsk::fusion::Component",
+            "isValid": true,
+            "boundingBox": {
+              "min": [-1, 0, 2],
+              "max": [3, 4, 5],
+              "units": "cm"
+            }
+          },
+          {
+            "token": "component-token-part",
+            "kind": "component",
+            "name": "Part",
+            "objectType": "adsk::fusion::Component",
+            "isValid": false,
+            "boundingBox": {
+              "min": [0, 0, 0],
+              "max": [1, 2, 3],
+              "units": "cm"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "empty native component collection returns an empty result",
+      "fixture": {
+        "root": {
+          "name": "Root",
+          "entityToken": "root-token",
+          "isValid": true,
+          "boundingBox": {
+            "min": [0, 0, 0],
+            "max": [1, 1, 1]
+          }
+        },
+        "components": []
+      },
+      "result": { "entities": [] }
+    }
+  ]
+}

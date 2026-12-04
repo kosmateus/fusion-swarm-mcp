@@ -1,0 +1,104 @@
+{
+  "format": "fusion-swarm.entity-list.offline-operation-requests.v1",
+  "qualificationMode": "OFFLINE",
+  "qualificationStatus": "NOT_QUALIFIED",
+  "pinStatus": "SYNTHETIC_PLACEHOLDER_FAIL_CLOSED_UNTIL_FRESH_READBACK",
+  "transportStatus": "RPC_PENDING",
+  "liveStatus": "NOT_RUN",
+  "document": {
+    "name": "OFFLINE-PLACEHOLDER-NOT-A-REAL-DOCUMENT",
+    "creationId": "offline-placeholder-not-a-readback"
+  },
+  "templates": [
+    {
+      "id": "readonly-kind-component-root",
+      "purpose": "List component definitions, including the root, without a component or occurrence selector.",
+      "request": {
+        "requestId": "entity-list-offline-component-root",
+        "operation": "entity.list",
+        "data": {
+          "kind": "component"
+        },
+        "document": {
+          "name": "OFFLINE-PLACEHOLDER-NOT-A-REAL-DOCUMENT",
+          "creationId": "offline-placeholder-not-a-readback"
+        }
+      }
+    },
+    {
+      "id": "readonly-default-root-enumeration",
+      "purpose": "Use the legal omitted-kind input for the default enumeration in the root component.",
+      "request": {
+        "requestId": "entity-list-offline-default-root",
+        "operation": "entity.list",
+        "data": {},
+        "document": {
+          "name": "OFFLINE-PLACEHOLDER-NOT-A-REAL-DOCUMENT",
+          "creationId": "offline-placeholder-not-a-readback"
+        }
+      }
+    },
+    {
+      "id": "readonly-kind-occurrence-root",
+      "purpose": "List native occurrences from the root component.",
+      "request": {
+        "requestId": "entity-list-offline-occurrence-root",
+        "operation": "entity.list",
+        "data": {
+          "kind": "occurrence"
+        },
+        "document": {
+          "name": "OFFLINE-PLACEHOLDER-NOT-A-REAL-DOCUMENT",
+          "creationId": "offline-placeholder-not-a-readback"
+        }
+      }
+    },
+    {
+      "id": "readonly-kind-parameter-root",
+      "purpose": "List design parameters, including numeric and text user parameters.",
+      "request": {
+        "requestId": "entity-list-offline-parameter-root",
+        "operation": "entity.list",
+        "data": {
+          "kind": "parameter"
+        },
+        "document": {
+          "name": "OFFLINE-PLACEHOLDER-NOT-A-REAL-DOCUMENT",
+          "creationId": "offline-placeholder-not-a-readback"
+        }
+      }
+    },
+    {
+      "id": "readonly-body-in-component-query-scope",
+      "purpose": "List bodies inside the unique component selected by a name-only component query.",
+      "request": {
+        "requestId": "entity-list-offline-component-query-body",
+        "operation": "entity.list",
+        "data": {
+          "kind": "body",
+          "component": {
+            "query": {
+              "kind": "component",
+              "filters": {
+                "name": "Qualification Component"
+              }
+            }
+          }
+        },
+        "document": {
+          "name": "OFFLINE-PLACEHOLDER-NOT-A-REAL-DOCUMENT",
+          "creationId": "offline-placeholder-not-a-readback"
+        }
+      }
+    }
+  ],
+  "qualificationRules": [
+    "Do not submit any request while the document pin is synthetic.",
+    "Replace both pin fields only with a fresh exact name and creationId read from the existing open document.",
+    "No fileId, projectId, saved-state requirement, or owned-model requirement is needed for this read-only readback.",
+    "An owned fixture readback does not by itself qualify the public entity.list method.",
+    "The default enumeration requires independent readback of its body, sketch, feature, plane, axis, and point results.",
+    "The component query scope uses a name-only component selection; its prepared offline oracle does not qualify public execution.",
+    "RPC, live execution, and actual target qualification remain pending."
+  ]
+}

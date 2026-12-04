@@ -1,0 +1,143 @@
+{
+  "runtimeCommit": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+  "runtimePath": "assets/cad/core.py",
+  "runtimeSha256": "35cd446efe4c9d7921972b88a84aa412673c87771291b79381165afba9197014",
+  "compilerBase": "d193bf5fd1645bf632747b656f76a1e67dbaea09",
+  "compilerContextPath": "src/cad/methods/shared/entity-context.py",
+  "operation": "entity.list",
+  "cases": [
+    {
+      "name": "default component entities",
+      "data": {},
+      "scope": ["default-component", null],
+      "kind": null,
+      "entities": ["body-a", "sketch-a", "plane-a"],
+      "result": {
+        "entities": [
+          { "kind": "body", "name": "body-a" },
+          { "kind": "sketch", "name": "sketch-a" },
+          { "kind": "plane", "name": "plane-a" }
+        ]
+      },
+      "events": [
+        ["scope", {}],
+        ["entities", null, "default-component", null],
+        ["describe", "body-a"],
+        ["describe", "sketch-a"],
+        ["describe", "plane-a"]
+      ]
+    },
+    {
+      "name": "body list in exact occurrence context",
+      "data": { "kind": "body", "occurrence": "Assembly:1+Part:1" },
+      "scope": ["Part", "Assembly:1+Part:1"],
+      "kind": "body",
+      "entities": ["body-proxy-a", "body-proxy-b"],
+      "result": {
+        "entities": [
+          { "kind": "body", "name": "body-proxy-a" },
+          { "kind": "body", "name": "body-proxy-b" }
+        ]
+      },
+      "events": [
+        ["scope", { "kind": "body", "occurrence": "Assembly:1+Part:1" }],
+        ["entities", "body", "Part", "Assembly:1+Part:1"],
+        ["describe", "body-proxy-a"],
+        ["describe", "body-proxy-b"]
+      ]
+    },
+    {
+      "name": "empty entity collection has no descriptions",
+      "data": { "kind": "body" },
+      "scope": ["default-component", null],
+      "kind": "body",
+      "entities": [],
+      "result": { "entities": [] },
+      "events": [
+        ["scope", { "kind": "body" }],
+        ["entities", "body", "default-component", null]
+      ]
+    },
+    {
+      "name": "invalid kind reaches entity enumerator after scope",
+      "data": { "kind": "not-a-kind" },
+      "scope": ["default-component", null],
+      "kind": "not-a-kind",
+      "error": {
+        "type": "ValueError",
+        "message": "Unsupported kind: not-a-kind"
+      },
+      "events": [
+        ["scope", { "kind": "not-a-kind" }],
+        ["entities", "not-a-kind", "default-component", null]
+      ]
+    },
+    {
+      "name": "non-object data fails at dispatch boundary",
+      "data": [],
+      "error": {
+        "type": "TypeError",
+        "message": "Operation data must be an object"
+      },
+      "events": []
+    },
+    {
+      "name": "scope disagreement stops before enumeration",
+      "data": {
+        "component": "Root",
+        "occurrence": "Assembly:2+Part:1"
+      },
+      "scopeError": {
+        "type": "ValueError",
+        "message": "Component and occurrence contexts disagree"
+      },
+      "events": [
+        [
+          "scope",
+          {
+            "component": "Root",
+            "occurrence": "Assembly:2+Part:1"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "unsupported field fails before scope resolution",
+      "data": { "kind": "body", "zeta": true, "alpha": true },
+      "error": {
+        "type": "ValueError",
+        "message": "Missing inputs: []; unsupported inputs: ['alpha', 'zeta']"
+      },
+      "events": []
+    }
+  ],
+  "enumerationCases": [
+    {
+      "kind": null,
+      "names": [
+        "body-a",
+        "sketch-a",
+        "feature-a",
+        "plane-a",
+        "axis-a",
+        "construction-point-a"
+      ]
+    },
+    { "kind": "component", "names": ["Root", "Part"] },
+    { "kind": "occurrence", "names": ["Part:1"] },
+    { "kind": "body", "names": ["body-a"] },
+    { "kind": "sketch", "names": ["sketch-a"] },
+    { "kind": "feature", "names": ["feature-a"] },
+    { "kind": "face", "names": ["face-a"] },
+    { "kind": "edge", "names": ["edge-a"] },
+    { "kind": "vertex", "names": ["vertex-a"] },
+    { "kind": "profile", "names": ["profile-a"] },
+    { "kind": "plane", "names": ["plane-a"] },
+    { "kind": "axis", "names": ["axis-a"] },
+    {
+      "kind": "point",
+      "names": ["construction-point-a", "sketch-point-a"]
+    },
+    { "kind": "parameter", "names": ["parameter-a"] }
+  ]
+}
