@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -154,6 +155,9 @@ test("public fs-cli MCP initialize and tools/list run to EOF without broker star
 
 test("separate fs-cli processes use the shared typed IPC and durable broker without resubmitting get", async (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-cli-ipc-"));
+  const captureDirectory = fs.mkdtempSync(
+    path.join(os.tmpdir(), "swarm-cli-wire-")
+  );
   const lifetime = claimBrokerLifetime({ dir: directory, store: records });
   let dispatches = 0;
   let discoveries = 0;
@@ -231,7 +235,12 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
     await server.close();
     lifetime.release();
     fs.rmSync(directory, { recursive: true, force: true });
+    fs.rmSync(captureDirectory, { recursive: true, force: true });
   });
+  const env = {
+    ...process.env,
+    FS_CLI_TEST_WIRE_DIRECTORY: captureDirectory,
+  };
   const run = async (...args: string[]) => {
     const result = await promisify(execFile)(
       process.execPath,
@@ -241,7 +250,7 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
         "--directory",
         directory,
       ],
-      { encoding: "utf8", timeout: 8000 }
+      { encoding: "utf8", timeout: 8000, env }
     );
     assert.equal(result.stderr, "");
     return JSON.parse(result.stdout) as Record<string, unknown>;
@@ -267,7 +276,7 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
       "--directory",
       directory,
     ],
-    { stdio: ["pipe", "pipe", "pipe"] }
+    { stdio: ["pipe", "pipe", "pipe"], env }
   );
   const mcpOutput: Buffer[] = [];
   const mcpDiagnostics: Buffer[] = [];
@@ -301,6 +310,34 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
   );
   assert.equal(mcpReply.result.structuredContent.documents.length, 1);
   assert.equal(discoveries, 2);
+  const callerFrames = fs
+    .readdirSync(captureDirectory)
+    .filter((name) => name.endsWith(".caller-ipc"));
+  assert.equal(callerFrames.length, 2);
+  const capturedRequestIds = callerFrames.map((name) => {
+    const bytes = fs.readFileSync(path.join(captureDirectory, name));
+    const mode = fs.statSync(path.join(captureDirectory, name)).mode;
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    assert.ok(name.startsWith(`${digest}-`));
+    assert.equal(mode & 0o077, 0, "Caller IPC captures must be private");
+    const frame = JSON.parse(bytes.toString("utf8")) as {
+      method: string;
+      clientId: string;
+      input: { requestId: string };
+    };
+    assert.equal(frame.method, "discover-open-documents");
+    assert.ok(frame.clientId.length > 0);
+    return frame.input.requestId;
+  });
+  assert.deepEqual(capturedRequestIds.sort(), [
+    "cli-discovery",
+    "cli-mcp-discovery",
+  ]);
+  assert.ok(
+    callerFrames.every((name) =>
+      /^[a-f0-9]{64}-[a-f0-9-]{36}\.caller-ipc$/.test(name)
+    )
+  );
   const request = path.join(directory, "request.json");
   fs.writeFileSync(
     request,

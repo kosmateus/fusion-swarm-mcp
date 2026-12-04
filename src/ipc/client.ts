@@ -43,6 +43,7 @@ const JOB_STATES: readonly JobState[] = [
 
 export interface BrokerIpcClientOptions {
   rpcTimeoutMs?: number;
+  captureRequestFrame?: (frame: Buffer) => void;
 }
 
 /** Typed client-side transport; it exposes no shell, path, or arbitrary RPC call. */
@@ -265,6 +266,17 @@ export const createBrokerIpcClient = (
         )
       );
       socket.once("connect", () => {
+        try {
+          options.captureRequestFrame?.(Buffer.from(frame));
+        } catch {
+          finish(
+            fail(
+              "IPC_FRAME_CAPTURE_FAILED",
+              "Broker request capture failed before send; request was not sent"
+            )
+          );
+          return;
+        }
         sent = true;
         socket.end(frame);
       });
