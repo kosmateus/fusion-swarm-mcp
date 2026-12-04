@@ -9,13 +9,23 @@ const projectRoot = path.resolve(
   "../.."
 );
 
-test("actual source graph has no cycles, unresolved imports, or boundary violations", async () => {
+test("actual graph keeps the discovery executor port in core and runtime implementation in composition", async () => {
   const graph = await readDependencyGraph(
     path.join(projectRoot, "src"),
     projectRoot
   );
 
   assert.deepEqual(graph.warnings.skipped ?? [], []);
+  assert.ok(
+    graph.dependencies["broker/engine.ts"]?.includes(
+      "broker/contracts/executor.ts"
+    )
+  );
+  assert.ok(
+    graph.dependencies["runtime/broker.ts"]?.includes(
+      "runtime/native-executor.ts"
+    )
+  );
   assert.deepEqual(graph.cycles, []);
   assert.deepEqual(findBoundaryViolations(graph.dependencies), []);
 });
