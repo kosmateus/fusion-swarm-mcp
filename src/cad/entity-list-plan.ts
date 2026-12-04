@@ -1366,7 +1366,17 @@ const resolveGeneralProfile = (
       ? ["record_profile_selection"]
       : []),
   ];
-  const context = cadEntityContextMethodProjection(contextMembers);
+  const contextBindings = hasScope
+    ? {}
+    : {
+        basic_reference_aliases: null,
+        track_profile_selections: null,
+        track_reference_scope: null,
+      };
+  const context = cadEntityContextMethodProjection(
+    contextMembers,
+    contextBindings
+  );
   const queryMethods = queryContextMethods(scope.queries);
   const documentPlan = cadDocumentPinPlan(input.document, {
     narrowNameCID: true,

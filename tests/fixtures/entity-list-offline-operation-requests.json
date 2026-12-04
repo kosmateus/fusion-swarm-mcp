@@ -37,12 +37,44 @@
           "creationId": "offline-placeholder-not-a-readback"
         }
       }
+    },
+    {
+      "id": "readonly-kind-occurrence-root",
+      "purpose": "List native occurrences from the root component.",
+      "request": {
+        "requestId": "entity-list-offline-occurrence-root",
+        "operation": "entity.list",
+        "data": {
+          "kind": "occurrence"
+        },
+        "document": {
+          "name": "OFFLINE-PLACEHOLDER-NOT-A-REAL-DOCUMENT",
+          "creationId": "offline-placeholder-not-a-readback"
+        }
+      }
+    },
+    {
+      "id": "readonly-kind-parameter-root",
+      "purpose": "List design parameters, including numeric and text user parameters.",
+      "request": {
+        "requestId": "entity-list-offline-parameter-root",
+        "operation": "entity.list",
+        "data": {
+          "kind": "parameter"
+        },
+        "document": {
+          "name": "OFFLINE-PLACEHOLDER-NOT-A-REAL-DOCUMENT",
+          "creationId": "offline-placeholder-not-a-readback"
+        }
+      }
     }
   ],
   "qualificationRules": [
     "Do not submit either request while the document pin is synthetic.",
     "Replace both pin fields only with a fresh exact name and creationId read from the existing open document.",
     "No fileId, projectId, saved-state requirement, or owned-model requirement is needed for this read-only readback.",
+    "An owned fixture readback does not by itself qualify the public entity.list method.",
+    "The default enumeration requires independent readback of its body, sketch, feature, plane, axis, and point results.",
     "RPC, live execution, and actual target qualification remain pending."
   ]
 }

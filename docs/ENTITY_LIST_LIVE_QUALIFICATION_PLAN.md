@@ -1,50 +1,36 @@
-# `entity.list` live qualification plan
+# `entity.list` qualification status
 
-This is a plan only. No Fusion SDK, broker queue, Native/RPC execution, or
-document creation was performed for this checkpoint.
+The public packaged method and its input-specific plans are present on the
+ROOT-union qualification branch. This checkpoint prepares only offline Caller
+and Native payloads; it does not submit Fusion SDK work, access the broker
+queue/host, invoke RPC, or dispatch fixture cleanup.
 
-## Gate before any live call
+## Existing ROOT-owned fixture evidence
 
-Do not execute the current private profile planner live. It is not a packaged
-`cadMethod`, and it only prepares exact root inputs `{kind: "body"}` and
-`{kind: "component"}`. The public contract also includes other kinds and
-component/occurrence scopes. Live qualification starts only after the complete
-public method and its exact per-input plans are ready, the new broker path is
-available, and the coordinating agent assigns a pinned target document.
+The v3 pin and successful setup/readback receipts are under
+`~/.local/share/fusion-swarm-mcp/evidence/entity-description-public-qualification-20261204`.
+They verify the fixture only, not public `entity.list` results. Keep fixture
+ownership and cleanup with ROOT; do not hardcode the document name or creation
+ID in source.
 
-Before calling Fusion, pin and record the exact `document.name` and
-`document.creationId`; confirm `activateDocument` is false and that the request
-is the catalog operation `entity.list`, not a test operation or a direct SDK
-shortcut. Do not create or modify a model for this read-only operation.
+The independent observation captures component definitions, one occurrence,
+and numeric/text parameters. It does not capture the default body/sketch/feature/
+plane/axis/point enumeration or the occurrence `fullPathName` used by the
+reference serializer. Those omissions remain explicit in the offline evidence.
 
-## Read-only execution and evidence
+## Offline candidates
 
-1. Prepare the final candidate through the normal public MCP/CLI path. Save the
-   exact input, selected source IDs, caller payload, Native/RPC payload, source
-   SHA-256, and the hash of each final UTF-8 payload. Confirm the document pin
-   and operation identity at each boundary.
-2. Execute only the candidate matching the agreed profile on the pinned
-   document. Capture the broker receipt and the actual `entity.list` result;
-   a successful receipt alone is not evidence that CAD ran or returned the
-   expected entities.
-3. Independently read the same pinned document through a separate read-only
-   path. Compare entity kinds, references, collection order, and qualified
-   description fields with the operation result. Confirm the readback target
-   still has the recorded name and creation ID.
-4. If the observed collection, reference, or field shape differs from the
-   accepted profile, stop qualification before sending a broader payload.
-   Record the observation and add a precise profile/guard; do not silently
-   fall back to the full context or another entity family.
-5. Confirm the document remains unchanged. Since this operation is read-only,
-   no model cleanup should be necessary. If a separate owned fixture was
-   explicitly created for qualification, verify its exact identity and clean
-   up only that fixture.
+Prepare exact `entity.list` inputs `{kind: "component"}`, `{}`, `{kind:
+"occurrence"}`, and `{kind: "parameter"}` against the v3 pin. Preserve source,
+Caller, Native, and strict-admission hashes. The component caller can be
+compared offline with the captured component fields; occurrence and parameter
+fields are mapped from the captured fixture observation. This is not a public
+method execution or a method qualification.
 
-## Qualification result
+## Handover
 
-Record the exact integrated source commit, input, pinned target, public route,
-receipt, independent readback, Caller/Native/RPC payload hashes, and any
-fixture cleanup in Beads. A live result does not qualify the method by itself:
-offline oracle and strict admission, payload-minimum review, required
-independent reviews, CI, integration, and final exact-candidate evidence must
-also pass before closing the task.
+Do not treat fixture setup/readback receipts or offline payload preparation as
+public method evidence. Before any authorized live handover, bind the immutable
+build and exact pin through the normal public route, capture actual Caller and
+Native/RPC payload hashes, and compare the method result with an independent
+readback. Preserve ROOT's fixture cleanup ownership.
