@@ -1,4 +1,14 @@
 import type { CadMethodBuildInput, CadMethodModule } from "../types";
+import {
+  cadAliasObservationGuardLines,
+  createCadAliasObservationPreparer,
+} from "../alias-observation-preparer";
+import { createCadRuntime } from "../compiler";
+import { createCadObservedAliasPlanner } from "../observed-alias-planner";
+import { cadObservedChildRequestId } from "../observed-advance";
+import type { CadObservedRoot } from "../observed-advance";
+import type { CadAliasSnapshot } from "../routing/alias-observations";
+import type { JsonValue } from "../../contracts";
 import { entityAttributeGetReferencePlan } from "../routing/entity-attribute-get-reference-plan";
 import type { EntityAttributeGetReferencePlan } from "../routing/entity-attribute-get-reference-plan";
 import {
@@ -201,7 +211,8 @@ const attributeSources = [
 
 export const buildEntityAttributeGetWrapper = (
   input: CadMethodBuildInput,
-  plan: EntityAttributeGetReferencePlan
+  plan: EntityAttributeGetReferencePlan,
+  aliasGuards: readonly string[] = []
 ): string => {
   const { data, document } = input;
   const pinPlan = documentPinPlan(input);
@@ -226,14 +237,102 @@ export const buildEntityAttributeGetWrapper = (
     ...pinPlan.selectionLines({ app, pin: "document_pin" }),
     "design = _cad_document_design(doc)",
     context,
+    ...(aliasGuards.length ? ["ctx.assert_identity()", ...aliasGuards] : []),
     "result = entity_attribute_get(ctx, data)",
+    ...(aliasGuards.length ? [...aliasGuards, "ctx.assert_identity()"] : []),
     "print(json.dumps(result, allow_nan=False))",
     "",
   ].join("\n");
 };
 
+const observedMethod = (
+  plan: EntityAttributeGetReferencePlan,
+  aliases: CadAliasSnapshot
+): CadMethodModule => {
+  const aliasAssertionRoots = [
+    ...(Object.values(aliases).some((value) => value !== null)
+      ? ["_cad_alias_assert_current"]
+      : []),
+    ...(Object.values(aliases).includes(null)
+      ? ["_cad_alias_assert_absent"]
+      : []),
+  ];
+  return {
+    ...cadMethod,
+    roots: (input) => [
+      "entity_attribute_get",
+      ...documentRoots(input),
+      ...aliasAssertionRoots,
+    ],
+    conditions: (input) => ({
+      ...documentPinPlan(input).conditions,
+      entityAttributeGetBasic: plan === "basic",
+      entityAttributeGetQuery: plan === "query",
+    }),
+    buildWrapper: (input) =>
+      buildEntityAttributeGetWrapper(
+        input,
+        plan,
+        cadAliasObservationGuardLines(aliases)
+      ),
+  };
+};
+
 export const cadMethod: CadMethodModule = {
   operation: "entity.attribute.get",
+  createObservedPlanner: ({ sourceRoot, build }) => {
+    const runtime = createCadRuntime({
+      sourceRoot,
+      methods: [cadMethod],
+    });
+    const observation = createCadAliasObservationPreparer({ sourceRoot });
+    return createCadObservedAliasPlanner({
+      build,
+      reference: (root: CadObservedRoot): JsonValue => {
+        const data = root.input.data;
+        if (!record(data) || !Object.hasOwn(data, "ref")) return null;
+        return data["ref"] as JsonValue;
+      },
+      observation,
+      execution: (
+        root: CadObservedRoot,
+        aliases: CadAliasSnapshot,
+        queries: readonly JsonValue[],
+        index: number
+      ) => {
+        const input = {
+          operation: root.input.operation,
+          data: root.input.data,
+          document: root.input.document,
+          requestId: cadObservedChildRequestId(root, index),
+          ...(root.input.timeoutMs === undefined
+            ? {}
+            : { timeoutMs: root.input.timeoutMs }),
+        };
+        if (Object.keys(aliases).length === 0) return runtime.prepare(input);
+        if (
+          parameterNameInput({
+            data: root.input.data,
+            document: root.input.document,
+          })
+        ) {
+          throw new Error(
+            "Parameter-name selection cannot consume entity alias observations."
+          );
+        }
+        // A query observed inside any alias keeps the canonical query path;
+        // only proven query-free references can use the basic name resolver.
+        const method = observedMethod(
+          queries.length > 0 ? "query" : "basic",
+          aliases
+        );
+        return createCadRuntime({
+          sourceRoot,
+          methods: [method],
+        }).prepare(input);
+      },
+    });
+  },
   resultMode: "none",
   roots: (input) => [
     ...(referencePlan(input) === "parameter-name"
