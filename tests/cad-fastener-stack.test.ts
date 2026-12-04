@@ -38,6 +38,19 @@ const normalizeMeasurements = (value: unknown): unknown => {
   return value;
 };
 
+const replaceEmbeddedData = (
+  code: string,
+  before: JsonValue,
+  after: JsonValue
+): string => {
+  const original = `json.loads(${JSON.stringify(JSON.stringify(before))})`;
+  assert.ok(code.includes(original));
+  return code.replace(
+    original,
+    `json.loads(${JSON.stringify(JSON.stringify(after))})`
+  );
+};
+
 const pythonFunctions = (code: string): string[] =>
   [...code.matchAll(/^def ([A-Za-z_][A-Za-z_0-9]*)\(/gm)]
     .map((match) => match[1] ?? "")
@@ -505,6 +518,64 @@ test("fastener.stack executes the exact G16-03 consumer input with a minimal clo
     prepared.request.code,
     /_CadQueryContext\(\n {4}_fastener_cast\('adsk\.core\.Document', doc\), design,\n {4}_cad_basic_reference_ref_root\)/
   );
+});
+
+test("fastener.stack specializes optional field guards for the exact GM16 payload", async () => {
+  const prepared = prepare(publicCatalogData);
+  const caller = prepared.request.code;
+
+  assert.ok(
+    caller.includes(
+      '_fastener_stack_core(ctx, data, ("receptacle", "torque", "tool"), ("majorDiameter", "pitch", "headDiameter"), (("id",), ("id",)))'
+    )
+  );
+  assert.ok(
+    caller.includes(
+      "_fastener_stack_receptacle_insert(data.get('receptacle'), (\"depth\",))"
+    )
+  );
+  assert.ok(
+    caller.includes(
+      "result['toolAccess'] = _fastener_stack_tool_recess(ctx, data.get('tool'), ())"
+    )
+  );
+
+  const native = preparePinnedPython(
+    caller,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument
+  );
+  assert.ok(native.code.includes(JSON.stringify(caller)));
+
+  const data = publicCatalogData as Record<string, JsonValue>;
+  const screw = data["screw"] as Record<string, JsonValue>;
+  const stack = data["stack"] as JsonValue[];
+  const firstPart = stack[0] as Record<string, JsonValue>;
+  const receptacle = data["receptacle"] as Record<string, JsonValue>;
+  const tool = data["tool"] as Record<string, JsonValue>;
+  const unsupportedInputs: JsonValue[] = [
+    { ...data, chamfer: { entry: "0.2 mm" } },
+    { ...data, gap: "0.1 mm" },
+    { ...data, material: "A2-70" },
+    { ...data, process: "torque wrench" },
+    { ...data, screw: { ...screw, driver: "PH1" } },
+    { ...data, screw: { ...screw, material: "A2-70" } },
+    {
+      ...data,
+      stack: [{ ...firstPart, material: "FR-4" }, stack[1]!],
+    },
+    {
+      ...data,
+      receptacle: { ...receptacle, threadLength: "6 mm" },
+    },
+    { ...data, tool: { ...tool, length: "8 mm" } },
+  ];
+
+  for (const input of unsupportedInputs) {
+    const changed = replaceEmbeddedData(caller, publicCatalogData, input);
+    assert.throws(() => runWithFakeSdk(changed), /unsupported inputs/);
+  }
 });
 
 test("fastener.stack retains ignored nut depth and plain-tool behavior without bottoming code", () => {

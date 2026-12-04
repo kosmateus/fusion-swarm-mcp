@@ -69,16 +69,61 @@ const basicReferenceSourcePlan = () => {
 
 interface StackVariant {
   readonly receptacleSymbol?: string;
+  readonly receptacleOptionalFields: readonly string[];
   readonly validateReceptacleThread: boolean;
   readonly computeBottoming: boolean;
   readonly toolSymbol?: string;
+  readonly toolOptionalFields: readonly string[];
+  readonly topLevelOptionalFields: readonly string[];
+  readonly screwOptionalFields: readonly string[];
+  readonly partOptionalFields: readonly (readonly string[])[];
 }
 
+const presentOptionalFields = (
+  value: JsonValue,
+  allowed: readonly string[]
+): readonly string[] =>
+  record(value) ? allowed.filter((field) => Object.hasOwn(value, field)) : [];
+
+const pythonTupleLiteral = (values: readonly string[]): string => {
+  const items = values.map((value) => JSON.stringify(value)).join(", ");
+  return `(${items}${values.length === 1 ? "," : ""})`;
+};
+
+const pythonTupleOfTuplesLiteral = (
+  values: readonly (readonly string[])[]
+): string => {
+  const items = values.map(pythonTupleLiteral).join(", ");
+  return `(${items}${values.length === 1 ? "," : ""})`;
+};
+
 const stackVariant = (input: CadMethodBuildInput): StackVariant => {
-  if (!record(input.data))
-    throw new Error("fastener.stack data must be an object");
-  const receptacle = input.data["receptacle"];
+  const data = input.data;
+  if (!record(data)) throw new Error("fastener.stack data must be an object");
+  const topLevelOptionalFields = presentOptionalFields(data, [
+    "receptacle",
+    "torque",
+    "tool",
+    "chamfer",
+    "gap",
+    "material",
+    "process",
+  ]);
+  const screwOptionalFields = presentOptionalFields(data["screw"] ?? null, [
+    "majorDiameter",
+    "pitch",
+    "headDiameter",
+    "driver",
+    "material",
+  ]);
+  const stack = data["stack"];
+  const partOptionalFields = Array.isArray(stack)
+    ? stack.map((part) => presentOptionalFields(part, ["id", "material"]))
+    : [];
+
+  const receptacle = data["receptacle"];
   let receptacleSymbol: string | undefined;
+  let receptacleOptionalFields: readonly string[] = [];
   let validateReceptacleThread = false;
   let computeBottoming = false;
   if (receptacle !== undefined && receptacle !== null) {
@@ -87,18 +132,24 @@ const stackVariant = (input: CadMethodBuildInput): StackVariant => {
     if (kind !== "nut" && kind !== "tapped" && kind !== "insert")
       throw new Error("receptacle kind must be nut, tapped or insert");
     receptacleSymbol = `_fastener_stack_receptacle_${kind}`;
+    receptacleOptionalFields = presentOptionalFields(receptacle, [
+      "threadLength",
+      "depth",
+    ]);
     validateReceptacleThread = Object.hasOwn(receptacle, "threadLength");
     computeBottoming =
       (kind === "tapped" || kind === "insert") &&
       Object.hasOwn(receptacle, "depth");
   }
 
-  const tool = input.data["tool"];
+  const tool = data["tool"];
   let toolSymbol: string | undefined;
+  let toolOptionalFields: readonly string[] = [];
   if (tool !== undefined && tool !== null) {
     if (!record(tool)) throw new Error("tool must be an object");
     if (!Object.hasOwn(tool, "diameter"))
       throw new Error("tool requires diameter");
+    toolOptionalFields = presentOptionalFields(tool, ["length"]);
     toolSymbol = Object.hasOwn(tool, "recess")
       ? "_fastener_stack_tool_recess"
       : "_fastener_stack_tool_plain";
@@ -106,9 +157,14 @@ const stackVariant = (input: CadMethodBuildInput): StackVariant => {
 
   return {
     ...(receptacleSymbol === undefined ? {} : { receptacleSymbol }),
+    receptacleOptionalFields,
     validateReceptacleThread,
     computeBottoming,
     ...(toolSymbol === undefined ? {} : { toolSymbol }),
+    toolOptionalFields,
+    topLevelOptionalFields,
+    screwOptionalFields,
+    partOptionalFields,
   };
 };
 
@@ -175,6 +231,13 @@ const uniqueTypingImports = (
   });
 };
 
+const selectedFieldArguments = (variant: StackVariant): string =>
+  [
+    pythonTupleLiteral(variant.topLevelOptionalFields),
+    pythonTupleLiteral(variant.screwOptionalFields),
+    pythonTupleOfTuplesLiteral(variant.partOptionalFields),
+  ].join(", ");
+
 const buildWrapper = (input: CadMethodBuildInput): string => {
   const { document, data } = input;
   const pinPlan = documentPinPlan(input);
@@ -186,7 +249,7 @@ const buildWrapper = (input: CadMethodBuildInput): string => {
     throw new Error("fastener.stack requires a root-only reference serializer");
   const receptacle = variant.receptacleSymbol
     ? [
-        `receptacle = ${variant.receptacleSymbol}(data.get('receptacle'))`,
+        `receptacle = ${variant.receptacleSymbol}(data.get('receptacle'), ${pythonTupleLiteral(variant.receptacleOptionalFields)})`,
         "result['receptacle'] = receptacle",
         ...(variant.validateReceptacleThread
           ? ["_fastener_mm(ctx, receptacle['threadLength'])"]
@@ -199,7 +262,9 @@ const buildWrapper = (input: CadMethodBuildInput): string => {
       ]
     : [];
   const tool = variant.toolSymbol
-    ? [`result['toolAccess'] = ${variant.toolSymbol}(ctx, data.get('tool'))`]
+    ? [
+        `result['toolAccess'] = ${variant.toolSymbol}(ctx, data.get('tool'), ${pythonTupleLiteral(variant.toolOptionalFields)})`,
+      ]
     : [];
   const app = pinPlan.conditions.documentPinNarrowNameCID
     ? "app"
@@ -221,7 +286,7 @@ const buildWrapper = (input: CadMethodBuildInput): string => {
       "    _cad_basic_reference_ref_root)",
     ].join("\n"),
     "ctx.assert_identity()",
-    "result, length, total, status, warnings = _fastener_stack_core(ctx, data)",
+    `result, length, total, status, warnings = _fastener_stack_core(ctx, data, ${selectedFieldArguments(variant)})`,
     ...receptacle,
     ...tool,
     "ctx.assert_identity()",
