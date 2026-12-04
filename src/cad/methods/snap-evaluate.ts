@@ -1,0 +1,329 @@
+import type { DocumentPin, JsonValue } from "../../contracts";
+import type { CadMethodBuildInput, CadMethodModule } from "../types";
+import {
+  cadDocumentPinDefinitions,
+  cadDocumentPinPlan,
+  cadDocumentPinSources,
+  cadDocumentPinTypingSources,
+  cadDocumentTypingSources,
+} from "./shared/document";
+import { cadEntityContextTypingSources } from "./shared/entity-context";
+import {
+  cadFastenerContractDefinitions,
+  cadFastenerContractSources,
+  cadFastenerContractTypingSources,
+} from "./shared/fastener-contract";
+import type { CadSourceDefinition, CadSourceReference } from "../types";
+
+const filename = "src/cad/methods/snap-evaluate.py";
+
+type JsonRecord = { readonly [key: string]: JsonValue };
+type PressureValue =
+  | { readonly kind: "number"; readonly value: number }
+  | { readonly kind: "string"; readonly value: string };
+
+interface SnapEvaluateInput {
+  readonly length: JsonValue;
+  readonly width: JsonValue;
+  readonly thickness: JsonValue;
+  readonly engagementDepth: JsonValue;
+  readonly deflection?: JsonValue;
+  readonly modulus: PressureValue;
+  readonly yieldStrength?: PressureValue;
+  readonly support: "cantilever" | "fixed-fixed";
+}
+
+const isRecord = (value: JsonValue): value is JsonRecord =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const pythonStringList = (values: readonly string[]): string =>
+  `[${values.map((value) => `'${value}'`).join(", ")}]`;
+
+const modelFields = (
+  value: JsonRecord,
+  required: readonly string[],
+  optional: readonly string[]
+): void => {
+  const keys = Object.keys(value);
+  const missing = required.filter((key) => !Object.hasOwn(value, key)).sort();
+  const unknown = keys
+    .filter((key) => !required.includes(key) && !optional.includes(key))
+    .sort();
+  if (missing.length || unknown.length)
+    throw new Error(
+      `Missing inputs: ${pythonStringList(missing)}; unsupported inputs: ${pythonStringList(unknown)}`
+    );
+};
+
+const pressureValue = (value: JsonValue): PressureValue => {
+  if (typeof value === "string") return { kind: "string", value };
+  if (typeof value === "number") return { kind: "number", value };
+  throw new Error(
+    "material modulus/yield require a unit-bearing pressure quantity"
+  );
+};
+
+const readInput = (data: JsonValue): SnapEvaluateInput => {
+  if (!isRecord(data)) throw new Error("Command data must be an object");
+  modelFields(
+    data,
+    ["schemaVersion", "frame", "geometry", "material", "support"],
+    []
+  );
+  if (
+    (data["schemaVersion"] !== 1 && data["schemaVersion"] !== true) ||
+    data["frame"] !== "component"
+  )
+    throw new Error(
+      "snap.evaluate requires schemaVersion:1 and frame:component"
+    );
+
+  const geometryValue = data["geometry"]!;
+  const materialValue = data["material"]!;
+  const supportValue = data["support"]!;
+  if (
+    !isRecord(geometryValue) ||
+    !isRecord(materialValue) ||
+    !isRecord(supportValue)
+  )
+    throw new Error("geometry, material and support must be objects");
+  const geometry = geometryValue;
+  const material = materialValue;
+  const support = supportValue;
+
+  modelFields(
+    geometry,
+    ["length", "width", "thickness", "engagementDepth"],
+    ["angle", "deflection"]
+  );
+  modelFields(material, ["name", "modulus"], ["yieldStrength"]);
+  modelFields(support, ["condition"], []);
+
+  const condition = support["condition"];
+  if (condition !== "cantilever" && condition !== "fixed-fixed")
+    throw new Error("support.condition must be cantilever or fixed-fixed");
+
+  return {
+    length: geometry["length"]!,
+    width: geometry["width"]!,
+    thickness: geometry["thickness"]!,
+    engagementDepth: geometry["engagementDepth"]!,
+    ...(Object.hasOwn(geometry, "deflection")
+      ? { deflection: geometry["deflection"]! }
+      : {}),
+    modulus: pressureValue(material["modulus"]!),
+    ...(Object.hasOwn(material, "yieldStrength")
+      ? { yieldStrength: pressureValue(material["yieldStrength"]!) }
+      : {}),
+    support: condition,
+  };
+};
+
+const snapDefinitions: readonly CadSourceDefinition[] = [
+  {
+    symbol: "_SnapEvaluateContext",
+    sourceId: "snap.evaluate.context",
+    dependencies: [{ symbol: "math" }, { symbol: "re" }],
+  },
+  {
+    symbol: "adsk",
+    sourceId: "snap.evaluate.adsk.core",
+    dependencies: [],
+  },
+  {
+    symbol: "json",
+    sourceId: "snap.evaluate.json",
+    dependencies: [],
+  },
+  {
+    symbol: "math",
+    sourceId: "snap.evaluate.math",
+    dependencies: [],
+  },
+  {
+    symbol: "re",
+    sourceId: "snap.evaluate.re",
+    dependencies: [],
+  },
+  {
+    symbol: "_snap_evaluate_pressure_string",
+    sourceId: "snap.evaluate.pressure-string",
+    dependencies: [{ symbol: "re" }],
+  },
+  {
+    symbol: "_snap_evaluate_metrics",
+    sourceId: "snap.evaluate.metrics",
+    dependencies: [],
+  },
+  {
+    symbol: "_snap_evaluate_without_yield",
+    sourceId: "snap.evaluate.without-yield",
+    dependencies: [],
+  },
+  {
+    symbol: "_snap_evaluate_with_yield",
+    sourceId: "snap.evaluate.with-yield",
+    dependencies: [],
+  },
+];
+
+const snapSources: readonly CadSourceReference[] = [
+  {
+    id: "snap.evaluate.context",
+    filename,
+    symbol: "_SnapEvaluateContext",
+    members: ["__init__", "assert_identity", "ref", "length"],
+  },
+  {
+    id: "snap.evaluate.adsk.core",
+    filename,
+    symbol: "adsk",
+    importName: "adsk.core",
+  },
+  {
+    id: "snap.evaluate.json",
+    filename,
+    symbol: "json",
+    importName: "json",
+  },
+  { id: "snap.evaluate.math", filename, symbol: "math", importName: "math" },
+  { id: "snap.evaluate.re", filename, symbol: "re", importName: "re" },
+  {
+    id: "snap.evaluate.pressure-string",
+    filename,
+    symbol: "_snap_evaluate_pressure_string",
+  },
+  {
+    id: "snap.evaluate.metrics",
+    filename,
+    symbol: "_snap_evaluate_metrics",
+  },
+  {
+    id: "snap.evaluate.without-yield",
+    filename,
+    symbol: "_snap_evaluate_without_yield",
+  },
+  {
+    id: "snap.evaluate.with-yield",
+    filename,
+    symbol: "_snap_evaluate_with_yield",
+  },
+];
+
+const documentPinPlan = (document: DocumentPin) =>
+  cadDocumentPinPlan(document, {
+    narrowNameCID: true,
+    knownPinDictionary: true,
+  });
+
+const pythonJsonValue = (
+  value: JsonValue,
+  type: "object" | "str" | "int | float"
+): string =>
+  `_cad_document_cast(${JSON.stringify(type)}, json.loads(${JSON.stringify(JSON.stringify(value))}))`;
+
+const pythonPressureValue = (value: PressureValue): string =>
+  value.kind === "string"
+    ? `_snap_evaluate_pressure_string(${pythonJsonValue(value.value, "str")})`
+    : `float(${pythonJsonValue(value.value, "int | float")})`;
+
+const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
+  const input = readInput(data);
+  const pin = JSON.stringify(document);
+  if (!pin) throw new Error("snap.evaluate requires an exact document pin");
+  const pinPlan = documentPinPlan(document);
+  const stiffnessFactor = input.support === "cantilever" ? 3.0 : 192.0;
+  const resultCall =
+    input.yieldStrength === undefined
+      ? `_snap_evaluate_without_yield(metrics, ${JSON.stringify(input.support)}, strain)`
+      : `_snap_evaluate_with_yield(metrics, ${JSON.stringify(input.support)}, strain, stress, yield_strength)`;
+  const metricOutputs =
+    input.yieldStrength === undefined
+      ? "metrics, strain, _"
+      : "metrics, strain, stress";
+
+  return [
+    `pin: dict[str, object] = ${pin}`,
+    "application = adsk.core.Application.get()",
+    ...pinPlan.selectionLines({ app: "application" }),
+    'doc = _cad_document_cast("adsk.core.Document", doc)',
+    "design = _cad_document_design(doc)",
+    "ctx = _SnapEvaluateContext(doc, design)",
+    "ctx.assert_identity()",
+    `length = ctx.length(${pythonJsonValue(input.length, "object")}) * 10.0`,
+    `width = ctx.length(${pythonJsonValue(input.width, "object")}) * 10.0`,
+    `thickness = ctx.length(${pythonJsonValue(input.thickness, "object")}) * 10.0`,
+    `engagement = ctx.length(${pythonJsonValue(input.engagementDepth, "object")}) * 10.0`,
+    ...(input.deflection === undefined
+      ? ["deflection = engagement"]
+      : [
+          `deflection = ctx.length(${pythonJsonValue(input.deflection, "object")}) * 10.0`,
+        ]),
+    "if length <= 0 or width <= 0 or thickness <= 0 or deflection < 0:",
+    '    raise ValueError("snap dimensions must be positive and deflection nonnegative")',
+    `modulus = ${pythonPressureValue(input.modulus)}`,
+    ...(input.yieldStrength === undefined
+      ? []
+      : [`yield_strength = ${pythonPressureValue(input.yieldStrength)}`]),
+    `${metricOutputs} = _snap_evaluate_metrics(length, width, thickness, deflection, modulus, ${stiffnessFactor})`,
+    `result, status = ${resultCall}`,
+    `result = _fastener_contract(ctx, "snap.evaluate", result, status, limitations=["Linear elastic beam estimate; explicit model scope, no fatigue-life claim.", "Material modulus/yield are declared, never defaulted."])`,
+    "print(json.dumps(result, allow_nan=False))",
+    "",
+  ].join("\n");
+};
+
+export const cadMethod: CadMethodModule = {
+  operation: "snap.evaluate",
+  resultMode: "none",
+  roots: (input) => {
+    const values = readInput(input.data);
+    return [
+      "_fastener_contract",
+      "_SnapEvaluateContext",
+      "_snap_evaluate_metrics",
+      ...(values.modulus.kind === "string" ||
+      values.yieldStrength?.kind === "string"
+        ? ["_snap_evaluate_pressure_string"]
+        : []),
+      ...(values.yieldStrength === undefined
+        ? ["_snap_evaluate_without_yield"]
+        : ["_snap_evaluate_with_yield"]),
+      "adsk",
+      "json",
+      "math",
+      "re",
+      "_cad_document_design",
+      ...documentPinPlan(input.document).roots,
+    ];
+  },
+  conditions: (input) => documentPinPlan(input.document).conditions,
+  definitions: [
+    ...cadDocumentPinDefinitions,
+    ...snapDefinitions,
+    ...cadFastenerContractDefinitions,
+  ],
+  sources: [
+    ...cadDocumentPinSources,
+    ...snapSources,
+    ...cadFastenerContractSources,
+  ],
+  typeCheckSources: () => [
+    ...cadDocumentPinTypingSources,
+    ...cadDocumentTypingSources.filter(({ symbol }) =>
+      ["Callable", "_CadProducts"].includes(symbol)
+    ),
+    ...cadEntityContextTypingSources.filter(({ symbol }) =>
+      [
+        "JsonValue",
+        "JsonObject",
+        "JsonRecord",
+        "Sequence",
+        "Mapping",
+        "TypeAlias",
+      ].includes(symbol)
+    ),
+    ...cadFastenerContractTypingSources,
+  ],
+  buildWrapper,
+};
