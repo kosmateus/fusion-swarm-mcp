@@ -346,46 +346,50 @@ const baseInput = {
 
 test("seal.evaluate compiles and admits the minimal helper closure for every optional-field selection", async () => {
   for (const hasSwell of [false, true]) {
-    for (const hasGap of [false, true]) {
-      for (const hasGapLimit of [false, true]) {
-        for (const hasHardStop of [false, true]) {
-          const data: Record<string, JsonValue> = { ...baseInput };
-          if (hasSwell) data["swell"] = 0.21;
-          if (hasGap) data["gap"] = "0.1 mm";
-          if (hasGapLimit) data["extrusionGapLimit"] = "0.2 mm";
-          if (hasHardStop) data["hardStop"] = { clearance: "0.05 mm" };
+    for (const hasStretch of [false, true]) {
+      for (const hasGap of [false, true]) {
+        for (const hasGapLimit of [false, true]) {
+          for (const hasHardStop of [false, true]) {
+            const data: Record<string, JsonValue> = { ...baseInput };
+            if (hasSwell) data["swell"] = 0.21;
+            if (hasStretch) data["stretch"] = 4;
+            if (hasGap) data["gap"] = "0.1 mm";
+            if (hasGapLimit) data["extrusionGapLimit"] = "0.2 mm";
+            if (hasHardStop) data["hardStop"] = { clearance: "0.05 mm" };
 
-          const expected: string[] = [];
-          if (hasSwell)
-            expected.push("_seal_evaluate_fraction", "_seal_evaluate_swell");
-          expected.push(
-            hasGap
-              ? hasGapLimit
-                ? "_seal_evaluate_gap_with_limit"
-                : "_seal_evaluate_gap_without_limit"
-              : "_seal_evaluate_no_gap"
-          );
-          if (hasHardStop) expected.push("_seal_evaluate_hard_stop");
+            const expected: string[] = [];
+            if (hasSwell)
+              expected.push("_seal_evaluate_fraction", "_seal_evaluate_swell");
+            if (hasStretch) expected.push("_seal_evaluate_stretch");
+            expected.push(
+              hasGap
+                ? hasGapLimit
+                  ? "_seal_evaluate_gap_with_limit_without_basis"
+                  : "_seal_evaluate_gap_without_limit"
+                : "_seal_evaluate_no_gap"
+            );
+            if (hasHardStop) expected.push("_seal_evaluate_hard_stop");
 
-          const { prepared, native } = prepare(data);
-          assertRequiredAndAbsent(
-            prepared.request.code,
-            native.code,
-            expected,
-            prepared.typeCheckPrelude ?? ""
-          );
-          assert.ok(
-            native.code.includes(
-              `compile(${JSON.stringify(prepared.request.code)}, "<swarm-caller>"`
-            ),
-            "Native must compile this selection's exact Caller payload"
-          );
-          assert.equal(native.sourceHash, prepared.sourceHash);
-          const checked = await admission.check(
-            admission.prepare(native.admissionCode)
-          );
-          assert.equal(checked.report.status, "passed");
-          assert.deepEqual(checked.report.diagnostics, []);
+            const { prepared, native } = prepare(data);
+            assertRequiredAndAbsent(
+              prepared.request.code,
+              native.code,
+              expected,
+              prepared.typeCheckPrelude ?? ""
+            );
+            assert.ok(
+              native.code.includes(
+                `compile(${JSON.stringify(prepared.request.code)}, "<swarm-caller>"`
+              ),
+              "Native must compile this selection's exact Caller payload"
+            );
+            assert.equal(native.sourceHash, prepared.sourceHash);
+            const checked = await admission.check(
+              admission.prepare(native.admissionCode)
+            );
+            assert.equal(checked.report.status, "passed");
+            assert.deepEqual(checked.report.diagnostics, []);
+          }
         }
       }
     }
@@ -405,6 +409,34 @@ test("seal.evaluate selects input-specific handlers and executes prepared Native
       expected: ["_seal_evaluate_gap_without_limit"],
     },
     {
+      name: "swell-only",
+      data: { ...baseInput, swell: 0.21 },
+      expected: [
+        "_seal_evaluate_fraction",
+        "_seal_evaluate_no_gap",
+        "_seal_evaluate_swell",
+      ],
+    },
+    {
+      name: "stretch-only",
+      data: { ...baseInput, stretch: 4 },
+      expected: ["_seal_evaluate_no_gap", "_seal_evaluate_stretch"],
+    },
+    {
+      name: "gap-limit-without-required-data",
+      data: {
+        ...baseInput,
+        gap: "0.1 mm",
+        extrusionGapLimit: "0.2 mm",
+      },
+      expected: ["_seal_evaluate_gap_with_limit_without_basis"],
+    },
+    {
+      name: "explicit-type",
+      data: { ...baseInput, type: "face" },
+      expected: ["_seal_evaluate_no_gap", "_seal_evaluate_type"],
+    },
+    {
       name: "full-optional-contract",
       data: {
         ...baseInput,
@@ -413,13 +445,17 @@ test("seal.evaluate selects input-specific handlers and executes prepared Native
         stretch: 7,
         gap: "0.1 mm",
         extrusionGapLimit: "0.2 mm",
+        pressure: "1 MPa",
+        hardness: "70 Shore A",
         hardStop: { clearance: "0.05 mm" },
       },
       expected: [
         "_seal_evaluate_fraction",
         "_seal_evaluate_gap_with_limit",
         "_seal_evaluate_hard_stop",
+        "_seal_evaluate_stretch",
         "_seal_evaluate_swell",
+        "_seal_evaluate_type",
       ],
     },
   ] as const;
@@ -488,7 +524,35 @@ test("seal.evaluate selects input-specific handlers and executes prepared Native
       component: { kind: "component", name: "root" },
     });
     assert.ok(Array.isArray(result["checks"]));
+    if (variant.name === "stretch-only")
+      assert.equal((result["installedCs"] as { value: number }).value, 1);
+    if (variant.name === "gap-limit-without-required-data") {
+      const gapCheck = (
+        result["checks"] as { check: string; status: string }[]
+      ).find(({ check }) => check === "extrusion-gap");
+      assert.equal(gapCheck?.status, "notEvaluated");
+    }
+    if (variant.name === "full-optional-contract") {
+      assert.ok(
+        Math.abs(
+          (result["installedCs"] as { value: number }).value -
+            2 * Math.sqrt(1.21 / 7)
+        ) < 1e-12
+      );
+      const gapCheck = (
+        result["checks"] as { check: string; status: string }[]
+      ).find(({ check }) => check === "extrusion-gap");
+      assert.equal(gapCheck?.status, "pass");
+    }
   }
+});
+
+test("prepared Native code rejects unsupported seal types before success", () => {
+  const { native } = prepare({ ...baseInput, type: "axial" });
+  const run = runPreparedNative(native.code);
+  assert.equal(run.error, undefined, run.error?.message);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /type must be radial, face or dynamic/);
 });
 
 test("seal.evaluate type-check declarations stay off the prepared and Native payloads", () => {
