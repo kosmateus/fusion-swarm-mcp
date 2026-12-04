@@ -29,6 +29,42 @@ const sheetFlatDefinitions = [
     ],
   },
   {
+    symbol: "_sheet_flat_positive_formed_walk",
+    sourceId: "sheet.flat.positive_formed_walk",
+    dependencies: [
+      { symbol: "_sheet_recipe_cast" },
+      { symbol: "_sheet_recipe_rotate" },
+      { symbol: "_sheet_recipe_vadd" },
+      { symbol: "_sheet_recipe_vcross" },
+      { symbol: "_sheet_recipe_vscale" },
+      { symbol: "_sheet_recipe_vunit" },
+    ],
+  },
+  {
+    symbol: "_sheet_flat_negative_formed_walk",
+    sourceId: "sheet.flat.negative_formed_walk",
+    dependencies: [
+      { symbol: "_sheet_recipe_cast" },
+      { symbol: "_sheet_recipe_rotate" },
+      { symbol: "_sheet_recipe_vadd" },
+      { symbol: "_sheet_recipe_vcross" },
+      { symbol: "_sheet_recipe_vscale" },
+      { symbol: "_sheet_recipe_vunit" },
+    ],
+  },
+  {
+    symbol: "_sheet_flat_signed_formed_walk",
+    sourceId: "sheet.flat.signed_formed_walk",
+    dependencies: [
+      { symbol: "_sheet_recipe_cast" },
+      { symbol: "_sheet_recipe_rotate" },
+      { symbol: "_sheet_recipe_vadd" },
+      { symbol: "_sheet_recipe_vcross" },
+      { symbol: "_sheet_recipe_vscale" },
+      { symbol: "_sheet_recipe_vunit" },
+    ],
+  },
+  {
     symbol: "_sheet_flat_result",
     sourceId: "sheet.flat.result",
     dependencies: [],
@@ -40,6 +76,21 @@ const sheetFlatSources = [
     id: "sheet.flat.formed_walk",
     filename,
     symbol: "_sheet_flat_formed_walk",
+  },
+  {
+    id: "sheet.flat.positive_formed_walk",
+    filename,
+    symbol: "_sheet_flat_positive_formed_walk",
+  },
+  {
+    id: "sheet.flat.negative_formed_walk",
+    filename,
+    symbol: "_sheet_flat_negative_formed_walk",
+  },
+  {
+    id: "sheet.flat.signed_formed_walk",
+    filename,
+    symbol: "_sheet_flat_signed_formed_walk",
   },
   {
     id: "sheet.flat.result",
@@ -168,6 +219,57 @@ const allowanceRoot = (plan: SheetFlatPlan): string => {
     : "_sheet_recipe_bend_explicit_allowance";
 };
 
+type BendDirection = -1 | 0 | 1;
+type SignedBendDirection = Exclude<BendDirection, 0>;
+
+interface FormedWalkSelection {
+  readonly symbol: string;
+  readonly mixedDirections?: readonly {
+    readonly index: number;
+    readonly direction: SignedBendDirection;
+  }[];
+}
+
+const literalAngleDirection = (
+  value: JsonValue | undefined
+): BendDirection | undefined => {
+  if (typeof value !== "string") return undefined;
+  const match =
+    /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s+(?:deg|rad)$/.exec(
+      value.trim()
+    );
+  if (!match) return undefined;
+  const angle = Number(match[1]);
+  if (!Number.isFinite(angle)) return undefined;
+  return angle > 0 ? 1 : angle < 0 ? -1 : 0;
+};
+
+const formedWalkSelection = (plan: SheetFlatPlan): FormedWalkSelection => {
+  if (plan.parseError || plan.reliefsError)
+    return { symbol: "_sheet_flat_formed_walk" };
+  const bends = plan.steps.filter(({ type }) => type === "bend");
+  if (bends.length === 0) return { symbol: "_sheet_flat_formed_walk" };
+  const directions: { index: number; direction: SignedBendDirection }[] = [];
+  for (const bend of bends) {
+    const direction = literalAngleDirection(bend.value["angle"]);
+    if (direction === undefined || direction === 0)
+      return { symbol: "_sheet_flat_formed_walk" };
+    directions.push({ index: bend.index, direction });
+  }
+  const hasPositive = directions.some(({ direction }) => direction > 0);
+  const hasNegative = directions.some(({ direction }) => direction < 0);
+  if (hasPositive && hasNegative)
+    return {
+      symbol: "_sheet_flat_signed_formed_walk",
+      mixedDirections: directions,
+    };
+  return {
+    symbol: hasPositive
+      ? "_sheet_flat_positive_formed_walk"
+      : "_sheet_flat_negative_formed_walk",
+  };
+};
+
 const roots = ({ data, document }: CadMethodBuildInput): readonly string[] => {
   const plan = readInput(data);
   const targetRoots = documentPlan(document).roots;
@@ -193,7 +295,7 @@ const roots = ({ data, document }: CadMethodBuildInput): readonly string[] => {
       "_sheet_recipe_bend_table",
       allowanceRoot(plan),
       "_sheet_recipe_flat_walk",
-      "_sheet_flat_formed_walk",
+      formedWalkSelection(plan).symbol,
       "_sheet_flat_result"
     );
   } else {
@@ -204,6 +306,7 @@ const roots = ({ data, document }: CadMethodBuildInput): readonly string[] => {
 
 const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
   const plan = readInput(data);
+  const formedWalk = formedWalkSelection(plan);
   const pin = JSON.stringify(document);
   if (!pin) throw new Error("sheet.flat requires an exact document pin");
   const selectionLines = documentPlan(document).selectionLines({
@@ -252,6 +355,11 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
           ? `segments.append(_sheet_recipe_flat_segment(${step.index}, _sheet_recipe_cast("dict[str, object]", _sheet_recipe_cast("list[object]", data['segments'])[${step.index}]), length))`
           : `segments.append(_sheet_recipe_bend_segment(${step.index}, _sheet_recipe_cast("dict[str, object]", _sheet_recipe_cast("list[object]", data['segments'])[${step.index}]), length, angle))`
       );
+      const direction = formedWalk.mixedDirections?.find(
+        ({ index }) => index === step.index
+      )?.direction;
+      if (direction !== undefined)
+        lines.push(`segments[${step.index}]["inwardSign"] = ${direction}.0`);
     }
   }
 
@@ -327,7 +435,7 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
       "developed = {_sheet_recipe_cast(int, row['index']): _sheet_recipe_cast(float, row['developedLength']) for row in bend_table}",
       "neutral_radii = {_sheet_recipe_cast(int, row['index']): _sheet_recipe_cast(float, row['neutralRadius']) for row in bend_table}",
       "flat_points, flat_mapping = _sheet_recipe_flat_walk(segments, developed)",
-      "formed_points = _sheet_flat_formed_walk(segments, neutral_radii, axis_vectors)",
+      `formed_points = ${formedWalk.symbol}(segments, neutral_radii, axis_vectors)`,
       "_sheet_flat_output = _sheet_flat_result(thickness, flat_points, flat_mapping, formed_points, bend_table, total_developed)"
     );
   }

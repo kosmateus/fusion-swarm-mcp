@@ -301,7 +301,8 @@ test("sheet.flat selects the exact recipe closure for each input", () => {
   assert.ok(!allowanceSymbols.includes("_sheet_recipe_bend_k"));
   assert.ok(!allowanceSymbols.includes("_sheet_recipe_bend_allowance"));
   assert.ok(allowanceSymbols.includes("_sheet_recipe_flat_walk"));
-  assert.ok(allowanceSymbols.includes("_sheet_flat_formed_walk"));
+  assert.ok(allowanceSymbols.includes("_sheet_flat_positive_formed_walk"));
+  assert.ok(!allowanceSymbols.includes("_sheet_flat_formed_walk"));
   assert.ok(!allowanceSymbols.includes("_sheet_recipe_formed_walk"));
   assert.ok(!allowanceSymbols.includes("_sheet_recipe_parse_segments"));
   assert.ok(!allowanceSymbols.includes("_sheet_recipe_developed_lengths"));
@@ -319,6 +320,109 @@ test("sheet.flat selects the exact recipe closure for each input", () => {
   ]);
 });
 
+test("sheet.flat specializes static bend signs and retains fallback for zero or unknown angles", () => {
+  const signedCases = [
+    ["allowance_positive_y", "_sheet_flat_positive_formed_walk"],
+    ["k_positive_z", "_sheet_flat_positive_formed_walk"],
+    ["k_negative_y", "_sheet_flat_negative_formed_walk"],
+    ["mixed_k_and_allowance", "_sheet_flat_signed_formed_walk"],
+  ] as const;
+  for (const [name, helper] of signedCases) {
+    const prepared = prepare(flatCase(name).input);
+    const native = preparePinnedPython(
+      prepared.request.code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding,
+      [],
+      prepared.typeCheckPrelude
+    );
+    for (const [subject, code] of [
+      ["Caller", prepared.request.code],
+      ["Native", native.code],
+    ] as const) {
+      assert.match(code, new RegExp(`def ${helper}\\(`), `${name} ${subject}`);
+      assert.match(
+        code,
+        new RegExp(`${helper}\\(segments, neutral_radii, axis_vectors\\)`),
+        `${name} selected ${subject} walk`
+      );
+      assert.doesNotMatch(code, /if angle < 0:/, `${name} ${subject} dead arm`);
+    }
+    if (name === "mixed_k_and_allowance") {
+      assert.match(
+        prepared.request.code,
+        /segments\[1\]\["inwardSign"\] = 1\.0[\s\S]*segments\[2\]\["inwardSign"\] = -1\.0/
+      );
+      assert.match(
+        pythonFunction(prepared.request.code, "_sheet_flat_signed_formed_walk"),
+        /segment\["inwardSign"\]/
+      );
+    }
+    if (name === "k_negative_y")
+      assert.match(
+        pythonFunction(
+          prepared.request.code,
+          "_sheet_flat_negative_formed_walk"
+        ),
+        /_sheet_recipe_vscale\(inward, -1\.0\)/
+      );
+    if (name === "allowance_positive_y")
+      assert.doesNotMatch(
+        pythonFunction(
+          prepared.request.code,
+          "_sheet_flat_positive_formed_walk"
+        ),
+        /inwardSign|inward = _sheet_recipe_vscale/
+      );
+  }
+
+  const zeroInput = JSON.parse(
+    JSON.stringify(flatCase("allowance_positive_y").input)
+  ) as Record<string, JsonValue>;
+  const zeroSegments = zeroInput["segments"];
+  assert.ok(Array.isArray(zeroSegments));
+  const zeroBend = zeroSegments[1];
+  assert.ok(zeroBend !== null && typeof zeroBend === "object");
+  (zeroBend as Record<string, JsonValue>)["angle"] = "0 deg";
+  const zeroPrepared = prepare(zeroInput);
+  const zeroNative = preparePinnedPython(
+    zeroPrepared.request.code,
+    zeroPrepared.request.document,
+    zeroPrepared.request.resultMode,
+    zeroPrepared.request.activateDocument,
+    zeroPrepared.request.documentBinding,
+    [],
+    zeroPrepared.typeCheckPrelude
+  );
+  assert.match(zeroPrepared.request.code, /def _sheet_flat_formed_walk\(/);
+  assert.match(zeroPrepared.request.code, /if angle < 0:/);
+  const expectedZeroAngleError = {
+    errorType: "ValueError",
+    error: "bend segment 1 angle must be nonzero",
+    activeIsPeer: true,
+  };
+  assert.deepEqual(
+    runPython(zeroPrepared.request.code),
+    expectedZeroAngleError
+  );
+  assert.deepEqual(runPython(zeroNative.code), expectedZeroAngleError);
+
+  const unknownInput = JSON.parse(JSON.stringify(zeroInput)) as Record<
+    string,
+    JsonValue
+  >;
+  const unknownSegments = unknownInput["segments"];
+  assert.ok(Array.isArray(unknownSegments));
+  const unknownBend = unknownSegments[1];
+  assert.ok(unknownBend !== null && typeof unknownBend === "object");
+  (unknownBend as Record<string, JsonValue>)["angle"] = "bendAngle";
+  const unknownPrepared = prepare(unknownInput);
+  assert.match(unknownPrepared.request.code, /def _sheet_flat_formed_walk\(/);
+  assert.match(unknownPrepared.request.code, /if angle < 0:/);
+});
+
 test("prepared Caller and Native payloads meet per-input minimum and behavior", async () => {
   const expectedFunctions: Readonly<Record<string, readonly string[]>> = {
     flat_only: [
@@ -334,7 +438,7 @@ test("prepared Caller and Native payloads meet per-input minimum and behavior", 
       "_cad_document_design",
       "_cad_document_pin_fields",
       "_cad_document_target_identity",
-      "_sheet_flat_formed_walk",
+      "_sheet_flat_positive_formed_walk",
       "_sheet_flat_result",
       "_sheet_recipe_angle",
       "_sheet_recipe_bend_explicit_allowance",
@@ -357,7 +461,7 @@ test("prepared Caller and Native payloads meet per-input minimum and behavior", 
       "_cad_document_design",
       "_cad_document_pin_fields",
       "_cad_document_target_identity",
-      "_sheet_flat_formed_walk",
+      "_sheet_flat_negative_formed_walk",
       "_sheet_flat_result",
       "_sheet_recipe_angle",
       "_sheet_recipe_bend_k",
@@ -380,8 +484,8 @@ test("prepared Caller and Native payloads meet per-input minimum and behavior", 
       "_cad_document_design",
       "_cad_document_pin_fields",
       "_cad_document_target_identity",
-      "_sheet_flat_formed_walk",
       "_sheet_flat_result",
+      "_sheet_flat_signed_formed_walk",
       "_sheet_recipe_angle",
       "_sheet_recipe_bend_allowance",
       "_sheet_recipe_bend_explicit_allowance",
@@ -405,7 +509,7 @@ test("prepared Caller and Native payloads meet per-input minimum and behavior", 
       "_cad_document_design",
       "_cad_document_pin_fields",
       "_cad_document_target_identity",
-      "_sheet_flat_formed_walk",
+      "_sheet_flat_positive_formed_walk",
       "_sheet_flat_result",
       "_sheet_recipe_angle",
       "_sheet_recipe_bend_k",
@@ -488,9 +592,24 @@ test("prepared Caller and Native payloads meet per-input minimum and behavior", 
         /_sheet_recipe_(?:parse_segments|developed_lengths|neutral_radii)/
       );
       assert.doesNotMatch(caller, /_SHEET_RECIPE_AXES/);
-      const formedWalk = pythonFunction(caller, "_sheet_flat_formed_walk");
+      const formedWalkName = expectedFunctions[name]?.find(
+        (symbol) =>
+          symbol.startsWith("_sheet_flat_") && symbol.endsWith("_formed_walk")
+      );
+      assert.ok(formedWalkName, `${name} selected formed walk`);
+      const formedWalk = pythonFunction(caller, formedWalkName);
       assert.notEqual(formedWalk, "", `${name} points-only formed walk`);
       assert.doesNotMatch(formedWalk, /mapping/);
+      assert.doesNotMatch(formedWalk, /if angle < 0:/);
+      if (name === "mixed_k_and_allowance")
+        assert.match(formedWalk, /segment\["inwardSign"\]/);
+      if (name === "k_negative_y")
+        assert.match(formedWalk, /_sheet_recipe_vscale\(inward, -1\.0\)/);
+      if (name === "allowance_positive_y")
+        assert.doesNotMatch(
+          formedWalk,
+          /inwardSign|inward = _sheet_recipe_vscale/
+        );
       const axisVectors = caller.match(
         /^axis_vectors: dict\[str, list\[float\]\] = (.*)$/m
       )?.[1];
@@ -503,7 +622,9 @@ test("prepared Caller and Native payloads meet per-input minimum and behavior", 
       assert.match(caller, /_sheet_recipe_flat_walk\(segments, developed\)/);
       assert.match(
         caller,
-        /_sheet_flat_formed_walk\(segments, neutral_radii, axis_vectors\)/
+        new RegExp(
+          `${formedWalkName}\\(segments, neutral_radii, axis_vectors\\)`
+        )
       );
     }
 
@@ -528,9 +649,12 @@ test("prepared Caller and Native payloads meet per-input minimum and behavior", 
         native.code,
         /_sheet_recipe_formed_walk|_SHEET_RECIPE_AXES/
       );
-      const nativeWalkStart = native.code.indexOf(
-        "def _sheet_flat_formed_walk("
+      const nativeWalkName = expectedFunctions[name]?.find(
+        (symbol) =>
+          symbol.startsWith("_sheet_flat_") && symbol.endsWith("_formed_walk")
       );
+      assert.ok(nativeWalkName, `${name} Native selected formed walk`);
+      const nativeWalkStart = native.code.indexOf(`def ${nativeWalkName}(`);
       const nativeResultStart = native.code.indexOf(
         "def _sheet_flat_result(",
         nativeWalkStart
@@ -542,6 +666,9 @@ test("prepared Caller and Native payloads meet per-input minimum and behavior", 
         nativeResultStart
       );
       assert.doesNotMatch(nativeFormedWalk, /mapping/);
+      assert.doesNotMatch(nativeFormedWalk, /if angle < 0:/);
+      if (name === "mixed_k_and_allowance")
+        assert.match(nativeFormedWalk, /segment\[(?:\\)?"inwardSign(?:\\)?"\]/);
       assert.ok(
         native.code.includes(
           JSON.stringify(
