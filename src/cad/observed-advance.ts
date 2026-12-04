@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { decodeExecuteRequest } from "../contracts";
 import type {
   BrokerPort,
   ExecuteRequest,
@@ -216,7 +217,7 @@ export const advanceObservedCad = async (
         requestId: childId,
         kind: step.kind,
         inputHash: createHash("sha256")
-          .update(JSON.stringify(prepared.request))
+          .update(JSON.stringify(decodeExecuteRequest(prepared.request)))
           .digest("hex"),
         sourceHash: prepared.sourceHash,
         contextHash: createHash("sha256")
