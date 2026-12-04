@@ -272,6 +272,68 @@ test("sheet.bends selects and executes only the concrete recipe closure", async 
   }
 });
 
+test("sheet.bends defaults to external and blocks native with a minimal payload", async () => {
+  const externalInput = {
+    thickness: "1 mm",
+    segments: [{ type: "bend", radius: "2 mm", angle: "90 deg", K: 0.5 }],
+  } satisfies JsonValue;
+  const defaultRepresentation = prepare(externalInput);
+  const explicitExternal = prepare({
+    ...externalInput,
+    representation: "external",
+  });
+  const defaultResult = runPython(selectedNative(defaultRepresentation).code);
+  assert.deepEqual(
+    recipeFunctions(explicitExternal.request.code),
+    recipeFunctions(defaultRepresentation.request.code)
+  );
+  assert.deepEqual(
+    defaultResult,
+    runPython(selectedNative(explicitExternal).code)
+  );
+  assert.equal(defaultResult["status"], "pass");
+  assert.equal(defaultResult["success"], true);
+  await checkAdmission(explicitExternal.request.code);
+  await checkAdmission(selectedNative(explicitExternal).admissionCode);
+
+  const nativeInput = {
+    ...externalInput,
+    representation: "native",
+  } satisfies JsonValue;
+  const nativePrepared = prepare(nativeInput);
+  const caller = nativePrepared.request.code;
+  const native = selectedNative(nativePrepared);
+  const nativeResult = runPython(native.code);
+  assert.deepEqual(nativeResult, {
+    status: "blocked",
+    success: false,
+    representation: "native",
+    blocked: true,
+    nativeFlatPattern: {
+      available: false,
+      reason:
+        "The public native flat-pattern API is a gated availability; it is not faked as a static solid or guessed. Use representation: external for the local recipe.",
+    },
+  });
+  assert.deepEqual(recipeFunctions(caller), []);
+  assert.doesNotMatch(
+    caller,
+    /_cad_document_design|_sheet_recipe_|unitsManager|thickness =|segments =/
+  );
+  assert.doesNotMatch(
+    native.code,
+    /_cad_document_design|_sheet_recipe_|unitsManager|thickness =|segments =/
+  );
+  assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
+  await checkAdmission(caller);
+  await checkAdmission(native.admissionCode);
+
+  assert.throws(
+    () => prepare({ ...externalInput, representation: "recipe" }),
+    /representation must be external or native/
+  );
+});
+
 test("sheet.bends rejects nonpositive evaluated thickness before segment parsing", () => {
   const detachedRuntime = createCadRuntime({
     sourceRoot,
