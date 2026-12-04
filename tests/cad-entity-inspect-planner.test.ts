@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import os from "node:os";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -23,6 +25,8 @@ import type {
 import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
 import { createObservedCadAdmission } from "../src/runtime/observed-cad-admission";
+import { createBrokerIpcClient } from "../src/ipc/client";
+import { listenBrokerIpc } from "../src/ipc/server";
 
 const python =
   process.env["REFERENCE_TEST_PYTHON"] ??
@@ -916,6 +920,30 @@ test("unsupported inputs, query aliases, stale shapes, and extra suffixes fail c
       ]),
     /basic-reference profile/
   );
+  const parameterRoot = rootFor({
+    ref: { kind: "parameter", name: "Width" },
+  });
+  assert.throws(
+    () =>
+      planner.next(
+        rootFor({ ref: { kind: "parameter", token: "parameter-token" } }),
+        []
+      ),
+    /named parameter reference/
+  );
+  assert.throws(
+    () =>
+      planner.next(parameterRoot, [
+        aliasResult({
+          Width: JSON.stringify({
+            kind: "parameter",
+            name: "Width",
+            token: "parameter-token",
+          }),
+        }),
+      ]),
+    /observed absent alias/
+  );
 });
 
 test("the public operation registers only its host-owned observed planner", () => {
@@ -981,7 +1009,7 @@ test("public observed children pass strict admission without client typing conte
   }
 });
 
-test("public cad-submit advances a scoped body through exact admitted children", async () => {
+test("public cad-submit advances scoped body and parameter through exact admitted children", async (t) => {
   const methods = loadPackagedCadMethodModules();
   const journal = new Map<string, JsonValue>();
   const requests: ExecuteRequest[] = [];
@@ -1051,6 +1079,32 @@ test("public cad-submit advances a scoped body through exact admitted children",
     },
     assertOwner: () => {},
   });
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "entity-inspect-"));
+  const endpoint = path.join(directory, "broker.sock");
+  const server = await listenBrokerIpc(
+    endpoint,
+    async (message) => {
+      switch (message.method) {
+        case "cad-submit":
+          return publicCad.submitOperation(message.clientId, message.input);
+        case "get":
+          return publicCad.get(message.clientId, message.input.requestId);
+        case "cancel":
+          return publicCad.cancel(message.clientId, message.input.requestId);
+        case "submit":
+          throw new Error("entity.inspect attempted a raw Python submit.");
+        case "status":
+        case "control":
+          throw new Error("Unexpected broker control request.");
+      }
+    },
+    { assertOwner: () => {} }
+  );
+  const publicClient = createBrokerIpcClient(endpoint);
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
   const clientId = "entity-inspect-public-client";
   const input: OperationRequest = {
     requestId: "entity-inspect-public-request",
@@ -1066,7 +1120,7 @@ test("public cad-submit advances a scoped body through exact admitted children",
   };
   const publicRequestId = hostOperationRequestId(clientId, input.requestId);
   await assert.rejects(
-    publicCad.submitOperation(clientId, {
+    publicClient.submitOperation(clientId, {
       ...input,
       requestId: "entity-inspect-unsupported-frame",
       data: {
@@ -1078,11 +1132,20 @@ test("public cad-submit advances a scoped body through exact admitted children",
         frame: "root",
       },
     }),
-    /qualified ref-only profiles/
+    /Broker operation failed/
+  );
+  assert.equal(requests.length, 0);
+  await assert.rejects(
+    publicClient.submitOperation(clientId, {
+      ...input,
+      requestId: "entity-inspect-unsupported-parameter-token",
+      data: { ref: { kind: "parameter", token: "parameter-token" } },
+    }),
+    /Broker operation failed/
   );
   assert.equal(requests.length, 0);
 
-  const first = await publicCad.submitOperation(clientId, input);
+  const first = await publicClient.submitOperation(clientId, input);
   assert.equal(first.requestId, publicRequestId);
   assert.equal(first.state, "queued");
   assert.equal(requests.length, 1);
@@ -1100,7 +1163,7 @@ test("public cad-submit advances a scoped body through exact admitted children",
     },
   });
 
-  const second = await publicCad.get(clientId, publicRequestId);
+  const second = await publicClient.get(clientId, publicRequestId);
   assert.equal(second.requestId, publicRequestId);
   assert.equal(second.state, "queued");
   assert.equal(requests.length, 2);
@@ -1130,8 +1193,145 @@ test("public cad-submit advances a scoped body through exact admitted children",
     state: "succeeded",
     result: { stdout: "complete", stderr: "", returnValue: null },
   });
-  const finished = await publicCad.get(clientId, publicRequestId);
+  const finished = await publicClient.get(clientId, publicRequestId);
   assert.equal(finished.requestId, publicRequestId);
   assert.equal(finished.state, "succeeded");
   assert.equal(requests.length, 2);
+
+  const parameterInput: OperationRequest = {
+    requestId: "entity-inspect-parameter-request",
+    operation: "entity.inspect",
+    data: { ref: { kind: "parameter", name: "Width" } },
+    document,
+  };
+  const parameterPublicId = hostOperationRequestId(
+    clientId,
+    parameterInput.requestId
+  );
+  const parameterObservation = await publicClient.submitOperation(
+    clientId,
+    parameterInput
+  );
+  assert.equal(parameterObservation.requestId, parameterPublicId);
+  assert.equal(parameterObservation.state, "queued");
+  assert.equal(requests.length, 3);
+  jobs.set(key(clientId, requests[2]!.requestId), {
+    ...jobs.get(key(clientId, requests[2]!.requestId))!,
+    state: "succeeded",
+    result: {
+      stdout: JSON.stringify({
+        version: 1,
+        document,
+        aliases: { Width: null },
+      }),
+      stderr: "",
+      returnValue: null,
+    },
+  });
+
+  const parameterSubmitted = await publicClient.get(
+    clientId,
+    parameterPublicId
+  );
+  assert.equal(parameterSubmitted.requestId, parameterPublicId);
+  assert.equal(parameterSubmitted.state, "queued");
+  assert.equal(requests.length, 4);
+  const parameterExecution = requests[3]!;
+  const parameterNative = preparePinnedPython(
+    parameterExecution.code,
+    parameterExecution.document,
+    parameterExecution.resultMode,
+    parameterExecution.activateDocument,
+    parameterExecution.documentBinding,
+    []
+  );
+  assert.match(parameterExecution.code, /_cad_entities_parameter/);
+  assert.match(parameterExecution.code, /_cad_entity_parameter_description/);
+  assert.match(parameterExecution.code, /_cad_parameter_snapshot\(parameter\)/);
+  assert.doesNotMatch(
+    parameterExecution.code,
+    /_cad_entity_native_body_snapshot|_cad_entity_candidate_bodies|_cad_geometry|_entity_describe|CadContext|Occurrence|Profile/
+  );
+  assert.match(parameterNative.code, /_cad_entity_parameter_description/);
+  const parameterResult = executePayload(
+    parameterExecution.code,
+    `
+import sys, types
+adsk = types.ModuleType("adsk")
+core = types.ModuleType("adsk.core")
+fusion = types.ModuleType("adsk.fusion")
+class Design:
+    @staticmethod
+    def cast(value):
+        return value
+fusion.Design = Design
+adsk.core = core
+adsk.fusion = fusion
+sys.modules["adsk"] = adsk
+sys.modules["adsk.core"] = core
+sys.modules["adsk.fusion"] = fusion
+class Collection:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+    def item(self, index):
+        return self.values[index]
+class Attributes:
+    def itemByName(self, _group, _name):
+        return None
+class Parameter:
+    objectType = "adsk::fusion::UserParameter"
+    isValid = True
+    entityToken = "parameter-token"
+    name = "Width"
+    unit = "mm"
+    expression = "12 mm"
+    value = 1.2
+    comment = ""
+    attributes = Attributes()
+class ProductCollection:
+    def __init__(self, design):
+        self.design = design
+    def itemByProductType(self, _product_type):
+        return self.design
+class Document:
+    name = "Offline entity.inspect fixture"
+    creationId = "entity-inspect-planner-fixture"
+    isValid = True
+root = types.SimpleNamespace(attributes=Attributes())
+parameter = Parameter()
+design = types.SimpleNamespace(
+    rootComponent=root,
+    allParameters=Collection([parameter]),
+    parentDocument=None,
+)
+doc = Document()
+doc.products = ProductCollection(design)
+design.parentDocument = doc
+__swarm_document__ = doc
+`
+  );
+  assert.deepEqual(parameterResult, {
+    token: "parameter-token",
+    kind: "parameter",
+    name: "Width",
+    objectType: "adsk::fusion::UserParameter",
+    isValid: true,
+    expression: "12 mm",
+    unit: "mm",
+    value: 1.2,
+    valueType: "numeric",
+    valueUnits: "Fusion internal units (cm, rad, kg, s)",
+    comment: "",
+    metadata: {},
+  });
+  jobs.set(key(clientId, parameterExecution.requestId), {
+    ...jobs.get(key(clientId, parameterExecution.requestId))!,
+    state: "succeeded",
+    result: { stdout: "complete", stderr: "", returnValue: null },
+  });
+  const parameterFinished = await publicClient.get(clientId, parameterPublicId);
+  assert.equal(parameterFinished.requestId, parameterPublicId);
+  assert.equal(parameterFinished.state, "succeeded");
+  assert.equal(requests.length, 4);
 });

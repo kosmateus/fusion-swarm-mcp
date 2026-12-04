@@ -30,7 +30,9 @@ import {
 import {
   cadEntityComponentBoxDescriptionPlan,
   cadEntityComponentEnumerationPlan,
+  cadEntityParameterEnumerationPlan,
 } from "./methods/shared/entity-description-profiles";
+import { cadEntityParameterDescriptionPlan } from "./methods/shared/entity-parameter-description";
 import type {
   CadMethodBuildInput,
   CadMethodModule,
@@ -73,7 +75,7 @@ export interface CadEntityInspectComponentShape {
 }
 
 interface EntityInspectProfile {
-  readonly kind: "body" | "component";
+  readonly kind: "body" | "component" | "parameter";
   readonly reference: JsonValue;
 }
 
@@ -99,6 +101,11 @@ type EntityInspectStage =
       readonly kind: "execute-scoped-body";
       readonly bodyName: string;
       readonly componentName: string;
+    }
+  | {
+      readonly kind: "execute-parameter";
+      readonly name: string;
+      readonly aliases: CadAliasSnapshot;
     };
 
 interface EntityInspectStagePlan {
@@ -134,6 +141,17 @@ const entityInspectProfile = (data: JsonValue): EntityInspectProfile => {
     )
       throw new Error(
         "entity.inspect only qualifies the root component profile."
+      );
+    return { kind, reference };
+  }
+  if (kind === "parameter") {
+    if (
+      !exactlyKeys(reference, ["kind", "name"]) ||
+      typeof reference["name"] !== "string" ||
+      !reference["name"]
+    )
+      throw new Error(
+        "entity.inspect only qualifies a named parameter reference."
       );
     return { kind, reference };
   }
@@ -320,6 +338,29 @@ const decodeScopedBodyReference = (
   return { bodyName, componentName };
 };
 
+const decodeParameterName = (
+  reference: JsonValue,
+  snapshot: CadAliasSnapshot
+): string | undefined => {
+  if (
+    !isRecord(reference) ||
+    !exactlyKeys(reference, ["kind", "name"]) ||
+    reference["kind"] !== "parameter" ||
+    typeof reference["name"] !== "string" ||
+    !reference["name"]
+  )
+    return undefined;
+  const name = reference["name"];
+  if (
+    Object.keys(snapshot).sort().join(",") !== name ||
+    snapshot[name] !== null
+  )
+    throw new Error(
+      "entity.inspect parameter profile requires an observed absent alias."
+    );
+  return name;
+};
+
 const uniqueDefinitions = (
   ...groups: readonly (readonly CadSourceDefinition[])[]
 ): readonly CadSourceDefinition[] => {
@@ -469,6 +510,16 @@ const typedBodyUniqueSource: CadSourceReference = {
     },
   ],
 };
+const typedParameterUniqueSource: CadSourceReference = {
+  ...bodyUniqueSource,
+  annotationBindings: [
+    {
+      symbol: "_CadItem",
+      replacement: "adsk.fusion.Parameter",
+      kind: "concrete",
+    },
+  ],
+};
 
 const aliasExecutionPlan = (snapshot: CadAliasSnapshot) => {
   const plans = Object.values(snapshot).map((value) =>
@@ -570,6 +621,28 @@ const scopedBodyWrapper = (
     `    body = _cad_unique([candidate for candidate in bodies if candidate.name == ${bodyReference}], ${JSON.stringify(`Reference ${bodyName}`)})`,
     "    reference = _entity_inspect_body_reference(ctx.root, body, component)",
     "    result = _cad_entity_native_body_snapshot(body, reference)",
+    "    ctx.assert_identity()",
+    "    print(json.dumps(result, allow_nan=False))",
+    "_entity_inspect_entrypoint()",
+    "",
+  ].join("\n");
+};
+
+const parameterWrapper = (name: string, aliases: CadAliasSnapshot): string => {
+  const parameterName = JSON.stringify(name);
+  return [
+    "def _entity_inspect_entrypoint() -> None:",
+    "    doc = __swarm_document__",
+    "    design = _cad_document_design(doc)",
+    "    ctx = _CadDocumentContext(doc, design)",
+    "    ctx.assert_identity()",
+    ...cadAliasObservationGuardLines(aliases, "ctx.root").map(
+      (line) => `    ${line}`
+    ),
+    "    parameters = _cad_entities_parameter(design)",
+    `    parameter = _cad_unique([candidate for candidate in parameters if candidate.name == ${parameterName}], ${JSON.stringify(`Reference ${name}`)})`,
+    "    reference = {'token': parameter.entityToken, 'kind': 'parameter', 'name': parameter.name}",
+    "    result = _cad_entity_parameter_description(parameter, reference)",
     "    ctx.assert_identity()",
     "    print(json.dumps(result, allow_nan=False))",
     "_entity_inspect_entrypoint()",
@@ -703,6 +776,47 @@ const moduleForStage = (stage: EntityInspectStage): CadMethodModule => {
           [stage.bodyName]: null,
           [stage.componentName]: null,
         }),
+      };
+    }
+
+    if (stage.kind === "execute-parameter") {
+      const aliasPlan = aliasExecutionPlan(stage.aliases);
+      return {
+        roots: [
+          "_CadDocumentContext",
+          "_cad_document_design",
+          "json",
+          ...cadEntityParameterEnumerationPlan.roots,
+          ...cadEntityParameterDescriptionPlan.roots,
+          "_cad_unique",
+          ...aliasPlan.roots,
+        ],
+        definitions: uniqueDefinitions(
+          cadDocumentDefinitions,
+          documentContextDefinitions,
+          cadEntityParameterEnumerationPlan.definitions,
+          cadEntityParameterDescriptionPlan.definitions,
+          aliasPlan.definitions,
+          [jsonDefinition],
+          [bodyUniqueDefinition]
+        ),
+        sources: uniqueSources(
+          cadDocumentSources,
+          documentContextSources,
+          cadEntityParameterEnumerationPlan.sources,
+          cadEntityParameterDescriptionPlan.sources,
+          aliasPlan.sources,
+          [jsonSource],
+          [typedParameterUniqueSource]
+        ),
+        typeCheckSources: uniqueSources(
+          documentTypeCheckSources,
+          cadDocumentTypingSources,
+          cadEntityContextTypingSources,
+          cadEntityParameterEnumerationPlan.typeCheckSources,
+          cadEntityParameterDescriptionPlan.typeCheckSources
+        ),
+        wrapper: parameterWrapper(stage.name, stage.aliases),
       };
     }
 
@@ -911,6 +1025,29 @@ export const createEntityInspectObservedPlanner = ({
             moduleForStage({
               kind: "execute-component",
               componentShape,
+            })
+          ),
+        };
+      }
+      if (profile.kind === "parameter") {
+        if (observations.length !== prefix.consumed)
+          throw new Error(
+            "entity.inspect parameter profile received an unexpected observation."
+          );
+        const name = decodeParameterName(profile.reference, prefix.snapshot);
+        if (name === undefined)
+          throw new Error(
+            "entity.inspect parameter reference is outside the qualified name profile."
+          );
+        return {
+          kind: "execute",
+          prepared: compile(
+            root,
+            prefix.consumed,
+            moduleForStage({
+              kind: "execute-parameter",
+              name,
+              aliases: prefix.snapshot,
             })
           ),
         };
