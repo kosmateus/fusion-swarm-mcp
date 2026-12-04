@@ -1,5 +1,13 @@
 import type { CadSourceDefinition, CadSourceReference } from "../../types";
-import { cadEntityBodySnapshotPlan } from "./entity-context";
+import {
+  cadEntityBodySnapshotPlan,
+  cadEntityContextDefinitions,
+  cadEntityContextSources,
+} from "./entity-context";
+import {
+  cadEntityQueryDefinitions,
+  cadEntityQuerySources,
+} from "./entity-query";
 
 const filename = "src/cad/methods/shared/entity-description-profiles.py";
 
@@ -80,5 +88,41 @@ export const cadEntityNativeEdgeDescriptionPlan = {
       importName: `collections.abc.${symbol}`,
       typeOnly: true,
     })),
+  ] satisfies readonly CadSourceReference[],
+} as const;
+
+const arcGeometrySymbol = "_cad_entity_arc_geometry_snapshot";
+const arcGeometrySource = "shared.entity-description-profiles.arc-geometry";
+const arcGeometryImport = "shared.entity-description-profiles.arc-adsk-core";
+
+/** Qualified Arc3D only; no generic geometry dispatcher or sibling fields. */
+export const cadEntityArcGeometryDescriptionPlan = {
+  roots: [arcGeometrySymbol],
+  definitions: [
+    {
+      symbol: arcGeometrySymbol,
+      sourceId: arcGeometrySource,
+      dependencies: [
+        { symbol: "adsk" },
+        { symbol: "_cad_type" },
+        { symbol: "_cad_xyz" },
+      ],
+    },
+    { symbol: "adsk", sourceId: arcGeometryImport, dependencies: [] },
+    ...cadEntityContextDefinitions.filter(
+      ({ symbol }) => symbol === "_cad_type"
+    ),
+    ...cadEntityQueryDefinitions.filter(({ symbol }) => symbol === "_cad_xyz"),
+  ] satisfies readonly CadSourceDefinition[],
+  sources: [
+    { id: arcGeometrySource, filename, symbol: arcGeometrySymbol },
+    {
+      id: arcGeometryImport,
+      filename,
+      symbol: "adsk",
+      importName: "adsk.core",
+    },
+    ...cadEntityContextSources.filter(({ symbol }) => symbol === "_cad_type"),
+    ...cadEntityQuerySources.filter(({ symbol }) => symbol === "_cad_xyz"),
   ] satisfies readonly CadSourceReference[],
 } as const;
