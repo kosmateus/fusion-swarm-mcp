@@ -40,3 +40,77 @@ def _entity_inspect(ctx: "CadContext", data: "JsonObject") -> "JsonRecord":
     )
     ctx.assert_identity()
     return row
+
+
+def _entity_inspect_component_shape(
+    ctx: "_CadDocumentContext",
+    doc: "adsk.core.Document",
+    root: "adsk.fusion.Component",
+    reference: object,
+) -> "dict[str, object]":
+    ctx.assert_identity()
+    if reference != {"kind": "component", "name": "root"}:
+        raise ValueError("Reference does not resolve to the root component")
+    component = root
+    object_type = component.objectType
+    if object_type != "adsk::fusion::Component":
+        raise ValueError("Component description shape changed")
+    if not hasattr(component, "isValid"):
+        raise ValueError("Component description shape changed")
+    valid = component.isValid
+    if type(valid) is not bool:
+        raise ValueError("Component validity shape changed")
+    optional_members = (
+        "isVisible",
+        "isSolid",
+        "isSuppressed",
+        "errorOrWarningMessage",
+        "healthState",
+    )
+    if any(hasattr(component, key) for key in optional_members):
+        raise ValueError("Component description shape changed")
+    if not hasattr(component, "boundingBox"):
+        raise ValueError("Component description shape changed")
+    bounds = component.boundingBox
+    bounds_type = bounds.objectType
+    if bounds_type != "adsk::core::BoundingBox3D":
+        raise ValueError("Component bounding box shape changed")
+    geometry_members = ("geometry", "area", "volume", "length")
+    if any(hasattr(component, key) for key in geometry_members):
+        raise ValueError("Component description shape changed")
+    ctx.assert_identity()
+    return {
+        "version": 1,
+        "document": {"name": doc.name, "creationId": doc.creationId},
+        "shape": {
+            "objectType": object_type,
+            "isValid": valid,
+            "boundingBoxObjectType": bounds_type,
+            "absentOptionalMembers": [*optional_members, *geometry_members],
+        },
+    }
+
+
+def _entity_inspect_component(
+    ctx: "_CadDocumentContext",
+    root: "adsk.fusion.Component",
+    reference: object,
+) -> "dict[str, object]":
+    ctx.assert_identity()
+    if reference != {"kind": "component", "name": "root"}:
+        raise ValueError("Reference does not resolve to the root component")
+    component = root
+    result = _cad_entity_component_box_snapshot(
+        component, {"kind": "component", "name": "root"}
+    )
+    ctx.assert_identity()
+    return result
+
+
+def _entity_inspect_body(
+    ctx: "_CadRootBodyContext", body: "adsk.fusion.BRepBody"
+) -> "dict[str, object]":
+    ctx.assert_identity()
+    result = _cad_entity_native_body_snapshot(body, ctx.ref(body))
+    ctx.assert_identity()
+    return result

@@ -1,0 +1,740 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import path from "node:path";
+import test from "node:test";
+import type { DocumentPin, JsonValue } from "../src/contracts";
+import {
+  loadPackagedCadMethodModules,
+  createCadObservedBuildFence,
+} from "../src/cad";
+import { createEntityInspectObservedPlanner } from "../src/cad/entity-inspect";
+import type {
+  CadObservedRoot,
+  CadObservedStep,
+} from "../src/cad/observed-advance";
+import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
+
+const python =
+  process.env["REFERENCE_TEST_PYTHON"] ??
+  process.env["FMCAD_REFERENCE_PYTHON"] ??
+  process.env["FMCAD_PYTHON"] ??
+  "python3";
+
+const document = {
+  name: "Offline entity.inspect fixture",
+  creationId: "entity-inspect-planner-fixture",
+};
+
+const rootFor = (
+  data: JsonValue,
+  target: DocumentPin = document
+): CadObservedRoot => ({
+  clientId: "entity-inspect-test",
+  requestId: "entity-inspect-root-request",
+  buildId: "entity-inspect-build",
+  input: {
+    operation: "entity.inspect",
+    document: target,
+    data,
+  },
+});
+
+const plannerFor = () =>
+  createEntityInspectObservedPlanner({
+    sourceRoot: process.cwd(),
+    build: createCadObservedBuildFence("entity-inspect-build"),
+  });
+
+const aliasResult = (aliases: Record<string, string | null>): JsonValue => ({
+  stdout: JSON.stringify({
+    version: 1,
+    document,
+    aliases,
+  }),
+  stderr: "",
+  returnValue: null,
+});
+
+const componentShapeResult = (
+  overrides: Record<string, unknown> = {},
+  identity = document
+): JsonValue => ({
+  stdout: JSON.stringify({
+    version: 1,
+    document: identity,
+    shape: {
+      objectType: "adsk::fusion::Component",
+      isValid: true,
+      boundingBoxObjectType: "adsk::core::BoundingBox3D",
+      absentOptionalMembers: [
+        "isVisible",
+        "isSolid",
+        "isSuppressed",
+        "errorOrWarningMessage",
+        "healthState",
+        "geometry",
+        "area",
+        "volume",
+        "length",
+      ],
+      ...overrides,
+    },
+  }),
+  stderr: "",
+  returnValue: null,
+});
+
+const functionNames = (code: string): readonly string[] => {
+  const result = spawnSync(
+    python,
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      [
+        "import ast, json, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        "print(json.dumps([node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]))",
+      ].join("\n"),
+    ],
+    { encoding: "utf8", input: code, timeout: 10_000 }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout) as string[];
+};
+
+const classMethods = (code: string, name: string): readonly string[] => {
+  const result = spawnSync(
+    python,
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      [
+        "import ast, json, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        "cls = next(node for node in ast.walk(tree) if isinstance(node, ast.ClassDef) and node.name == sys.argv[1])",
+        "print(json.dumps([node.name for node in cls.body if isinstance(node, ast.FunctionDef)]))",
+      ].join("\n"),
+      name,
+    ],
+    { encoding: "utf8", input: code, timeout: 10_000 }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout) as string[];
+};
+
+const importStatements = (code: string): readonly string[] => {
+  const result = spawnSync(
+    python,
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      [
+        "import ast, json, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        "imports = []",
+        "for node in tree.body:",
+        "    if isinstance(node, ast.Import):",
+        "        imports.append('import ' + ', '.join(alias.name + (' as ' + alias.asname if alias.asname else '') for alias in node.names))",
+        "    elif isinstance(node, ast.ImportFrom):",
+        "        imports.append('from ' + str(node.module) + ' import ' + ', '.join(alias.name + (' as ' + alias.asname if alias.asname else '') for alias in node.names))",
+        "print(json.dumps(imports))",
+      ].join("\n"),
+    ],
+    { encoding: "utf8", input: code, timeout: 10_000 }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout) as string[];
+};
+
+const classNames = (code: string): readonly string[] => {
+  const result = spawnSync(
+    python,
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      [
+        "import ast, json, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        "print(json.dumps([node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]))",
+      ].join("\n"),
+    ],
+    { encoding: "utf8", input: code, timeout: 10_000 }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout) as string[];
+};
+
+const inspectFunction = (code: string, name: string) => {
+  const result = spawnSync(
+    python,
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      [
+        "import ast, json, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        "fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == sys.argv[1])",
+        "print(json.dumps({'branches': [ast.unparse(node.test) for node in ast.walk(fn) if isinstance(node, ast.If)], 'calls': [ast.unparse(node.func) for node in ast.walk(fn) if isinstance(node, ast.Call)]}))",
+      ].join("\n"),
+      name,
+    ],
+    { encoding: "utf8", input: code, timeout: 10_000 }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout) as {
+    readonly branches: readonly string[];
+    readonly calls: readonly string[];
+  };
+};
+
+const inspectClassMethod = (code: string, className: string, name: string) => {
+  const result = spawnSync(
+    python,
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      [
+        "import ast, json, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        "cls = next(node for node in ast.walk(tree) if isinstance(node, ast.ClassDef) and node.name == sys.argv[1])",
+        "fn = next(node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name == sys.argv[2])",
+        "print(json.dumps({'arguments': [arg.arg for arg in fn.args.args], 'branches': [ast.unparse(node.test) for node in ast.walk(fn) if isinstance(node, ast.If)], 'calls': [ast.unparse(node.func) for node in ast.walk(fn) if isinstance(node, ast.Call)]}))",
+      ].join("\n"),
+      className,
+      name,
+    ],
+    { encoding: "utf8", input: code, timeout: 10_000 }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout) as {
+    readonly arguments: readonly string[];
+    readonly branches: readonly string[];
+    readonly calls: readonly string[];
+  };
+};
+
+const qualifyPayload = async (
+  planner: ReturnType<typeof plannerFor>,
+  step: CadObservedStep
+) => {
+  const code = step.prepared.request.code;
+  const prelude = planner.typeCheckPreludeFor(step.prepared);
+  const native = preparePinnedPython(
+    code,
+    step.prepared.request.document,
+    step.prepared.request.resultMode,
+    step.prepared.request.activateDocument,
+    step.prepared.request.documentBinding,
+    [],
+    prelude
+  );
+  assert.equal(step.prepared.request.resultMode, "none");
+  assert.equal(step.prepared.request.activateDocument, false);
+  assert.equal(step.prepared.request.documentBinding, "__swarm_document__");
+  assert.deepEqual(step.prepared.request.document, document);
+  assert.equal(native.sourceHash, step.prepared.sourceHash);
+  assert.equal(
+    native.sourceHash,
+    createHash("sha256").update(code, "utf8").digest("hex")
+  );
+  assert.equal(
+    native.wireHash,
+    createHash("sha256").update(native.code, "utf8").digest("hex")
+  );
+  assert.match(native.code, /exec\(compile\(/);
+  assert.doesNotMatch(native.code, /TYPE_CHECKING|__swarm_document__:\s*adsk/);
+  assert.match(native.admissionCode, /if TYPE_CHECKING:/);
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  const checked = await admission.check(
+    admission.prepare(native.admissionCode)
+  );
+  assert.equal(checked.report.status, "passed");
+  assert.deepEqual(checked.report.diagnostics, []);
+  return { code, native };
+};
+
+const assertPayloadText = (
+  code: string,
+  required: readonly RegExp[],
+  forbidden: readonly RegExp[]
+): void => {
+  for (const expression of required) assert.match(code, expression);
+  for (const expression of forbidden) assert.doesNotMatch(code, expression);
+};
+
+test("historical entity.inspect handler remains behaviorally unchanged", () => {
+  const result = spawnSync(
+    python,
+    ["-I", "-S", "-B", "tests/fixtures/entity-inspect-test.py"],
+    { encoding: "utf8", timeout: 10_000 }
+  );
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stderr, /Ran 4 tests/);
+});
+
+test("method-owned profile handlers preserve root and canonical snapshot guards", () => {
+  const result = spawnSync(
+    python,
+    ["-I", "-S", "-B", "tests/fixtures/entity-inspect-profiles-test.py"],
+    { encoding: "utf8", timeout: 10_000 }
+  );
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stderr, /Ran 3 tests/);
+});
+
+test("root component stages accepted shape observation before guarded execution", async () => {
+  const planner = plannerFor();
+  const root = rootFor({ ref: { kind: "component", name: "root" } });
+  const observed = planner.next(root, []);
+  assert.equal(observed.kind, "observe");
+  const observationPayload = await qualifyPayload(planner, observed);
+  const observationCode = observationPayload.code;
+  const shapeRequired = [
+    /def _entity_inspect_component_shape\(/,
+    /class _CadDocumentContext/,
+  ];
+  const shapeForbidden = [
+    /def _entity_inspect_component\(/,
+    /def _entity_inspect_body\(/,
+    /_cad_basic_reference_resolver|CadContext|CadEntity|Occurrence|_CadItem|TypeVar/,
+    /_cad_entity_component_box_snapshot/,
+    /_cad_entity_native_body_snapshot/,
+    /CadQueryContext/,
+    /_cad_entity_query_context/,
+  ];
+  assertPayloadText(observationCode, shapeRequired, shapeForbidden);
+  assertPayloadText(
+    observationPayload.native.code,
+    shapeRequired,
+    shapeForbidden
+  );
+  assert.deepEqual([...importStatements(observationCode)].sort(), [
+    "from typing import cast as _cad_document_cast",
+    "import adsk.fusion as _cad_document_fusion",
+    "import json",
+  ]);
+  assert.deepEqual(
+    [...importStatements(observationPayload.native.code)].sort(),
+    ["import adsk.core", "import json as _swarm_json", "import os as _swarm_os"]
+  );
+  assert.doesNotMatch(
+    observationCode,
+    /adsk\.fusion\.Occurrence|adsk\.fusion\.BRepBody|_CadItem|TypeVar|CadEntity|CadContext/
+  );
+  assert.deepEqual(
+    functionNames(observationCode).filter((name) =>
+      name.startsWith("_entity_inspect_")
+    ),
+    ["_entity_inspect_component_shape", "_entity_inspect_entrypoint"]
+  );
+  const shapeHandler = inspectFunction(
+    observationCode,
+    "_entity_inspect_component_shape"
+  );
+  assert.deepEqual(shapeHandler.branches, [
+    "reference != {'kind': 'component', 'name': 'root'}",
+    "object_type != 'adsk::fusion::Component'",
+    "not hasattr(component, 'isValid')",
+    "type(valid) is not bool",
+    "any((hasattr(component, key) for key in optional_members))",
+    "not hasattr(component, 'boundingBox')",
+    "bounds_type != 'adsk::core::BoundingBox3D'",
+    "any((hasattr(component, key) for key in geometry_members))",
+  ]);
+  assert.deepEqual(classNames(observationCode), ["_CadDocumentContext"]);
+  assert.deepEqual(classMethods(observationCode, "_CadDocumentContext"), [
+    "__init__",
+    "assert_identity",
+  ]);
+  assert.deepEqual(
+    inspectClassMethod(observationCode, "_CadDocumentContext", "__init__")
+      .arguments,
+    ["self", "doc", "design"]
+  );
+
+  const execution = planner.next(root, [componentShapeResult()]);
+  assert.equal(execution.kind, "execute");
+  const executionPayload = await qualifyPayload(planner, execution);
+  const executionCode = executionPayload.code;
+  const componentRequired = [
+    /def _entity_inspect_component\(/,
+    /def _cad_entity_component_box_snapshot\(/,
+    /Root component validity changed after shape observation/,
+  ];
+  const componentForbidden = [
+    /_entity_inspect_component_shape/,
+    /_entity_inspect_body\(/,
+    /_cad_entity_native_body_snapshot/,
+    /_cad_basic_reference_resolver|CadContext|CadEntity|Occurrence|BRepBody|_CadItem|TypeVar/,
+    /CadQueryContext/,
+    /_cad_entity_query_context/,
+  ];
+  assertPayloadText(executionCode, componentRequired, componentForbidden);
+  assertPayloadText(
+    executionPayload.native.code,
+    componentRequired,
+    componentForbidden
+  );
+  assert.deepEqual([...importStatements(executionCode)].sort(), [
+    "from typing import cast as _cad_document_cast",
+    "import adsk.fusion as _cad_document_fusion",
+    "import json",
+  ]);
+  assert.deepEqual([...importStatements(executionPayload.native.code)].sort(), [
+    "import adsk.core",
+    "import json as _swarm_json",
+    "import os as _swarm_os",
+  ]);
+  assert.doesNotMatch(
+    executionCode,
+    /adsk\.fusion\.Occurrence|adsk\.fusion\.BRepBody|_CadItem|TypeVar|CadEntity|CadContext/
+  );
+  assert.deepEqual(classNames(executionCode), ["_CadDocumentContext"]);
+  assert.deepEqual(classMethods(executionCode, "_CadDocumentContext"), [
+    "__init__",
+    "assert_identity",
+  ]);
+  assert.deepEqual(
+    inspectFunction(executionCode, "_entity_inspect_component").branches,
+    ["reference != {'kind': 'component', 'name': 'root'}"]
+  );
+  assert.deepEqual(
+    inspectFunction(executionCode, "_cad_entity_component_box_snapshot")
+      .branches,
+    [
+      "object_type != 'adsk::fusion::Component'",
+      "not hasattr(component, 'isValid')",
+      "type(valid) is not bool",
+      "any((hasattr(component, key) for key in ('isVisible', 'isSolid', 'isSuppressed', 'errorOrWarningMessage', 'healthState')))",
+      "not hasattr(component, 'boundingBox')",
+      "bounds.objectType != 'adsk::core::BoundingBox3D'",
+      "any((hasattr(component, key) for key in ('geometry', 'area', 'volume', 'length')))",
+    ]
+  );
+  assert.deepEqual(
+    inspectClassMethod(executionCode, "_CadDocumentContext", "__init__")
+      .arguments,
+    ["self", "doc", "design"]
+  );
+});
+
+test("body profile observes nested raw aliases then selects only native snapshot sources", async () => {
+  const planner = plannerFor();
+  const root = rootFor({
+    ref: { kind: "body", name: "Block" },
+  });
+  const firstObservation = planner.next(root, []);
+  assert.equal(firstObservation.kind, "observe");
+  const first = await qualifyPayload(planner, firstObservation);
+  const aliasOneRequired = [/_cad_alias_snapshot\(root, "Block"\)/];
+  const aliasOneForbidden = [
+    /_cad_basic_reference_resolver/,
+    /CadContext/,
+    /Occurrence|CadEntity|_CadItem|TypeVar/,
+    /_cad_entity_native_body_snapshot/,
+  ];
+  assertPayloadText(first.code, aliasOneRequired, aliasOneForbidden);
+  assert.deepEqual([...importStatements(first.code)].sort(), [
+    "from typing import cast as _cad_document_cast",
+    "import adsk.fusion as _cad_document_fusion",
+    "import json",
+  ]);
+  assert.deepEqual([...importStatements(first.native.code)].sort(), [
+    "import adsk.core",
+    "import json as _swarm_json",
+    "import os as _swarm_os",
+  ]);
+  assertPayloadText(
+    first.native.code,
+    [/_cad_alias_snapshot/, /Block/],
+    aliasOneForbidden
+  );
+
+  const rawTarget = JSON.stringify({ kind: "body", name: "Physical body" });
+  const secondObservation = planner.next(root, [
+    aliasResult({ Block: rawTarget }),
+  ]);
+  assert.equal(secondObservation.kind, "observe");
+  const second = await qualifyPayload(planner, secondObservation);
+  const aliasTwoRequired = [
+    /_cad_alias_assert_current\(root, "Block"/,
+    /_cad_alias_snapshot\(root, "Physical body"\)/,
+  ];
+  const aliasTwoForbidden = [
+    /_cad_basic_reference_resolver/,
+    /CadContext/,
+    /Occurrence|CadEntity|_CadItem|TypeVar/,
+    /_cad_entity_native_body_snapshot/,
+  ];
+  assertPayloadText(second.code, aliasTwoRequired, aliasTwoForbidden);
+  assert.deepEqual([...importStatements(second.code)].sort(), [
+    "from typing import cast as _cad_document_cast",
+    "import adsk.fusion as _cad_document_fusion",
+    "import json",
+  ]);
+  assert.deepEqual([...importStatements(second.native.code)].sort(), [
+    "import adsk.core",
+    "import json as _swarm_json",
+    "import os as _swarm_os",
+  ]);
+  assertPayloadText(
+    second.native.code,
+    [
+      /_cad_alias_assert_current/,
+      /_cad_alias_snapshot/,
+      /Block/,
+      /Physical body/,
+    ],
+    aliasTwoForbidden
+  );
+
+  const execution = planner.next(root, [
+    aliasResult({ Block: rawTarget }),
+    aliasResult({ "Physical body": null }),
+  ]);
+  assert.equal(execution.kind, "execute");
+  const finalPayload = await qualifyPayload(planner, execution);
+  const bodyRequired = [
+    /def _entity_inspect_body\(/,
+    /def _cad_entity_candidate_bodies\(/,
+    /def _cad_unique\(/,
+    /def _cad_entity_native_body_snapshot\(/,
+    /def _cad_entity_assert_body_valid\(/,
+    /_cad_alias_assert_current\(ctx\.root, "Block"/,
+    /_cad_alias_assert_absent\(ctx\.root, "Physical body"\)/,
+    /candidate\.name == "Physical body"/,
+    /candidate\.name == "Block"/,
+  ];
+  const bodyForbidden = [
+    /_entity_inspect_component/,
+    /_cad_entity_component_box_snapshot/,
+    /_cad_basic_reference|CadContext|CadEntity|Occurrence|Profile|_CadItem|TypeVar/,
+    /_cad_kind|_cad_owner|_cad_entity_proxy|_cad_items/,
+    /_cad_entity_context|_cad_entity_query_context/,
+    /_cad_geometry\(/,
+    /CadQueryContext/,
+    /_cad_entity_describe/,
+    /_cad_entity_stats/,
+    /adjacency/,
+    /healthState/,
+  ];
+  assertPayloadText(finalPayload.code, bodyRequired, bodyForbidden);
+  const bodyNativeRequired = [
+    /def _entity_inspect_body\(/,
+    /def _cad_entity_candidate_bodies\(/,
+    /def _cad_unique\(/,
+    /def _cad_entity_native_body_snapshot\(/,
+    /def _cad_entity_assert_body_valid\(/,
+    /_cad_alias_assert_current/,
+    /_cad_alias_assert_absent/,
+    /candidate\.name ==/,
+    /Physical body/,
+    /Block/,
+  ];
+  assertPayloadText(
+    finalPayload.native.code,
+    bodyNativeRequired,
+    bodyForbidden
+  );
+  assert.deepEqual([...importStatements(finalPayload.code)].sort(), [
+    "from typing import cast as _cad_document_cast",
+    "import adsk.fusion as _cad_document_fusion",
+    "import json",
+  ]);
+  assert.deepEqual([...importStatements(finalPayload.native.code)].sort(), [
+    "import adsk.core",
+    "import json as _swarm_json",
+    "import os as _swarm_os",
+  ]);
+  assert.match(finalPayload.code, /adsk\.fusion\.BRepBody/);
+  assert.doesNotMatch(
+    finalPayload.code,
+    /adsk\.core\.Base|adsk\.fusion\.Occurrence|adsk\.fusion\.Profile|_CadItem|TypeVar|CadEntity|CadContext/
+  );
+  assert.deepEqual(
+    functionNames(finalPayload.code).filter((name) =>
+      name.startsWith("_entity_inspect_")
+    ),
+    ["_entity_inspect_body", "_entity_inspect_entrypoint"]
+  );
+  assert.deepEqual(
+    inspectFunction(finalPayload.code, "_entity_inspect_body").calls,
+    [
+      "ctx.assert_identity",
+      "_cad_entity_native_body_snapshot",
+      "ctx.assert_identity",
+      "ctx.ref",
+    ]
+  );
+  assert.deepEqual(classNames(finalPayload.code), [
+    "_CadDocumentContext",
+    "_CadRootBodyContext",
+  ]);
+  assert.deepEqual(classMethods(finalPayload.code, "_CadDocumentContext"), [
+    "__init__",
+    "assert_identity",
+  ]);
+  assert.deepEqual(classMethods(finalPayload.code, "_CadRootBodyContext"), [
+    "ref",
+  ]);
+  assert.deepEqual(
+    inspectFunction(finalPayload.code, "_cad_entity_assert_body_valid")
+      .branches,
+    ["not body.isValid"]
+  );
+  assert.deepEqual(inspectFunction(finalPayload.code, "_cad_unique").branches, [
+    "len(unique) != 1",
+    "not any((entity == other for other in unique))",
+  ]);
+
+  const directRoot = rootFor({ ref: { kind: "body", name: "Solid" } });
+  assert.equal(planner.next(directRoot, []).kind, "observe");
+  const directExecution = planner.next(directRoot, [
+    aliasResult({ Solid: null }),
+  ]);
+  assert.equal(directExecution.kind, "execute");
+  const directPayload = await qualifyPayload(planner, directExecution);
+  const directBodyRequired = [
+    /def _entity_inspect_body\(/,
+    /def _cad_entity_candidate_bodies\(/,
+    /def _cad_unique\(/,
+    /def _cad_entity_native_body_snapshot\(/,
+    /def _cad_entity_assert_body_valid\(/,
+    /_cad_alias_assert_absent\(ctx\.root, "Solid"\)/,
+    /candidate\.name == "Solid"/,
+  ];
+  assertPayloadText(directPayload.code, directBodyRequired, bodyForbidden);
+  assert.deepEqual([...importStatements(directPayload.code)].sort(), [
+    "from typing import cast as _cad_document_cast",
+    "import adsk.fusion as _cad_document_fusion",
+    "import json",
+  ]);
+  assert.deepEqual([...importStatements(directPayload.native.code)].sort(), [
+    "import adsk.core",
+    "import json as _swarm_json",
+    "import os as _swarm_os",
+  ]);
+  assertPayloadText(
+    directPayload.native.code,
+    [
+      /def _entity_inspect_body\(/,
+      /def _cad_entity_candidate_bodies\(/,
+      /def _cad_unique\(/,
+      /def _cad_entity_native_body_snapshot\(/,
+      /def _cad_entity_assert_body_valid\(/,
+      /_cad_alias_assert_absent/,
+      /candidate\.name ==/,
+      /Solid/,
+    ],
+    bodyForbidden
+  );
+  assert.doesNotMatch(directPayload.code, /candidate\.name == "Block"/);
+});
+
+test("unsupported inputs, query aliases, stale shapes, and extra suffixes fail closed", () => {
+  const planner = plannerFor();
+  for (const data of [
+    { ref: { kind: "component", name: "Part" } },
+    { ref: { kind: "body", token: "token" } },
+    { ref: { kind: "body", name: "Block" }, frame: "root" },
+    { ref: { kind: "body", name: "Block" }, schemaVersion: 1 },
+    { ref: { query: { kind: "body", name: "Block" } } },
+  ] satisfies readonly JsonValue[]) {
+    assert.throws(() => planner.next(rootFor(data), []));
+  }
+  assert.throws(
+    () =>
+      planner.next(
+        rootFor(
+          { ref: { kind: "component", name: "root" } },
+          { name: document.name, fileId: "file-only-pin" }
+        ),
+        []
+      ),
+    /creationId-pinned/
+  );
+
+  const bodyRoot = rootFor({ ref: { kind: "body", name: "Block" } });
+  assert.throws(
+    () =>
+      planner.next(bodyRoot, [
+        aliasResult({
+          Block: JSON.stringify({
+            query: { kind: "body", filters: { name: "Block" } },
+          }),
+        }),
+      ]),
+    /unqualified query reference/
+  );
+  for (const target of [
+    { name: "Physical body" },
+    { kind: "body", name: "Physical body", token: "token" },
+    {
+      kind: "body",
+      name: "Physical body",
+      component: { kind: "component", name: "root" },
+    },
+  ] satisfies readonly JsonValue[]) {
+    assert.throws(
+      () =>
+        planner.next(bodyRoot, [
+          aliasResult({ Block: JSON.stringify(target) }),
+        ]),
+      /qualified named-body profile/
+    );
+  }
+  assert.throws(
+    () =>
+      planner.next(rootFor({ ref: { kind: "component", name: "root" } }), [
+        componentShapeResult({ isValid: false }),
+      ]),
+    /SDK shape differs/
+  );
+  assert.throws(
+    () =>
+      planner.next(rootFor({ ref: { kind: "component", name: "root" } }), [
+        componentShapeResult({}, { ...document, creationId: "foreign" }),
+      ]),
+    /SDK shape differs/
+  );
+  assert.throws(
+    () =>
+      planner.next(rootFor({ ref: { kind: "component", name: "root" } }), [
+        componentShapeResult(),
+        componentShapeResult(),
+      ]),
+    /unexpected observed suffix/
+  );
+  assert.throws(
+    () =>
+      planner.next(rootFor({ ref: { kind: "body", name: "root" } }), [
+        aliasResult({ root: null }),
+      ]),
+    /outside the qualified named-body profile/
+  );
+});
+
+test("observed planner remains method-owned and does not alter production registration", () => {
+  assert.equal(
+    loadPackagedCadMethodModules().some(
+      ({ operation: registered }) => registered === "entity.inspect"
+    ),
+    false
+  );
+});
