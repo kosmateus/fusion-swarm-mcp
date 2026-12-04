@@ -1,0 +1,326 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import type { JsonValue } from "../src/contracts";
+import {
+  createCadObservedBuildFence,
+  createCadObservedJointInspectPlanner,
+} from "../src/cad";
+import {
+  cadObservedChildRequestId,
+  type CadObservedRoot,
+} from "../src/cad/observed-advance";
+import type { CadObservedStep } from "../src/cad/observed-advance";
+import type { DocumentPin } from "../src/contracts";
+import { createPythonAdmission } from "../src/python";
+
+interface JointFixture {
+  readonly name: string;
+  readonly jointInput: Readonly<Record<string, unknown>>;
+  readonly motion: Readonly<Record<string, unknown>> & {
+    readonly type: string;
+  };
+  readonly expected: Readonly<Record<string, unknown>>;
+}
+
+interface Oracle {
+  readonly cases: readonly JointFixture[];
+}
+
+const oracle = JSON.parse(
+  readFileSync(
+    path.resolve("tests/fixtures/joint-inspect-history.json"),
+    "utf8"
+  )
+) as Oracle;
+
+const fixtureRunner = path.resolve("tests/fixtures/joint-inspect-observed.py");
+const documentFor = (index: number, fixture: JointFixture): DocumentPin => ({
+  name: fixture.name,
+  creationId: `joint-inspect-observed-${index}`,
+});
+
+const rootFor = (index: number, fixture: JointFixture): CadObservedRoot => {
+  const document = documentFor(index, fixture);
+  return {
+    clientId: "joint-inspect-observed-test",
+    requestId: `joint-inspect-${index}`,
+    buildId: "joint-inspect-build",
+    input: {
+      operation: "joint.inspect",
+      document,
+      data: {
+        joint: {
+          token: fixture.jointInput["token"] as string,
+          kind: fixture.jointInput["kind"] as string,
+        },
+      },
+    },
+  };
+};
+
+const createPlanner = () =>
+  createCadObservedJointInspectPlanner({
+    sourceRoot: process.cwd(),
+    build: createCadObservedBuildFence("joint-inspect-build"),
+  });
+
+const runPrepared = (
+  fixture: JointFixture,
+  root: CadObservedRoot,
+  step: CadObservedStep,
+  mode: "observation" | "execute"
+): JsonValue => {
+  const result = spawnSync(
+    process.env["FMCAD_PYTHON"] ??
+      process.env["REFERENCE_TEST_PYTHON"] ??
+      process.env["PYTHON"] ??
+      "python3",
+    ["-I", "-S", "-B", fixtureRunner],
+    {
+      encoding: "utf8",
+      input: JSON.stringify({
+        case: fixture,
+        document: root.input.document,
+        code: step.prepared.request.code,
+        mode,
+      }),
+    }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout) as JsonValue;
+};
+
+const admission = createPythonAdmission({
+  typingRoot: path.resolve("runtime/python/typing"),
+});
+
+const assertPayloadMinimum = (
+  code: string,
+  stage: "motionType" | "rotation" | "slide" | "execute",
+  axes: readonly string[]
+): void => {
+  if (stage === "motionType") {
+    assert.match(code, /def _joint_inspect_observe_motion_type\(/);
+    for (const unnecessary of [
+      "_joint_inspect_observe_rotation",
+      "_joint_inspect_observe_slide",
+      "_joint_inspect_describe",
+      "_cad_basic_reference_ref_full",
+      "_joint_inspect_rotation_capabilities",
+      "_joint_inspect_slide_capabilities",
+      "_cad_joint_motion_read_rotation",
+      "_cad_joint_motion_read_slide",
+      "_CadJointMotionRotationRead",
+      "_CadJointMotionSlideRead",
+      "_CadJointMotionRotationInspect",
+      "_CadJointMotionSlideInspect",
+      "_CadJointMotionDriveContext",
+      "_CadJointMotionRotationDrive",
+      "_CadJointMotionSlideDrive",
+      "import math",
+      "rotationValue",
+      "slideValue",
+      "rotationLimits",
+      "slideLimits",
+    ])
+      assert.equal(code.includes(unnecessary), false, unnecessary);
+    return;
+  }
+  if (stage === "rotation" || stage === "slide") {
+    assert.match(
+      code,
+      new RegExp(`def _joint_inspect_observe_${stage}(?:_after_rotation)?\\(`)
+    );
+    for (const unnecessary of [
+      "_joint_inspect_observe_motion_type",
+      "_joint_inspect_base",
+      "_joint_inspect_describe",
+      "_cad_basic_reference_ref_full",
+      "_cad_joint_motion_read_rotation",
+      "_cad_joint_motion_read_slide",
+      "_cad_joint_motion_limit_record",
+      "_CadJointMotionRotationInspect",
+      "_CadJointMotionSlideInspect",
+      "_CadJointMotionDriveContext",
+      "_CadJointMotionRotationDrive",
+      "_CadJointMotionSlideDrive",
+      "import math",
+    ])
+      assert.equal(code.includes(unnecessary), false, unnecessary);
+    if (stage === "rotation") {
+      assert.equal(code.includes('"slideValue"'), false);
+      assert.equal(code.includes('"slideLimits"'), false);
+    }
+    return;
+  }
+
+  assert.match(code, /def _joint_inspect_base\(/);
+  assert.match(code, /def _joint_inspect_describe\(/);
+  assert.match(code, /^\s{4}def ref\(/m);
+  assert.equal(code.includes("_cad_joint_motion_inspect_rotation"), false);
+  assert.equal(code.includes("_cad_joint_motion_inspect_slide"), false);
+  for (const axis of ["rotation", "slide"]) {
+    const supported = axes.includes(axis);
+    assert.equal(
+      code.includes(`def _joint_inspect_${axis}_capabilities(`),
+      supported,
+      `${axis} capability guard`
+    );
+    assert.equal(
+      code.includes(`def _cad_joint_motion_read_${axis}(`),
+      supported &&
+        new RegExp(`joint_inspect_result\\["${axis}Value"\\]`).test(code),
+      `${axis} value reader`
+    );
+  }
+};
+
+test("joint.inspect uses accepted staged observations and executes actual prepared payloads", async () => {
+  for (const [fixtureIndex, fixture] of oracle.cases.entries()) {
+    const root = rootFor(fixtureIndex, fixture);
+    const planner = createPlanner();
+    const observations: JsonValue[] = [];
+    let step = planner.next(root, observations);
+    const stages: string[] = [];
+
+    while (step.kind === "observe") {
+      const code = step.prepared.request.code;
+      const stage =
+        stages.length === 0
+          ? "motionType"
+          : code.includes("_joint_inspect_observe_rotation")
+            ? "rotation"
+            : "slide";
+      stages.push(stage);
+      assert.equal(
+        step.prepared.request.requestId,
+        cadObservedChildRequestId(root, stages.length - 1)
+      );
+      assert.deepEqual(step.prepared.request.document, root.input.document);
+      assert.equal(step.prepared.request.resultMode, "none");
+      assert.equal(step.prepared.request.activateDocument, false);
+      assertPayloadMinimum(
+        code,
+        stage,
+        fixture.motion["type"] === "RevoluteJointMotion"
+          ? ["rotation"]
+          : fixture.motion["type"] === "SliderJointMotion"
+            ? ["slide"]
+            : fixture.motion["type"] === "CylindricalJointMotion"
+              ? ["rotation", "slide"]
+              : []
+      );
+      assert.equal(/^\s{4}def ref\(/m.test(code), false);
+      assert.match(code, /Pinned document target changed/);
+      assert.match(code, /ctx\.assert_identity\(\)/);
+      await admission.check(admission.prepare(code));
+      observations.push(runPrepared(fixture, root, step, "observation"));
+      step = planner.next(root, observations);
+    }
+
+    assert.equal(step.kind, "execute");
+    const axes =
+      fixture.motion["type"] === "RevoluteJointMotion"
+        ? ["rotation"]
+        : fixture.motion["type"] === "SliderJointMotion"
+          ? ["slide"]
+          : fixture.motion["type"] === "CylindricalJointMotion"
+            ? ["rotation", "slide"]
+            : [];
+    assertPayloadMinimum(step.prepared.request.code, "execute", axes);
+    assert.equal(
+      step.prepared.request.requestId,
+      cadObservedChildRequestId(root, stages.length)
+    );
+    assert.deepEqual(step.prepared.request.document, root.input.document);
+    assert.match(
+      step.prepared.request.code,
+      /Joint motion changed after observation/
+    );
+    if (axes.length) {
+      assert.match(
+        step.prepared.request.code,
+        /Joint motion capabilities changed after observation/
+      );
+    }
+    assert.equal(
+      step.prepared.sourceHash,
+      createHash("sha256").update(step.prepared.request.code).digest("hex")
+    );
+    await admission.check(admission.prepare(step.prepared.request.code));
+    const actual = runPrepared(fixture, root, step, "execute");
+    assert.deepEqual(actual, { result: fixture.expected }, fixture.name);
+  }
+});
+
+test("joint.inspect resolves accepted aliases and nested query refs with raw-value guards", async () => {
+  const document: DocumentPin = {
+    name: "joint.inspect observed nested query",
+    creationId: "joint-inspect-observed-query",
+  };
+  const root: CadObservedRoot = {
+    clientId: "joint-inspect-observed-test",
+    requestId: "nested-query",
+    buildId: "joint-inspect-build",
+    input: {
+      operation: "joint.inspect",
+      document,
+      data: {
+        joint: { name: "Hinge", kind: "Joint" },
+      },
+    },
+  };
+  const planner = createPlanner();
+  const query = {
+    kind: "body",
+    filters: {
+      adjacency: {
+        kind: "body",
+        refs: [{ name: "Neighbor", kind: "body" }],
+      },
+    },
+  };
+  const aliasObservation = (
+    aliases: Readonly<Record<string, string | null>>
+  ): JsonValue => ({
+    stdout: JSON.stringify({
+      version: 1,
+      document,
+      aliases,
+    }),
+    stderr: "",
+    returnValue: null,
+  });
+
+  const first = planner.next(root, []);
+  assert.equal(first.kind, "observe");
+  assert.match(first.prepared.request.code, /cad\.alias\.observe|aliases =/);
+  const acceptedFirst = aliasObservation({
+    Hinge: JSON.stringify({ query }),
+  });
+  const second = planner.next(root, [acceptedFirst]);
+  assert.equal(second.kind, "observe");
+  assert.match(
+    second.prepared.request.code,
+    /_cad_alias_assert_current\(ctx\.root, "Hinge"/
+  );
+  const acceptedSecond = aliasObservation({ Neighbor: null });
+  const motionType = planner.next(root, [acceptedFirst, acceptedSecond]);
+  assert.equal(motionType.kind, "observe");
+  assert.equal(
+    motionType.prepared.request.requestId,
+    cadObservedChildRequestId(root, 2)
+  );
+  const code = motionType.prepared.request.code;
+  assert.match(code, /_cad_alias_assert_current\(ctx\.root, "Hinge"/);
+  assert.match(code, /_cad_alias_assert_absent\(ctx\.root, "Neighbor"\)/);
+  assert.match(code, /def _joint_inspect_resolve_query\(/);
+  assert.match(code, /def _joint_inspect_query_joint_0_resolve_for_plan\(/);
+  assert.match(code, /_reference_query_filter_adjacency_reasons/);
+  assert.equal(code.includes("_cad_joint_motion_read_slide"), false);
+  await admission.check(admission.prepare(code));
+});
