@@ -1,0 +1,556 @@
+{
+  "source": {
+    "checkoutCommit": "c2cc5e6829d1bfae488d4dfe17c66fe2061f5563",
+    "catalogSha256": "e6e930b6323b13479d09277a81ed98c646a84caa2f0a30dafb5cf47da536d4da",
+    "adapterSha256": "814c6fbc15b8445bbac8c1c7968027802770c64b706984a757a27979f47e7e38",
+    "domainSha256": "f245d95375968a2642b8cd8f7d2d6a10c9a7d73b8856b50513bc7b387118a83a",
+    "oracle": "Exact read-only fmcad handler execution through tests/sheetmetal_test.py and fake Context; no Fusion SDK."
+  },
+  "cases": {
+    "flat_only": {
+      "input": {
+        "schemaVersion": 1,
+        "thickness": "1 mm",
+        "segments": [{ "type": "flat", "length": "12 mm" }]
+      },
+      "flat": {
+        "status": "pass",
+        "success": true,
+        "representation": "external",
+        "thickness": 0.1,
+        "flatCenterline": [
+          [0, 0, 0],
+          [1.2000000000000002, 0, 0]
+        ],
+        "flatMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [1.2000000000000002, 0, 0],
+            "developedLength": null
+          }
+        ],
+        "formedCenterline": [
+          [0, 0, 0],
+          [1.2000000000000002, 0, 0]
+        ],
+        "bendTable": [],
+        "totalDevelopedLength": 1.2000000000000002,
+        "developedEqualsFormedNeutral": true,
+        "scaled": false,
+        "correspondence": [
+          {
+            "segment": 0,
+            "flatPosition": [1.2000000000000002, 0, 0],
+            "developedLength": null
+          }
+        ],
+        "association": "external recipe; no native flat-pattern associativity"
+      },
+      "formed": {
+        "formedCenterline": [
+          [0, 0, 0],
+          [1.2000000000000002, 0, 0]
+        ],
+        "formedMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [1.2000000000000002, 0, 0],
+            "tangent": [1, 0, 0]
+          }
+        ],
+        "flatCenterline": [
+          [0, 0, 0],
+          [1.2000000000000002, 0, 0]
+        ],
+        "totalDevelopedLength": 1.2000000000000002
+      }
+    },
+    "allowance_positive_y": {
+      "input": {
+        "schemaVersion": 1,
+        "thickness": "1 mm",
+        "segments": [
+          { "type": "flat", "length": "20 mm" },
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "90 deg",
+            "axis": "y",
+            "allowance": "3.9269908169872414 mm"
+          },
+          { "type": "flat", "length": "20 mm" }
+        ]
+      },
+      "flat": {
+        "status": "pass",
+        "success": true,
+        "representation": "external",
+        "thickness": 0.1,
+        "flatCenterline": [
+          [0, 0, 0],
+          [2, 0, 0],
+          [2.392699081698724, 0, 0],
+          [4.392699081698725, 0, 0]
+        ],
+        "flatMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [2, 0, 0],
+            "developedLength": null
+          },
+          {
+            "index": 1,
+            "type": "bend",
+            "position": [2.392699081698724, 0, 0],
+            "developedLength": 0.39269908169872414
+          },
+          {
+            "index": 2,
+            "type": "flat",
+            "position": [4.392699081698725, 0, 0],
+            "developedLength": null
+          }
+        ],
+        "formedCenterline": [
+          [0, 0, 0],
+          [2, 0, 0],
+          [2.25, 0, -0.24999999999999997],
+          [2.25, 0, -2.25]
+        ],
+        "bendTable": [
+          {
+            "index": 1,
+            "type": "bend",
+            "radius": 0.2,
+            "angle": 1.5707963267948966,
+            "angleDeg": 90,
+            "axis": "y",
+            "K": null,
+            "allowance": 0.39269908169872414,
+            "neutralRadius": 0.25,
+            "developedLength": 0.39269908169872414,
+            "direction": "up"
+          }
+        ],
+        "totalDevelopedLength": 4.392699081698725,
+        "developedEqualsFormedNeutral": true,
+        "scaled": false,
+        "correspondence": [
+          {
+            "segment": 0,
+            "flatPosition": [2, 0, 0],
+            "developedLength": null
+          },
+          {
+            "segment": 1,
+            "flatPosition": [2.392699081698724, 0, 0],
+            "developedLength": 0.39269908169872414
+          },
+          {
+            "segment": 2,
+            "flatPosition": [4.392699081698725, 0, 0],
+            "developedLength": null
+          }
+        ],
+        "association": "external recipe; no native flat-pattern associativity"
+      },
+      "formed": {
+        "formedCenterline": [
+          [0, 0, 0],
+          [2, 0, 0],
+          [2.25, 0, -0.24999999999999997],
+          [2.25, 0, -2.25]
+        ],
+        "formedMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [2, 0, 0],
+            "tangent": [1, 0, 0]
+          },
+          {
+            "index": 1,
+            "type": "bend",
+            "position": [2.25, 0, -0.24999999999999997],
+            "tangent": [6.123233995736766e-17, 0, -1],
+            "neutralRadius": 0.25,
+            "angle": 1.5707963267948966
+          },
+          {
+            "index": 2,
+            "type": "flat",
+            "position": [2.25, 0, -2.25],
+            "tangent": [6.123233995736766e-17, 0, -1]
+          }
+        ],
+        "flatCenterline": [
+          [0, 0, 0],
+          [2, 0, 0],
+          [2.392699081698724, 0, 0],
+          [4.392699081698725, 0, 0]
+        ],
+        "totalDevelopedLength": 4.392699081698725
+      }
+    },
+    "k_negative_y": {
+      "input": {
+        "schemaVersion": 1,
+        "thickness": "1 mm",
+        "segments": [
+          { "type": "flat", "length": "20 mm" },
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "-90 deg",
+            "axis": "y",
+            "K": 0.5
+          },
+          { "type": "flat", "length": "20 mm" }
+        ]
+      },
+      "flat": {
+        "status": "pass",
+        "success": true,
+        "representation": "external",
+        "flatCenterline": [
+          [0, 0, 0],
+          [2, 0, 0],
+          [2.392699081698724, 0, 0],
+          [4.392699081698725, 0, 0]
+        ],
+        "formedCenterline": [
+          [0, 0, 0],
+          [2, 0, 0],
+          [1.75, 0, -0.24999999999999997],
+          [1.7500000000000002, 0, 1.75]
+        ],
+        "bendTable": [
+          {
+            "index": 1,
+            "type": "bend",
+            "radius": 0.2,
+            "angle": -1.5707963267948966,
+            "angleDeg": -90,
+            "axis": "y",
+            "K": 0.5,
+            "allowance": 0.39269908169872414,
+            "neutralRadius": 0.25,
+            "developedLength": 0.39269908169872414,
+            "direction": "down"
+          }
+        ],
+        "totalDevelopedLength": 4.392699081698725,
+        "developedEqualsFormedNeutral": true,
+        "scaled": false
+      },
+      "formed": {
+        "formedCenterline": [
+          [0, 0, 0],
+          [2, 0, 0],
+          [1.75, 0, -0.24999999999999997],
+          [1.7500000000000002, 0, 1.75]
+        ],
+        "formedMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [2, 0, 0],
+            "tangent": [1, 0, 0]
+          },
+          {
+            "index": 1,
+            "type": "bend",
+            "position": [1.75, 0, -0.24999999999999997],
+            "tangent": [6.123233995736766e-17, 0, 1],
+            "neutralRadius": 0.25,
+            "angle": -1.5707963267948966
+          },
+          {
+            "index": 2,
+            "type": "flat",
+            "position": [1.7500000000000002, 0, 1.75],
+            "tangent": [6.123233995736766e-17, 0, 1]
+          }
+        ],
+        "flatCenterline": [
+          [0, 0, 0],
+          [2, 0, 0],
+          [2.392699081698724, 0, 0],
+          [4.392699081698725, 0, 0]
+        ],
+        "totalDevelopedLength": 4.392699081698725
+      }
+    },
+    "k_positive_z": {
+      "input": {
+        "schemaVersion": 1,
+        "thickness": "1 mm",
+        "segments": [
+          { "type": "flat", "length": "5 mm" },
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "45 deg",
+            "axis": "z",
+            "K": 0.5
+          },
+          { "type": "flat", "length": "7 mm" }
+        ]
+      },
+      "flat": {
+        "status": "pass",
+        "success": true,
+        "representation": "external",
+        "flatCenterline": [
+          [0, 0, 0],
+          [0.5, 0, 0],
+          [0.6963495408493621, 0, 0],
+          [1.396349540849362, 0, 0]
+        ],
+        "formedCenterline": [
+          [0, 0, 0],
+          [0.5, 0, 0],
+          [0.6767766952966369, 0.0732233047033631, 0],
+          [1.1717514421272202, 0.5681980515339464, 0]
+        ],
+        "bendTable": [
+          {
+            "index": 1,
+            "type": "bend",
+            "radius": 0.2,
+            "angle": 0.7853981633974483,
+            "angleDeg": 45,
+            "axis": "z",
+            "K": 0.5,
+            "allowance": 0.19634954084936207,
+            "neutralRadius": 0.25,
+            "developedLength": 0.19634954084936207,
+            "direction": "up"
+          }
+        ],
+        "totalDevelopedLength": 1.396349540849362,
+        "developedEqualsFormedNeutral": true,
+        "scaled": false
+      },
+      "formed": {
+        "formedCenterline": [
+          [0, 0, 0],
+          [0.5, 0, 0],
+          [0.6767766952966369, 0.0732233047033631, 0],
+          [1.1717514421272202, 0.5681980515339464, 0]
+        ],
+        "formedMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [0.5, 0, 0],
+            "tangent": [1, 0, 0]
+          },
+          {
+            "index": 1,
+            "type": "bend",
+            "position": [0.6767766952966369, 0.0732233047033631, 0],
+            "tangent": [0.7071067811865476, 0.7071067811865475, 0],
+            "neutralRadius": 0.25,
+            "angle": 0.7853981633974483
+          },
+          {
+            "index": 2,
+            "type": "flat",
+            "position": [1.1717514421272202, 0.5681980515339464, 0],
+            "tangent": [0.7071067811865476, 0.7071067811865475, 0]
+          }
+        ],
+        "flatCenterline": [
+          [0, 0, 0],
+          [0.5, 0, 0],
+          [0.6963495408493621, 0, 0],
+          [1.396349540849362, 0, 0]
+        ],
+        "totalDevelopedLength": 1.396349540849362
+      }
+    },
+    "invalid": [
+      {
+        "name": "missing_allowance",
+        "input": {
+          "schemaVersion": 1,
+          "thickness": "1 mm",
+          "segments": [
+            { "type": "bend", "radius": "2 mm", "angle": "90 deg", "axis": "y" }
+          ]
+        },
+        "errorType": "ValueError",
+        "error": "bend segment 0 requires exactly one of K (K-factor) or allowance; neither may be guessed"
+      },
+      {
+        "name": "both_allowance_sources",
+        "input": {
+          "schemaVersion": 1,
+          "thickness": "1 mm",
+          "segments": [
+            {
+              "type": "bend",
+              "radius": "2 mm",
+              "angle": "90 deg",
+              "axis": "y",
+              "K": 0.5,
+              "allowance": "1 mm"
+            }
+          ]
+        },
+        "errorType": "ValueError",
+        "error": "bend segment 0 requires exactly one of K (K-factor) or allowance; neither may be guessed"
+      },
+      {
+        "name": "k_out_of_range",
+        "input": {
+          "schemaVersion": 1,
+          "thickness": "1 mm",
+          "segments": [
+            { "type": "bend", "radius": "2 mm", "angle": "90 deg", "K": 1.5 }
+          ]
+        },
+        "errorType": "ValueError",
+        "error": "bend segment 0 K-factor must be a number within [0,1]"
+      },
+      {
+        "name": "k_boolean",
+        "input": {
+          "schemaVersion": 1,
+          "thickness": "1 mm",
+          "segments": [
+            { "type": "bend", "radius": "2 mm", "angle": "90 deg", "K": true }
+          ]
+        },
+        "errorType": "ValueError",
+        "error": "bend segment 0 K-factor must be a number within [0,1]"
+      },
+      {
+        "name": "zero_flat",
+        "input": {
+          "schemaVersion": 1,
+          "thickness": "1 mm",
+          "segments": [{ "type": "flat", "length": "0 mm" }]
+        },
+        "errorType": "ValueError",
+        "error": "flat segment 0 length must be positive"
+      },
+      {
+        "name": "empty_segments",
+        "input": { "schemaVersion": 1, "thickness": "1 mm", "segments": [] },
+        "errorType": "ValueError",
+        "error": "segments must be a nonempty array"
+      },
+      {
+        "name": "bad_axis",
+        "input": {
+          "schemaVersion": 1,
+          "thickness": "1 mm",
+          "segments": [
+            {
+              "type": "bend",
+              "radius": "2 mm",
+              "angle": "90 deg",
+              "axis": "w",
+              "K": 0.5
+            }
+          ]
+        },
+        "errorType": "ValueError",
+        "error": "bend segment 0 axis must be x, y or z"
+      },
+      {
+        "name": "bad_type",
+        "input": {
+          "schemaVersion": 1,
+          "thickness": "1 mm",
+          "segments": [{ "type": "curve", "length": "1 mm" }]
+        },
+        "errorType": "ValueError",
+        "error": "segment 0 type must be flat or bend"
+      },
+      {
+        "name": "degenerate_formed_axis",
+        "input": {
+          "schemaVersion": 1,
+          "thickness": "1 mm",
+          "segments": [
+            { "type": "bend", "radius": "2 mm", "angle": "90 deg", "axis": "x", "K": 0.5 }
+          ]
+        },
+        "errorType": "ValueError",
+        "error": "Degenerate zero vector"
+      },
+      {
+        "name": "unknown_representation",
+        "input": {
+          "schemaVersion": 1,
+          "thickness": "1 mm",
+          "segments": [{ "type": "flat", "length": "1 mm" }],
+          "representation": "mesh"
+        },
+        "errorType": "ValueError",
+        "error": "representation must be external or native"
+      },
+      {
+        "name": "wrong_schema",
+        "input": {
+          "schemaVersion": 2,
+          "thickness": "1 mm",
+          "segments": [{ "type": "flat", "length": "1 mm" }]
+        },
+        "errorType": "ValueError",
+        "error": "sheet.flat requires schemaVersion 1"
+      },
+      {
+        "name": "unknown_field",
+        "input": {
+          "schemaVersion": 1,
+          "thickness": "1 mm",
+          "segments": [{ "type": "flat", "length": "1 mm" }],
+          "unexpected": true
+        },
+        "errorType": "ValueError",
+        "error": "Missing inputs: []; unsupported inputs: ['unexpected']"
+      }
+    ],
+    "native_representation": {
+      "input": {
+        "schemaVersion": 1,
+        "thickness": "1 mm",
+        "segments": [
+          {
+            "type": "flat",
+            "length": "20 mm"
+          },
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "90 deg",
+            "axis": "y",
+            "K": 0.5
+          },
+          {
+            "type": "flat",
+            "length": "20 mm"
+          }
+        ],
+        "representation": "native"
+      },
+      "flat": {
+        "status": "blocked",
+        "success": false,
+        "representation": "native",
+        "blocked": true,
+        "nativeFlatPattern": {
+          "available": false,
+          "reason": "The public native flat-pattern API is a gated availability; it is not faked as a static solid or guessed. Use representation: external for the local recipe."
+        }
+      }
+    }
+  }
+}
