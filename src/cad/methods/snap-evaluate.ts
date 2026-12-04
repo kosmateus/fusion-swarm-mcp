@@ -30,6 +30,10 @@ const isRecord = (value: JsonValue): value is JsonRecord =>
 const pythonStringList = (values: readonly string[]): string =>
   `[${values.map((value) => `'${value}'`).join(", ")}]`;
 
+const isMillimetreLiteral = (value: JsonValue): value is string =>
+  typeof value === "string" &&
+  /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*mm\s*$/.test(value);
+
 const modelFields = (
   value: JsonRecord,
   required: readonly string[],
@@ -144,6 +148,16 @@ const snapDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_SnapEvaluateContext",
     sourceId: "snap.evaluate.context",
+    dependencies: [],
+  },
+  {
+    symbol: "_snap_evaluate_length_literal",
+    sourceId: "snap.evaluate.length-literal",
+    dependencies: [{ symbol: "math" }],
+  },
+  {
+    symbol: "_snap_evaluate_length_expression",
+    sourceId: "snap.evaluate.length-expression",
     dependencies: [{ symbol: "math" }, { symbol: "re" }],
   },
   {
@@ -188,7 +202,17 @@ const snapSources: readonly CadSourceReference[] = [
     id: "snap.evaluate.context",
     filename,
     symbol: "_SnapEvaluateContext",
-    members: ["__init__", "assert_identity", "ref", "length"],
+    members: ["__init__", "assert_identity", "ref"],
+  },
+  {
+    id: "snap.evaluate.length-literal",
+    filename,
+    symbol: "_snap_evaluate_length_literal",
+  },
+  {
+    id: "snap.evaluate.length-expression",
+    filename,
+    symbol: "_snap_evaluate_length_expression",
   },
   {
     id: "snap.evaluate.adsk.core",
@@ -241,6 +265,13 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
   const pin = JSON.stringify(document);
   if (!pin) throw new Error("snap.evaluate requires an exact document pin");
   const pinPlan = documentPinPlan(document);
+  const lengthCall = (value: JsonValue): string => {
+    const literal = isMillimetreLiteral(value);
+    const helper = literal
+      ? "_snap_evaluate_length_literal"
+      : "_snap_evaluate_length_expression";
+    return `${helper}(ctx, ${pythonJsonValue(value, literal ? "str" : "object")})`;
+  };
   const beamModel =
     input.support === "cantilever"
       ? {
@@ -273,15 +304,13 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
     "ctx = _SnapEvaluateContext(doc, design)",
     "ctx.assert_identity()",
     "component = ctx.ref(ctx.root)",
-    `length = ctx.length(${pythonJsonValue(input.length, "object")}) * 10.0`,
-    `width = ctx.length(${pythonJsonValue(input.width, "object")}) * 10.0`,
-    `thickness = ctx.length(${pythonJsonValue(input.thickness, "object")}) * 10.0`,
-    `engagement = ctx.length(${pythonJsonValue(input.engagementDepth, "object")}) * 10.0`,
+    `length = ${lengthCall(input.length)} * 10.0`,
+    `width = ${lengthCall(input.width)} * 10.0`,
+    `thickness = ${lengthCall(input.thickness)} * 10.0`,
+    `engagement = ${lengthCall(input.engagementDepth)} * 10.0`,
     ...(input.deflection === undefined
       ? ["deflection = engagement"]
-      : [
-          `deflection = ctx.length(${pythonJsonValue(input.deflection, "object")}) * 10.0`,
-        ]),
+      : [`deflection = ${lengthCall(input.deflection)} * 10.0`]),
     "if length <= 0 or width <= 0 or thickness <= 0 or deflection < 0:",
     '    raise ValueError("snap dimensions must be positive and deflection nonnegative")',
     `modulus = ${pythonPressureValue(input.modulus)}`,
@@ -316,16 +345,27 @@ export const cadMethod: CadMethodModule = {
   resultMode: "none",
   roots: (input) => {
     const values = readInput(input.data);
+    const expressions = [
+      values.length,
+      values.width,
+      values.thickness,
+      values.engagementDepth,
+      ...(values.deflection === undefined ? [] : [values.deflection]),
+    ];
     return [
       "_SnapEvaluateContext",
+      ...(expressions.some(isMillimetreLiteral)
+        ? ["_snap_evaluate_length_literal"]
+        : []),
+      ...(expressions.some((value) => !isMillimetreLiteral(value))
+        ? ["_snap_evaluate_length_expression"]
+        : []),
       "_snap_evaluate_metrics",
       ...(values.yieldStrength === undefined
         ? ["_snap_evaluate_without_yield"]
         : ["_snap_evaluate_with_yield"]),
       "adsk",
       "json",
-      "math",
-      "re",
       "_cad_document_design",
       ...documentPinPlan(input.document).roots,
     ];

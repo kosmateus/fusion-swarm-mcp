@@ -89,6 +89,49 @@ const snapData = ({
   support: { condition: support },
 });
 
+const qualifiedUnitLiteralInputs = [
+  snapData({ modulus: 2100, support: "cantilever" }),
+  snapData({ modulus: 2100, yieldStrength: 40, support: "cantilever" }),
+  snapData({
+    modulus: 2100,
+    deflection: "0.6 mm",
+    support: "cantilever",
+  }),
+  snapData({
+    modulus: 2100,
+    yieldStrength: 40,
+    deflection: "0.6 mm",
+    support: "cantilever",
+  }),
+  snapData({ modulus: 2100, support: "fixed-fixed" }),
+  snapData({ modulus: 2100, yieldStrength: 40, support: "fixed-fixed" }),
+  snapData({
+    modulus: 2100,
+    deflection: "0.6 mm",
+    support: "fixed-fixed",
+  }),
+  snapData({
+    modulus: 2100,
+    yieldStrength: 40,
+    deflection: "0.6 mm",
+    support: "fixed-fixed",
+  }),
+  snapData({ modulus: "2.1 GPa", support: "cantilever" }),
+  snapData({
+    modulus: "2.1 GPa",
+    yieldStrength: "40 MPa",
+    deflection: "0.6 mm",
+    angle: "15 deg",
+    support: "fixed-fixed",
+  }),
+  snapData({
+    modulus: 2100,
+    yieldStrength: "40 MPa",
+    deflection: "0.6 mm",
+    support: "cantilever",
+  }),
+] as const;
+
 const prepareInput = (data: JsonValue): CadMethodBuildInput => ({
   data,
   document,
@@ -228,6 +271,8 @@ test("snap.evaluate source is an isolated beam evaluator", () => {
   const result = runPython(`
 functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
 assert set(functions) == {
+    "_snap_evaluate_length_expression",
+    "_snap_evaluate_length_literal",
     "_snap_evaluate_metrics",
     "_snap_evaluate_without_yield",
     "_snap_evaluate_with_yield",
@@ -251,14 +296,19 @@ assert "stress = strain * modulus" not in with_yield
   assert.equal(result.status, 0, result.stderr);
 });
 
-test("snap.evaluate context preserves dimensional, root-reference and identity guards", () => {
+test("snap.evaluate literal and generic length helpers preserve UnitsManager semantics", () => {
   const result = runPython(`
 class UnitsManager:
+    def __init__(self):
+        self.calls = []
+        self.result = 1.0
     def isValidExpression(self, expression, units):
-        return expression == "10 mm" and units == "cm"
+        self.calls.append(("isValidExpression", expression, units))
+        return expression in {"10 mm", "beamLength / 2"} and units == "cm"
     def evaluateExpression(self, expression, units):
-        assert expression == "10 mm" and units == "cm"
-        return 1.0
+        self.calls.append(("evaluateExpression", expression, units))
+        assert expression in {"10 mm", "beamLength / 2"} and units == "cm"
+        return self.result
 class Document:
     creationId = "creation"
     isValid = True
@@ -271,13 +321,37 @@ doc = Document()
 design = Design(doc)
 ctx = namespace["_SnapEvaluateContext"](doc, design)
 ctx.assert_identity()
-assert ctx.length("10 mm") == 1.0
-assert ctx.ref(ctx.root) == {"kind": "component", "name": "root"}
+literal_length = namespace["_snap_evaluate_length_literal"]
+expression_length = namespace["_snap_evaluate_length_expression"]
+assert literal_length(ctx, " 10 mm ") == 1.0
+assert design.unitsManager.calls == [
+    ("isValidExpression", "10 mm", "cm"),
+    ("evaluateExpression", "10 mm", "cm"),
+]
+design.unitsManager.calls.clear()
+assert expression_length(ctx, " beamLength / 2 ") == 1.0
+assert design.unitsManager.calls == [
+    ("isValidExpression", "beamLength / 2", "cm"),
+    ("isValidExpression", "beamLength / 2", "cm/cm"),
+    ("evaluateExpression", "beamLength / 2", "cm"),
+]
 try:
-    ctx.length("2")
+    expression_length(ctx, "2")
     raise AssertionError("dimensionless input was accepted")
-except ValueError:
-    pass
+except ValueError as error:
+    assert str(error) == "Explicit units or a parameter reference are required: 2"
+design.unitsManager.calls.clear()
+design.unitsManager.result = float("inf")
+try:
+    literal_length(ctx, "10 mm")
+    raise AssertionError("non-finite SDK conversion was accepted")
+except ValueError as error:
+    assert str(error) == "Expression evaluated to a non-finite value: 10 mm"
+assert design.unitsManager.calls == [
+    ("isValidExpression", "10 mm", "cm"),
+    ("evaluateExpression", "10 mm", "cm"),
+]
+assert ctx.ref(ctx.root) == {"kind": "component", "name": "root"}
 try:
     ctx.ref(object())
     raise AssertionError("foreign root was serialized")
@@ -306,6 +380,8 @@ test("snap.evaluate selects only the concrete yield branch", () => {
   assert.ok(stringWithYield.includes("_snap_evaluate_with_yield"));
   assert.ok(!stringWithYield.includes("_snap_evaluate_without_yield"));
   assert.ok(!stringWithYield.includes("_snap_evaluate_pressure_string"));
+  assert.ok(stringWithYield.includes("_snap_evaluate_length_literal"));
+  assert.ok(!stringWithYield.includes("_snap_evaluate_length_expression"));
 
   const numericWithoutYield = methodRoots(
     snapData({ modulus: 2100, support: "cantilever" })
@@ -313,6 +389,87 @@ test("snap.evaluate selects only the concrete yield branch", () => {
   assert.ok(numericWithoutYield.includes("_snap_evaluate_without_yield"));
   assert.ok(!numericWithoutYield.includes("_snap_evaluate_with_yield"));
   assert.ok(!numericWithoutYield.includes("_snap_evaluate_pressure_string"));
+});
+
+test("snap.evaluate retains generic expression semantics only for unclassified units", () => {
+  const mixed: JsonValue = {
+    schemaVersion: 1,
+    frame: "component",
+    geometry: {
+      length: "beamLength / 2",
+      width: "4 mm",
+      thickness: "1 mm",
+      engagementDepth: "0.6 mm",
+    },
+    material: { name: "ABS", modulus: 2100 },
+    support: { condition: "cantilever" },
+  };
+  const mixedRoots = methodRoots(mixed);
+  assert.ok(mixedRoots.includes("_snap_evaluate_length_literal"));
+  assert.ok(mixedRoots.includes("_snap_evaluate_length_expression"));
+  const mixedWrapper = methodWrapper(mixed);
+  assert.match(
+    mixedWrapper,
+    /length = _snap_evaluate_length_expression\(ctx, _cad_document_cast\("object",/
+  );
+  assert.match(
+    mixedWrapper,
+    /width = _snap_evaluate_length_literal\(ctx, _cad_document_cast\("str",/
+  );
+  const mixedPrepared = runtime.prepare({
+    operation: "snap.evaluate",
+    data: mixed,
+    document,
+    requestId: "snap-evaluate-mixed-expression",
+  });
+  const mixedShape = payloadShape(mixedPrepared.request.code);
+  assert.ok(mixedShape.imports.includes("import re"));
+  assert.ok(mixedPrepared.request.code.includes("re.findall"));
+  assert.ok(mixedShape.functions.includes("_snap_evaluate_length_expression"));
+  assert.ok(mixedShape.functions.includes("_snap_evaluate_length_literal"));
+
+  const compact: JsonValue = {
+    schemaVersion: 1,
+    frame: "component",
+    geometry: {
+      length: "10mm",
+      width: "4 mm",
+      thickness: "1 mm",
+      engagementDepth: "0.6 mm",
+    },
+    material: { name: "ABS", modulus: 2100 },
+    support: { condition: "cantilever" },
+  };
+  assert.ok(
+    methodRoots(compact).includes("_snap_evaluate_length_literal"),
+    "the compact canonical mm spelling remains a literal"
+  );
+  assert.ok(!methodRoots(compact).includes("_snap_evaluate_length_expression"));
+
+  for (const expression of ["10 MM", "10 inch", "span + 1 mm", "10 furlong"]) {
+    const data: JsonValue = {
+      schemaVersion: 1,
+      frame: "component",
+      geometry: {
+        length: expression,
+        width: "4 mm",
+        thickness: "1 mm",
+        engagementDepth: "0.6 mm",
+      },
+      material: { name: "ABS", modulus: 2100 },
+      support: { condition: "cantilever" },
+    };
+    assert.ok(
+      methodRoots(data).includes("_snap_evaluate_length_expression"),
+      `${expression} must retain the generic UnitsManager path`
+    );
+    assert.ok(
+      methodWrapper(data).includes(
+        '_snap_evaluate_length_expression(ctx, _cad_document_cast("object",'
+      ),
+      `${expression} must not be normalized or rejected by TypeScript`
+    );
+  }
 });
 
 test("snap.evaluate wrapper preserves validation order and omits ignored inputs", () => {
@@ -348,7 +505,10 @@ test("snap.evaluate wrapper preserves validation order and omits ignored inputs"
       '"linear-elastic small-deflection fixed-fixed beam (both ends clamped, centered transverse point load): deflection = P L^3 / (192 E I), I = w t^3 / 12"'
     )
   );
-  assert.equal((withYield.match(/ctx\.length\(/g) ?? []).length, 5);
+  assert.equal(
+    (withYield.match(/_snap_evaluate_length_literal\(ctx,/g) ?? []).length,
+    5
+  );
 
   const withoutYieldOrDeflection = methodWrapper(snapData({ modulus: 2100 }));
   assert.ok(withoutYieldOrDeflection.includes("deflection = engagement"));
@@ -359,13 +519,65 @@ test("snap.evaluate wrapper preserves validation order and omits ignored inputs"
     )
   );
   assert.ok(!withoutYieldOrDeflection.includes("yield_strength"));
+  assert.ok(withoutYieldOrDeflection.includes("_snap_evaluate_length_literal"));
+  assert.ok(
+    !withoutYieldOrDeflection.includes("_snap_evaluate_length_expression")
+  );
   assert.ok(
     !withoutYieldOrDeflection.includes("_snap_evaluate_pressure_string")
   );
   assert.equal(
-    (withoutYieldOrDeflection.match(/ctx\.length\(/g) ?? []).length,
+    (
+      withoutYieldOrDeflection.match(/_snap_evaluate_length_literal\(ctx,/g) ??
+      []
+    ).length,
     4
   );
+});
+
+test("snap.evaluate prepared payloads omit the generic length parser for the 11 qualified unit literals", () => {
+  for (const [index, data] of qualifiedUnitLiteralInputs.entries()) {
+    const prepared = runtime.prepare({
+      operation: "snap.evaluate",
+      data,
+      document,
+      requestId: `snap-evaluate-literal-minimum-${index}`,
+    });
+    const shape = payloadShape(prepared.request.code);
+    assert.ok(
+      !shape.imports.includes("import re"),
+      `case ${index}: regex import is not needed for mm literals`
+    );
+    assert.ok(
+      !prepared.request.code.includes("re.findall"),
+      `case ${index}: token scanner is not needed for mm literals`
+    );
+    assert.ok(
+      !prepared.request.code.includes('"atan2"'),
+      `case ${index}: generic expression constants are not needed for mm literals`
+    );
+    assert.ok(
+      !prepared.request.code.includes('"cm/cm"'),
+      `case ${index}: dimensionless-expression branch is not needed for mm literals`
+    );
+    assert.ok(
+      prepared.request.code.includes("manager.isValidExpression"),
+      `case ${index}: SDK expression validation must remain`
+    );
+    assert.ok(
+      prepared.request.code.includes("manager.evaluateExpression"),
+      `case ${index}: SDK unit conversion must remain`
+    );
+    assert.ok(
+      prepared.request.code.includes("math.isfinite"),
+      `case ${index}: finite-result guard must remain`
+    );
+    assert.ok(
+      prepared.request.code.includes("ctx.assert_identity()") &&
+        prepared.request.code.includes("component = ctx.ref(ctx.root)"),
+      `case ${index}: document identity and root-reference guards must remain`
+    );
+  }
 });
 
 test("snap.evaluate rejects undeclared fields and invalid support before payload creation", () => {
@@ -401,7 +613,7 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
     _CadPinDocument: ["allDocumentReferences", "creationId", "name"],
     _CadPinDocumentReferences: ["count"],
     _CadProducts: ["itemByProductType"],
-    _SnapEvaluateContext: ["__init__", "assert_identity", "length", "ref"],
+    _SnapEvaluateContext: ["__init__", "assert_identity", "ref"],
   };
   const expectedImports = [
     "from typing import TYPE_CHECKING",
@@ -410,7 +622,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
     "import adsk.fusion as _cad_document_fusion",
     "import json",
     "import math",
-    "import re",
   ].sort();
   const expectedTypingImports = [
     "from typing import Protocol as _CAD_PROTOCOL",
@@ -429,6 +640,7 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
       ],
       [
         "_snap_evaluate_pressure_string",
+        "_snap_evaluate_length_expression",
         "_snap_evaluate_with_yield",
         "_CadQueryContext",
         "_cad_basic_reference_ref_full",
@@ -455,6 +667,7 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
       ],
       [
         "_snap_evaluate_pressure_string",
+        "_snap_evaluate_length_expression",
         "_snap_evaluate_with_yield",
         "_CadQueryContext",
         "_cad_basic_reference_ref_full",
@@ -481,6 +694,7 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
       ],
       [
         "_snap_evaluate_pressure_string",
+        "_snap_evaluate_length_expression",
         "_snap_evaluate_without_yield",
         "_CadQueryContext",
         "_cad_basic_reference_ref_full",
@@ -506,6 +720,7 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
       ],
       [
         "_snap_evaluate_pressure_string",
+        "_snap_evaluate_length_expression",
         "_snap_evaluate_with_yield",
         "_CadQueryContext",
         "_cad_basic_reference_ref_full",
@@ -533,6 +748,7 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
       ],
       [
         "_snap_evaluate_pressure_string",
+        "_snap_evaluate_length_expression",
         "_snap_evaluate_without_yield",
         "_CadQueryContext",
         "_cad_basic_reference_ref_full",
@@ -554,6 +770,7 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
       ],
       [
         "_snap_evaluate_pressure_string",
+        "_snap_evaluate_length_expression",
         "_snap_evaluate_with_yield",
         "_CadQueryContext",
         "_cad_basic_reference_ref_full",
@@ -580,6 +797,7 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
       ],
       [
         "_snap_evaluate_pressure_string",
+        "_snap_evaluate_length_expression",
         "_snap_evaluate_without_yield",
         "_CadQueryContext",
         "_cad_basic_reference_ref_full",
@@ -605,6 +823,7 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
       ],
       [
         "_snap_evaluate_pressure_string",
+        "_snap_evaluate_length_expression",
         "_snap_evaluate_with_yield",
         "_CadQueryContext",
         "_cad_basic_reference_ref_full",
@@ -632,6 +851,7 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
       ],
       [
         "_snap_evaluate_pressure_string",
+        "_snap_evaluate_length_expression",
         "_snap_evaluate_without_yield",
         "_CadQueryContext",
         "_cad_basic_reference_ref_full",
@@ -662,6 +882,7 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
       ],
       [
         "_snap_evaluate_pressure_string",
+        "_snap_evaluate_length_expression",
         "_snap_evaluate_without_yield",
         "_CadQueryContext",
         "_cad_basic_reference_ref_full",
@@ -691,6 +912,7 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
       ],
       [
         "_snap_evaluate_pressure_string",
+        "_snap_evaluate_length_expression",
         "_snap_evaluate_without_yield",
         "_CadQueryContext",
         "_cad_basic_reference_ref_full",
@@ -715,6 +937,10 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
     for (const symbol of absent)
       assert.ok(!prepared.request.code.includes(symbol), symbol);
     assert.ok(!prepared.request.code.includes("_fastener_contract"));
+    assert.ok(prepared.request.code.includes("_snap_evaluate_length_literal"));
+    assert.ok(!prepared.request.code.includes("re.findall"));
+    assert.ok(!prepared.request.code.includes('"atan2"'));
+    assert.ok(!prepared.request.code.includes('"cm/cm"'));
     assert.ok(
       prepared.request.code.includes(
         '"documentIdentity": {"creationId": doc.creationId, "name": doc.name},'
@@ -726,7 +952,10 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
     assert.equal((prepared.request.code.match(/"angle":/g) ?? []).length, 1);
     assert.equal((prepared.request.code.match(/"torque":/g) ?? []).length, 1);
     const preparedShape = payloadShape(prepared.request.code);
-    assert.deepEqual(preparedShape.functions, functions);
+    assert.deepEqual(
+      preparedShape.functions,
+      [...functions, "_snap_evaluate_length_literal"].sort()
+    );
     assert.deepEqual(preparedShape.classes, expectedClasses);
     assert.deepEqual(preparedShape.imports, expectedImports);
     assert.deepEqual(preparedShape.typingImports, expectedTypingImports);
@@ -776,6 +1005,37 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
     );
     assert.deepEqual(payloadShape(native.code), preparedShape);
   }
+
+  const genericPrepared = runtime.prepare({
+    operation: "snap.evaluate",
+    data: {
+      schemaVersion: 1,
+      frame: "component",
+      geometry: {
+        length: "beamLength / 2",
+        width: "4 mm",
+        thickness: "1 mm",
+        engagementDepth: "0.6 mm",
+      },
+      material: { name: "ABS", modulus: 2100 },
+      support: { condition: "cantilever" },
+    },
+    document,
+    requestId: "snap-evaluate-generic-expression-admission",
+  });
+  const genericShape = payloadShape(genericPrepared.request.code);
+  assert.ok(genericShape.imports.includes("import re"));
+  assert.ok(
+    genericShape.functions.includes("_snap_evaluate_length_expression")
+  );
+  assert.ok(genericShape.functions.includes("_snap_evaluate_length_literal"));
+  await admission.check(admission.prepare(genericPrepared.request.code));
+  const genericNative = preparePinnedPython(
+    genericPrepared.request.code,
+    genericPrepared.request.document,
+    genericPrepared.request.resultMode
+  );
+  await admission.check(admission.prepare(genericNative.code));
 
   const missingMetricsMethod = {
     ...cadMethod,

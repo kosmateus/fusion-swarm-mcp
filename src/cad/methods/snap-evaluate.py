@@ -28,64 +28,79 @@ class _SnapEvaluateContext:
             raise RuntimeError("snap.evaluate only serializes the pinned root")
         return {"kind": "component", "name": "root"}
 
-    def length(self, expression: object) -> float:
-        if not isinstance(expression, str) or not expression.strip():
-            raise ValueError(
-                "Dimension expressions must be nonempty strings with units or parameter references"
-            )
-        expression = expression.strip()
-        words: list[str] = re.findall(
-            r"[A-Za-z_][A-Za-z_0-9]*",
-            re.sub(
-                r"(?<![A-Za-z_0-9])(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?",
-                "",
-                expression,
-            ),
+
+def _snap_evaluate_length_literal(
+    ctx: "_SnapEvaluateContext", expression: str
+) -> float:
+    expression = expression.strip()
+    manager = ctx.design.unitsManager
+    if not manager.isValidExpression(expression, "cm"):
+        raise ValueError(
+            "Invalid or incompatible expression %r for units %r"
+            % (expression, "cm")
         )
-        constants = {
-            "pi",
-            "PI",
-            "e",
-            "sin",
-            "cos",
-            "tan",
-            "asin",
-            "acos",
-            "atan",
-            "atan2",
-            "sqrt",
-            "abs",
-            "min",
-            "max",
-            "floor",
-            "ceil",
-            "round",
-            "exp",
-            "log",
-            "ln",
-        }
-        if not any(word not in constants for word in words):
-            raise ValueError(
-                "Explicit units or a parameter reference are required: "
-                + expression
-            )
-        manager = self.design.unitsManager
-        if not manager.isValidExpression(expression, "cm"):
-            raise ValueError(
-                "Invalid or incompatible expression %r for units %r"
-                % (expression, "cm")
-            )
-        if manager.isValidExpression(expression, "cm/cm"):
-            raise ValueError(
-                "Dimensionless expression cannot implicitly acquire units: "
-                + expression
-            )
-        value = manager.evaluateExpression(expression, "cm")
-        if not math.isfinite(value):
-            raise ValueError(
-                "Expression evaluated to a non-finite value: " + expression
-            )
-        return value
+    value = manager.evaluateExpression(expression, "cm")
+    if not math.isfinite(value):
+        raise ValueError("Expression evaluated to a non-finite value: " + expression)
+    return value
+
+
+def _snap_evaluate_length_expression(
+    ctx: "_SnapEvaluateContext", expression: object
+) -> float:
+    if not isinstance(expression, str) or not expression.strip():
+        raise ValueError(
+            "Dimension expressions must be nonempty strings with units or parameter references"
+        )
+    expression = expression.strip()
+    words: list[str] = re.findall(
+        r"[A-Za-z_][A-Za-z_0-9]*",
+        re.sub(
+            r"(?<![A-Za-z_0-9])(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?",
+            "",
+            expression,
+        ),
+    )
+    constants = {
+        "pi",
+        "PI",
+        "e",
+        "sin",
+        "cos",
+        "tan",
+        "asin",
+        "acos",
+        "atan",
+        "atan2",
+        "sqrt",
+        "abs",
+        "min",
+        "max",
+        "floor",
+        "ceil",
+        "round",
+        "exp",
+        "log",
+        "ln",
+    }
+    if not any(word not in constants for word in words):
+        raise ValueError(
+            "Explicit units or a parameter reference are required: " + expression
+        )
+    manager = ctx.design.unitsManager
+    if not manager.isValidExpression(expression, "cm"):
+        raise ValueError(
+            "Invalid or incompatible expression %r for units %r"
+            % (expression, "cm")
+        )
+    if manager.isValidExpression(expression, "cm/cm"):
+        raise ValueError(
+            "Dimensionless expression cannot implicitly acquire units: " + expression
+        )
+    value = manager.evaluateExpression(expression, "cm")
+    if not math.isfinite(value):
+        raise ValueError("Expression evaluated to a non-finite value: " + expression)
+    return value
 
 
 def _snap_evaluate_metrics(
