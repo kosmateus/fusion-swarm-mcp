@@ -212,11 +212,15 @@ const typeCheckSources: readonly CadSourceReference[] = [
 const projectContext = (
   members: readonly string[],
   constructorBindings?: Readonly<Record<string, null>>
-) =>
-  cadEntityContextMethodProjection(
+) => {
+  const contextBindings = { ...constructorBindings };
+  // Datum-plane creation uses the active owner even when its reference has no scope.
+  delete contextBindings["track_reference_scope"];
+  return cadEntityContextMethodProjection(
     [...new Set([...members, "proxy", "length"])],
-    constructorBindings
+    contextBindings
   );
+};
 
 const mergeBy = <T>(values: readonly T[], keyOf: (value: T) => string) => {
   const merged = new Map<string, T>();
