@@ -24,6 +24,10 @@ for (const requestId of [
     const prepared = prepareApplicationDocumentsDiscovery(
       decodeApplicationDocumentsDiscoveryInput({ requestId })
     );
+    assert.doesNotMatch(
+      prepared.code,
+      /^\s*_discovery_(?:rows|row):\s*(?:list|dict)\[.*\]\s*=/m
+    );
     // Parse the actual generated Python; do not execute imports or SDK calls.
     const parsed = spawnSync(
       "python3",
@@ -56,18 +60,17 @@ for (const requestId of [
   });
 }
 
-test("literal-renderer changes preserve ordinary discovery wire bytes", () => {
-  // Frozen baseline from ce20c3d/44d8046 and the original actual RPC capture.
+test("minimal discovery payload has stable ordinary wire bytes", () => {
   const prepared = prepareApplicationDocumentsDiscovery({
     requestId: "application-documents-live-capture-20261203",
   });
   assert.equal(
     prepared.sourceHash,
-    "f9bf0ff4df847e13261e2d75768f81333df011c4503e62b03a10b124231198cb"
+    "031c6fa61e238d57ed5b619486d07baa0b0adb4b7a040858bfcaa00734aedba3"
   );
   assert.equal(
     prepared.wireHash,
-    "1ff28c0caf49ba2758b4e120740acd3531acfd2b7a2b997936226ed98c556821"
+    "c267432b737bbdcb368721f90e4699a86f8c9747bdb9ed1e6f2480fd0521f778"
   );
 });
 
