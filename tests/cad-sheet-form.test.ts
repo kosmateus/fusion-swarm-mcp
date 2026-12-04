@@ -29,6 +29,7 @@ const oracle = JSON.parse(
     readonly errorContains: string;
   }[];
   readonly blockedCase: {
+    readonly name: string;
     readonly input: JsonValue;
     readonly expected: Readonly<Record<string, unknown>>;
   };
@@ -333,9 +334,7 @@ test("sheet.form emits only recipe and geometry code required by each legal inpu
   );
   const flatNativeCaller = inspectNativeCaller(flatNative.code);
   assert.deepEqual(emittedRecipeFunctions(flat), [
-    "_sheet_recipe_expression",
     "_sheet_recipe_flat_segment",
-    "_sheet_recipe_length",
     "_sheet_recipe_vadd",
     "_sheet_recipe_vscale",
   ]);
@@ -367,13 +366,10 @@ test("sheet.form emits only recipe and geometry code required by each legal inpu
   );
   const formedNativeCaller = inspectNativeCaller(formedNative.code);
   assert.deepEqual(emittedRecipeFunctions(formed), [
-    "_sheet_recipe_angle",
     "_sheet_recipe_bend_k",
     "_sheet_recipe_bend_segment",
     "_sheet_recipe_degrees",
-    "_sheet_recipe_expression",
     "_sheet_recipe_flat_segment",
-    "_sheet_recipe_length",
     "_sheet_recipe_rotate",
     "_sheet_recipe_vadd",
     "_sheet_recipe_vcross",
@@ -406,6 +402,11 @@ test("sheet.form emits only recipe and geometry code required by each legal inpu
     allowancePrepared.request.resultMode
   );
   const allowanceNativeCaller = inspectNativeCaller(allowanceNative.code);
+  assert.doesNotMatch(allowance, /_sheet_recipe_(?:expression|length|angle)\(/);
+  assert.doesNotMatch(
+    allowanceNativeCaller,
+    /_sheet_recipe_(?:expression|length|angle)\(/
+  );
   assert.match(allowance, /def _sheet_recipe_bend_explicit_allowance\(/);
   assert.match(
     allowanceNativeCaller,
@@ -418,6 +419,134 @@ test("sheet.form emits only recipe and geometry code required by each legal inpu
     allowanceNativeCaller,
     /def _sheet_recipe_bend_allowance\(/
   );
+});
+
+test("sheet.form qualified Caller and Native payloads omit fixed-input parser and unreachable error geometry", () => {
+  const missingAllowance = oracle.invalidCases.find(
+    (oracleCase) => oracleCase.name === "bend-allowance-not-guessed"
+  );
+  assert.ok(missingAllowance);
+
+  const cases = [
+    ...oracle.legalCases.map((oracleCase) => ({
+      name: oracleCase.name,
+      input: oracleCase.input,
+    })),
+    {
+      name: "mixed-k-factor-and-explicit-allowance",
+      input: mixedRecipe.cases.mixed.input,
+    },
+    { name: missingAllowance.name, input: missingAllowance.input },
+    { name: oracle.blockedCase.name, input: oracle.blockedCase.input },
+  ];
+  assert.equal(cases.length, 6);
+
+  const violations: string[] = [];
+  for (const { name, input } of cases) {
+    const prepared = prepare(input);
+    const caller = prepared.request.code;
+    const native = preparePinnedPython(
+      caller,
+      prepared.request.document,
+      prepared.request.resultMode
+    );
+    const nativeCaller = inspectNativeCaller(native.code);
+    assert.equal(nativeCaller, caller, name);
+    assert.equal(
+      prepared.sourceHash,
+      createHash("sha256").update(caller).digest("hex"),
+      `${name} Caller`
+    );
+    assert.equal(
+      native.sourceHash,
+      prepared.sourceHash,
+      `${name} Native source`
+    );
+    assert.equal(
+      native.wireHash,
+      createHash("sha256").update(native.code).digest("hex"),
+      `${name} Native wire`
+    );
+
+    for (const [payloadName, payload] of [
+      ["Caller", caller],
+      ["Native", native.code],
+    ] as const) {
+      if (
+        /def _sheet_recipe_expression\(|_sheet_recipe_re|_SHEET_RECIPE_UNITLESS|constants = \{|Dimensionless expression cannot implicitly acquire units/.test(
+          payload
+        )
+      )
+        violations.push(`${name} ${payloadName}: generic expression parser`);
+
+      if (
+        name === "bend-allowance-not-guessed" &&
+        /def _sheet_recipe_(?:degrees|vadd|vscale|vdot|vcross|vnorm|vunit|rotate|formed_walk|flat_walk|bend_table|neutral_radii|developed_lengths)\(/.test(
+          payload
+        )
+      )
+        violations.push(`${name} ${payloadName}: unreachable geometry helper`);
+    }
+  }
+
+  assert.deepEqual(violations, []);
+
+  const missingAllowanceCaller = prepare(missingAllowance.input).request.code;
+  assert.match(
+    missingAllowanceCaller,
+    /_sheet_recipe_bend_explicit_allowance\(length, segments\[0\]\)/
+  );
+  assert.doesNotMatch(
+    missingAllowanceCaller,
+    /angle_0|formed_position|formed_points|flat_position|flat_points|bend_table|total_developed_length|"status": "pass"|"success": True|_sheet_recipe_(?:degrees|vadd|vscale|vdot|vcross|vnorm|vunit|rotate|formed_walk|flat_walk|bend_table|neutral_radii|developed_lengths)\(/
+  );
+});
+
+test("sheet.form rejects zero and negative external material thickness", () => {
+  for (const thickness of ["0 mm", "-1 mm"]) {
+    const prepared = prepare({
+      thickness,
+      segments: [{ type: "flat", length: "30 mm" }],
+    });
+    const caller = prepared.request.code;
+    const native = preparePinnedPython(
+      caller,
+      prepared.request.document,
+      prepared.request.resultMode
+    );
+
+    assert.equal(inspectNativeCaller(native.code), caller, thickness);
+    const outcome = runPython(caller);
+    assert.equal(outcome.activeIsPeer, true, thickness);
+    assert.equal(outcome.errorType, "ValueError", thickness);
+    assert.equal(outcome.error, "thickness must be positive", thickness);
+  }
+});
+
+test("sheet.form retains the SDK expression parser for nonliteral dimensional expressions", async () => {
+  const prepared = prepare({
+    thickness: "SheetGauge",
+    segments: [{ type: "flat", length: "30 mm" }],
+  });
+  const caller = prepared.request.code;
+  const native = preparePinnedPython(
+    caller,
+    prepared.request.document,
+    prepared.request.resultMode
+  );
+
+  assert.match(caller, /def _sheet_recipe_expression\(/);
+  assert.match(
+    caller,
+    /Dimensionless expression cannot implicitly acquire units/
+  );
+  assert.match(
+    caller,
+    /return _sheet_recipe_length\(units_manager, expression\)/
+  );
+  assert.equal(inspectNativeCaller(native.code), caller);
+  await checkAdmission(caller);
+  await checkAdmission(native.code);
 });
 
 test("sheet.form dispatches mixed K-factor and explicit-allowance bends", () => {
@@ -512,6 +641,13 @@ test("sheet.form legal and blocked caller/Native payloads pass strict Python adm
     ...oracle.legalCases.map((oracleCase) => oracleCase.input),
     mixedRecipe.cases.mixed.input,
     oracle.blockedCase.input,
+    oracle.invalidCases.find(
+      (oracleCase) => oracleCase.name === "bend-allowance-not-guessed"
+    )!.input,
+    {
+      thickness: "0 mm",
+      segments: [{ type: "flat", length: "30 mm" }],
+    },
   ]) {
     const prepared = prepare(input);
     const native = preparePinnedPython(
@@ -538,8 +674,9 @@ test("detached sheet.form caller and Native payload keep typing declarations hos
     const typeCheckPrelude = prepared.typeCheckPrelude;
     if (input !== oracle.blockedCase.input) {
       assert.ok(typeCheckPrelude);
-      assert.match(typeCheckPrelude, /class _SheetRecipeUnitsManager/);
+      assert.doesNotMatch(typeCheckPrelude, /class _SheetRecipeUnitsManager/);
       assert.match(typeCheckPrelude, /Protocol/);
+      assert.match(typeCheckPrelude, /Callable/);
     }
 
     const native = preparePinnedPython(
