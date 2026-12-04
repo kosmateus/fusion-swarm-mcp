@@ -7,6 +7,7 @@ import { createCadRuntime } from "../src/cad";
 import { cadMethod as documentBinding } from "../src/cad/methods/document-status-readback";
 import {
   cadEntityArcGeometryDescriptionPlan,
+  cadEntityLineGeometryDescriptionPlan,
   cadEntityNativeEdgeDescriptionPlan,
 } from "../src/cad/methods/shared/entity-description-profiles";
 import { createPythonAdmission } from "../src/python";
@@ -79,7 +80,8 @@ for prop, value in [
         pass
     else:
         raise AssertionError(('accepted changed shape', prop, value))
-    assert geometry_calls == ([None] if prop == 'geometry' else []), ('serialized changed shape', prop)
+    expected_calls = [None] if prop == 'geometry' else [entity.geometry] if prop == 'assemblyContext' else []
+    assert geometry_calls == expected_calls, ('serialized changed shape', prop)
 entity = edge()
 entity.boundingBox.objectType = 'adsk::core::Matrix3D'
 try:
@@ -99,8 +101,9 @@ print('canonical native edge snapshot and drift guards passed')
 for (const geometryPlan of [
   undefined,
   cadEntityArcGeometryDescriptionPlan,
+  cadEntityLineGeometryDescriptionPlan,
 ] as const) {
-  test(`the prepared edge ${geometryPlan ? "Arc3D" : "callback"} fragment excludes unrelated descriptions and admits detached types`, async () => {
+  test(`the prepared edge ${geometryPlan?.roots[0] ?? "callback"} fragment excludes unrelated descriptions and admits detached types`, async () => {
     const fragment = cadEntityNativeEdgeDescriptionPlan;
     const runtime = createCadRuntime({
       sourceRoot: process.cwd(),
@@ -144,7 +147,7 @@ for (const geometryPlan of [
               "    if not isinstance(design, adsk.fusion.Design):",
               "        raise RuntimeError('No Fusion Design product in pinned document')",
               "    edge = design.rootComponent.bRepBodies.item(0).edges.item(0)",
-              `    return _cad_entity_native_edge_snapshot(edge, {'kind': 'edge', 'token': edge.entityToken}, ${geometryPlan ? "_cad_entity_arc_geometry_snapshot" : "_offline_geometry"})`,
+              `    return _cad_entity_native_edge_snapshot(edge, {'kind': 'edge', 'token': edge.entityToken}, ${geometryPlan?.roots[0] ?? "_offline_geometry"})`,
               "print(json.dumps(_read_edge()))",
             ].join("\n"),
         },
@@ -163,11 +166,21 @@ for (const geometryPlan of [
     );
     assert.match(prepared.typeCheckPrelude ?? "", /import.*Callable/);
     if (geometryPlan) {
-      assert.match(code, /isinstance\(geometry, adsk\.core\.Arc3D\)/);
+      const selectedType =
+        geometryPlan === cadEntityArcGeometryDescriptionPlan
+          ? "Arc3D"
+          : "Line3D";
+      assert.match(
+        code,
+        new RegExp(`isinstance\\(geometry, adsk\\.core\\.${selectedType}\\)`)
+      );
       assert.doesNotMatch(
         code,
-        /_offline_geometry|Line3D|Ellipse3D|Plane|Sphere|['"]majorRadius['"]\s*:|['"]minorRadius['"]\s*:/
+        /_offline_geometry|Ellipse3D|Plane|Sphere|['"]majorRadius['"]\s*:|['"]minorRadius['"]\s*:/
       );
+      assert.ok(!code.includes(selectedType === "Arc3D" ? "Line3D" : "Arc3D"));
+      if (selectedType === "Arc3D")
+        assert.doesNotMatch(code, /import math|math\./);
       assert.equal((code.match(/import adsk\.core/g) ?? []).length, 1);
     }
     const native = preparePinnedPython(
@@ -244,6 +257,72 @@ for geometry in (None, object()):
     else:
         raise AssertionError('accepted non-Arc3D')
 print('canonical Arc3D description and drift guards passed')
+`,
+    ],
+    { encoding: "utf8" }
+  );
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+});
+
+test("the Line3D fragment preserves canonical direction and finite-value failures", () => {
+  const source = fs.readFileSync(
+    "src/cad/methods/shared/entity-description-profiles.py",
+    "utf8"
+  );
+  const oracle = fs.readFileSync(
+    "tests/fixtures/cad-geometry-description-oracle.py",
+    "utf8"
+  );
+  const result = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      `
+import ast, math, types
+oracle = {}
+exec(${JSON.stringify(oracle)}, oracle)
+class Line:
+    objectType = 'adsk::core::Line3D'
+    def __init__(self, end):
+        self.startPoint = types.SimpleNamespace(x=0.0, y=0.0, z=0.0)
+        self.endPoint = types.SimpleNamespace(x=end[0], y=end[1], z=end[2])
+namespace = dict(oracle, math=math, adsk=types.SimpleNamespace(core=types.SimpleNamespace(Line3D=Line)))
+functions = [node for node in ast.parse(${JSON.stringify(source)}).body
+             if isinstance(node, ast.FunctionDef) and node.name == '_cad_entity_line_geometry_snapshot']
+assert len(functions) == 1, 'missing Line3D description'
+exec(compile(ast.Module(body=functions, type_ignores=[]), '<line>', 'exec'), namespace)
+describe = namespace['_cad_entity_line_geometry_snapshot']
+assert describe(Line([3, 4, 0])) == oracle['canonical_geometry'](Line([3, 4, 0]))
+assert describe(Line([3, 4, 0]))['direction'] == [0.6, 0.8, 0.0]
+for end in ([0, 0, 0], [float('nan'), 1, 0], [float('inf'), 1, 0], [1.7e308, 1.7e308, 0]):
+    errors = []
+    for callback in (describe, oracle['canonical_geometry']):
+        try:
+            callback(Line(end))
+        except ValueError as error:
+            errors.append(str(error))
+    assert len(errors) == 2 and errors[0] == errors[1], (end, errors)
+for field in ('origin', 'center', 'normal', 'axis', 'direction', 'radius',
+              'majorRadius', 'minorRadius', 'halfAngle', 'startAngle', 'endAngle'):
+    geometry = Line([3, 4, 0])
+    setattr(geometry, field, object())
+    try:
+        describe(geometry)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(('accepted changed Line3D shape', field))
+for geometry in (None, object()):
+    try:
+        describe(geometry)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('accepted non-Line3D')
+print('canonical Line3D direction, failure and drift cases passed')
 `,
     ],
     { encoding: "utf8" }
