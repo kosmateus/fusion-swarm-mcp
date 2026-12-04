@@ -758,7 +758,7 @@ const bodySourcePlan = (args: {
       ? [cadEntityBodyDescriptionPlan.sources]
       : []),
   ]);
-  const typingSources = sourceMap([
+  const typeCheckSources = sourceMap([
     cadDocumentPinTypingSources,
     cadDocumentTypingSources.filter(({ symbol }) =>
       ["Callable", "_CadProducts"].includes(symbol)
@@ -776,8 +776,8 @@ const bodySourcePlan = (args: {
     roots: [...new Set(roots)],
     definitions,
     sources,
-    typingSources,
-    typeCheckSources: [],
+    typingSources: [],
+    typeCheckSources,
   };
 };
 
@@ -866,7 +866,7 @@ const componentSourcePlan = (args: {
         ]
       : []),
   ]);
-  const typingSources = sourceMap([
+  const typeCheckSources = sourceMap([
     cadDocumentPinTypingSources,
     cadDocumentTypingSources.filter(({ symbol }) =>
       ["Callable", "_CadProducts"].includes(symbol)
@@ -878,20 +878,11 @@ const componentSourcePlan = (args: {
       ? [cadEntityComponentBoxDescriptionPlan.typeCheckSources]
       : []),
   ]);
-  const typeCheckCandidates = sourceMap([
-    ...(executing && args.hasMatches
-      ? [cadEntityComponentBoxDescriptionPlan.typeCheckSources]
-      : []),
-  ]);
-  const typingSourceIds = new Set(typingSources.map(({ id }) => id));
-  const typeCheckSources = typeCheckCandidates.filter(
-    ({ id }) => !typingSourceIds.has(id)
-  );
   return {
     roots: [...new Set(roots)],
     definitions,
     sources,
-    typingSources,
+    typingSources: [],
     typeCheckSources,
   };
 };
@@ -1013,7 +1004,7 @@ const otherProfileSourcePlan = (args: {
     profileSources,
     ...(executing ? [cadEntityStatisticsSources] : []),
   ]);
-  const typingSources = sourceMap([
+  const typeCheckSources = sourceMap([
     cadDocumentPinTypingSources,
     cadDocumentTypingSources.filter(({ symbol }) =>
       ["Callable", "_CadProducts"].includes(symbol)
@@ -1021,16 +1012,14 @@ const otherProfileSourcePlan = (args: {
     args.projection.typeCheckSources,
     args.plan.typingSources.filter(({ symbol }) => symbol !== "CadContext"),
     cadEntityQueryTypingSources,
-    ...(executing
-      ? [enumeration.typeCheckSources]
-      : [enumeration.typeCheckSources]),
+    enumeration.typeCheckSources,
   ]);
   return {
     roots: [...new Set(roots)],
     definitions,
     sources,
-    typingSources,
-    typeCheckSources: [],
+    typingSources: [],
+    typeCheckSources,
   };
 };
 
@@ -1517,7 +1506,7 @@ const sourcePlan = (args: {
         ]
       : []),
   ]);
-  const typingSources = sourceMap([
+  const typeCheckSources = sourceMap([
     cadDocumentPinTypingSources,
     cadDocumentTypingSources.filter(({ symbol }) =>
       ["Callable", "_CadProducts"].includes(symbol)
@@ -1526,22 +1515,16 @@ const sourcePlan = (args: {
     args.plan.typingSources,
     cadEntityQueryTypingSources,
     ...(executing ? [cadEntityStatisticsTypingSources] : []),
-  ]);
-  const typeCheckCandidates = sourceMap([
     args.projection.typeCheckSources,
     ...(!observingQuery && hasDescriptions
       ? [cadEntityNativeEdgeDescriptionPlan.typeCheckSources]
       : []),
   ]);
-  const typingSourceIds = new Set(typingSources.map(({ id }) => id));
-  const typeCheckSources = typeCheckCandidates.filter(
-    ({ id }) => !typingSourceIds.has(id)
-  );
   return {
     roots: [...new Set(roots)],
     definitions,
     sources,
-    typingSources,
+    typingSources: [],
     typeCheckSources,
   };
 };

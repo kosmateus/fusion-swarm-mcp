@@ -67,21 +67,15 @@ const expectedBodyPayload = {
   classes: {
     _CadDocumentContext: ["__init__", "assert_identity"],
     _CadRootBodyContext: ["ref"],
-    _CadPinDocumentReferences: ["count"],
-    _CadPinDocument: ["name", "creationId", "allDocumentReferences"],
-    _CadProducts: ["itemByProductType"],
   },
-  typeAliases: ["JsonObject", "JsonRecord", "JsonValue"],
+  typeAliases: [],
   typeVariables: [],
 };
 const expectedNamedProfilePayload = {
   classes: {
     CadContext: ["__init__", "assert_identity"],
-    _CadPinDocumentReferences: ["count"],
-    _CadPinDocument: ["name", "creationId", "allDocumentReferences"],
-    _CadProducts: ["itemByProductType"],
   },
-  typeAliases: ["JsonObject", "JsonRecord", "JsonValue"],
+  typeAliases: [],
   typeVariables: [],
 };
 const rootFor = (data: JsonValue = input): CadObservedRoot => ({
@@ -367,12 +361,32 @@ const assertContextCallbacksOmitted = (request: ExecuteRequest): void => {
 };
 
 const assertDetachedPrelude = (prepared: CadObservedStep["prepared"]): void => {
-  if (prepared.typeCheckPrelude === undefined) return;
-  assert.ok(prepared.typeCheckPrelude.trim());
-  assert.equal(
-    prepared.request.code.includes(prepared.typeCheckPrelude),
-    false
+  const prelude = prepared.typeCheckPrelude;
+  if (typeof prelude !== "string" || !prelude.trim())
+    throw new Error(
+      "Observed source plan must have a detached type-check prelude."
+    );
+  assert.equal(prepared.request.code.includes(prelude), false);
+};
+
+const hostOnlyTyping =
+  /\b(?:TYPE_CHECKING|Protocol|TypeAlias|TypeVar|Generic|TypedDict)\b|^[ \t]*class (?:_CadPinDocument(?:References)?|_CadPinFileDataFile|_CadPinVersionDataFile|_CadPinDocumentT|_CadPinApplicationT|_CadPinDocuments|_CadPinApplication|_CadPinFileIdDocument|_CadPinVersionDocument|_CadDataFile|_CadProducts|_CadDocument|_CadDocuments|_CadApplication|_CadItem(?:Co|Collection)?|_EntityQuantity|CadContext(?:Scope|Root|Design|Proxy|Entities|ProfileSelection|PhysicalName|ProxyName|Name|Token|Profile|Runtime)Interface)\b/m;
+
+const assertNoShippedHostTyping = (
+  prepared: CadObservedStep["prepared"]
+): void => {
+  const { request } = prepared;
+  const native = preparePinnedPython(
+    request.code,
+    request.document,
+    request.resultMode,
+    request.activateDocument,
+    request.documentBinding,
+    [],
+    prepared.typeCheckPrelude
   );
+  assert.doesNotMatch(request.code, hostOnlyTyping, "Caller code");
+  assert.doesNotMatch(native.code, hostOnlyTyping, "Native code");
 };
 
 const strictAdmit = async (
@@ -520,6 +534,7 @@ test("component stats preserve the named query result with only its prepared pro
   assert.equal(query.kind, "observe");
   const queryCode = query.prepared.request.code;
   assertDetachedPrelude(query.prepared);
+  assertNoShippedHostTyping(query.prepared);
   assertContextCallbacksOmitted(query.prepared.request);
   assert.deepEqual(
     inspectPreparedPayload(queryCode),
@@ -538,6 +553,7 @@ test("component stats preserve the named query result with only its prepared pro
   const final = planner.next(root, [queryObservation]);
   assert.equal(final.kind, "execute");
   assertDetachedPrelude(final.prepared);
+  assertNoShippedHostTyping(final.prepared);
   const finalCode = final.prepared.request.code;
   assert.deepEqual(
     inspectPreparedPayload(finalCode),
@@ -723,6 +739,7 @@ test("occurrence and numeric/text parameter stats emit only their guarded descri
     assert.equal(query.kind, "observe");
     const queryCode = query.prepared.request.code;
     assertDetachedPrelude(query.prepared);
+    assertNoShippedHostTyping(query.prepared);
     assertContextCallbacksOmitted(query.prepared.request);
     assert.deepEqual(
       inspectPreparedPayload(queryCode),
@@ -752,6 +769,7 @@ test("occurrence and numeric/text parameter stats emit only their guarded descri
     const final = planner.next(root, [observation]);
     assert.equal(final.kind, "execute");
     assertDetachedPrelude(final.prepared);
+    assertNoShippedHostTyping(final.prepared);
     const finalCode = final.prepared.request.code;
     assert.deepEqual(
       inspectPreparedPayload(finalCode),
@@ -841,6 +859,7 @@ test("body continuation uses the native snapshot and matches the canonical query
     cadObservedChildRequestId(root, 0)
   );
   const queryCode = query.prepared.request.code;
+  assertNoShippedHostTyping(query.prepared);
   assert.match(queryCode, /def _reference_query_candidates_body\(/);
   assert.match(queryCode, /def _cad_entity_candidate_bodies\(/);
   assert.doesNotMatch(queryCode, /def _cad_entity_native_body_snapshot\(/);
@@ -856,6 +875,7 @@ test("body continuation uses the native snapshot and matches the canonical query
     cadObservedChildRequestId(root, 1)
   );
   const shapeCode = shape.prepared.request.code;
+  assertNoShippedHostTyping(shape.prepared);
   assert.deepEqual(inspectPreparedPayload(shapeCode), expectedBodyPayload);
   assert.match(shapeCode, /def _cad_entity_native_body_snapshot\(/);
   assert.match(shapeCode, /def _entity_stats_assert_observed_bodies\(/);
@@ -872,6 +892,7 @@ test("body continuation uses the native snapshot and matches the canonical query
     cadObservedChildRequestId(root, 2)
   );
   const finalCode = final.prepared.request.code;
+  assertNoShippedHostTyping(final.prepared);
   assert.deepEqual(inspectPreparedPayload(finalCode), expectedBodyPayload);
   assert.match(finalCode, /def _cad_entity_native_body_snapshot\(/);
   assert.match(finalCode, /def _entity_stat_area\(/);
@@ -886,9 +907,9 @@ test("body continuation uses the native snapshot and matches the canonical query
     pythonExecutable: python,
     typingRoot: path.resolve("runtime/python/typing"),
   });
-  await admission.check(admission.prepare(queryCode));
-  await admission.check(admission.prepare(shapeCode));
-  await admission.check(admission.prepare(finalCode));
+  await strictAdmit(admission, query.prepared);
+  await strictAdmit(admission, shape.prepared);
+  await strictAdmit(admission, final.prepared);
 
   const observedResult = JSON.parse(runFake(finalCode)) as JsonValue;
   const canonical = bodyStatisticsOracle();
@@ -952,15 +973,17 @@ test("body continuation omits shape work for empty matches and rejects observati
   });
   const planner = createPlanner(root);
   const query = planner.next(root, []);
+  assertNoShippedHostTyping(query.prepared);
   const queryObservation = jsonResult(runFake(query.prepared.request.code));
   const final = planner.next(root, [queryObservation]);
   assert.equal(final.kind, "execute");
+  assertNoShippedHostTyping(final.prepared);
   const admission = createPythonAdmission({
     pythonExecutable: python,
     typingRoot: path.resolve("runtime/python/typing"),
   });
-  await admission.check(admission.prepare(query.prepared.request.code));
-  await admission.check(admission.prepare(final.prepared.request.code));
+  await strictAdmit(admission, query.prepared);
+  await strictAdmit(admission, final.prepared);
   assert.doesNotMatch(
     final.prepared.request.code,
     /def _cad_entity_native_body_snapshot\(/
@@ -1059,6 +1082,7 @@ test("observed edge stages select count/filter/geometry sources for concrete inp
   const observation = planner.next(root, []);
   assert.equal(observation.kind, "observe");
   const observeCode = observation.prepared.request.code;
+  assertNoShippedHostTyping(observation.prepared);
   assertContextCallbacksOmitted(observation.prepared.request);
   assert.match(observeCode, /def _reference_query_topology_candidates\(/);
   assert.match(observeCode, /def _reference_query_filter_length_reasons\(/);
@@ -1088,17 +1112,12 @@ test("observed edge stages select count/filter/geometry sources for concrete inp
       "_expression_dimensional",
       "length",
     ],
-    _CadPinDocumentReferences: ["count"],
-    _CadPinDocument: ["name", "creationId", "allDocumentReferences"],
-    _CadProducts: ["itemByProductType"],
-    _CadItemCollection: ["count", "item"],
-    _EntityQuantity: [],
   };
-  const expectedTypeAliases = ["JsonObject", "JsonRecord", "JsonValue"];
+  const expectedTypeAliases: string[] = [];
   assert.deepEqual(inspectPreparedPayload(observeCode), {
     classes: expectedClasses,
     typeAliases: expectedTypeAliases,
-    typeVariables: ["_CadItem", "_CadItemCo"],
+    typeVariables: [],
   });
 
   const accepted = observationFor(root);
@@ -1109,6 +1128,7 @@ test("observed edge stages select count/filter/geometry sources for concrete inp
     cadObservedChildRequestId(root, 1)
   );
   const geometryCode = geometry.prepared.request.code;
+  assertNoShippedHostTyping(geometry.prepared);
   assertContextCallbacksOmitted(geometry.prepared.request);
   assert.match(geometryCode, /def _cad_entity_arc_geometry_snapshot\(/);
   assert.doesNotMatch(geometryCode, /def _entity_statistics\(/);
@@ -1121,6 +1141,7 @@ test("observed edge stages select count/filter/geometry sources for concrete inp
     cadObservedChildRequestId(root, 2)
   );
   const finalCode = final.prepared.request.code;
+  assertNoShippedHostTyping(final.prepared);
   assertContextCallbacksOmitted(final.prepared.request);
   assert.match(finalCode, /def _entity_stats_assert_observed_edges\(/);
   assert.match(finalCode, /def _cad_entity_arc_geometry_snapshot\(/);
@@ -1130,7 +1151,7 @@ test("observed edge stages select count/filter/geometry sources for concrete inp
   assert.deepEqual(inspectPreparedPayload(finalCode), {
     classes: expectedClasses,
     typeAliases: expectedTypeAliases,
-    typeVariables: ["_CadItem", "_CadItemCo"],
+    typeVariables: [],
   });
 });
 
@@ -1138,22 +1159,25 @@ test("fake-SDK edge oracle preserves matching, rejection, statistics, grouping a
   const root = rootFor();
   const planner = createPlanner(root);
   const observed = planner.next(root, []);
+  assertNoShippedHostTyping(observed.prepared);
   const observation = jsonResult(runFake(observed.prepared.request.code));
   const geometry = planner.next(root, [observation]);
   assert.equal(geometry.kind, "observe");
+  assertNoShippedHostTyping(geometry.prepared);
   const geometryObservation = jsonResult(
     runFake(geometry.prepared.request.code)
   );
   const final = planner.next(root, [observation, geometryObservation]);
   assert.equal(final.kind, "execute");
+  assertNoShippedHostTyping(final.prepared);
 
   const admission = createPythonAdmission({
     pythonExecutable: python,
     typingRoot: path.resolve("runtime/python/typing"),
   });
-  await admission.check(admission.prepare(observed.prepared.request.code));
-  await admission.check(admission.prepare(geometry.prepared.request.code));
-  await admission.check(admission.prepare(final.prepared.request.code));
+  await strictAdmit(admission, observed.prepared);
+  await strictAdmit(admission, geometry.prepared);
+  await strictAdmit(admission, final.prepared);
 
   const result = JSON.parse(runFake(final.prepared.request.code)) as {
     operation: string;
@@ -1259,6 +1283,7 @@ test("each observed curve selects only its qualified description profile", async
     const planner = createPlanner(root);
     const queryStep = planner.next(root, []);
     assertDetachedPrelude(queryStep.prepared);
+    assertNoShippedHostTyping(queryStep.prepared);
     assertContextCallbacksOmitted(queryStep.prepared.request);
     assert.match(
       queryStep.prepared.request.code,
@@ -1275,6 +1300,7 @@ test("each observed curve selects only its qualified description profile", async
     const geometryStep = planner.next(root, [queryObservation]);
     assert.equal(geometryStep.kind, "observe");
     assertDetachedPrelude(geometryStep.prepared);
+    assertNoShippedHostTyping(geometryStep.prepared);
     assertContextCallbacksOmitted(geometryStep.prepared.request);
     const geometryCode = geometryStep.prepared.request.code;
     assert.match(geometryCode, new RegExp(`def ${profileSymbol}\\(`));
@@ -1288,6 +1314,7 @@ test("each observed curve selects only its qualified description profile", async
     const final = planner.next(root, [queryObservation, geometryObservation]);
     assert.equal(final.kind, "execute");
     assertDetachedPrelude(final.prepared);
+    assertNoShippedHostTyping(final.prepared);
     assertContextCallbacksOmitted(final.prepared.request);
     assert.match(
       final.prepared.request.code,

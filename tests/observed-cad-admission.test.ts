@@ -518,7 +518,12 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
     typingRoot: path.join(process.cwd(), "runtime/python/typing"),
     pythonExecutable: process.env["FMCAD_PYTHON"] ?? "python3",
   });
-  let observed: ObservedAdmission;
+  const nativeCodeByRequestId = new Map<string, string>();
+  let observed: ObservedAdmission | undefined;
+  const currentObserved = (): ObservedAdmission => {
+    if (!observed) throw new Error("Observed admission is not initialized");
+    return observed;
+  };
   const broker = new FakeBroker(async (request) => {
     admissionOrder.push("decodeExecuteRequest");
     const decoded = decodeExecuteRequest(request);
@@ -541,6 +546,7 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
       [],
       context?.typeCheckPrelude
     );
+    nativeCodeByRequestId.set(decoded.requestId, wrapper.code);
     const certificate = await admission.check(
       admission.prepare(wrapper.admissionCode)
     );
@@ -592,6 +598,7 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
       captureRequestFrame: (frame) => publicFrames.push(frame.toString("utf8")),
     }),
     directory,
+    nativeCodeByRequestId,
     publicFrames,
     nativePayloads,
     nativeAdmissionStatuses,
@@ -610,6 +617,16 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
 
 const rootRequestId = (clientId: string, input = operation): string =>
   hostOperationRequestId(clientId, input.requestId);
+
+const hostOnlyTyping =
+  /\b(?:TYPE_CHECKING|Protocol|TypeAlias|TypeVar|Generic|TypedDict)\b|^[ \t]*class (?:_CadPinDocument(?:References)?|_CadPinFileDataFile|_CadPinVersionDataFile|_CadPinDocumentT|_CadPinApplicationT|_CadPinDocuments|_CadPinApplication|_CadPinFileIdDocument|_CadPinVersionDocument|_CadDataFile|_CadProducts|_CadDocument|_CadDocuments|_CadApplication|_CadItem(?:Co|Collection)?|_EntityQuantity|CadContext(?:Scope|Root|Design|Proxy|Entities|ProfileSelection|PhysicalName|ProxyName|Name|Token|Profile|Runtime)Interface)\b/m;
+
+const assertNoShippedHostTyping = (
+  source: string,
+  layer: "Caller" | "Native" | "public IPC frame"
+): void => {
+  assert.doesNotMatch(source, hostOnlyTyping, `${layer} code`);
+};
 
 test("typed IPC advances host-owned observations and reuses the durable public root", async () => {
   const f = await fixture();
@@ -810,7 +827,14 @@ test("public entity.stats submit/get/cancel advances only its registered CAD met
       method: "tools/call",
       params: { name: "get_request", arguments: { requestId: rootId } },
     });
-    assert.ok(finalQueued && "result" in finalQueued);
+    assert.ok(
+      finalQueued && "result" in finalQueued,
+      JSON.stringify({
+        finalQueued,
+        admissionErrors: f.broker.admissionErrors,
+        requestIds: f.broker.requests.map(({ request }) => request.requestId),
+      })
+    );
     assert.equal(f.broker.requests.length, 3);
     const finalRequest = f.broker.requests[2]!.request;
     assert.ok(assertNoLeakedPrivatePrelude(finalRequest));
@@ -834,6 +858,14 @@ test("public entity.stats submit/get/cancel advances only its registered CAD met
     assert.ok(finished && "result" in finished);
     assert.equal(f.broker.requests.length, 3);
     assert.equal((await f.client.get(clientId, rootId)).state, "succeeded");
+    for (const { request } of f.broker.requests.slice(0, 3)) {
+      assertNoShippedHostTyping(request.code, "Caller");
+      const nativeCode = f.nativeCodeByRequestId.get(request.requestId);
+      assert.ok(nativeCode);
+      assertNoShippedHostTyping(nativeCode, "Native");
+    }
+    for (const frame of f.publicFrames)
+      assertNoShippedHostTyping(frame, "public IPC frame");
 
     const cancelInput = { ...input, requestId: "entity-stats-cancel" };
     const cancelRootId = rootRequestId(clientId, cancelInput);
