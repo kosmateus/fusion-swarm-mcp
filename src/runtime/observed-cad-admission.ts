@@ -7,7 +7,10 @@ import type {
   OperationPort,
   OperationRequest,
 } from "../contracts";
-import { advanceObservedCad } from "../cad/observed-advance";
+import {
+  advanceObservedCad,
+  resolveObservedCurrentChild,
+} from "../cad/observed-advance";
 import type {
   CadObservationJournal,
   CadObservedPlanner,
@@ -39,6 +42,9 @@ const publicRootKey = (clientId: string, requestId: string): string =>
 
 const rootRequestId = (clientId: string, input: OperationRequest): string =>
   hostOperationRequestId(clientId, input.requestId);
+
+const isObservedChildRequestId = (requestId: string): boolean =>
+  requestId.startsWith("cad-observed:");
 
 const toObservedRoot = (record: ObservedRootRecord): CadObservedRoot => ({
   clientId: record.clientId,
@@ -152,10 +158,7 @@ export const createObservedCadAdmission = (options: {
     return checked;
   };
 
-  const advance = async (
-    record: ObservedRootRecord,
-    method: CadMethodModule
-  ): Promise<{ readonly childRequestId: string; readonly job: JobView }> => {
+  const plannerFor = (method: CadMethodModule): CadObservedPlanner => {
     const factory = method.createObservedPlanner;
     if (!factory)
       return conflict("Observed continuation factory is no longer available.");
@@ -168,6 +171,14 @@ export const createObservedCadAdmission = (options: {
       withBuild: (expected, admit) => build.withBuild(expected, admit),
       next: (root, observations) => implementation.next(root, observations),
     };
+    return planner;
+  };
+
+  const advance = async (
+    record: ObservedRootRecord,
+    method: CadMethodModule
+  ): Promise<{ readonly childRequestId: string; readonly job: JobView }> => {
+    const planner = plannerFor(method);
     const root = toObservedRoot(record);
     for (;;) {
       options.assertOwner();
@@ -227,6 +238,8 @@ export const createObservedCadAdmission = (options: {
       options.assertOwner();
       const record = await readRoot(clientId, requestId);
       if (!record) {
+        if (isObservedChildRequestId(requestId))
+          return conflict("Raw observed child IDs are not public requests.");
         const job = await options.broker.get(clientId, requestId);
         options.assertOwner();
         return job;
@@ -237,14 +250,31 @@ export const createObservedCadAdmission = (options: {
       options.assertOwner();
       const record = await readRoot(clientId, requestId);
       if (!record) {
+        if (isObservedChildRequestId(requestId))
+          return conflict("Raw observed child IDs are not public requests.");
         const job = await options.broker.cancel(clientId, requestId);
         options.assertOwner();
         return job;
       }
-      const current = await advance(record, methodFor(record));
-      const job = await options.broker.cancel(clientId, current.childRequestId);
+      const current = await resolveObservedCurrentChild(
+        options.journal,
+        {
+          get: async (owner, childId) => {
+            options.assertOwner();
+            const job = await options.broker.get(owner, childId);
+            options.assertOwner();
+            return job;
+          },
+        },
+        plannerFor(methodFor(record)),
+        toObservedRoot(record)
+      );
       options.assertOwner();
-      if (job.requestId !== current.childRequestId)
+      if (!current)
+        return conflict("Observed root has no admitted child to cancel.");
+      const job = await options.broker.cancel(clientId, current.requestId);
+      options.assertOwner();
+      if (job.requestId !== current.requestId)
         return conflict(
           "Cancelled child identity differs from the public root."
         );

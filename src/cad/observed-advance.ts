@@ -112,18 +112,12 @@ const checkJob = (
     );
 };
 
-/**
- * One explicit advance performs at most one new submit. No get failure,
- * interrupted submit, UNKNOWN state or absent receipt ever authorizes replay.
- * The journal must durably and exclusively create records across processes.
- */
-export const advanceObservedCad = async (
+const bindRoot = async (
   journal: CadObservationJournal,
-  broker: Pick<BrokerPort, "submit" | "get">,
-  planner: CadObservedPlanner,
-  supplied: CadObservedRoot
-): Promise<CadObservedAdvance> => {
-  // Detach before crossing the first async boundary.
+  supplied: CadObservedRoot,
+  currentBuildId: () => string,
+  createIfMissing = true
+) => {
   const binding = canonical(supplied);
   const root = freeze(JSON.parse(binding) as CadObservedRoot);
   if (
@@ -135,17 +129,16 @@ export const advanceObservedCad = async (
     conflict(
       "Observed execution requires host client, root and build identity."
     );
-  const assertBuild = (): void => {
-    if (planner.currentBuildId() !== root.buildId)
-      conflict(
-        "Observed execution differs from the current host compiler build."
-      );
-  };
-  assertBuild();
+  if (currentBuildId() !== root.buildId)
+    conflict(
+      "Observed execution differs from the current host compiler build."
+    );
   const prefix = canonical([root.clientId, root.requestId]);
   const rootKey = `${prefix}/root`;
   const previous = await journal.read(rootKey);
   if (previous === undefined) {
+    if (!createIfMissing)
+      conflict("Observed root has no durable child binding.");
     if (!(await journal.create(rootKey, binding))) {
       if ((await journal.read(rootKey)) !== binding)
         conflict("Root request already has another binding.");
@@ -153,41 +146,78 @@ export const advanceObservedCad = async (
   } else if (previous !== binding) {
     conflict("Root request already has another binding.");
   }
+  return { root, prefix };
+};
 
-  const observations: JsonValue[] = [];
-  for (let index = 0; ; index += 1) {
-    assertBuild();
-    const planned = planner.next(root, Object.freeze([...observations]));
-    // The planner cannot change a request while durable intent I/O is pending.
-    const step = freeze(
-      JSON.parse(
-        canonical({
-          kind: planned.kind,
-          prepared: {
-            request: planned.prepared.request,
-            sourceHash: planned.prepared.sourceHash,
-          },
-        })
-      ) as CadObservedStep
+const prepareStep = (
+  planner: CadObservedPlanner,
+  root: CadObservedRoot,
+  observations: readonly JsonValue[],
+  index: number
+) => {
+  const planned = planner.next(root, Object.freeze([...observations]));
+  // The planner cannot change a request while durable intent I/O is pending.
+  const step = freeze(
+    JSON.parse(
+      canonical({
+        kind: planned.kind,
+        prepared: {
+          request: planned.prepared.request,
+          sourceHash: planned.prepared.sourceHash,
+        },
+      })
+    ) as CadObservedStep
+  );
+  if (step.kind !== "observe" && step.kind !== "execute")
+    conflict("Planner emitted an unknown observation step kind.");
+  const prepared = step.prepared;
+  const childId = cadObservedChildRequestId(root, index);
+  if (
+    prepared.request.requestId !== childId ||
+    !same(prepared.request.document, root.input.document) ||
+    createHash("sha256").update(prepared.request.code).digest("hex") !==
+      prepared.sourceHash
+  )
+    conflict(
+      "Planner changed the child request identity, exact target or source hash."
     );
-    if (step.kind !== "observe" && step.kind !== "execute")
-      conflict("Planner emitted an unknown observation step kind.");
-    const prepared = step.prepared;
-    const childId = cadObservedChildRequestId(root, index);
-    if (
-      prepared.request.requestId !== childId ||
-      !same(prepared.request.document, root.input.document) ||
-      createHash("sha256").update(prepared.request.code).digest("hex") !==
-        prepared.sourceHash
-    )
-      conflict(
-        "Planner changed the child request identity, exact target or source hash."
-      );
-    const intent: JsonValue = canonical({
+  return {
+    step,
+    intent: canonical({
       kind: step.kind,
       request: prepared.request,
       sourceHash: prepared.sourceHash,
-    });
+    }),
+  };
+};
+
+/**
+ * One explicit advance performs at most one new submit. No get failure,
+ * interrupted submit, UNKNOWN state or absent receipt ever authorizes replay.
+ * The journal must durably and exclusively create records across processes.
+ */
+export const advanceObservedCad = async (
+  journal: CadObservationJournal,
+  broker: Pick<BrokerPort, "submit" | "get">,
+  planner: CadObservedPlanner,
+  supplied: CadObservedRoot
+): Promise<CadObservedAdvance> => {
+  const { root, prefix } = await bindRoot(journal, supplied, () =>
+    planner.currentBuildId()
+  );
+  const assertBuild = (): void => {
+    if (planner.currentBuildId() !== root.buildId)
+      conflict(
+        "Observed execution differs from the current host compiler build."
+      );
+  };
+  assertBuild();
+  const observations: JsonValue[] = [];
+  for (let index = 0; ; index += 1) {
+    assertBuild();
+    const { step, intent } = prepareStep(planner, root, observations, index);
+    const prepared = step.prepared;
+    const childId = prepared.request.requestId;
     const key = `${prefix}/${index}`;
     const stored = await journal.read(`${key}/intent`);
     if (stored !== undefined && stored !== intent)
@@ -256,5 +286,64 @@ export const advanceObservedCad = async (
     if (!same(accepted, result))
       conflict("Accepted observation differs from the broker result.");
     observations.push(freeze(JSON.parse(canonical(accepted)) as JsonValue));
+  }
+};
+
+/** Resolves an already-admitted child for cancellation without advancing it. */
+export const resolveObservedCurrentChild = async (
+  journal: CadObservationJournal,
+  broker: Pick<BrokerPort, "get">,
+  planner: CadObservedPlanner,
+  supplied: CadObservedRoot
+): Promise<
+  { readonly requestId: string; readonly job: JobView } | undefined
+> => {
+  const { root, prefix } = await bindRoot(
+    journal,
+    supplied,
+    () => planner.currentBuildId(),
+    false
+  );
+  const observations: JsonValue[] = [];
+  for (let index = 0; ; index += 1) {
+    if (planner.currentBuildId() !== root.buildId)
+      conflict(
+        "Observed execution differs from the current host compiler build."
+      );
+    const { step, intent } = prepareStep(planner, root, observations, index);
+    const key = `${prefix}/${index}`;
+    const stored = await journal.read(`${key}/intent`);
+    const accepted = await journal.read(`${key}/observation`);
+    if (stored === undefined) {
+      if (accepted !== undefined)
+        conflict("Accepted observation has no durable child intent.");
+      return undefined;
+    }
+    if (stored !== intent)
+      conflict("The bound planner emitted a different child.");
+    const receipt = await journal.read(`${key}/receipt`);
+    if (accepted !== undefined) {
+      if (step.kind !== "observe" || receipt === undefined)
+        conflict("Accepted observation has no matching child receipt.");
+      const observedJob = await broker.get(
+        root.clientId,
+        step.prepared.request.requestId
+      );
+      checkJob(observedJob, step.prepared, receipt);
+      if (
+        observedJob.state !== "succeeded" ||
+        observedJob.result === undefined ||
+        !same(accepted, observedJob.result)
+      )
+        conflict("Accepted observation differs from the broker result.");
+      observations.push(freeze(JSON.parse(canonical(accepted)) as JsonValue));
+      continue;
+    }
+    const job = await broker.get(
+      root.clientId,
+      step.prepared.request.requestId
+    );
+    checkJob(job, step.prepared, receipt);
+    return { requestId: step.prepared.request.requestId, job };
   }
 };
