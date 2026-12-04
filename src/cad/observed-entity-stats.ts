@@ -511,6 +511,11 @@ const textParameterDescriptionDefinition: CadSourceDefinition = {
 };
 const parameterProfileDefinitions: readonly CadSourceDefinition[] = [
   {
+    symbol: "_EntityStatsParameterContext",
+    sourceId: "entity.stats.observed.parameter-context",
+    dependencies: [],
+  },
+  {
     symbol: "_entity_stats_parameter_reference",
     sourceId: "entity.stats.observed.parameter-reference",
     dependencies: [],
@@ -549,6 +554,12 @@ const observedSources: readonly CadSourceReference[] = observedDefinitions.map(
     symbol,
   })
 );
+const edgeEntityContextSources: readonly CadSourceReference[] =
+  cadEntityContextSources
+    .filter(({ symbol }) => symbol !== "CadContext")
+    .map((source) =>
+      source.symbol === "_cad_items" ? { ...source, filename } : source
+    );
 const bodyObservedSources: readonly CadSourceReference[] =
   bodyObservedDefinitions.map(({ symbol, sourceId }) => ({
     id: sourceId,
@@ -643,8 +654,11 @@ const contextPlanFor = (plan: ReturnType<typeof cadReferenceQueryPlan>) => {
 };
 
 const contextLines = (
-  projection: ReturnType<typeof contextPlanFor>
+  projection: ReturnType<typeof contextPlanFor>,
+  kind?: NamedProfileKind
 ): readonly string[] => {
+  if (kind === "parameter")
+    return ["ctx = _EntityStatsParameterContext(doc, design)"];
   const className = projection.roots.includes("_CadQueryContext")
     ? "_CadQueryContext"
     : "CadContext";
@@ -907,6 +921,7 @@ const otherProfileSourcePlan = (args: {
       `Observed entity.stats ${args.kind} planner received a mismatched query plan.`
     );
   const executing = args.stage === "component-execute";
+  const parameterContext = args.kind === "parameter";
   const enumeration =
     args.kind === "occurrence"
       ? cadEntityOccurrenceEnumerationPlan
@@ -959,8 +974,9 @@ const otherProfileSourcePlan = (args: {
     ...pinPlan.roots,
     "_cad_document_cast",
     "_cad_document_design",
-    ...args.projection.roots,
+    ...(parameterContext ? [] : args.projection.roots),
     ...enumeration.roots,
+    ...(parameterContext ? ["_EntityStatsParameterContext"] : []),
     args.plan.expectSymbol,
     ...(args.kind === "occurrence" ? ["_cad_cast"] : []),
     "_entity_input_keys",
@@ -986,8 +1002,9 @@ const otherProfileSourcePlan = (args: {
   const definitions = definitionMap([
     cadDocumentPinDefinitions,
     documentDefinitions,
-    args.projection.definitions,
-    cadEntityContextDefinitions,
+    ...(parameterContext
+      ? []
+      : [args.projection.definitions, cadEntityContextDefinitions]),
     args.plan.definitions,
     enumeration.definitions,
     profileDefinitions,
@@ -996,9 +1013,9 @@ const otherProfileSourcePlan = (args: {
   const sources = sourceMap([
     cadDocumentPinSources,
     documentSources,
-    args.projection.sources,
+    ...(parameterContext ? [] : [args.projection.sources]),
     args.plan.sources,
-    cadEntityContextSources,
+    ...(parameterContext ? [] : [cadEntityContextSources]),
     cadEntityQuerySources,
     enumeration.sources,
     profileSources,
@@ -1009,7 +1026,7 @@ const otherProfileSourcePlan = (args: {
     cadDocumentTypingSources.filter(({ symbol }) =>
       ["Callable", "_CadProducts"].includes(symbol)
     ),
-    args.projection.typeCheckSources,
+    ...(parameterContext ? [] : [args.projection.typeCheckSources]),
     args.plan.typingSources.filter(({ symbol }) => symbol !== "CadContext"),
     cadEntityQueryTypingSources,
     enumeration.typeCheckSources,
@@ -1354,7 +1371,7 @@ const buildComponentWrapper = (args: {
     'doc = _cad_document_cast("adsk.core.Document", doc)',
     "design = _cad_document_design(doc)",
     ...constants,
-    ...contextLines(args.projection),
+    ...contextLines(args.projection, args.kind),
     `data = _cad_document_cast("JsonObject", json.loads(${JSON.stringify(serializedQuery)}))`,
     `matches, query_result, rejected = ${queryFunction}(ctx, data, ${args.plan.expectSymbol})`,
   ];
@@ -1400,11 +1417,42 @@ const buildComponentWrapper = (args: {
     `input_data = _cad_cast("JsonObject", json.loads(${JSON.stringify(serializedData)}))`,
     `expect = _cad_cast('JsonRecord', ${expectLiteral})`,
     `ambiguous = ${args.observedQuery.ambiguous ? "True" : "False"}`,
-    "result = _entity_stats_build_named_profile_result(ctx, input_data, matches, query_result, _cad_cast('Sequence[JsonRecord]', rejected), references, rows, expect, ambiguous)",
+    "result = _entity_stats_build_named_profile_result(doc, input_data, matches, query_result, _cad_cast('Sequence[JsonRecord]', rejected), references, rows, expect, ambiguous)",
     "ctx.assert_identity()",
     "print(json.dumps(result, allow_nan=False))",
     "",
   ].join("\n");
+};
+
+const edgeStatisticsDefinitionsForGeometryTypes = (
+  geometryTypes: readonly string[]
+): readonly CadSourceDefinition[] => {
+  const hasRadius = geometryTypes.some(
+    (geometryType) => geometryType === "Arc3D" || geometryType === "Circle3D"
+  );
+  return cadEntityStatisticsDefinitionsForKind("edge").map((definition) =>
+    definition.symbol === "_entity_statistics" && !hasRadius
+      ? {
+          ...definition,
+          dependencies: definition.dependencies.filter(
+            ({ symbol }) => symbol !== "_entity_stat_radius_known"
+          ),
+        }
+      : definition
+  );
+};
+
+const edgeStatisticsSourcesForGeometryTypes = (
+  geometryTypes: readonly string[]
+): readonly CadSourceReference[] => {
+  const hasRadius = geometryTypes.some(
+    (geometryType) => geometryType === "Arc3D" || geometryType === "Circle3D"
+  );
+  return hasRadius
+    ? cadEntityStatisticsSources
+    : cadEntityStatisticsSources.filter(
+        ({ id }) => id !== "shared.query-statistics.radius-known"
+      );
 };
 
 const sourcePlan = (args: {
@@ -1476,7 +1524,9 @@ const sourcePlan = (args: {
     documentDefinitions,
     args.projection.definitions,
     cadEntityContextDefinitions,
-    ...(executing ? [cadEntityStatisticsDefinitionsForKind("edge")] : []),
+    ...(executing
+      ? [edgeStatisticsDefinitionsForGeometryTypes(args.geometryTypes)]
+      : []),
     args.plan.definitions,
     observedDefinitions,
     ...(!observingQuery && hasDescriptions
@@ -1491,12 +1541,14 @@ const sourcePlan = (args: {
   const sources = sourceMap([
     cadDocumentPinSources,
     documentSources,
+    edgeEntityContextSources,
     args.projection.sources,
-    cadEntityContextSources,
     args.plan.sources,
     cadEntityQuerySources,
     observedSources,
-    ...(executing ? [cadEntityStatisticsSources] : []),
+    ...(executing
+      ? [edgeStatisticsSourcesForGeometryTypes(args.geometryTypes)]
+      : []),
     ...(!observingQuery && hasDescriptions
       ? [
           cadEntityNativeEdgeDescriptionPlan.sources,
@@ -1815,13 +1867,11 @@ const decodeQueryObservation = (
   for (const match of matches) {
     if (
       !isRecord(match) ||
-      Object.keys(match).sort().join(",") !==
-        "entityType,geometryType,occurrencePath,token" ||
+      Object.keys(match).sort().join(",") !== "entityType,geometryType,token" ||
       typeof match["token"] !== "string" ||
       !match["token"] ||
       match["entityType"] !== "adsk::fusion::BRepEdge" ||
-      typeof match["geometryType"] !== "string" ||
-      match["occurrencePath"] !== null
+      typeof match["geometryType"] !== "string"
     )
       throw new Error("Entity.stats observation has an invalid edge shape.");
     if (!Object.hasOwn(geometryProfiles, String(match["geometryType"])))
