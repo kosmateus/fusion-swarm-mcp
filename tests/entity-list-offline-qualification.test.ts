@@ -50,6 +50,17 @@ interface EnumerationOracle {
   }[];
 }
 
+interface QueryScopeOracle {
+  readonly format: string;
+  readonly operation: string;
+  readonly input: Readonly<Record<string, unknown>>;
+  readonly query: Readonly<Record<string, unknown>>;
+  readonly candidateNames: readonly string[];
+  readonly matches: readonly string[];
+  readonly fixture: Readonly<Record<string, unknown>>;
+  readonly result: { readonly entities: readonly Record<string, unknown>[] };
+}
+
 interface DocumentPin {
   readonly name: string;
   readonly creationId: string;
@@ -332,6 +343,13 @@ const enumerationOracle = JSON.parse(
     "utf8"
   )
 ) as EnumerationOracle;
+const queryScopeOraclePath = path.resolve(
+  repo,
+  "tests/fixtures/entity-list-query-scope-oracle.json"
+);
+const queryScopeOracle = JSON.parse(
+  fs.readFileSync(queryScopeOraclePath, "utf8")
+) as QueryScopeOracle;
 const componentOraclePath = path.resolve(
   repo,
   "tests/fixtures/entity-list-component-profile-oracle.json"
@@ -756,6 +774,7 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
       "readonly-default-root-enumeration",
       "readonly-kind-occurrence-root",
       "readonly-kind-parameter-root",
+      "readonly-body-in-component-query-scope",
     ]
   );
   assert.deepEqual(
@@ -763,7 +782,13 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
       const requestRecord = request as Record<string, unknown>;
       return requestRecord["data"];
     }),
-    [{ kind: "component" }, {}, { kind: "occurrence" }, { kind: "parameter" }]
+    [
+      { kind: "component" },
+      {},
+      { kind: "occurrence" },
+      { kind: "parameter" },
+      queryScopeOracle.input,
+    ]
   );
   assert.deepEqual(
     manifest.templates.map(({ request }) => {
@@ -775,13 +800,14 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
       ["data", "document", "operation", "requestId"],
       ["data", "document", "operation", "requestId"],
       ["data", "document", "operation", "requestId"],
+      ["data", "document", "operation", "requestId"],
     ]
   );
   assert.deepEqual(
     manifest.templates.map(({ pin }) => pin),
-    ["profiles-v3", "default-v4", "profiles-v3", "profiles-v3"]
+    ["profiles-v3", "default-v4", "profiles-v3", "profiles-v3", "profiles-v3"]
   );
-  assert.equal(manifest.qualificationRules.length, 6);
+  assert.equal(manifest.qualificationRules.length, 7);
 
   const method = loadPackagedCadMethodModules().find(
     (candidate) => candidate.operation === "entity.list"
@@ -838,6 +864,8 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
           "The independent readback qualifies the fixture only; public entity.list execution and qualification remain pending.",
           "Each input is compared only against fields actually captured by its independent fixture readback.",
           "The v4 default readback contains one valid root body, sketch, feature, plane, axis, and point; this does not establish public method behavior.",
+          "The component-query scope is exercised only against the synthetic offline oracle; the pinned readback confirms the selected component name exists.",
+          "The evidence records Caller and Native payloads plus an execute_cad JSON-RPC plan that is not dispatched.",
           "No fixture setup, readback, cleanup, host, queue, RPC, or SDK operation is performed by this offline run.",
           "Cleanup remains owned by ROOT and is prepared but not dispatched.",
         ]
@@ -918,6 +946,15 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
         readonly result: "PASS";
         readonly oraclePath: string;
         readonly oracleSha256: string;
+      };
+      readonly queryScope: {
+        readonly result: "PASS";
+        readonly oraclePath: string;
+        readonly oracleSha256: string;
+        readonly candidateNames: readonly string[];
+        readonly matches: readonly string[];
+        readonly pinnedFixtureNameMatched: boolean | null;
+        readonly publicMethodReadbackExecuted: false;
       };
       readonly defaultEnumeration: {
         readonly result: "PLAN_MATCH_PASS";
@@ -1010,6 +1047,19 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
         oraclePath: path.relative(repo, componentOraclePath),
         oracleSha256: hash(fs.readFileSync(componentOraclePath, "utf8")),
       },
+      queryScope: {
+        result: "PASS",
+        oraclePath: path.relative(repo, queryScopeOraclePath),
+        oracleSha256: hash(fs.readFileSync(queryScopeOraclePath, "utf8")),
+        candidateNames: queryScopeOracle.candidateNames,
+        matches: queryScopeOracle.matches,
+        pinnedFixtureNameMatched: usesActualPin
+          ? actualObservation!.components.some(
+              (component) => component["name"] === queryScopeOracle.matches[0]
+            )
+          : null,
+        publicMethodReadbackExecuted: false,
+      },
       defaultEnumeration: {
         result: "PLAN_MATCH_PASS",
         kinds: defaultKinds,
@@ -1094,11 +1144,12 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
     recordPreparedPayload(template.id, prepared.request.code, native.code);
 
     const data = request.data as Record<string, unknown>;
-    auditProjectedContextConstructor(
-      prepared.request.code,
-      typeof data["kind"] === "string" ? data["kind"] : null,
-      template.id
-    );
+    if (template.id !== "readonly-body-in-component-query-scope")
+      auditProjectedContextConstructor(
+        prepared.request.code,
+        typeof data["kind"] === "string" ? data["kind"] : null,
+        template.id
+      );
     let fixtureReadbackStatus: string | null = null;
     if (data["kind"] === "component") {
       assert.equal(componentOracle.operation, "entity.list");
@@ -1337,6 +1388,64 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
           observedContractFields: parameterContract,
         });
       }
+    } else if (template.id === "readonly-body-in-component-query-scope") {
+      assert.equal(
+        queryScopeOracle.format,
+        "fusion-swarm.entity-list.query-scope-oracle.v1"
+      );
+      assert.equal(queryScopeOracle.operation, request.operation);
+      assert.deepEqual(data, queryScopeOracle.input);
+      for (const fragment of [
+        "def _reference_query_query_for_plan_0(",
+        "def _cad_entity_list_query_for_scope(",
+        "def _cad_entity_list_scope(",
+        "def _cad_entity_candidate_bodies(",
+        "def _cad_entity_list_root_body_description(",
+        "ctx.assert_identity()",
+      ]) {
+        assert.ok(prepared.request.code.includes(fragment), fragment);
+        assert.ok(native.code.includes(fragment), `Native: ${fragment}`);
+      }
+      for (const fragment of [
+        "def _reference_query_resolve_for_plan",
+        "def _reference_query_filter_adjacency_for_plan",
+        "def _reference_query_candidates_occurrence_scoped",
+        "def _entity_query(",
+        "def _entity_filters(",
+        "def _entity_reasons(",
+      ]) {
+        assert.equal(prepared.request.code.includes(fragment), false, fragment);
+        assert.equal(
+          native.code.includes(fragment),
+          false,
+          `Native: ${fragment}`
+        );
+      }
+      const result = runComponentOracle(
+        prepared.request.code,
+        queryScopeOracle.fixture,
+        prepared.request.document
+      );
+      assert.equal(result.error, undefined, template.id);
+      assert.deepEqual(
+        JSON.parse(result.stdout ?? "null"),
+        queryScopeOracle.result,
+        template.id
+      );
+      if (usesActualPin) {
+        assert.equal(
+          actualObservation!.components.some(
+            (component) => component["name"] === queryScopeOracle.matches[0]
+          ),
+          true,
+          "the oracle's selected component name must exist in the exact pinned fixture readback"
+        );
+        fixtureReadbackStatus =
+          "PINNED_COMPONENT_NAME_MATCHED; QUERY_RESULT_VERIFIED_ONLY_BY_SYNTHETIC_OFFLINE_ORACLE";
+      } else {
+        fixtureReadbackStatus =
+          "SYNTHETIC_OFFLINE_QUERY_ORACLE_PASS; NO_PINNED_READBACK";
+      }
     } else if (Object.keys(data).length === 0) {
       const defaultCase = enumerationOracle.enumerationCases.find(
         (candidate) => candidate.kind === null
@@ -1396,14 +1505,40 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
       assert.fail(`${template.id} has no offline profile audit`);
     }
 
+    const rpcArguments = {
+      requestId: request.requestId,
+      operation: request.operation,
+      data: request.data,
+      document: request.document,
+      ...(request.timeoutMs === undefined
+        ? {}
+        : { timeoutMs: request.timeoutMs }),
+    };
+    const rpcPlanId = `OFFLINE-NOT-DISPATCHED-${template.id}`;
+    const rpcEnvelope = {
+      jsonrpc: "2.0",
+      id: rpcPlanId,
+      method: "tools/call",
+      params: { name: "execute_cad", arguments: rpcArguments },
+    };
     evidence.requests.push({
       templateId: template.id,
+      requestId: request.requestId,
       operation: request.operation,
       data: request.data,
       pin: request.document,
       callerSourceSha256: prepared.sourceHash,
       callerPayloadSha256: callerHash,
       nativePayloadSha256: native.wireHash,
+      rpcPlan: {
+        status: "NOT_DISPATCHED",
+        method: rpcEnvelope.method,
+        tool: rpcEnvelope.params.name,
+        jsonRpcId: rpcPlanId,
+        argumentsSha256: hash(JSON.stringify(rpcArguments)),
+        envelopeSha256: hash(JSON.stringify(rpcEnvelope)),
+        nativePayloadSha256: native.wireHash,
+      },
       sourceAdmission: "PASS",
       rpc: "PENDING",
       qualificationStatus: "NOT_QUALIFIED",
@@ -1413,6 +1548,31 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
   }
 
   const readbackSource = fs.readFileSync(readbackPath, "utf8");
+  assert.equal(evidence.requests.length, manifest.templates.length);
+  for (const request of evidence.requests) {
+    const rpcPlan = request["rpcPlan"] as Record<string, unknown> | undefined;
+    assert.ok(rpcPlan);
+    assert.equal(rpcPlan["status"], "NOT_DISPATCHED");
+    assert.equal(rpcPlan["method"], "tools/call");
+    assert.equal(rpcPlan["tool"], "execute_cad");
+    assert.equal(
+      rpcPlan["jsonRpcId"],
+      `OFFLINE-NOT-DISPATCHED-${request["templateId"]}`
+    );
+    assert.equal(
+      rpcPlan["nativePayloadSha256"],
+      request["nativePayloadSha256"]
+    );
+  }
+  assert.equal(
+    evidence.calibration.queryScope.publicMethodReadbackExecuted,
+    false
+  );
+  if (usesActualPin)
+    assert.equal(
+      evidence.calibration.queryScope.pinnedFixtureNameMatched,
+      true
+    );
   assert.doesNotMatch(
     readbackSource,
     /entityToken|nativeObject|fileId|projectId|\.activate\(|\.open\(|\.save\(/
@@ -1463,7 +1623,7 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
     existingOrIdentical(templateHomePath, outputManifestText);
     if (usesActualPin) {
       assert.equal(evidence.readback.inputComparisons.length, 4);
-      assert.equal(evidence.preparedPayloads.length, 4);
+      assert.equal(evidence.preparedPayloads.length, 5);
       assert.equal(
         evidence.readback.inputComparisons.find(
           (input) => input["templateId"] === "readonly-default-root-enumeration"

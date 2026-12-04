@@ -328,9 +328,11 @@ test("entity.list scope source plan binds its closure to observed query facts", 
     },
   ] satisfies readonly JsonValue[];
 
-  assert.deepEqual(
-    cadEntityListScopeSourcePlan(buildInput, {}, observed).queryValues,
-    observed
+  const plan = cadEntityListScopeSourcePlan(buildInput, {}, observed);
+  assert.deepEqual(plan.queryValues, observed);
+  assert.ok(
+    plan.roots.includes("_entity_resolve_reference_impl"),
+    "entity.list's query-backed reference wrapper requires the shared resolver"
   );
   assert.throws(
     () => cadEntityListScopeSourcePlan(buildInput, {}, []),
@@ -1165,6 +1167,338 @@ test("the entity.list factory prepares minimal Caller and Native payloads for ev
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
   });
+  const serializerAssertions: Readonly<
+    Record<
+      string,
+      {
+        readonly required: readonly string[];
+        readonly excluded: readonly string[];
+      }
+    >
+  > = {
+    occurrence: {
+      required: [
+        `kind = {"Occurrence": "occurrence", "Component": "component"}.get(object_type)`,
+        "if entity == ctx.root:",
+        "owner = _cad_cast('adsk.fusion.Component', getattr(native, 'component'))",
+        "result['path'] = _cad_cast('adsk.fusion.Occurrence', entity).fullPathName",
+      ],
+      excluded: [
+        "_CAD_KINDS =",
+        "_cad_owner(",
+        "parentComponent",
+        "parentSketch",
+        "profile_selections",
+        "BRepBody",
+        "BRepFace",
+        "BRepEdge",
+        "BRepVertex",
+        "Profile",
+        "ConstructionPlane",
+        "ConstructionAxis",
+        "ConstructionPoint",
+        "SketchPoint",
+        "UserParameter",
+        "ModelParameter",
+      ],
+    },
+    sketch: {
+      required: [
+        `kind = {"Sketch": "sketch", "Component": "component"}.get(object_type)`,
+        "getattr(native, 'parentComponent', None)",
+      ],
+      excluded: [
+        "_CAD_KINDS =",
+        "_cad_owner(",
+        "Occurrence",
+        "parentSketch",
+        "profile_selections",
+        "BRepBody",
+        "BRepFace",
+        "BRepEdge",
+        "BRepVertex",
+        "Profile",
+        "ConstructionPlane",
+        "ConstructionAxis",
+        "ConstructionPoint",
+        "SketchPoint",
+        "UserParameter",
+        "ModelParameter",
+      ],
+    },
+    feature: {
+      required: [
+        `kind = {"Component": "component"}.get(object_type)`,
+        "object_type.endswith('Feature')",
+        "getattr(native, 'parentComponent', None)",
+      ],
+      excluded: [
+        "_CAD_KINDS =",
+        "_cad_owner(",
+        "Occurrence",
+        "parentSketch",
+        "profile_selections",
+        "BRepBody",
+        "BRepFace",
+        "BRepEdge",
+        "BRepVertex",
+        "Sketch",
+        "Profile",
+        "ConstructionPlane",
+        "ConstructionAxis",
+        "ConstructionPoint",
+        "SketchPoint",
+        "UserParameter",
+        "ModelParameter",
+      ],
+    },
+    face: {
+      required: [
+        `kind = {"BRepFace": "face", "Component": "component"}.get(object_type)`,
+        "body = _cad_cast('adsk.fusion.BRepBody', getattr(native, 'body'))",
+        "getattr(body, 'parentComponent', None)",
+      ],
+      excluded: [
+        "_CAD_KINDS =",
+        "_cad_owner(",
+        "Occurrence",
+        "parentSketch",
+        "profile_selections",
+        "BRepEdge",
+        "BRepVertex",
+        "Sketch",
+        "Profile",
+        "ConstructionPlane",
+        "ConstructionAxis",
+        "ConstructionPoint",
+        "SketchPoint",
+        "UserParameter",
+        "ModelParameter",
+      ],
+    },
+    edge: {
+      required: [
+        `kind = {"BRepEdge": "edge", "Component": "component"}.get(object_type)`,
+        "body = _cad_cast('adsk.fusion.BRepBody', getattr(native, 'body'))",
+        "getattr(body, 'parentComponent', None)",
+      ],
+      excluded: [
+        "_CAD_KINDS =",
+        "_cad_owner(",
+        "Occurrence",
+        "parentSketch",
+        "profile_selections",
+        "BRepFace",
+        "BRepVertex",
+        "Sketch",
+        "Profile",
+        "ConstructionPlane",
+        "ConstructionAxis",
+        "ConstructionPoint",
+        "SketchPoint",
+        "UserParameter",
+        "ModelParameter",
+      ],
+    },
+    vertex: {
+      required: [
+        `kind = {"BRepVertex": "vertex", "Component": "component"}.get(object_type)`,
+        "body = _cad_cast('adsk.fusion.BRepBody', getattr(native, 'body'))",
+        "getattr(body, 'parentComponent', None)",
+      ],
+      excluded: [
+        "_CAD_KINDS =",
+        "_cad_owner(",
+        "Occurrence",
+        "parentSketch",
+        "profile_selections",
+        "BRepFace",
+        "BRepEdge",
+        "Sketch",
+        "Profile",
+        "ConstructionPlane",
+        "ConstructionAxis",
+        "ConstructionPoint",
+        "SketchPoint",
+        "UserParameter",
+        "ModelParameter",
+      ],
+    },
+    profile: {
+      required: [
+        `kind = {"Profile": "profile", "Sketch": "sketch", "Component": "component"}.get(object_type)`,
+        "getattr(native, 'parentSketch')",
+        "result['sketch'] = ctx.ref(sketch)",
+      ],
+      excluded: [
+        "_CAD_KINDS =",
+        "_cad_owner(",
+        "Occurrence",
+        "BRepBody",
+        "BRepFace",
+        "BRepEdge",
+        "BRepVertex",
+        "ConstructionPlane",
+        "ConstructionAxis",
+        "ConstructionPoint",
+        "SketchPoint",
+        "UserParameter",
+        "ModelParameter",
+        "profile_selections",
+      ],
+    },
+    plane: {
+      required: [
+        `kind = {"ConstructionPlane": "plane", "Component": "component"}.get(object_type)`,
+        "getattr(native, 'component', None)",
+      ],
+      excluded: [
+        "_CAD_KINDS =",
+        "_cad_owner(",
+        "Occurrence",
+        "parentComponent",
+        "parentSketch",
+        "profile_selections",
+        "BRepBody",
+        "Sketch",
+        "Profile",
+        "ConstructionAxis",
+        "ConstructionPoint",
+        "SketchPoint",
+        "UserParameter",
+        "ModelParameter",
+      ],
+    },
+    axis: {
+      required: [
+        `kind = {"ConstructionAxis": "axis", "Component": "component"}.get(object_type)`,
+        "getattr(native, 'component', None)",
+      ],
+      excluded: [
+        "_CAD_KINDS =",
+        "_cad_owner(",
+        "Occurrence",
+        "parentComponent",
+        "parentSketch",
+        "profile_selections",
+        "BRepBody",
+        "Sketch",
+        "Profile",
+        "ConstructionPlane",
+        "ConstructionPoint",
+        "SketchPoint",
+        "UserParameter",
+        "ModelParameter",
+      ],
+    },
+    point: {
+      required: [
+        `"ConstructionPoint": "point"`,
+        `"SketchPoint": "point"`,
+        "object_type == 'SketchPoint'",
+        "getattr(native, 'parentSketch')",
+        "getattr(native, 'component', None)",
+      ],
+      excluded: [
+        "_CAD_KINDS =",
+        "_cad_owner(",
+        "Occurrence",
+        "profile_selections",
+        "BRepBody",
+        "BRepFace",
+        "BRepEdge",
+        "BRepVertex",
+        "Profile",
+        "ConstructionPlane",
+        "ConstructionAxis",
+        "UserParameter",
+        "ModelParameter",
+      ],
+    },
+    parameter: {
+      required: [
+        `kind = {"UserParameter": "parameter", "ModelParameter": "parameter"}.get(object_type)`,
+        "'token': _cad_cast('str | None', getattr(entity, 'entityToken', None))",
+      ],
+      excluded: [
+        "_CAD_KINDS =",
+        "_cad_owner(",
+        "nativeObject",
+        "owner:",
+        "ctx.root",
+        "return {'kind': 'component', 'name': 'root'}",
+        "parentComponent",
+        "parentSketch",
+        "profile_selections",
+        "Occurrence",
+        "Component",
+        "Profile",
+        "BRepBody",
+        "BRepFace",
+        "BRepEdge",
+        "BRepVertex",
+        "Sketch",
+        "Feature",
+        "ConstructionPlane",
+        "ConstructionAxis",
+        "ConstructionPoint",
+        "SketchPoint",
+      ],
+    },
+    default: {
+      required: [
+        `"BRepBody": "body"`,
+        `"Sketch": "sketch"`,
+        `"ConstructionPlane": "plane"`,
+        `"ConstructionAxis": "axis"`,
+        `"ConstructionPoint": "point"`,
+        `"SketchPoint": "point"`,
+        "object_type.endswith('Feature')",
+        "object_type == 'SketchPoint'",
+        "parentSketch",
+        "getattr(native, 'parentComponent', None)",
+      ],
+      excluded: [
+        "_CAD_KINDS =",
+        "_cad_owner(",
+        "profile_selections",
+        "Profile",
+        "Occurrence",
+        "UserParameter",
+        "ModelParameter",
+        "BRepFace",
+        "BRepEdge",
+        "BRepVertex",
+      ],
+    },
+    "body+occurrence": {
+      required: [
+        `"BRepBody": "body"`,
+        `"Occurrence": "occurrence"`,
+        `"Component": "component"`,
+        "if kind != 'occurrence':",
+        "getattr(entity, 'assemblyContext', None)",
+      ],
+      excluded: [
+        "_CAD_KINDS =",
+        "_cad_owner(",
+        "parentSketch",
+        "profile_selections",
+        "BRepFace",
+        "BRepEdge",
+        "BRepVertex",
+        "Sketch",
+        "Profile",
+        "Feature",
+        "ConstructionPlane",
+        "ConstructionAxis",
+        "ConstructionPoint",
+        "SketchPoint",
+        "UserParameter",
+        "ModelParameter",
+      ],
+    },
+  };
 
   for (const [variant, { data, enumerators, descriptions }] of Object.entries(
     variants
@@ -1234,6 +1568,42 @@ test("the entity.list factory prepares minimal Caller and Native payloads for ev
     );
     assert.equal(native.sourceHash, prepared.sourceHash, variant);
     assert.ok(native.code.includes(JSON.stringify(prepared.request.code)));
+    if (variant === "component" || variant === "body")
+      assert.doesNotMatch(
+        prepared.request.code,
+        /def _cad_entity_list_reference\(/
+      );
+    const serializer = serializerAssertions[variant];
+    if (serializer) {
+      const serializerStart = prepared.request.code.indexOf(
+        "def _cad_entity_list_reference("
+      );
+      const serializerEnd = prepared.request.code.indexOf(
+        "\napp =",
+        serializerStart
+      );
+      assert.ok(serializerStart >= 0 && serializerEnd > serializerStart);
+      const serializerSource = prepared.request.code.slice(
+        serializerStart,
+        serializerEnd
+      );
+      assert.ok(
+        native.code.includes(JSON.stringify(serializerSource).slice(1, -1)),
+        `${variant} Native serializer must preserve the prepared Caller source`
+      );
+      for (const fragment of serializer.required) {
+        assert.ok(
+          serializerSource.includes(fragment),
+          `${variant}: ${fragment}`
+        );
+      }
+      for (const fragment of serializer.excluded) {
+        assert.ok(
+          !serializerSource.includes(fragment),
+          `${variant} serializer: ${fragment}`
+        );
+      }
+    }
     const checked = await admission.check(
       admission.prepare(native.admissionCode)
     );
