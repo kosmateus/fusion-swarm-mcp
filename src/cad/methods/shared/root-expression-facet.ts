@@ -35,7 +35,8 @@ export type CadBasicReferencePlanner<
 ) => TPlan;
 
 const rootExpressionTypingSources = (
-  methods: readonly CadRootExpressionMethod[]
+  methods: readonly CadRootExpressionMethod[],
+  includeReferenceSerializer: boolean
 ): readonly CadSourceReference[] => [
   {
     id: "shared.root-expression-facet.typing.Protocol",
@@ -49,7 +50,11 @@ const rootExpressionTypingSources = (
     symbol: "CadRootExpressionContext",
     typeOnly: true,
     members: [],
-    typingMembers: ["assert_identity", ...methods],
+    typingMembers: [
+      "assert_identity",
+      ...(includeReferenceSerializer ? ["ref"] : []),
+      ...methods,
+    ],
     typeOnlyClassName: "CadRootExpressionContext",
     typeOnlyProtocol: true,
   },
@@ -69,7 +74,8 @@ const validateRootExpressionMethods = (
 
 const withRootExpressionMethods = (
   projectContext: CadEntityContextMethodProjector,
-  methods: readonly CadRootExpressionMethod[]
+  methods: readonly CadRootExpressionMethod[],
+  rootOnlyReference = false
 ): CadRootExpressionContextProjector => {
   validateRootExpressionMethods(methods);
 
@@ -78,8 +84,11 @@ const withRootExpressionMethods = (
       ...(methods.includes("length") ? ["length"] : []),
       ...(methods.includes("angle") ? ["_expression"] : []),
     ];
+    const contextMembers = rootOnlyReference
+      ? requestedMembers.filter((member) => member !== "resolve")
+      : requestedMembers;
     const projection = projectContext(
-      [...new Set([...requestedMembers, ...runtimeMembers])],
+      [...new Set([...contextMembers, ...runtimeMembers])],
       constructorBindings
     );
     const sources = [...projection.sources];
@@ -130,7 +139,7 @@ const withRootExpressionMethods = (
       sources,
       typeCheckSources: [
         ...typeCheckSources,
-        ...rootExpressionTypingSources(methods),
+        ...rootExpressionTypingSources(methods, contextMembers.includes("ref")),
       ],
     };
   };
@@ -168,7 +177,7 @@ export const cadRootExpressionReferencePlan = <
   return planBasicReference(
     reference,
     snapshot,
-    withRootExpressionMethods(projectContext, methods),
+    withRootExpressionMethods(projectContext, methods, true),
     expectedKind,
     true
   );

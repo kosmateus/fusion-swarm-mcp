@@ -38,13 +38,16 @@ class RootExpressionTests(unittest.TestCase):
         self.document = types.SimpleNamespace(
             creationId='root-expression-document', isValid=True)
         self.units = UnitsManager()
+        self.root = object()
         self.design = types.SimpleNamespace(
-            rootComponent=object(),
+            rootComponent=self.root,
             parentDocument=self.document,
             unitsManager=self.units,
         )
         self.context = namespace['_CadQueryContext'](
-            self.document, self.design)
+            self.document, self.design,
+            namespace['_cad_basic_reference_resolver'],
+            namespace['_cad_basic_reference_ref_root'])
 
     def invoke(self, length_expression='2 mm', angle_expression='90 deg'):
         operation = namespace['_cad_root_expression_probe']
@@ -64,9 +67,12 @@ class RootExpressionTests(unittest.TestCase):
             'length_expression': 0.2,
             'angle_expression': math.pi / 2,
         }
+        result = self.invoke(' 2 mm ', ' 90 deg ')
         self.assertEqual(
-            self.invoke(' 2 mm ', ' 90 deg '),
+            result[:-1],
             tuple(expected[name] for name in parameters))
+        self.assertEqual(
+            result[-1], {'kind': 'component', 'name': 'root'})
         expected_calls = []
         if 'length_expression' in parameters:
             expected_calls.extend([('2 mm', 'cm'), ('2 mm', 'cm/cm')])
@@ -81,9 +87,12 @@ class RootExpressionTests(unittest.TestCase):
             'length_expression': 4.5,
             'angle_expression': 0.25,
         }
+        result = self.invoke('width', 'offset')
         self.assertEqual(
-            self.invoke('width', 'offset'),
+            result[:-1],
             tuple(expected[name] for name in parameters))
+        self.assertEqual(
+            result[-1], {'kind': 'component', 'name': 'root'})
 
     def test_rejects_non_string_empty_and_implicit_constant_expressions(self):
         for method in ('length', 'angle'):

@@ -12,13 +12,13 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { createCadRuntime } from "../src/cad";
+import { cadObservedBasicReferenceSourcePlan } from "../src/cad/basic-reference-plan";
 import type { JsonValue } from "../src/contracts";
 import {
   cadEntityContextMethodProjection,
   type CadEntityContextProjection,
 } from "../src/cad/methods/shared/entity-context";
 import {
-  cadRootExpressionContextProjector,
   cadRootExpressionReferencePlan,
   type CadBasicReferencePlanner,
   type CadRootExpressionMethod,
@@ -31,21 +31,29 @@ const sourceRoot = resolve(__dirname, "../..");
 const contextSourcePath = "src/cad/methods/shared/entity-context.py";
 const facetSourcePath = "src/cad/methods/shared/root-expression-facet.py";
 const contextSource = readFileSync(join(sourceRoot, contextSourcePath), "utf8");
-const createWrapper = (methods: readonly CadRootExpressionMethod[]): string => {
+const createWrapper = (
+  methods: readonly CadRootExpressionMethod[],
+  resolverSource: string
+): string => {
   const expressions = methods
     .map((method) => `ctx.${method}(${method}_expression)`)
     .join(", ");
   return [
+    resolverSource,
     `def _cad_root_expression_probe(doc: "adsk.core.Document",`,
     `                                  design: "adsk.fusion.Design",`,
     ...methods.map(
       (method) =>
         `                                  ${method}_expression: object,`
     ),
-    `                                  ) -> tuple[${methods.map(() => "float").join(", ")}]:`,
-    '    ctx: "CadRootExpressionContext" = _CadQueryContext(doc, design)',
+    `                                  ) -> 'tuple[${[...methods.map(() => "float"), "JsonRecord"].join(", ")}]':`,
+    `    runtime_ctx = _CadQueryContext(doc, design, _cad_basic_reference_resolver, _cad_basic_reference_ref_root)`,
+    '    ctx: "CadRootExpressionContext" = runtime_ctx',
     "    ctx.assert_identity()",
-    `    return (${expressions},)`,
+    "    entity = _cad_basic_reference_resolver(runtime_ctx, {'name': 'root'}, None)",
+    `    result = (${expressions}, ctx.ref(entity))`,
+    "    ctx.assert_identity()",
+    "    return result",
     "",
   ].join("\n");
 };
@@ -100,18 +108,25 @@ const prepareRootExpression = (
   methods: readonly CadRootExpressionMethod[],
   root = sourceRoot
 ) => {
-  const projection = cadRootExpressionContextProjector(
-    methods,
-    cadEntityContextMethodProjection
-  )([]);
+  const plan = cadRootExpressionReferencePlan(
+    { name: "root" } as JsonValue,
+    {},
+    cadEntityContextMethodProjection,
+    cadObservedBasicReferenceSourcePlan,
+    methods
+  );
   const operation = "test.cad-root-expression-facet";
   return createCadRuntime({
     sourceRoot: root,
     methods: [
       {
         operation,
-        ...projection,
-        buildWrapper: () => createWrapper(methods),
+        roots: plan.roots,
+        conditions: plan.conditions,
+        definitions: plan.definitions,
+        sources: plan.sources,
+        typeCheckSources: plan.typeCheckSources,
+        buildWrapper: () => createWrapper(methods, plan.resolverSource),
       },
     ],
     detachTypeCheckSources: true,
@@ -176,6 +191,38 @@ const moduleSymbols = (source: string): readonly string[] => {
   return JSON.parse(result.stdout) as string[];
 };
 
+const assertMinimalRootExpressionPayload = (
+  payload: string,
+  methods: readonly CadRootExpressionMethod[]
+) => {
+  assert.deepEqual(moduleSymbols(payload), [
+    "CadContext",
+    "_cad_cast",
+    "re",
+    "_CAD_UNITLESS",
+    "math",
+    "_CadQueryContext",
+    "_cad_basic_reference_root",
+    "_cad_basic_reference_ref_root",
+    "_cad_basic_reference_data",
+    "_cad_basic_reference_resolver",
+    "_cad_root_expression_probe",
+  ]);
+  assert.deepEqual(classMethods(payload, "CadContext"), [
+    "__init__",
+    "assert_identity",
+    "ref",
+  ]);
+  assert.deepEqual(classMethods(payload, "_CadQueryContext"), [
+    "_expression",
+    ...(methods.includes("length") ? ["length"] : []),
+    ...(methods.includes("angle") ? ["angle"] : []),
+  ]);
+  assert.match(payload, /def _cad_basic_reference_resolver/);
+  assert.match(payload, /_cad_basic_reference_root\(ctx\)/);
+  assert.match(payload, /ctx\.ref\(entity\)/);
+};
+
 const createMutatedSourceRoot = (source: string): string => {
   const root = mkdtempSync(join(tmpdir(), "cad-root-expression-"));
   const context = join(root, contextSourcePath);
@@ -231,11 +278,26 @@ test("adds canonical length and angle methods only after exact root-plan proof",
     ({ symbol }) => symbol === "_CadQueryContext"
   );
   assert.deepEqual(rootContext?.members, ["length", "_expression", "angle"]);
+  const basicContext = root.sources.find(
+    ({ symbol }) => symbol === "CadContext"
+  );
+  assert.deepEqual(basicContext?.members, [
+    "__init__",
+    "assert_identity",
+    "ref",
+  ]);
+  assert.equal(
+    root.sources.some(
+      ({ symbol, members }) =>
+        symbol === "CadContext" && (members ?? []).includes("resolve")
+    ),
+    false
+  );
   assert.deepEqual(
     root.typeCheckSources.find(
       ({ symbol }) => symbol === "CadRootExpressionContext"
     )?.typingMembers,
-    ["assert_identity", "length", "angle"]
+    ["assert_identity", "ref", "length", "angle"]
   );
   const genericContextType = root.typeCheckSources.find(
     ({ id }) => id === "shared.entity-context.type-check.CadContext"
@@ -273,31 +335,13 @@ test("prepared root caller contains only the selected canonical expression closu
   const prepared = prepareRootExpression(["length", "angle"]);
   const payload = prepared.request.code;
 
-  assert.deepEqual(classMethods(payload, "CadContext"), [
-    "__init__",
-    "assert_identity",
-  ]);
-  assert.deepEqual(classMethods(payload, "_CadQueryContext"), [
-    "_expression",
-    "length",
-    "angle",
-  ]);
+  assertMinimalRootExpressionPayload(payload, ["length", "angle"]);
   for (const unnecessary of ["describe", "point"])
     assert.doesNotMatch(payload, new RegExp(`def ${unnecessary}\\(`));
-  const symbols = moduleSymbols(payload);
-  for (const unnecessary of [
-    "adsk",
-    "json",
-    "_cad_geometry",
-    "_cad_xyz",
-    "_cad_parameter_info",
-  ])
-    assert.equal(symbols.includes(unnecessary), false, unnecessary);
-  assert.match(payload, /def _cad_root_expression_probe/);
   assert.ok(prepared.typeCheckPrelude);
   assert.deepEqual(
     classMethods(prepared.typeCheckPrelude, "CadRootExpressionContext"),
-    ["assert_identity", "length", "angle"]
+    ["assert_identity", "ref", "length", "angle"]
   );
   await checkStrictAdmission(prepared);
 
@@ -312,6 +356,7 @@ test("each root capability remains independently minimal", async () => {
     ["angle", ["_expression", "angle"], "length"],
   ] as const) {
     const prepared = prepareRootExpression([method]);
+    assertMinimalRootExpressionPayload(prepared.request.code, [method]);
     assert.ok(prepared.typeCheckPrelude);
     assert.deepEqual(
       classMethods(prepared.request.code, "_CadQueryContext"),
@@ -323,7 +368,7 @@ test("each root capability remains independently minimal", async () => {
     );
     assert.deepEqual(
       classMethods(prepared.typeCheckPrelude ?? "", "CadRootExpressionContext"),
-      ["assert_identity", method]
+      ["assert_identity", "ref", method]
     );
     await checkStrictAdmission(prepared);
     const result = executeOracle(prepared.request.code);
