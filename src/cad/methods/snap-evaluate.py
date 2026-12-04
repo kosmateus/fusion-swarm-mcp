@@ -88,35 +88,6 @@ class _SnapEvaluateContext:
         return value
 
 
-def _snap_evaluate_pressure_string(value: str) -> float:
-    """String path of canonical fmcad _pressure_mpa at runtime d4d5b6d."""
-    if not value.strip():
-        raise ValueError(
-            "material modulus/yield require a unit-bearing pressure quantity"
-        )
-    match = re.match(
-        r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([A-Za-z0-9/_^]+)$",
-        value.strip(),
-    )
-    if not match:
-        raise ValueError("cannot parse pressure quantity: " + value)
-    number, unit = match.group(1), match.group(2)
-    table = {
-        "Pa": 1e-6,
-        "kPa": 1e-3,
-        "MPa": 1.0,
-        "GPa": 1e3,
-        "N/mm^2": 1.0,
-        "N/mm2": 1.0,
-        "N/m^2": 1e-6,
-        "psi": 0.006894757293168,
-        "ksi": 6.894757293168,
-    }
-    if unit not in table:
-        raise ValueError("unsupported pressure unit: " + unit)
-    return float(number) * table[unit]
-
-
 def _snap_evaluate_metrics(
     length: float,
     width: float,

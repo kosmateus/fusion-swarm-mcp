@@ -161,11 +161,10 @@ ${program}
     { encoding: "utf8" }
   );
 
-test("snap.evaluate source is an isolated pressure parser and beam evaluator", () => {
+test("snap.evaluate source is an isolated beam evaluator", () => {
   const result = runPython(`
 functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
 assert set(functions) == {
-    "_snap_evaluate_pressure_string",
     "_snap_evaluate_metrics",
     "_snap_evaluate_without_yield",
     "_snap_evaluate_with_yield",
@@ -177,8 +176,7 @@ assert {node.names[0].name for node in tree.body if isinstance(node, ast.Import)
     "adsk.core", "json", "math", "re"
 }
 assert "angle" not in source
-assert "yield_strength" not in ast.unparse(functions["_snap_evaluate_pressure_string"])
-assert "_snap_evaluate_pressure_number" not in source
+assert "_snap_evaluate_pressure_string" not in source
 without_yield = ast.unparse(functions["_snap_evaluate_without_yield"])
 assert "yield_strength" not in without_yield
 assert "safetyFactor" not in without_yield
@@ -232,7 +230,7 @@ except RuntimeError:
   assert.equal(result.status, 0, result.stderr);
 });
 
-test("snap.evaluate selects only the concrete pressure and yield branches", () => {
+test("snap.evaluate selects only the concrete yield branch", () => {
   const stringWithYield = methodRoots(
     snapData({
       modulus: "2.1 GPa",
@@ -242,16 +240,16 @@ test("snap.evaluate selects only the concrete pressure and yield branches", () =
       angle: "15 deg",
     })
   );
-  assert.ok(stringWithYield.includes("_snap_evaluate_pressure_string"));
   assert.ok(stringWithYield.includes("_snap_evaluate_with_yield"));
   assert.ok(!stringWithYield.includes("_snap_evaluate_without_yield"));
+  assert.ok(!stringWithYield.includes("_snap_evaluate_pressure_string"));
 
   const numericWithoutYield = methodRoots(
     snapData({ modulus: 2100, support: "cantilever" })
   );
-  assert.ok(!numericWithoutYield.includes("_snap_evaluate_pressure_string"));
   assert.ok(numericWithoutYield.includes("_snap_evaluate_without_yield"));
   assert.ok(!numericWithoutYield.includes("_snap_evaluate_with_yield"));
+  assert.ok(!numericWithoutYield.includes("_snap_evaluate_pressure_string"));
 });
 
 test("snap.evaluate wrapper preserves validation order and omits ignored inputs", () => {
@@ -266,19 +264,19 @@ test("snap.evaluate wrapper preserves validation order and omits ignored inputs"
   const dimensionGuard = withYield.indexOf(
     "if length <= 0 or width <= 0 or thickness <= 0 or deflection < 0:"
   );
-  const modulusParse = withYield.indexOf(
-    "modulus = _snap_evaluate_pressure_string"
+  const modulusValue = withYield.indexOf(
+    'modulus = float(_cad_document_cast("int | float", json.loads("2100")))'
   );
-  const yieldParse = withYield.indexOf(
-    "yield_strength = _snap_evaluate_pressure_string"
+  const yieldValue = withYield.indexOf(
+    'yield_strength = float(_cad_document_cast("int | float", json.loads("40")))'
   );
   const metricCalculation = withYield.indexOf(
     "metrics, strain, stress = _snap_evaluate_metrics"
   );
   assert.ok(dimensionGuard >= 0);
-  assert.ok(dimensionGuard < modulusParse);
-  assert.ok(modulusParse < yieldParse);
-  assert.ok(yieldParse < metricCalculation);
+  assert.ok(dimensionGuard < modulusValue);
+  assert.ok(modulusValue < yieldValue);
+  assert.ok(yieldValue < metricCalculation);
   assert.ok(!withYield.includes("angle"));
   assert.ok(!withYield.includes("ABS"));
   assert.ok(withYield.includes(", 192)"));
@@ -355,12 +353,12 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
       snapData({ modulus: "2.1 GPa", support: "cantilever" }),
       [
         "_SnapEvaluateContext",
-        "_snap_evaluate_pressure_string",
         "_snap_evaluate_metrics",
         "_snap_evaluate_without_yield",
         "_fastener_contract",
       ],
       [
+        "_snap_evaluate_pressure_string",
         "_snap_evaluate_with_yield",
         "_CadQueryContext",
         "_cad_basic_reference_ref_full",
@@ -376,12 +374,173 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_cad_document_target_identity",
         "_fastener_contract",
         "_snap_evaluate_metrics",
-        "_snap_evaluate_pressure_string",
         "_snap_evaluate_without_yield",
       ],
     ],
     [
       snapData({ modulus: 2100, support: "cantilever" }),
+      [
+        "_SnapEvaluateContext",
+        "_snap_evaluate_metrics",
+        "_snap_evaluate_without_yield",
+        "_fastener_contract",
+      ],
+      [
+        "_snap_evaluate_pressure_string",
+        "_snap_evaluate_with_yield",
+        "_CadQueryContext",
+        "_cad_basic_reference_ref_full",
+        "yield_strength",
+      ],
+      [
+        "_cad_document_design",
+        "_cad_document_pin_fields",
+        "_cad_document_target_identity",
+        "_fastener_contract",
+        "_snap_evaluate_metrics",
+        "_snap_evaluate_without_yield",
+      ],
+    ],
+    [
+      snapData({
+        modulus: 2100,
+        yieldStrength: 40,
+        support: "cantilever",
+      }),
+      [
+        "_SnapEvaluateContext",
+        "_snap_evaluate_metrics",
+        "_snap_evaluate_with_yield",
+        "_fastener_contract",
+      ],
+      [
+        "_snap_evaluate_pressure_string",
+        "_snap_evaluate_without_yield",
+        "_CadQueryContext",
+        "_cad_basic_reference_ref_full",
+      ],
+      [
+        "_cad_document_design",
+        "_cad_document_pin_fields",
+        "_cad_document_target_identity",
+        "_fastener_contract",
+        "_snap_evaluate_metrics",
+        "_snap_evaluate_with_yield",
+      ],
+    ],
+    [
+      snapData({
+        modulus: 2100,
+        deflection: "0.6 mm",
+        support: "cantilever",
+      }),
+      [
+        "_SnapEvaluateContext",
+        "_snap_evaluate_metrics",
+        "_snap_evaluate_without_yield",
+        "_fastener_contract",
+      ],
+      [
+        "_snap_evaluate_pressure_string",
+        "_snap_evaluate_with_yield",
+        "_CadQueryContext",
+        "_cad_basic_reference_ref_full",
+        "yield_strength",
+      ],
+      [
+        "_cad_document_design",
+        "_cad_document_pin_fields",
+        "_cad_document_target_identity",
+        "_fastener_contract",
+        "_snap_evaluate_metrics",
+        "_snap_evaluate_without_yield",
+      ],
+    ],
+    [
+      snapData({
+        modulus: 2100,
+        yieldStrength: 40,
+        deflection: "0.6 mm",
+        support: "cantilever",
+      }),
+      [
+        "_SnapEvaluateContext",
+        "_snap_evaluate_metrics",
+        "_snap_evaluate_with_yield",
+        "_fastener_contract",
+      ],
+      [
+        "_snap_evaluate_pressure_string",
+        "_snap_evaluate_without_yield",
+        "_CadQueryContext",
+        "_cad_basic_reference_ref_full",
+      ],
+      [
+        "_cad_document_design",
+        "_cad_document_pin_fields",
+        "_cad_document_target_identity",
+        "_fastener_contract",
+        "_snap_evaluate_metrics",
+        "_snap_evaluate_with_yield",
+      ],
+    ],
+    [
+      snapData({ modulus: 2100, support: "fixed-fixed" }),
+      [
+        "_SnapEvaluateContext",
+        "_snap_evaluate_metrics",
+        "_snap_evaluate_without_yield",
+        "_fastener_contract",
+      ],
+      [
+        "_snap_evaluate_pressure_string",
+        "_snap_evaluate_with_yield",
+        "_CadQueryContext",
+        "_cad_basic_reference_ref_full",
+        "yield_strength",
+      ],
+      [
+        "_cad_document_design",
+        "_cad_document_pin_fields",
+        "_cad_document_target_identity",
+        "_fastener_contract",
+        "_snap_evaluate_metrics",
+        "_snap_evaluate_without_yield",
+      ],
+    ],
+    [
+      snapData({
+        modulus: 2100,
+        yieldStrength: 40,
+        support: "fixed-fixed",
+      }),
+      [
+        "_SnapEvaluateContext",
+        "_snap_evaluate_metrics",
+        "_snap_evaluate_with_yield",
+        "_fastener_contract",
+      ],
+      [
+        "_snap_evaluate_pressure_string",
+        "_snap_evaluate_without_yield",
+        "_CadQueryContext",
+        "_cad_basic_reference_ref_full",
+      ],
+      [
+        "_cad_document_design",
+        "_cad_document_pin_fields",
+        "_cad_document_target_identity",
+        "_fastener_contract",
+        "_snap_evaluate_metrics",
+        "_snap_evaluate_with_yield",
+      ],
+    ],
+    [
+      snapData({
+        modulus: 2100,
+        deflection: "0.6 mm",
+        support: "fixed-fixed",
+      }),
       [
         "_SnapEvaluateContext",
         "_snap_evaluate_metrics",
@@ -445,12 +604,12 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
       }),
       [
         "_SnapEvaluateContext",
-        "_snap_evaluate_pressure_string",
         "_snap_evaluate_metrics",
         "_snap_evaluate_with_yield",
         "_fastener_contract",
       ],
       [
+        "_snap_evaluate_pressure_string",
         "_snap_evaluate_without_yield",
         "_CadQueryContext",
         "_cad_basic_reference_ref_full",
@@ -464,7 +623,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_cad_document_target_identity",
         "_fastener_contract",
         "_snap_evaluate_metrics",
-        "_snap_evaluate_pressure_string",
         "_snap_evaluate_with_yield",
       ],
     ],
@@ -477,12 +635,12 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
       }),
       [
         "_SnapEvaluateContext",
-        "_snap_evaluate_pressure_string",
         "_snap_evaluate_metrics",
         "_snap_evaluate_with_yield",
         "_fastener_contract",
       ],
       [
+        "_snap_evaluate_pressure_string",
         "_snap_evaluate_without_yield",
         "_CadQueryContext",
         "_cad_basic_reference_ref_full",
@@ -493,7 +651,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_cad_document_target_identity",
         "_fastener_contract",
         "_snap_evaluate_metrics",
-        "_snap_evaluate_pressure_string",
         "_snap_evaluate_with_yield",
       ],
     ],
@@ -560,10 +717,9 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
 test("snap.evaluate matches the frozen cantilever and fixed-fixed beam values", () => {
   const result = runPython(`
 metrics = namespace["_snap_evaluate_metrics"]
-parse = namespace["_snap_evaluate_pressure_string"]
 without_yield = namespace["_snap_evaluate_without_yield"]
 with_yield = namespace["_snap_evaluate_with_yield"]
-modulus = parse("2.1 GPa")
+modulus = 2100.0
 
 # Cantilever oracle: fmcad/tests/fastener_test.py::test_snap_evaluate_cantilever_beam.
 # Fixed-fixed values follow the declared 192 stiffness factor and same strain equation.
@@ -637,35 +793,43 @@ assert zero["checks"][0]["safetyFactor"] is None
   assert.equal(result.status, 0, result.stderr);
 });
 
-test("snap.evaluate parses every canonical pressure unit and rejects malformed values", () => {
-  const result = runPython(`
-parse = namespace["_snap_evaluate_pressure_string"]
-for expression, expected in (
-    ("1 Pa", 1e-6),
-    ("1 kPa", 1e-3),
-    ("1 MPa", 1.0),
-    ("1 GPa", 1e3),
-    ("1 N/mm^2", 1.0),
-    ("1 N/mm2", 1.0),
-    ("1 N/m^2", 1e-6),
-    ("1 psi", 0.006894757293168),
-    ("1 ksi", 6.894757293168),
-):
-    assert math.isclose(parse(expression), expected, rel_tol=1e-14), expression
+test("snap.evaluate normalizes canonical pressure units before emitting Python", () => {
+  const expected = [
+    ["1 Pa", 1e-6],
+    ["1 kPa", 1e-3],
+    ["1 MPa", 1],
+    ["1 GPa", 1e3],
+    ["1 N/mm^2", 1],
+    ["1 N/mm2", 1],
+    ["1 N/m^2", 1e-6],
+    ["1 psi", 0.006894757293168],
+    ["1 ksi", 6.894757293168],
+  ] as const;
+  for (const [expression, value] of expected) {
+    const wrapper = methodWrapper(snapData({ modulus: expression }));
+    const serialized = wrapper.match(
+      /^modulus = float\(_cad_document_cast\("int \| float", json\.loads\("([^"]+)"\)\)\)$/m
+    )?.[1];
+    assert.ok(serialized, expression);
+    assert.ok(
+      Math.abs(Number(serialized) - value) <= Math.abs(value) * 1e-14,
+      `${expression}: ${serialized}`
+    );
+    assert.ok(!wrapper.includes("_snap_evaluate_pressure_string"));
+  }
+});
 
-for expression, message in (
-    ("", "unit-bearing pressure"),
-    ("1 bar", "unsupported pressure unit"),
-    ("not pressure", "cannot parse pressure quantity"),
-    ("1 MPa extra", "cannot parse pressure quantity"),
-):
-    try:
-        parse(expression)
-    except ValueError as error:
-        assert message in str(error), (expression, str(error))
-    else:
-        raise AssertionError("Expected pressure parser failure for " + expression)
-
-`);
-  assert.equal(result.status, 0, result.stderr);
+test("snap.evaluate rejects malformed or unsupported pressure strings at preparation", () => {
+  for (const [expression, message] of [
+    ["", /unit-bearing pressure quantity/],
+    ["1 bar", /unsupported pressure unit: bar/],
+    ["not pressure", /cannot parse pressure quantity/],
+    ["1 MPa extra", /cannot parse pressure quantity/],
+    ["1e9999 MPa", /pressure quantity must be finite/],
+  ] as const) {
+    assert.throws(
+      () => methodWrapper(snapData({ modulus: expression })),
+      message
+    );
+  }
 });

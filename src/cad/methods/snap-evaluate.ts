@@ -18,18 +18,14 @@ import type { CadSourceDefinition, CadSourceReference } from "../types";
 const filename = "src/cad/methods/snap-evaluate.py";
 
 type JsonRecord = { readonly [key: string]: JsonValue };
-type PressureValue =
-  | { readonly kind: "number"; readonly value: number }
-  | { readonly kind: "string"; readonly value: string };
-
 interface SnapEvaluateInput {
   readonly length: JsonValue;
   readonly width: JsonValue;
   readonly thickness: JsonValue;
   readonly engagementDepth: JsonValue;
   readonly deflection?: JsonValue;
-  readonly modulus: PressureValue;
-  readonly yieldStrength?: PressureValue;
+  readonly modulus: number;
+  readonly yieldStrength?: number;
   readonly support: "cantilever" | "fixed-fixed";
 }
 
@@ -55,12 +51,42 @@ const modelFields = (
     );
 };
 
-const pressureValue = (value: JsonValue): PressureValue => {
-  if (typeof value === "string") return { kind: "string", value };
-  if (typeof value === "number") return { kind: "number", value };
-  throw new Error(
-    "material modulus/yield require a unit-bearing pressure quantity"
-  );
+const pressureValue = (value: JsonValue): number => {
+  if (typeof value === "number") return value;
+  if (typeof value !== "string")
+    throw new Error(
+      "material modulus/yield require a unit-bearing pressure quantity"
+    );
+  const expression = value.trim();
+  if (!expression)
+    throw new Error(
+      "material modulus/yield require a unit-bearing pressure quantity"
+    );
+  const match =
+    /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([A-Za-z0-9/_^]+)$/.exec(
+      expression
+    );
+  if (!match) throw new Error("cannot parse pressure quantity: " + expression);
+  const number = match[1]!;
+  const unit = match[2]!;
+  const factors: Readonly<Record<string, number>> = {
+    Pa: 1e-6,
+    kPa: 1e-3,
+    MPa: 1,
+    GPa: 1e3,
+    "N/mm^2": 1,
+    "N/mm2": 1,
+    "N/m^2": 1e-6,
+    psi: 0.006894757293168,
+    ksi: 6.894757293168,
+  };
+  const factor = factors[unit];
+  if (factor === undefined)
+    throw new Error("unsupported pressure unit: " + unit);
+  const pressure = Number(number) * factor;
+  if (!Number.isFinite(pressure))
+    throw new Error("pressure quantity must be finite");
+  return pressure;
 };
 
 const readInput = (data: JsonValue): SnapEvaluateInput => {
@@ -146,11 +172,6 @@ const snapDefinitions: readonly CadSourceDefinition[] = [
     dependencies: [],
   },
   {
-    symbol: "_snap_evaluate_pressure_string",
-    sourceId: "snap.evaluate.pressure-string",
-    dependencies: [{ symbol: "re" }],
-  },
-  {
     symbol: "_snap_evaluate_metrics",
     sourceId: "snap.evaluate.metrics",
     dependencies: [],
@@ -189,11 +210,6 @@ const snapSources: readonly CadSourceReference[] = [
   { id: "snap.evaluate.math", filename, symbol: "math", importName: "math" },
   { id: "snap.evaluate.re", filename, symbol: "re", importName: "re" },
   {
-    id: "snap.evaluate.pressure-string",
-    filename,
-    symbol: "_snap_evaluate_pressure_string",
-  },
-  {
     id: "snap.evaluate.metrics",
     filename,
     symbol: "_snap_evaluate_metrics",
@@ -222,10 +238,8 @@ const pythonJsonValue = (
 ): string =>
   `_cad_document_cast(${JSON.stringify(type)}, json.loads(${JSON.stringify(JSON.stringify(value))}))`;
 
-const pythonPressureValue = (value: PressureValue): string =>
-  value.kind === "string"
-    ? `_snap_evaluate_pressure_string(${pythonJsonValue(value.value, "str")})`
-    : `float(${pythonJsonValue(value.value, "int | float")})`;
+const pythonPressureValue = (value: number): string =>
+  `float(${pythonJsonValue(value, "int | float")})`;
 
 const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
   const input = readInput(data);
@@ -282,10 +296,6 @@ export const cadMethod: CadMethodModule = {
       "_fastener_contract",
       "_SnapEvaluateContext",
       "_snap_evaluate_metrics",
-      ...(values.modulus.kind === "string" ||
-      values.yieldStrength?.kind === "string"
-        ? ["_snap_evaluate_pressure_string"]
-        : []),
       ...(values.yieldStrength === undefined
         ? ["_snap_evaluate_without_yield"]
         : ["_snap_evaluate_with_yield"]),
