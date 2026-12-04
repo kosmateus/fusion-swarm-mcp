@@ -14,16 +14,68 @@ export const modules = [
   "sim.py",
   "volume.py",
 ] as const;
-export const generator = "fmcad-annotated-copy-v1";
-export const overlay = "point3d-nullable-v1";
+export const generator = "fmcad-annotated-copy-v2";
+export const overlay = "point3d-joint-contracts-v2";
 export const authorization =
   "user-authorized-2026-10-24; Autodesk rights unverified; not legal clearance";
+export const overlayClaims = [
+  {
+    id: "joint-directions-literals",
+    upstreamPath: `${prefix}fusion.py`,
+    documentation: [
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_JointDirections.htm",
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_Joint_setAsRevoluteJointMotion.htm",
+    ],
+    facts:
+      "The pinned Python definition exposes JointDirections constants as 0, 1, 2, and 3 while motion setters annotate their arguments as JointDirections; Autodesk documents the same four enumerator values and the setter parameter as JointDirections.",
+    correction:
+      "Model the Python-visible constants and setter arguments as Literal[0, 1, 2, 3], with each named constant retaining its individual literal value.",
+  },
+  {
+    id: "rigid-asbuilt-null-geometry",
+    upstreamPath: `${prefix}fusion.py`,
+    documentation: [
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_AsBuiltJoints_createInput.htm",
+    ],
+    facts:
+      "The pinned signature annotates AsBuiltJoints.createInput.geometry as JointGeometry, while its docstring and Autodesk's method documentation say rigid joints require null geometry.",
+    correction: "Annotate the geometry parameter as JointGeometry | None.",
+  },
+] as const;
+export const overlayCorrections = {
+  version: overlay,
+  rules: [
+    {
+      id: "point3d-create-nullable",
+      sourceSignature:
+        "def create(x: float = 0.0, y: float = 0.0, z: float = 0.0) -> Point3D:",
+      correctedSignature:
+        "def create(x: float = 0.0, y: float = 0.0, z: float = 0.0) -> Point3D | None:",
+      matches: 1,
+    },
+    {
+      id: "joint-directions-literals",
+      values: [0, 1, 2, 3],
+      parameterType: "Literal[0, 1, 2, 3]",
+      setterSignatures: 24,
+      enumArguments: 32,
+    },
+    {
+      id: "rigid-asbuilt-null-geometry",
+      sourceParameterType: "JointGeometry",
+      correctedParameterType: "JointGeometry | None",
+      matches: 1,
+    },
+  ],
+} as const;
 const licenseHash =
   "e9ca54e95f2f1d0782c1b2d54d4b3fad8fec890c05b3549f0a74452246d34f34";
 const licenseSection =
   "This repository is licensed under Creative Commons Attribution-NonCommercial-ShareAlike 3.0 Unported (CC BY-NC-SA 3.0). See the `LICENSE` file for the full text.";
 export const sha256 = (data: Uint8Array | string): string =>
   createHash("sha256").update(data).digest("hex");
+const overlayEvidenceHash = sha256(JSON.stringify(overlayClaims));
+const correctionHash = sha256(JSON.stringify(overlayCorrections));
 export interface Policy {
   licenseHash: string;
   licenseSection: string;
@@ -107,20 +159,32 @@ const safePath = (name: string): boolean => {
   );
 };
 export interface Manifest {
-  schema: 1;
+  schema: 2;
   repository: string;
   commit: string;
   apiRelease: string;
   generator: string;
   overlay: string;
+  correctionHash: string;
   checker: string;
   authorization: string;
   license: Policy;
   source: Record<string, { sha256: string; gitBlob: string; bytes: number }>;
   files: Record<string, string>;
+  overlayEvidence: Record<string, unknown>;
   limitations: string[];
 }
-const applyOverlay = (source: string): string => {
+const replaceOnce = (
+  source: string,
+  before: string,
+  after: string,
+  label: string
+): string => {
+  if (source.split(before).length !== 2)
+    throw new Error(`Overlay conflict: review ${label}`);
+  return source.replace(before, after);
+};
+const applyCoreOverlay = (source: string): string => {
   const start = source.indexOf("class Point3D(Base):");
   const end = source.indexOf("\nclass ", start + 1);
   if (start < 0) throw new Error("Overlay conflict: missing Point3D");
@@ -134,14 +198,79 @@ const applyOverlay = (source: string): string => {
     )
   )
     throw new Error("Overlay conflict: review Point3D.create");
-  return (
-    source.slice(0, start) +
-    section.replace(
-      signature,
-      signature.replace("-> Point3D:", "-> Point3D | None:")
-    ) +
-    (end < 0 ? "" : source.slice(end))
+  const updated = replaceOnce(
+    section,
+    signature,
+    signature.replace("-> Point3D:", "-> Point3D | None:"),
+    "Point3D.create"
   );
+  return source.slice(0, start) + updated + (end < 0 ? "" : source.slice(end));
+};
+const applyFusionOverlay = (source: string): string => {
+  if (
+    source.includes("from typing import Literal") ||
+    source.includes("JointDirection = Literal")
+  )
+    throw new Error(
+      "Overlay conflict: JointDirections overlay already applied"
+    );
+  let updated = replaceOnce(
+    source,
+    "from collections.abc import Iterator\n",
+    "from collections.abc import Iterator\nfrom typing import Literal\n",
+    "JointDirections Literal import"
+  );
+  updated = replaceOnce(
+    updated,
+    "class JointDirections():",
+    "JointDirection = Literal[0, 1, 2, 3]\n\nclass JointDirections():",
+    "JointDirections literal alias"
+  );
+  const enumStart = updated.indexOf("class JointDirections():");
+  const enumEnd = updated.indexOf("\nclass ", enumStart + 1);
+  if (enumStart < 0 || enumEnd < 0)
+    throw new Error("Overlay conflict: missing JointDirections enum");
+  let enumBlock = updated.slice(enumStart, enumEnd);
+  for (const [name, value] of [
+    ["XAxisJointDirection", 0],
+    ["YAxisJointDirection", 1],
+    ["ZAxisJointDirection", 2],
+    ["CustomJointDirection", 3],
+  ] as const)
+    enumBlock = replaceOnce(
+      enumBlock,
+      `    ${name} = ${value}`,
+      `    ${name}: Literal[${value}] = ${value}`,
+      `JointDirections.${name}`
+    );
+  updated = updated.slice(0, enumStart) + enumBlock + updated.slice(enumEnd);
+  let setterCount = 0;
+  let argumentCount = 0;
+  updated = updated.replace(
+    /^ {4}def setAs(?:Revolute|Slider|Cylindrical|PinSlot|Planar|Ball)JointMotion\([^\n]*$/gm,
+    (line) => {
+      setterCount++;
+      argumentCount += line.split(": JointDirections").length - 1;
+      return line.replaceAll(": JointDirections", ": JointDirection");
+    }
+  );
+  if (setterCount !== 24 || argumentCount !== 32)
+    throw new Error(
+      "Overlay conflict: expected 24 JointDirections setters and 32 enum arguments"
+    );
+  updated = replaceOnce(
+    updated,
+    "def createInput(self, occurrenceOne: Occurrence, occurrenceTwo: Occurrence, geometry: JointGeometry) -> AsBuiltJointInput:",
+    "def createInput(self, occurrenceOne: Occurrence, occurrenceTwo: Occurrence, geometry: JointGeometry | None) -> AsBuiltJointInput:",
+    "AsBuiltJoints.createInput geometry"
+  );
+  if (
+    !updated.includes(
+      "geometry : Specifies the geometry of where the joint will be positioned. If the as-built joint is\n        a rigid joint, this argument should be null because no geometry is needed."
+    )
+  )
+    throw new Error("Overlay conflict: review AsBuiltJoints.createInput docs");
+  return updated;
 };
 const regular = async (file: string): Promise<Buffer> => {
   const stat = await fs.lstat(file);
@@ -172,18 +301,37 @@ export const verifyCache = async (
   if (sha256(raw) !== current["snapshot"])
     throw new Error("Cache manifest hash mismatch");
   const value = json(raw);
+  const source = object(value["source"]);
+  const fusionSource = object(source[`${prefix}fusion.py`]);
+  const overlayEvidence = {
+    digest: overlayEvidenceHash,
+    claims: overlayClaims,
+    upstreamFusion: {
+      path: `${prefix}fusion.py`,
+      sha256: fusionSource["sha256"],
+      gitBlob: fusionSource["gitBlob"],
+      bytes: fusionSource["bytes"],
+    },
+  };
   if (
-    value["schema"] !== 1 ||
+    value["schema"] !== 2 ||
     value["repository"] !== repository ||
     value["generator"] !== generator ||
     value["overlay"] !== overlay ||
+    value["correctionHash"] !== correctionHash ||
     value["authorization"] !== authorization ||
     value["checker"] !== "annotated-python; checker supplied separately" ||
     typeof value["commit"] !== "string" ||
     !/^[a-f0-9]{40}$/.test(value["commit"]) ||
-    JSON.stringify(value["license"]) !== JSON.stringify(expected)
+    JSON.stringify(value["license"]) !== JSON.stringify(expected) ||
+    typeof fusionSource["sha256"] !== "string" ||
+    !/^[a-f0-9]{64}$/.test(fusionSource["sha256"]) ||
+    typeof fusionSource["gitBlob"] !== "string" ||
+    !/^[a-f0-9]{40}$/.test(fusionSource["gitBlob"]) ||
+    !Number.isSafeInteger(fusionSource["bytes"]) ||
+    JSON.stringify(value["overlayEvidence"]) !== JSON.stringify(overlayEvidence)
   )
-    throw new Error("Cache policy/generator mismatch");
+    throw new Error("Cache policy/generator/provenance mismatch");
   const files = object(value["files"]);
   const names = [
     ...modules.map((n) => `adsk/${n}`),
@@ -317,20 +465,23 @@ export const refresh = async (
   for (const name of modules)
     outputs[`adsk/${name}`] =
       name === "core.py"
-        ? Buffer.from(applyOverlay(text(get(prefix + name))))
-        : get(prefix + name);
+        ? Buffer.from(applyCoreOverlay(text(get(prefix + name))))
+        : name === "fusion.py"
+          ? Buffer.from(applyFusionOverlay(text(get(prefix + name))))
+          : get(prefix + name);
   outputs["LICENSE.upstream"] = get("LICENSE");
   outputs["README.upstream.md"] = get("README.md");
   outputs["NOTICES.md"] = Buffer.from(
-    `# Autodesk Fusion API definitions\n\nSource: https://github.com/${repository}/tree/${head}\nAPI label: ${release} (not installed-version compatibility).\n\nOfficial Autodesk-origin annotated editor definitions; not SDK implementations.\nRetained upstream LICENSE and README govern third-party material; fmcad's MIT license does not relicense it. Observed terms include CC BY-NC-SA 3.0 and appended Patrick Rainsberry MIT text of unresolved scope.\n\nDistribution decision: ${authorization}.\nNo Autodesk grant or legal clearance is asserted.\n\nModification: Point3D.create return annotated nullable per its upstream documentation; no other API invented. sim.py has no API declarations and is not complete simulation coverage. Never import these files for SDK execution.\n`
+    `# Autodesk Fusion API definitions\n\nSource: https://github.com/${repository}/tree/${head}\nAPI label: ${release} (not installed-version compatibility).\n\nOfficial Autodesk-origin annotated editor definitions; not SDK implementations.\nRetained upstream LICENSE and README govern third-party material; fmcad's MIT license does not relicense it. Observed terms include CC BY-NC-SA 3.0 and appended Patrick Rainsberry MIT text of unresolved scope.\n\nDistribution decision: ${authorization}.\nNo Autodesk grant or legal clearance is asserted.\n\nModification: Point3D.create return annotated nullable per its upstream documentation. JointDirections values and setter arguments use documented integer literals; rigid AsBuiltJoints.createInput geometry is nullable per Autodesk documentation. The manifest separates upstream source hashes from the correction hash and records supporting documentation URLs. No live SDK probe is included. sim.py has no API declarations and is not complete simulation coverage. Never import these files for SDK execution.\n`
   );
   const manifest: Manifest = {
-    schema: 1,
+    schema: 2,
     repository,
     commit: head,
     apiRelease: release,
     generator,
     overlay,
+    correctionHash,
     checker: "annotated-python; checker supplied separately",
     authorization,
     license: expected,
@@ -340,16 +491,25 @@ export const refresh = async (
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .map(([n, b]) => [n, sha256(b)])
     ),
+    overlayEvidence: {
+      digest: overlayEvidenceHash,
+      claims: overlayClaims,
+      upstreamFusion: {
+        path: `${prefix}fusion.py`,
+        ...hashes[`${prefix}fusion.py`]!,
+      },
+    },
     limitations: [
       "sim.py contains no declarations",
       "API release label is not installed Fusion compatibility",
+      "JointDirections Python runtime representation was not probed; integer literals are based on the pinned definition and Autodesk documentation",
     ],
   };
   const serialized = Buffer.from(JSON.stringify(manifest, null, 2) + "\n");
   const id = sha256(serialized);
   if (id !== lock.snapshot)
     throw new Error(
-      "Pinned API snapshot differs; existing cache was not replaced"
+      `Pinned API snapshot differs: expected ${lock.snapshot}, got ${id}; existing cache was not replaced`
     );
   await fs.mkdir(root, { recursive: true });
   await directory(root);
