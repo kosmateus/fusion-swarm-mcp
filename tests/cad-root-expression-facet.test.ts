@@ -12,7 +12,6 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { createCadRuntime } from "../src/cad";
-import { cadObservedBasicReferenceSourcePlan } from "../src/cad/basic-reference-plan";
 import type { JsonValue } from "../src/contracts";
 import {
   cadEntityContextMethodProjection,
@@ -31,15 +30,11 @@ const sourceRoot = resolve(__dirname, "../..");
 const contextSourcePath = "src/cad/methods/shared/entity-context.py";
 const facetSourcePath = "src/cad/methods/shared/root-expression-facet.py";
 const contextSource = readFileSync(join(sourceRoot, contextSourcePath), "utf8");
-const createWrapper = (
-  methods: readonly CadRootExpressionMethod[],
-  resolverSource: string
-): string => {
+const createWrapper = (methods: readonly CadRootExpressionMethod[]): string => {
   const expressions = methods
     .map((method) => `ctx.${method}(${method}_expression)`)
     .join(", ");
   return [
-    resolverSource,
     `def _cad_root_expression_probe(doc: "adsk.core.Document",`,
     `                                  design: "adsk.fusion.Design",`,
     ...methods.map(
@@ -47,10 +42,10 @@ const createWrapper = (
         `                                  ${method}_expression: object,`
     ),
     `                                  ) -> 'tuple[${[...methods.map(() => "float"), "JsonRecord"].join(", ")}]':`,
-    `    runtime_ctx = _CadQueryContext(doc, design, _cad_basic_reference_resolver, _cad_basic_reference_ref_root)`,
+    `    runtime_ctx = _CadQueryContext(doc, design, _cad_basic_reference_ref_root)`,
     '    ctx: "CadRootExpressionContext" = runtime_ctx',
     "    ctx.assert_identity()",
-    "    entity = _cad_basic_reference_resolver(runtime_ctx, {'name': 'root'}, None)",
+    "    entity = _cad_basic_reference_root(runtime_ctx)",
     `    result = (${expressions}, ctx.ref(entity))`,
     "    ctx.assert_identity()",
     "    return result",
@@ -82,17 +77,28 @@ const basicReferencePlanner: CadBasicReferencePlanner<
   _expectedKind,
   includeSerializer
 ) => {
-  const isRoot =
-    isRecord(reference) &&
-    reference["name"] === "root" &&
-    !Object.hasOwn(reference, "component") &&
-    !Object.hasOwn(reference, "occurrence");
   const projection = projectContext(
     ["resolve", ...(includeSerializer ? ["ref"] : [])],
     contextBindings
   );
+  const isRoot =
+    isRecord(reference) &&
+    reference["name"] === "root" &&
+    Object.keys(reference).every((key) => key === "name" || key === "kind") &&
+    (reference["kind"] === undefined || reference["kind"] === "component");
+  const rootProjection =
+    isRoot && includeSerializer
+      ? {
+          ...projection,
+          roots: [
+            ...projection.roots,
+            "_cad_basic_reference_root",
+            "_cad_basic_reference_ref_root",
+          ],
+        }
+      : projection;
   return {
-    ...projection,
+    ...rootProjection,
     branches: [isRoot ? "root" : "name:Widget"],
     ...(includeSerializer
       ? {
@@ -112,7 +118,7 @@ const prepareRootExpression = (
     { name: "root" } as JsonValue,
     {},
     cadEntityContextMethodProjection,
-    cadObservedBasicReferenceSourcePlan,
+    basicReferencePlanner,
     methods
   );
   const operation = "test.cad-root-expression-facet";
@@ -126,7 +132,7 @@ const prepareRootExpression = (
         definitions: plan.definitions,
         sources: plan.sources,
         typeCheckSources: plan.typeCheckSources,
-        buildWrapper: () => createWrapper(methods, plan.resolverSource),
+        buildWrapper: () => createWrapper(methods),
       },
     ],
     detachTypeCheckSources: true,
@@ -300,8 +306,6 @@ const assertMinimalRootExpressionPayload = (
     "_CadQueryContext",
     "_cad_basic_reference_root",
     "_cad_basic_reference_ref_root",
-    "_cad_basic_reference_data",
-    "_cad_basic_reference_resolver",
     "_cad_root_expression_probe",
   ]);
   assert.deepEqual(classMethods(payload, "CadContext"), [
@@ -310,8 +314,11 @@ const assertMinimalRootExpressionPayload = (
     "ref",
   ]);
   assertMinimalExpressionMethodProjection(payload, methods);
-  assert.match(payload, /def _cad_basic_reference_resolver/);
-  assert.match(payload, /_cad_basic_reference_root\(ctx\)/);
+  assert.doesNotMatch(
+    payload,
+    /basic_reference_resolver|_cad_basic_reference_data/
+  );
+  assert.match(payload, /return ctx\.root/);
   assert.match(payload, /ctx\.ref\(entity\)/);
 };
 
