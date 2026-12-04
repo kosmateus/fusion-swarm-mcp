@@ -474,6 +474,121 @@ test("root component stages accepted shape observation before guarded execution"
   );
 });
 
+test("named components use only the physical component enumeration and snapshot", async () => {
+  const planner = plannerFor();
+  const name = "Bracket";
+  const root = rootFor({ ref: { kind: "component", name } });
+  const aliasStep = planner.next(root, []);
+  assert.equal(aliasStep.kind, "observe");
+  assert.match(aliasStep.prepared.request.code, /_cad_alias_snapshot/);
+  assert.doesNotMatch(
+    aliasStep.prepared.request.code,
+    /_cad_entities_component|_cad_entity_component_box_snapshot/
+  );
+  await qualifyPayload(planner, aliasStep);
+
+  const execution = planner.next(root, [aliasResult({ [name]: null })]);
+  assert.equal(execution.kind, "execute");
+  const { code, native } = await qualifyPayload(planner, execution);
+  assert.match(code, /_cad_entities_component/);
+  assert.match(code, /_cad_entity_component_box_snapshot/);
+  assert.match(code, /candidate\.name == "Bracket"/);
+  assert.match(code, /component\.name != "Bracket"/);
+  assert.doesNotMatch(
+    code,
+    /_entity_inspect_component_shape|_cad_entity_native_body_snapshot|_cad_entity_native_edge_snapshot|_cad_entity_native_occurrence_snapshot|_cad_parameter_info|_cad_geometry|_CadQueryContext|_cad_entities_occurrence|_cad_entities_edge/
+  );
+  assert.match(native.code, /_cad_entity_component_box_snapshot/);
+  assert.deepEqual(
+    executePayload(
+      code,
+      `
+import sys, types
+adsk = types.ModuleType("adsk")
+core = types.ModuleType("adsk.core")
+fusion = types.ModuleType("adsk.fusion")
+class Design:
+    @staticmethod
+    def cast(value):
+        return value
+fusion.Design = Design
+adsk.core = core
+adsk.fusion = fusion
+sys.modules["adsk"] = adsk
+sys.modules["adsk.core"] = core
+sys.modules["adsk.fusion"] = fusion
+class Collection:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+    def item(self, index):
+        return self.values[index]
+class Attributes:
+    def itemByName(self, _group, _name):
+        return None
+class Bounds:
+    objectType = "adsk::core::BoundingBox3D"
+    minPoint = types.SimpleNamespace(x=0.0, y=1.0, z=2.0)
+    maxPoint = types.SimpleNamespace(x=3.0, y=4.0, z=5.0)
+component = types.SimpleNamespace(
+    objectType="adsk::fusion::Component",
+    entityToken="component-token",
+    name="Bracket",
+    isValid=True,
+    boundingBox=Bounds(),
+)
+root = types.SimpleNamespace(attributes=Attributes())
+class ProductCollection:
+    def __init__(self, design):
+        self.design = design
+    def itemByProductType(self, _product_type):
+        return self.design
+class Document:
+    name = "Offline entity.inspect fixture"
+    creationId = "entity-inspect-planner-fixture"
+    isValid = True
+design = types.SimpleNamespace(
+    rootComponent=root,
+    allComponents=Collection([component]),
+    parentDocument=None,
+)
+doc = Document()
+doc.products = ProductCollection(design)
+design.parentDocument = doc
+__swarm_document__ = doc
+`
+    ),
+    {
+      token: "component-token",
+      kind: "component",
+      name: "Bracket",
+      objectType: "adsk::fusion::Component",
+      isValid: true,
+      boundingBox: {
+        min: [0, 1, 2],
+        max: [3, 4, 5],
+        units: "cm",
+      },
+    }
+  );
+  assert.throws(
+    () =>
+      planner.next(root, [
+        aliasResult({ [name]: JSON.stringify({ name: "Other" }) }),
+      ]),
+    /observed absent alias/
+  );
+  assert.throws(
+    () =>
+      planner.next(root, [
+        aliasResult({
+          [name]: JSON.stringify({ query: { kind: "component" } }),
+        }),
+      ]),
+    /unqualified query reference/
+  );
+});
+
 test("body profile observes nested raw aliases then selects only native snapshot sources", async () => {
   const planner = plannerFor();
   const root = rootFor({
@@ -930,14 +1045,184 @@ test("token-pinned native edges select one qualified curve serializer from guard
   );
 });
 
+test("path-pinned occurrences select only the canonical occurrence snapshot", async () => {
+  const planner = plannerFor();
+  const name = "Assembly:1/Part:1";
+  const root = rootFor({ ref: { kind: "occurrence", name } });
+  assert.throws(
+    () =>
+      planner.next(
+        rootFor({ ref: { kind: "occurrence", token: "occ-token" } }),
+        []
+      ),
+    /named occurrence reference/
+  );
+
+  const aliasStep = planner.next(root, []);
+  assert.equal(aliasStep.kind, "observe");
+  assert.match(aliasStep.prepared.request.code, /_cad_alias_snapshot/);
+  assert.doesNotMatch(
+    aliasStep.prepared.request.code,
+    /_cad_entities_occurrence|_cad_entity_native_occurrence_snapshot/
+  );
+  await qualifyPayload(planner, aliasStep);
+
+  const execution = planner.next(root, [aliasResult({ [name]: null })]);
+  assert.equal(execution.kind, "execute");
+  const { code, native } = await qualifyPayload(planner, execution);
+  assert.match(code, /_cad_entities_occurrence/);
+  assert.match(code, /_cad_entity_native_occurrence_snapshot/);
+  assert.match(code, /candidate\.fullPathName == "Assembly:1\/Part:1"/);
+  assert.match(
+    code,
+    /occurrence\.name != "Assembly:1\/Part:1" and occurrence\.fullPathName != "Assembly:1\/Part:1"/
+  );
+  assert.doesNotMatch(
+    code,
+    /_CadQueryContext|_cad_entity_native_body_snapshot|_cad_entity_native_edge_snapshot|_cad_entity_arc_geometry_snapshot|_cad_parameter_info|_cad_geometry|_cad_entities_edge|_cad_entities_face/
+  );
+  assert.match(native.code, /_cad_entity_native_occurrence_snapshot/);
+  const occurrenceFixture = `
+import sys, types
+adsk = types.ModuleType("adsk")
+core = types.ModuleType("adsk.core")
+fusion = types.ModuleType("adsk.fusion")
+class Design:
+    @staticmethod
+    def cast(value):
+        return value
+fusion.Design = Design
+adsk.core = core
+adsk.fusion = fusion
+sys.modules["adsk"] = adsk
+sys.modules["adsk.core"] = core
+sys.modules["adsk.fusion"] = fusion
+class Collection:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+    def item(self, index):
+        return self.values[index]
+class Attributes:
+    def itemByName(self, _group, _name):
+        return None
+class Bounds:
+    objectType = "adsk::core::BoundingBox3D"
+    minPoint = types.SimpleNamespace(x=0.0, y=1.0, z=2.0)
+    maxPoint = types.SimpleNamespace(x=3.0, y=4.0, z=5.0)
+class Matrix:
+    objectType = "adsk::core::Matrix3D"
+    def asArray(self):
+        return [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+occurrence = types.SimpleNamespace(
+    objectType="adsk::fusion::Occurrence",
+    entityToken="occurrence-token",
+    name="Part:1",
+    fullPathName="Assembly:1/Part:1",
+    isValid=True,
+    isVisible=True,
+    boundingBox=Bounds(),
+    transform2=Matrix(),
+)
+root = types.SimpleNamespace(
+    attributes=Attributes(),
+    allOccurrences=Collection([occurrence]),
+)
+class ProductCollection:
+    def __init__(self, design):
+        self.design = design
+    def itemByProductType(self, _product_type):
+        return self.design
+class Document:
+    name = "Offline entity.inspect fixture"
+    creationId = "entity-inspect-planner-fixture"
+    isValid = True
+design = types.SimpleNamespace(rootComponent=root, parentDocument=None)
+doc = Document()
+doc.products = ProductCollection(design)
+design.parentDocument = doc
+__swarm_document__ = doc
+`;
+  const occurrenceExpected = {
+    token: "occurrence-token",
+    kind: "occurrence",
+    name: "Part:1",
+    path: "Assembly:1/Part:1",
+    objectType: "adsk::fusion::Occurrence",
+    isValid: true,
+    isVisible: true,
+    boundingBox: {
+      min: [0, 1, 2],
+      max: [3, 4, 5],
+      units: "cm",
+    },
+    transform: {
+      type: "Matrix3D",
+      matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    },
+  };
+  assert.deepEqual(executePayload(code, occurrenceFixture), occurrenceExpected);
+
+  const shortNamePlanner = plannerFor();
+  const shortName = "Part:1";
+  const shortNameRoot = rootFor({
+    ref: { kind: "occurrence", name: shortName },
+  });
+  const shortAliasStep = shortNamePlanner.next(shortNameRoot, []);
+  assert.equal(shortAliasStep.kind, "observe");
+  await qualifyPayload(shortNamePlanner, shortAliasStep);
+  const shortExecution = shortNamePlanner.next(shortNameRoot, [
+    aliasResult({ [shortName]: null }),
+  ]);
+  assert.equal(shortExecution.kind, "execute");
+  const { code: shortCode } = await qualifyPayload(
+    shortNamePlanner,
+    shortExecution
+  );
+  assert.match(shortCode, /candidate\.name == "Part:1"/);
+  assert.match(
+    shortCode,
+    /occurrence\.name != "Part:1" and occurrence\.fullPathName != "Part:1"/
+  );
+  assert.deepEqual(
+    executePayload(shortCode, occurrenceFixture),
+    occurrenceExpected
+  );
+  assert.throws(
+    () =>
+      planner.next(root, [
+        aliasResult({ [name]: JSON.stringify({ name: "Other" }) }),
+      ]),
+    /observed absent alias/
+  );
+  assert.throws(
+    () =>
+      planner.next(root, [
+        aliasResult({
+          [name]: JSON.stringify({ query: { kind: "occurrence" } }),
+        }),
+      ]),
+    /unqualified query reference/
+  );
+  assert.throws(
+    () =>
+      planner.next(root, [
+        aliasResult({ [name]: null }),
+        aliasResult({ unused: null }),
+      ]),
+    /unexpected observed suffix/
+  );
+});
+
 test("unsupported inputs, query aliases, stale shapes, and extra suffixes fail closed", () => {
   const planner = plannerFor();
   for (const data of [
-    { ref: { kind: "component", name: "Part" } },
+    { ref: { kind: "component", token: "component-token" } },
     { ref: { kind: "body", token: "token", extra: true } },
     { ref: { kind: "body", name: "Block" }, frame: "root" },
     { ref: { kind: "body", name: "Block" }, schemaVersion: 1 },
     { ref: { query: { kind: "body", name: "Block" } } },
+    { ref: { kind: "occurrence", name: "Assembly:1/Part:1" }, frame: "root" },
   ] satisfies readonly JsonValue[]) {
     assert.throws(() => planner.next(rootFor(data), []));
   }
@@ -1108,7 +1393,7 @@ test("public observed children pass strict admission without client typing conte
   }
 });
 
-test("public cad-submit advances body, parameter, and edge profiles through exact admitted children", async (t) => {
+test("public cad-submit advances body, parameter, edge, occurrence, and component profiles through exact admitted children", async (t) => {
   const methods = loadPackagedCadMethodModules();
   const journal = new Map<string, JsonValue>();
   const requests: ExecuteRequest[] = [];
@@ -1596,4 +1881,151 @@ __swarm_document__ = doc
   assert.equal(edgeFinished.requestId, edgePublicId);
   assert.equal(edgeFinished.state, "succeeded");
   assert.equal(requests.length, 6);
+
+  const occurrenceName = "Assembly:1/Part:1";
+  const occurrenceInput: OperationRequest = {
+    requestId: "entity-inspect-occurrence-request",
+    operation: "entity.inspect",
+    data: { ref: { kind: "occurrence", name: occurrenceName } },
+    document,
+  };
+  const occurrencePublicId = hostOperationRequestId(
+    clientId,
+    occurrenceInput.requestId
+  );
+  const occurrenceObservation = await publicClient.submitOperation(
+    clientId,
+    occurrenceInput
+  );
+  assert.equal(occurrenceObservation.requestId, occurrencePublicId);
+  assert.equal(occurrenceObservation.state, "queued");
+  assert.equal(requests.length, 7);
+  jobs.set(key(clientId, requests[6]!.requestId), {
+    ...jobs.get(key(clientId, requests[6]!.requestId))!,
+    state: "succeeded",
+    result: {
+      stdout: JSON.stringify({
+        version: 1,
+        document,
+        aliases: { [occurrenceName]: null },
+      }),
+      stderr: "",
+      returnValue: null,
+    },
+  });
+  const occurrenceSubmitted = await publicClient.get(
+    clientId,
+    occurrencePublicId
+  );
+  assert.equal(occurrenceSubmitted.requestId, occurrencePublicId);
+  assert.equal(occurrenceSubmitted.state, "queued");
+  assert.equal(requests.length, 8);
+  const occurrenceExecution = requests[7]!;
+  const occurrenceNative = preparePinnedPython(
+    occurrenceExecution.code,
+    occurrenceExecution.document,
+    occurrenceExecution.resultMode,
+    occurrenceExecution.activateDocument,
+    occurrenceExecution.documentBinding,
+    []
+  );
+  assert.equal(
+    occurrenceNative.sourceHash,
+    createHash("sha256").update(occurrenceExecution.code, "utf8").digest("hex")
+  );
+  assert.equal(
+    occurrenceNative.wireHash,
+    createHash("sha256").update(occurrenceNative.code, "utf8").digest("hex")
+  );
+  assert.match(occurrenceExecution.code, /_cad_entities_occurrence/);
+  assert.match(
+    occurrenceExecution.code,
+    /_cad_entity_native_occurrence_snapshot/
+  );
+  assert.doesNotMatch(
+    occurrenceExecution.code,
+    /_CadQueryContext|_cad_entity_native_body_snapshot|_cad_entity_native_edge_snapshot|_cad_entity_arc_geometry_snapshot|_cad_parameter_info|_cad_geometry|_cad_entities_edge|_cad_entities_face/
+  );
+  jobs.set(key(clientId, occurrenceExecution.requestId), {
+    ...jobs.get(key(clientId, occurrenceExecution.requestId))!,
+    state: "succeeded",
+    result: { stdout: "complete", stderr: "", returnValue: null },
+  });
+  const occurrenceFinished = await publicClient.get(
+    clientId,
+    occurrencePublicId
+  );
+  assert.equal(occurrenceFinished.requestId, occurrencePublicId);
+  assert.equal(occurrenceFinished.state, "succeeded");
+  assert.equal(requests.length, 8);
+
+  const componentInput: OperationRequest = {
+    requestId: "entity-inspect-component-request",
+    operation: "entity.inspect",
+    data: { ref: { kind: "component", name: "Bracket" } },
+    document,
+  };
+  const componentPublicId = hostOperationRequestId(
+    clientId,
+    componentInput.requestId
+  );
+  const componentObservation = await publicClient.submitOperation(
+    clientId,
+    componentInput
+  );
+  assert.equal(componentObservation.requestId, componentPublicId);
+  assert.equal(componentObservation.state, "queued");
+  assert.equal(requests.length, 9);
+  jobs.set(key(clientId, requests[8]!.requestId), {
+    ...jobs.get(key(clientId, requests[8]!.requestId))!,
+    state: "succeeded",
+    result: {
+      stdout: JSON.stringify({
+        version: 1,
+        document,
+        aliases: { Bracket: null },
+      }),
+      stderr: "",
+      returnValue: null,
+    },
+  });
+  const componentSubmitted = await publicClient.get(
+    clientId,
+    componentPublicId
+  );
+  assert.equal(componentSubmitted.requestId, componentPublicId);
+  assert.equal(componentSubmitted.state, "queued");
+  assert.equal(requests.length, 10);
+  const componentExecution = requests[9]!;
+  const componentNative = preparePinnedPython(
+    componentExecution.code,
+    componentExecution.document,
+    componentExecution.resultMode,
+    componentExecution.activateDocument,
+    componentExecution.documentBinding,
+    []
+  );
+  assert.equal(
+    componentNative.sourceHash,
+    createHash("sha256").update(componentExecution.code, "utf8").digest("hex")
+  );
+  assert.equal(
+    componentNative.wireHash,
+    createHash("sha256").update(componentNative.code, "utf8").digest("hex")
+  );
+  assert.match(componentExecution.code, /_cad_entities_component/);
+  assert.match(componentExecution.code, /_cad_entity_component_box_snapshot/);
+  assert.doesNotMatch(
+    componentExecution.code,
+    /_entity_inspect_component_shape|_cad_entity_native_body_snapshot|_cad_entity_native_edge_snapshot|_cad_entity_native_occurrence_snapshot|_cad_parameter_info|_cad_geometry|_CadQueryContext|_cad_entities_occurrence|_cad_entities_edge/
+  );
+  jobs.set(key(clientId, componentExecution.requestId), {
+    ...jobs.get(key(clientId, componentExecution.requestId))!,
+    state: "succeeded",
+    result: { stdout: "complete", stderr: "", returnValue: null },
+  });
+  const componentFinished = await publicClient.get(clientId, componentPublicId);
+  assert.equal(componentFinished.requestId, componentPublicId);
+  assert.equal(componentFinished.state, "succeeded");
+  assert.equal(requests.length, 10);
 });

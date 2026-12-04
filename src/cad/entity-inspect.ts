@@ -37,8 +37,10 @@ import {
   cadEntityEllipseGeometryDescriptionPlan,
   cadEntityLineGeometryDescriptionPlan,
   cadEntityNurbsCurveGeometryDescriptionPlan,
+  cadEntityOccurrenceEnumerationPlan,
   cadEntityParameterEnumerationPlan,
 } from "./methods/shared/entity-description-profiles";
+import { cadEntityOccurrenceDescriptionPlan } from "./methods/shared/entity-occurrence-description";
 import { cadEntityParameterDescriptionPlan } from "./methods/shared/entity-parameter-description";
 import { cadEntityEdgeEnumerationPlan } from "./methods/shared/entity-kind-enumeration";
 import type {
@@ -89,7 +91,7 @@ interface CadEntityInspectEdgeShape {
 }
 
 interface EntityInspectProfile {
-  readonly kind: "body" | "component" | "parameter" | "edge";
+  readonly kind: "body" | "component" | "parameter" | "edge" | "occurrence";
   readonly reference: JsonValue;
 }
 
@@ -138,6 +140,11 @@ type EntityInspectStage =
       readonly componentShape: CadEntityInspectComponentShape;
     }
   | {
+      readonly kind: "execute-named-component";
+      readonly name: string;
+      readonly aliases: CadAliasSnapshot;
+    }
+  | {
       readonly kind: "execute-body";
       readonly aliases: CadAliasSnapshot;
       readonly bodyNames: readonly string[];
@@ -149,6 +156,11 @@ type EntityInspectStage =
     }
   | {
       readonly kind: "execute-parameter";
+      readonly name: string;
+      readonly aliases: CadAliasSnapshot;
+    }
+  | {
+      readonly kind: "execute-occurrence";
       readonly name: string;
       readonly aliases: CadAliasSnapshot;
     }
@@ -191,10 +203,16 @@ const entityInspectProfile = (data: JsonValue): EntityInspectProfile => {
   if (kind === "component") {
     if (
       !exactlyKeys(reference, ["kind", "name"]) ||
-      reference["name"] !== "root"
+      typeof reference["name"] !== "string" ||
+      !reference["name"]
+    )
+      throw new Error("entity.inspect requires a named component reference.");
+    if (
+      reference["name"] !== "root" &&
+      reservedReferenceNames.has(reference["name"])
     )
       throw new Error(
-        "entity.inspect only qualifies the root component profile."
+        "entity.inspect component reference is outside the qualified name profile."
       );
     return { kind, reference };
   }
@@ -217,6 +235,17 @@ const entityInspectProfile = (data: JsonValue): EntityInspectProfile => {
     )
       throw new Error(
         "entity.inspect only qualifies an edge reference with a token."
+      );
+    return { kind, reference };
+  }
+  if (kind === "occurrence") {
+    if (
+      !exactlyKeys(reference, ["kind", "name"]) ||
+      typeof reference["name"] !== "string" ||
+      !reference["name"]
+    )
+      throw new Error(
+        "entity.inspect only qualifies a named occurrence reference."
       );
     return { kind, reference };
   }
@@ -422,6 +451,54 @@ const decodeParameterName = (
   )
     throw new Error(
       "entity.inspect parameter profile requires an observed absent alias."
+    );
+  return name;
+};
+
+const decodeComponentName = (
+  reference: JsonValue,
+  snapshot: CadAliasSnapshot
+): string | undefined => {
+  if (
+    !isRecord(reference) ||
+    !exactlyKeys(reference, ["kind", "name"]) ||
+    reference["kind"] !== "component" ||
+    typeof reference["name"] !== "string" ||
+    !reference["name"] ||
+    reference["name"] === "root" ||
+    reservedReferenceNames.has(reference["name"])
+  )
+    return undefined;
+  const name = reference["name"];
+  if (
+    Object.keys(snapshot).sort().join(",") !== name ||
+    snapshot[name] !== null
+  )
+    throw new Error(
+      "entity.inspect component profile requires an observed absent alias."
+    );
+  return name;
+};
+
+const decodeOccurrenceName = (
+  reference: JsonValue,
+  snapshot: CadAliasSnapshot
+): string | undefined => {
+  if (
+    !isRecord(reference) ||
+    !exactlyKeys(reference, ["kind", "name"]) ||
+    reference["kind"] !== "occurrence" ||
+    typeof reference["name"] !== "string" ||
+    !reference["name"]
+  )
+    return undefined;
+  const name = reference["name"];
+  if (
+    Object.keys(snapshot).sort().join(",") !== name ||
+    snapshot[name] !== null
+  )
+    throw new Error(
+      "entity.inspect occurrence profile requires an observed absent alias."
     );
   return name;
 };
@@ -649,6 +726,26 @@ const typedEdgeUniqueSource: CadSourceReference = {
     },
   ],
 };
+const typedComponentUniqueSource: CadSourceReference = {
+  ...bodyUniqueSource,
+  annotationBindings: [
+    {
+      symbol: "_CadItem",
+      replacement: "adsk.fusion.Component",
+      kind: "concrete",
+    },
+  ],
+};
+const typedOccurrenceUniqueSource: CadSourceReference = {
+  ...bodyUniqueSource,
+  annotationBindings: [
+    {
+      symbol: "_CadItem",
+      replacement: "adsk.fusion.Occurrence",
+      kind: "concrete",
+    },
+  ],
+};
 
 const aliasExecutionPlan = (snapshot: CadAliasSnapshot) => {
   const plans = Object.values(snapshot).map((value) =>
@@ -689,6 +786,35 @@ const componentWrapper = (
     "    ctx = _CadDocumentContext(doc, design)",
     `    result = ${call}`,
     ...validityGuard,
+    "    print(json.dumps(result, allow_nan=False))",
+    "_entity_inspect_entrypoint()",
+    "",
+  ].join("\n");
+};
+
+const namedComponentWrapper = (
+  name: string,
+  aliases: CadAliasSnapshot
+): string => {
+  const expectedName = JSON.stringify(name);
+  return [
+    "def _entity_inspect_entrypoint() -> None:",
+    "    doc = __swarm_document__",
+    "    design = _cad_document_design(doc)",
+    "    ctx = _CadDocumentContext(doc, design)",
+    "    ctx.assert_identity()",
+    ...cadAliasObservationGuardLines(aliases, "ctx.root").map(
+      (line) => `    ${line}`
+    ),
+    "    components = _cad_entities_component(design)",
+    `    component = _cad_unique([candidate for candidate in components if candidate.name == ${expectedName}], ${JSON.stringify(`Reference ${name}`)})`,
+    "    if component.objectType != 'adsk::fusion::Component':",
+    "        raise ValueError('Component description shape changed')",
+    "    reference = {'token': component.entityToken, 'kind': 'component', 'name': component.name}",
+    "    result = _cad_entity_component_box_snapshot(component, reference)",
+    `    if component.name != ${expectedName}:`,
+    "        raise RuntimeError('Component name changed during entity inspection')",
+    "    ctx.assert_identity()",
     "    print(json.dumps(result, allow_nan=False))",
     "_entity_inspect_entrypoint()",
     "",
@@ -838,6 +964,32 @@ const edgeWrapper = (
   ].join("\n");
 };
 
+const occurrenceWrapper = (name: string, aliases: CadAliasSnapshot): string => {
+  const expectedName = JSON.stringify(name);
+  return [
+    "def _entity_inspect_entrypoint() -> None:",
+    "    doc = __swarm_document__",
+    "    design = _cad_document_design(doc)",
+    "    ctx = _CadDocumentContext(doc, design)",
+    "    ctx.assert_identity()",
+    ...cadAliasObservationGuardLines(aliases, "ctx.root").map(
+      (line) => `    ${line}`
+    ),
+    "    occurrences = _cad_entities_occurrence(ctx.root)",
+    `    occurrence = _cad_unique([candidate for candidate in occurrences if candidate.name == ${expectedName} or candidate.fullPathName == ${expectedName}], ${JSON.stringify(`Reference ${name}`)})`,
+    "    if occurrence.objectType != 'adsk::fusion::Occurrence':",
+    "        raise ValueError('Occurrence description shape changed')",
+    "    reference = {'token': occurrence.entityToken, 'kind': 'occurrence', 'name': occurrence.name, 'path': occurrence.fullPathName}",
+    "    result = _cad_entity_native_occurrence_snapshot(occurrence, reference)",
+    `    if occurrence.name != ${expectedName} and occurrence.fullPathName != ${expectedName}:`,
+    "        raise RuntimeError('Occurrence identity changed during entity inspection')",
+    "    ctx.assert_identity()",
+    "    print(json.dumps(result, allow_nan=False))",
+    "_entity_inspect_entrypoint()",
+    "",
+  ].join("\n");
+};
+
 const moduleForStage = (stage: EntityInspectStage): CadMethodModule => {
   const buildInput = (input: CadMethodBuildInput): EntityInspectStagePlan => {
     if (stage.kind === "alias") {
@@ -909,6 +1061,47 @@ const moduleForStage = (stage: EntityInspectStage): CadMethodModule => {
           fragmentTypeCheckSources
         ),
         wrapper: componentWrapper(stage),
+      };
+    }
+
+    if (stage.kind === "execute-named-component") {
+      const aliasPlan = aliasExecutionPlan(stage.aliases);
+      return {
+        roots: [
+          "_CadDocumentContext",
+          "_cad_document_design",
+          "json",
+          ...cadEntityComponentEnumerationPlan.roots,
+          ...cadEntityComponentBoxDescriptionPlan.roots,
+          "_cad_unique",
+          ...aliasPlan.roots,
+        ],
+        definitions: uniqueDefinitions(
+          cadDocumentDefinitions,
+          documentContextDefinitions,
+          cadEntityComponentEnumerationPlan.definitions,
+          cadEntityComponentBoxDescriptionPlan.definitions,
+          aliasPlan.definitions,
+          [jsonDefinition],
+          [bodyUniqueDefinition]
+        ),
+        sources: uniqueSources(
+          cadDocumentSources,
+          documentContextSources,
+          cadEntityComponentEnumerationPlan.sources,
+          cadEntityComponentBoxDescriptionPlan.sources,
+          aliasPlan.sources,
+          [jsonSource],
+          [typedComponentUniqueSource]
+        ),
+        typeCheckSources: uniqueSources(
+          documentTypeCheckSources,
+          cadDocumentTypingSources,
+          cadEntityContextTypingSources,
+          cadEntityComponentEnumerationPlan.typeCheckSources,
+          cadEntityComponentBoxDescriptionPlan.typeCheckSources
+        ),
+        wrapper: namedComponentWrapper(stage.name, stage.aliases),
       };
     }
 
@@ -1005,6 +1198,47 @@ const moduleForStage = (stage: EntityInspectStage): CadMethodModule => {
           cadEntityParameterDescriptionPlan.typeCheckSources
         ),
         wrapper: parameterWrapper(stage.name, stage.aliases),
+      };
+    }
+
+    if (stage.kind === "execute-occurrence") {
+      const aliasPlan = aliasExecutionPlan(stage.aliases);
+      return {
+        roots: [
+          "_CadDocumentContext",
+          "_cad_document_design",
+          "json",
+          ...cadEntityOccurrenceEnumerationPlan.roots,
+          ...cadEntityOccurrenceDescriptionPlan.roots,
+          "_cad_unique",
+          ...aliasPlan.roots,
+        ],
+        definitions: uniqueDefinitions(
+          cadDocumentDefinitions,
+          documentContextDefinitions,
+          cadEntityOccurrenceEnumerationPlan.definitions,
+          cadEntityOccurrenceDescriptionPlan.definitions,
+          aliasPlan.definitions,
+          [jsonDefinition],
+          [bodyUniqueDefinition]
+        ),
+        sources: uniqueSources(
+          cadDocumentSources,
+          documentContextSources,
+          cadEntityOccurrenceEnumerationPlan.sources,
+          cadEntityOccurrenceDescriptionPlan.sources,
+          aliasPlan.sources,
+          [jsonSource],
+          [typedOccurrenceUniqueSource]
+        ),
+        typeCheckSources: uniqueSources(
+          documentTypeCheckSources,
+          cadDocumentTypingSources,
+          cadEntityContextTypingSources,
+          cadEntityOccurrenceEnumerationPlan.typeCheckSources,
+          cadEntityOccurrenceDescriptionPlan.typeCheckSources
+        ),
+        wrapper: occurrenceWrapper(stage.name, stage.aliases),
       };
     }
 
@@ -1151,9 +1385,9 @@ export interface CadEntityInspectObservedPlannerOptions {
 }
 
 /**
- * Method-owned staged preparation for root-component, body, named-parameter,
- * and token-pinned edge profiles. Frame/schemaVersion, query refs, and other
- * kinds fail closed until their exact per-input source profiles exist.
+ * Method-owned staged preparation for component, body, named-parameter,
+ * occurrence, and token-pinned edge profiles. Frame/schemaVersion, query refs,
+ * and other kinds fail closed until their exact per-input source profiles exist.
  */
 export const createEntityInspectObservedPlanner = ({
   sourceRoot,
@@ -1215,9 +1449,27 @@ export const createEntityInspectObservedPlanner = ({
         observations,
         profile.kind
       );
+      const namedComponent =
+        profile.kind === "component" &&
+        isRecord(profile.reference) &&
+        profile.reference["name"] !== "root";
       if (prefix.kind === "closed" && prefix.queries.length > 0)
         throw new Error(
           "entity.inspect alias contains an unqualified query reference."
+        );
+      if (
+        namedComponent &&
+        Object.values(prefix.snapshot).some((value) => value !== null)
+      )
+        throw new Error(
+          "entity.inspect component profile requires an observed absent alias."
+        );
+      if (
+        profile.kind === "occurrence" &&
+        Object.values(prefix.snapshot).some((value) => value !== null)
+      )
+        throw new Error(
+          "entity.inspect occurrence profile requires an observed absent alias."
         );
       const bodyReference = profile.reference;
       const bodyName = isRecord(bodyReference)
@@ -1259,6 +1511,29 @@ export const createEntityInspectObservedPlanner = ({
           ),
         };
       if (profile.kind === "component") {
+        if (namedComponent) {
+          if (observations.length !== prefix.consumed)
+            throw new Error(
+              "entity.inspect component profile received an unexpected observed suffix."
+            );
+          const name = decodeComponentName(profile.reference, prefix.snapshot);
+          if (name === undefined)
+            throw new Error(
+              "entity.inspect component reference is outside the qualified name profile."
+            );
+          return {
+            kind: "execute",
+            prepared: compile(
+              root,
+              prefix.consumed,
+              moduleForStage({
+                kind: "execute-named-component",
+                name,
+                aliases: prefix.snapshot,
+              })
+            ),
+          };
+        }
         const suffix = observations.slice(prefix.consumed);
         if (suffix.length === 0)
           return {
@@ -1308,6 +1583,29 @@ export const createEntityInspectObservedPlanner = ({
             prefix.consumed,
             moduleForStage({
               kind: "execute-parameter",
+              name,
+              aliases: prefix.snapshot,
+            })
+          ),
+        };
+      }
+      if (profile.kind === "occurrence") {
+        if (observations.length !== prefix.consumed)
+          throw new Error(
+            "entity.inspect occurrence profile received an unexpected observed suffix."
+          );
+        const name = decodeOccurrenceName(profile.reference, prefix.snapshot);
+        if (name === undefined)
+          throw new Error(
+            "entity.inspect occurrence reference is outside the qualified name profile."
+          );
+        return {
+          kind: "execute",
+          prepared: compile(
+            root,
+            prefix.consumed,
+            moduleForStage({
+              kind: "execute-occurrence",
               name,
               aliases: prefix.snapshot,
             })
