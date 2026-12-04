@@ -199,6 +199,7 @@ const cadContextTypeOnlyMembers = new Set([
 ]);
 
 const cadContextConstructorBindings = new Set([
+  "basic_reference_serializer",
   "basic_reference_aliases",
   "track_profile_selections",
   "track_reference_scope",
@@ -518,6 +519,11 @@ export const cadEntityContextMethodProjection = (
     dependencies.sources.forEach((symbol) => sourceSymbols.add(symbol));
   };
   requestedMembers.forEach(visit);
+  if (
+    Object.hasOwn(constructorBindings, "basic_reference_serializer") &&
+    members.has("ref")
+  )
+    throw new Error("Basic reference serializer is required by ref");
 
   const selectedMembers = [...members];
   const selectedSourceSymbols = [...sourceSymbols];
