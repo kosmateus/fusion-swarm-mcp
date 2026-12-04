@@ -238,6 +238,11 @@ const observedRootBodyNamedAttributeInput = (
     : undefined;
 };
 
+const usesNativeBodyDocumentBinding = (
+  input: CadMethodBuildInput,
+  aliases: CadAliasSnapshot
+): boolean => observedRootBodyNamedAttributeInput(input, aliases) !== undefined;
+
 const hasAttributeName = (input: CadMethodBuildInput): boolean =>
   referencePlan(input) !== "parameter-name" &&
   record(input.data) &&
@@ -256,7 +261,9 @@ const rootsFor = (
       ...cadEntityRootBodyContextPlan.roots,
       ...cadEntityBodyCandidatesPlan.roots,
       ...cadEntityAliasAbsenceAssertionPlan.roots,
-      ...documentRoots(input),
+      ...(usesNativeBodyDocumentBinding(input, aliases)
+        ? ["_cad_document_design"]
+        : documentRoots(input)),
     ];
   if (plan === "basic")
     return [
@@ -349,7 +356,13 @@ const typeCheckSourcesFor = (
 ) => {
   if (observedRootBodyNamedAttributeInput(input, aliases) !== undefined)
     return uniqueTypeSources([
-      ...documentTypingSources,
+      ...(usesNativeBodyDocumentBinding(input, aliases)
+        ? [
+            ...cadDocumentTypingSources.filter(({ symbol }) =>
+              ["_CAD_PROTOCOL", "Callable", "_CadProducts"].includes(symbol)
+            ),
+          ]
+        : documentTypingSources),
       ...cadEntityRootBodyContextPlan.typingSources,
       ...cadEntityBodyCandidatesPlan.typingSources,
       ...cadEntityAliasAbsenceAssertionPlan.typingSources,
@@ -530,18 +543,29 @@ export const buildEntityAttributeGetWrapper = (
 ): string => {
   const { data, document } = input;
   const bodyInput = observedRootBodyNamedAttributeInput(input, aliases);
-  const pinPlan = documentPinPlan(input);
+  const nativeDocumentBinding = usesNativeBodyDocumentBinding(input, aliases);
+  const pinPlan = nativeDocumentBinding ? undefined : documentPinPlan(input);
   const pinDocumentType =
     document.version !== undefined && document.version !== null
       ? "_CadPinVersionDocument"
       : document.fileId !== undefined && document.fileId !== null
         ? "_CadPinFileIdDocument"
         : "_CadPinDocument";
-  const app = pinPlan.conditions.documentPinNarrowNameCID
-    ? "app"
-    : `cast("_CadPinApplication[${pinDocumentType}]", app)`;
+  const app =
+    pinPlan?.conditions.documentPinNarrowNameCID === true
+      ? "app"
+      : `cast("_CadPinApplication[${pinDocumentType}]", app)`;
+  const documentSelection = nativeDocumentBinding
+    ? [
+        'doc = _cad_document_cast("adsk.core.Document", globals()["__swarm_document__"])',
+      ]
+    : [
+        "app = adsk.core.Application.get()",
+        `document_pin: dict[str, object] = ${JSON.stringify(document)}`,
+        ...pinPlan!.selectionLines({ app, pin: "document_pin" }),
+      ];
   const context = bodyInput
-    ? "ctx = _cad_entity_root_body_context(cast('adsk.core.Document', doc), design)"
+    ? "ctx = _cad_entity_root_body_context(doc, design)"
     : plan === "query"
       ? "ctx = _cad_entity_query_context(cast('adsk.core.Document', doc), design, _entity_resolve_reference)"
       : (() => {
@@ -582,9 +606,7 @@ export const buildEntityAttributeGetWrapper = (
       : [
           `data = cast('dict[str, object]', json.loads(${JSON.stringify(JSON.stringify(data))}))`,
         ]),
-    "app = adsk.core.Application.get()",
-    `document_pin: dict[str, object] = ${JSON.stringify(document)}`,
-    ...pinPlan.selectionLines({ app, pin: "document_pin" }),
+    ...documentSelection,
     "design = _cad_document_design(doc)",
     context,
     ...(aliasGuards.length
@@ -598,6 +620,7 @@ export const buildEntityAttributeGetWrapper = (
 };
 
 const observedMethod = (
+  input: CadMethodBuildInput,
   plan: EntityAttributeGetReferencePlan,
   aliases: CadAliasSnapshot
 ): CadMethodModule => {
@@ -611,6 +634,9 @@ const observedMethod = (
   ];
   return {
     ...cadMethod,
+    ...(!usesNativeBodyDocumentBinding(input, aliases)
+      ? {}
+      : { activateDocument: false, documentBinding: "__swarm_document__" }),
     roots: (input) => [
       ...new Set([...rootsFor(input, aliases, plan), ...aliasAssertionRoots]),
     ],
@@ -685,12 +711,16 @@ export const cadMethod: CadMethodModule = {
         // A query observed inside any alias keeps the canonical query path;
         // only proven query-free references can use the basic name resolver.
         const method = observedMethod(
+          input,
           queries.length > 0 ? "query" : "basic",
           aliases
         );
         return createCadRuntime({
           sourceRoot,
           methods: [method],
+          ...(observedRootBodyNamedAttributeInput(input, aliases) === undefined
+            ? {}
+            : { detachTypeCheckSources: true }),
         }).prepare(input);
       },
     });

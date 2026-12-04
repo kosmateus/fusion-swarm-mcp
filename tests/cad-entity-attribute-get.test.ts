@@ -311,7 +311,7 @@ sys.modules["adsk"] = adsk
 sys.modules["adsk.core"] = core
 sys.modules["adsk.fusion"] = fusion
 
-namespace = {"__name__": "__main__"}
+namespace = {"__name__": "__main__", "__swarm_document__": document}
 captured = io.StringIO()
 try:
     with contextlib.redirect_stdout(captured):
@@ -449,7 +449,7 @@ test("registered method compiles its pinned projected basic-reference payload", 
   const checked = await admission.check(
     admission.prepare(native.admissionCode)
   );
-  assert.equal(checked.report.status, "passed");
+  assert.equal(checked.report.status, "passed", JSON.stringify(checked.report));
   assert.deepEqual(checked.report.diagnostics, []);
 });
 
@@ -482,6 +482,8 @@ test("observed alias absence selects the canonical read-only physical-name fallb
     first.prepared.request.requestId,
     cadObservedChildRequestId(observedRoot, 0)
   );
+  assert.equal(first.prepared.request.activateDocument, false);
+  assert.equal(first.prepared.request.documentBinding, "__swarm_document__");
   assert.match(
     first.prepared.request.code,
     /_cad_alias_snapshot\(ctx\.root, "Body"\)/
@@ -504,14 +506,24 @@ test("observed alias absence selects the canonical read-only physical-name fallb
     cadObservedChildRequestId(observedRoot, 1)
   );
   assert.deepEqual(final.prepared.request.document, document);
+  assert.equal(final.prepared.request.activateDocument, false);
+  assert.equal(final.prepared.request.documentBinding, "__swarm_document__");
   const callerCode = final.prepared.request.code;
   assert.match(callerCode, /def entity_attribute_get_body_named\(/);
   assert.match(callerCode, /_cad_entity_candidate_bodies\(ctx\.root\)/);
-  assert.match(callerCode, /ctx = _cad_entity_root_body_context\(/);
+  assert.match(
+    callerCode,
+    /ctx = _cad_entity_root_body_context\(doc, design\)/
+  );
+  assert.match(
+    callerCode,
+    /doc = _cad_document_cast\("adsk\.core\.Document", globals\(\)\["__swarm_document__"\]\)/
+  );
+  assert.doesNotMatch(
+    callerCode,
+    /document_pin|_cad_document_target_identity|class _CadPinDocumentReferences|class _CadPinDocument|class _CadProducts|class _AttributeCollection/
+  );
   assert.deepEqual(classMethods(callerCode, "_CadRootBodyContext"), ["ref"]);
-  assert.deepEqual(classMethods(callerCode, "_AttributeCollection"), [
-    "itemByName",
-  ]);
   assert.equal((callerCode.match(/assert_identity\(\)/g) ?? []).length, 2);
   assert.doesNotMatch(
     callerCode,
@@ -532,8 +544,19 @@ test("observed alias absence selects the canonical read-only physical-name fallb
     /class CadContext|def _attr_operation_data\(|def _attr_get_result\(|def _attr_get_named\(|def _attr_get_group\(|def _cad_entity_query_context\(|class _CadQueryContext|def _entity_query\(|def itemsByGroup\(|entity_attribute_set|"snapshot"\s*:/
   );
   assert.doesNotMatch(callerCode, /data = cast\('dict\[str, object\]'/);
+  const typeCheckPrelude = final.prepared.typeCheckPrelude;
+  assert.ok(typeCheckPrelude);
+  assert.match(typeCheckPrelude, /class _AttributeCollection\(Protocol\)/);
+  assert.match(typeCheckPrelude, /class _CadProducts\(_CAD_PROTOCOL\)/);
+  assert.doesNotMatch(typeCheckPrelude, /__swarm_document__/);
+  assert.doesNotMatch(
+    typeCheckPrelude,
+    /_CadPinDocumentReferences|_CadPinDocument/
+  );
+  assert.doesNotMatch(callerCode, /from collections\.abc import Callable/);
   assert.equal(
-    (callerCode.match(/from collections\.abc import Callable/g) ?? []).length,
+    (typeCheckPrelude.match(/from collections\.abc import Callable/g) ?? [])
+      .length,
     1
   );
 
@@ -569,7 +592,9 @@ test("observed alias absence selects the canonical read-only physical-name fallb
     final.prepared.request.document,
     final.prepared.request.resultMode,
     final.prepared.request.activateDocument,
-    final.prepared.request.documentBinding
+    final.prepared.request.documentBinding,
+    [],
+    typeCheckPrelude
   );
   assert.equal(native.sourceHash, final.prepared.sourceHash);
   assert.equal(
@@ -577,12 +602,33 @@ test("observed alias absence selects the canonical read-only physical-name fallb
     createHash("sha256").update(native.code, "utf8").digest("hex")
   );
   assert.ok(native.code.includes(JSON.stringify(callerCode)));
-  assert.ok(native.admissionCode.includes(JSON.stringify(callerCode)));
+  assert.ok(
+    native.admissionCode.includes(
+      JSON.stringify(`${typeCheckPrelude}\n${callerCode}`)
+    )
+  );
+  assert.doesNotMatch(native.code, /from collections\.abc import Callable/);
   assert.equal(
     (native.admissionCode.match(/from collections\.abc import Callable/g) ?? [])
       .length,
     1
   );
+  assert.match(native.code, /"__swarm_document__": _swarm_document/);
+  assert.match(
+    native.code,
+    /\(_swarm_candidate := _swarm_documents\.item\(i\)\)\.name == "SwarmMigration-attribute-get-8f449d2b4f"/
+  );
+  assert.match(
+    native.code,
+    /_swarm_candidate\.creationId == "eed0494a-6d62-41c8-b9f1-d9d71d32b04d"/
+  );
+  assert.match(native.code, /if len\(_swarm_matches\) != 1:/);
+  assert.match(native.code, /_swarm_assert_target\(\)/);
+  assert.doesNotMatch(
+    native.code,
+    /TYPE_CHECKING|_CadPinDocumentReferences|_CadPinDocument|class _CadProducts|class _AttributeCollection/
+  );
+  assert.match(native.admissionCode, /class _AttributeCollection\(Protocol\)/);
   for (const payload of [native.code, native.admissionCode]) {
     assert.doesNotMatch(
       payload,
@@ -600,10 +646,20 @@ test("observed alias absence selects the canonical read-only physical-name fallb
     typingRoot: path.resolve("runtime/python/typing"),
     pythonExecutable: process.env["FMCAD_PYTHON"] ?? "python3",
   });
-  const checked = await admission.check(
-    admission.prepare(native.admissionCode)
-  );
-  assert.equal(checked.report.status, "passed");
+  let checked: Awaited<ReturnType<typeof admission.check>>;
+  try {
+    checked = await admission.check(admission.prepare(native.admissionCode));
+  } catch (error) {
+    throw new Error(
+      JSON.stringify(
+        error instanceof Error && "pythonCheck" in error
+          ? error.pythonCheck
+          : error
+      ),
+      { cause: error }
+    );
+  }
+  assert.equal(checked.report.status, "passed", JSON.stringify(checked.report));
   assert.deepEqual(checked.report.diagnostics, []);
 
   const invalidIdentity = runPreparedBody(callerCode, { isValid: false });
@@ -611,12 +667,43 @@ test("observed alias absence selects the canonical read-only physical-name fallb
   assert.match(invalidIdentity.message ?? "", /identity changed/);
   assert.deepEqual(invalidIdentity.calls, []);
 
-  const wrongPinnedDocument = runPreparedBody(callerCode, {
+  const wrongPinnedDocument = runPreparedBody(native.code, {
     creationId: "different-creation",
   });
   assert.equal(wrongPinnedDocument.error, "ValueError");
-  assert.match(wrongPinnedDocument.message ?? "", /doc-id mismatch/);
+  assert.match(wrongPinnedDocument.message ?? "", /DOCUMENT_IDENTITY_MISMATCH/);
   assert.deepEqual(wrongPinnedDocument.calls, []);
+
+  const missingCreationIdPin = native.code.replace(
+    `    and _swarm_candidate.creationId == ${JSON.stringify(document.creationId)}\n`,
+    ""
+  );
+  assert.notEqual(missingCreationIdPin, native.code);
+  const selectionGuardOutcome = runPreparedBody(missingCreationIdPin, {
+    creationId: "different-creation",
+  });
+  assert.equal(selectionGuardOutcome.error, "ValueError");
+  assert.match(
+    selectionGuardOutcome.message ?? "",
+    /DOCUMENT_IDENTITY_MISMATCH/
+  );
+  assert.deepEqual(selectionGuardOutcome.calls, []);
+
+  const missingTargetIdentityGuard = missingCreationIdPin.replace(
+    `    if _swarm_document.name != ${JSON.stringify(document.name)} or _swarm_document.creationId != ${JSON.stringify(document.creationId)}:`,
+    `    if _swarm_document.name != ${JSON.stringify(document.name)}:`
+  );
+  assert.notEqual(missingTargetIdentityGuard, missingCreationIdPin);
+  const unsafeWrongDocument = runPreparedBody(missingTargetIdentityGuard, {
+    creationId: "different-creation",
+  });
+  assert.equal(unsafeWrongDocument.error, undefined);
+  assert.ok(
+    unsafeWrongDocument.calls.some(
+      ([kind, group, name]) =>
+        kind === "attribute" && group === "coverage" && name === "source"
+    )
+  );
 
   const foreignDesign = runPreparedBody(callerCode, { designOwned: false });
   assert.equal(foreignDesign.error, "RuntimeError");

@@ -496,17 +496,25 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
   const nativeAdmissionStatuses: string[] = [];
   const privateTypeCheckPreludes: (string | undefined)[] = [];
   const admissionContexts: ObservedAdmissionContext[] = [];
+  const admissionContextByRequestId = new Map<
+    string,
+    ObservedAdmissionContext
+  >();
   const admissionOrder: string[] = [];
   const admission = createPythonAdmission({
     typingRoot: path.join(process.cwd(), "runtime/python/typing"),
     pythonExecutable: process.env["FMCAD_PYTHON"] ?? "python3",
   });
-  let observed: ObservedAdmission;
+  let observed: ObservedAdmission | undefined;
+  const currentObserved = (): ObservedAdmission => {
+    if (!observed) throw new Error("Observed admission is not initialized");
+    return observed;
+  };
   const broker = new FakeBroker(async (request) => {
     admissionOrder.push("decodeExecuteRequest");
     const decoded = decodeExecuteRequest(request);
     admissionOrder.push("resolveAdmissionContext");
-    const context = await observed.resolveAdmissionContext({
+    const context = await currentObserved().resolveAdmissionContext({
       jobId: "observed-cad-admission-native-test",
       request: decoded,
       hashes: {
@@ -515,6 +523,7 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
       },
     });
     admissionContexts.push(context);
+    admissionContextByRequestId.set(decoded.requestId, context);
     const wrapper = preparePinnedPython(
       decoded.code,
       decoded.document,
@@ -549,11 +558,20 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
     async (message) => {
       switch (message.method) {
         case "cad-submit":
-          return observed.submitOperation(message.clientId, message.input);
+          return currentObserved().submitOperation(
+            message.clientId,
+            message.input
+          );
         case "get":
-          return observed.get(message.clientId, message.input.requestId);
+          return currentObserved().get(
+            message.clientId,
+            message.input.requestId
+          );
         case "cancel":
-          return observed.cancel(message.clientId, message.input.requestId);
+          return currentObserved().cancel(
+            message.clientId,
+            message.input.requestId
+          );
         case "submit":
           return assert.fail("Source-free client attempted raw submit");
         case "discover-open-documents":
@@ -578,6 +596,7 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
     nativeAdmissionStatuses,
     privateTypeCheckPreludes,
     admissionContexts,
+    admissionContextByRequestId,
     admissionOrder,
     reopen: () => {
       observed = createObserved();
@@ -1062,6 +1081,78 @@ test("public entity.attribute.get submits, advances, and cancels its own alias o
     assert.equal(cancelled.requestId, cancelRootId);
     assert.equal(cancelled.state, "cancelled");
     assert.equal(cancelled.sourceHash, hash(cancelChild.code));
+  } finally {
+    await f.close();
+  }
+});
+
+test("MCP IPC binds BODY type declarations to the observed admission context", async () => {
+  const f = await fixture([entityAttributeGetMethod]);
+  try {
+    const clientId = "mcp-attribute-get-client";
+    const input = {
+      ...attributeGetOperation,
+      requestId: "mcp-attribute-get-prelude",
+    };
+    const dispatch = createMcpDispatcher(
+      f.client,
+      clientId,
+      { execute: async () => assert.fail("Unexpected coordinator request") },
+      f.client
+    );
+    const submitted = await dispatch({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "execute_cad",
+        arguments: input,
+      },
+    });
+    assert.ok(submitted && "result" in submitted, JSON.stringify(submitted));
+    const rootId = rootRequestId(clientId, input);
+    const observationRequest = f.broker.requests[0]!.request;
+    f.broker.setSucceeded(clientId, observationRequest.requestId, {
+      stdout: JSON.stringify({
+        version: 1,
+        document: {
+          name: input.document.name,
+          creationId: input.document.creationId,
+        },
+        aliases: { Body: null },
+      }),
+      stderr: "",
+      returnValue: null,
+    });
+    const advanced = await dispatch({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "get_request",
+        arguments: { requestId: rootId },
+      },
+    });
+    assert.ok(advanced && "result" in advanced);
+    assert.equal(f.broker.requests.length, 2);
+
+    const executionRequest = f.broker.requests[1]!.request;
+    const context = f.admissionContextByRequestId.get(
+      executionRequest.requestId
+    );
+    assert.ok(context?.typeCheckPrelude, JSON.stringify(context));
+    assert.match(context.typeCheckPrelude, /_CadProducts/);
+    assert.match(context.typeCheckPrelude, /_AttributeCollection/);
+    assert.doesNotMatch(
+      context.typeCheckPrelude,
+      /_CadPinDocumentReferences|_CadPinDocument/
+    );
+    assert.equal(executionRequest.activateDocument, false);
+    assert.equal(executionRequest.documentBinding, "__swarm_document__");
+    assert.doesNotMatch(
+      executionRequest.code,
+      /from typing import TYPE_CHECKING|class _CadPinDocumentReferences|class _CadPinDocument|class _CadProducts|class _AttributeCollection/
+    );
   } finally {
     await f.close();
   }
