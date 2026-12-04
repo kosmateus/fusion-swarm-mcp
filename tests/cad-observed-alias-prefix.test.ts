@@ -200,8 +200,6 @@ test("batch roots are explicit slots, including an empty prefix before method fa
     reduceCadObservedAliasBatchPrefix([], document, [{ privateFacts: true }]),
     { kind: "closed", snapshot: {}, queries: [], consumed: 0 }
   );
-  // Fail closed on accidental raw-ref arrays rather than treating every
-  // undefined .reference as a permission to omit hidden alias queries.
   const invalid = JSON.parse('[{"name":"hidden-alias"}]') as {
     reference: JsonValue;
   }[];
