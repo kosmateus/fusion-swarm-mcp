@@ -852,7 +852,6 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
     } else if (data["kind"] === "occurrence") {
       const selectedHelpers = [
         "_cad_entities_occurrence",
-        "_cad_occurrence_value_is_none",
         "_cad_entity_native_occurrence_snapshot",
       ];
       for (const symbol of selectedHelpers)
@@ -861,6 +860,12 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
           new RegExp(`def ${symbol}\\(`),
           `${template.id} must select ${symbol}`
         );
+      for (const payload of [prepared.request.code, native.code]) {
+        assert.doesNotMatch(
+          payload,
+          /_cad_occurrence_value_is_none|_CadOccurrenceDescriptionInput/
+        );
+      }
       assert.doesNotMatch(
         prepared.request.code,
         /def _cad_(?:entities_(?:component|parameter|sketch|feature|face|edge|vertex|profile|plane|axis|point)|entity_parameter_description|parameter_snapshot)\(/
@@ -933,6 +938,12 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
           new RegExp(`def ${symbol}\\(`),
           `${template.id} must select ${symbol}`
         );
+      for (const payload of [prepared.request.code, native.code]) {
+        assert.doesNotMatch(
+          payload,
+          /\bmetadata\s*=\s*snapshot\[['"]metadata['"]\]/
+        );
+      }
       assert.doesNotMatch(
         prepared.request.code,
         /def _cad_(?:entities_(?:component|occurrence|sketch|feature|face|edge|vertex|profile|plane|axis|point)|entity_native_occurrence_snapshot|parameter_numeric_snapshot|parameter_info)\(/
