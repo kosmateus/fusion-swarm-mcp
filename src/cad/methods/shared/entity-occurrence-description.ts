@@ -3,24 +3,42 @@ import type { CadSourceDefinition, CadSourceReference } from "../../types";
 const filename = "src/cad/methods/shared/entity-occurrence-description.py";
 const symbol = "_cad_entity_native_occurrence_snapshot";
 const sourceId = `shared.entity-occurrence-description.${symbol}`;
-const nullableSymbol = "_cad_occurrence_value_is_none";
-const nullableSourceId = `shared.entity-occurrence-description.${nullableSymbol}`;
 
 export const cadEntityOccurrenceDescriptionPlan = {
   roots: [symbol],
   definitions: [
-    { symbol: nullableSymbol, sourceId: nullableSourceId, dependencies: [] },
     {
       symbol,
       sourceId,
-      dependencies: [{ symbol: nullableSymbol }],
+      dependencies: [],
     },
   ] satisfies readonly CadSourceDefinition[],
   sources: [
-    { id: nullableSourceId, filename, symbol: nullableSymbol },
     { id: sourceId, filename, symbol },
   ] satisfies readonly CadSourceReference[],
   typeCheckSources: [
+    {
+      id: "shared.entity-occurrence-description.typing.adsk.core",
+      filename,
+      symbol: "adsk",
+      importName: "adsk.core",
+      typeOnly: true,
+    },
+    {
+      id: "shared.entity-occurrence-description.typing.Protocol",
+      filename,
+      symbol: "Protocol",
+      importName: "typing.Protocol",
+      guard: "TYPE_CHECKING",
+      typeOnly: true,
+    },
+    {
+      id: "shared.entity-occurrence-description.typing.input",
+      filename,
+      symbol: "_CadOccurrenceDescriptionInput",
+      guard: "TYPE_CHECKING",
+      typeOnly: true,
+    },
     {
       id: "shared.entity-occurrence-description.typing.adsk.fusion",
       filename,

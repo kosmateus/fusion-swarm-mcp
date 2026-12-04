@@ -61,7 +61,11 @@ test("actual occurrence Caller/Native payload selects only the guarded snapshot"
   const forbidden =
     /_CadQueryContext|def _cad_json\(|def _cad_type\(|def _cad_geometry\(|FeatureHealthStates|areaProperties|_cad_parameter|import adsk\.fusion|import enum|import math|from collections\.abc import Mapping/;
   const checkSelectedPayload = (value: string) => {
-    assert.match(value, /def _cad_occurrence_value_is_none\(/);
+    assert.doesNotMatch(value, /_cad_occurrence_value_is_none/);
+    assert.doesNotMatch(
+      value,
+      /class _CadOccurrenceDescriptionInput|import Protocol/
+    );
     assert.match(value, /def _cad_entity_native_occurrence_snapshot\(/);
     assert.match(value, /occurrence\.transform2/);
     assert.doesNotMatch(value, forbidden);
@@ -77,6 +81,11 @@ test("actual occurrence Caller/Native payload selects only the guarded snapshot"
   );
   assert.throws(() =>
     checkSelectedPayload(`${code}\ndef _cad_json(value):\n    return value\n`)
+  );
+  assert.throws(() =>
+    checkSelectedPayload(
+      `${code}\ndef _cad_occurrence_value_is_none(value):\n    return value is None\n`
+    )
   );
   const native = preparePinnedPython(
     code,
