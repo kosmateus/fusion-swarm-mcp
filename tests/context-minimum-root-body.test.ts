@@ -62,7 +62,7 @@ const checkStrict = async (code: string) => {
 const fusionTypingImportCount = (code: string) =>
   (code.match(/^[ \t]{4}import adsk\.fusion$/gm) ?? []).length;
 
-test("root/body context emits pinned identity and body-only ref members", async () => {
+test("root/body context emits pinned identity and body/root refs", async () => {
   const code = preparePlan(
     "fixture.entity-context.root-body",
     cadEntityRootBodyContextPlan,
@@ -81,6 +81,7 @@ test("root/body context emits pinned identity and body-only ref members", async 
     "def assert_identity(",
     "def ref(",
     "self.design.parentDocument != self.doc",
+    "entity == self.root",
     "'kind': 'body'",
     "'component': {'kind': 'component', 'name': 'root'}",
     "entity.entityToken",
@@ -88,6 +89,8 @@ test("root/body context emits pinned identity and body-only ref members", async 
     assert.ok(code.includes(required), required);
   }
   for (const excluded of [
+    "self.component",
+    "self.occurrence",
     "class CadContext",
     "class _CadQueryContext",
     "class _CadRootReferenceContext",
@@ -119,8 +122,9 @@ test("root/body context emits pinned identity and body-only ref members", async 
       "design.rootComponent = Fixture()",
       "body = Fixture(); body.name = 'OwnedBody'; body.entityToken = 'body-token'",
       "ctx = _cad_entity_root_body_context(doc, design)",
-      "assert ctx.root is design.rootComponent and not hasattr(ctx, 'component')",
+      "assert ctx.root is design.rootComponent",
       "assert ctx.ref(body) == {'token': 'body-token', 'kind': 'body', 'name': 'OwnedBody', 'component': {'kind': 'component', 'name': 'root'}}",
+      "assert ctx.ref(ctx.root) == {'kind': 'component', 'name': 'root'}",
       "doc.creationId = 'changed'",
       "try: ctx.assert_identity()",
       "except RuntimeError as error: assert 'identity changed' in str(error)",
