@@ -1,4 +1,4 @@
-"""Execute prepared entity.stats edge stages against a tiny fake SDK."""
+"""Execute prepared entity.stats body and edge stages against a tiny fake SDK."""
 
 import json
 import sys
@@ -101,11 +101,19 @@ class OtherGeometry(Base):
 
 class Body(Base):
     objectType = "adsk::fusion::BRepBody"
+    isValid = True
+    isVisible = True
+    isSolid = True
 
     def __init__(self, component):
-        self.entityToken = "body-1"
+        self.entityToken = "body-2" if request.get("bodyTokenDrift") else "body-1"
         self.name = "Body"
-        self.parentComponent = component
+        self.parentComponent = (
+            Component() if request.get("bodyOwnerDrift") else component
+        )
+        self.boundingBox = BoundingBox()
+        self.area = 99.0 if request.get("bodyShapeDrift") else 12.5
+        self.volume = 7.25
         self.edges = Collection([])
 
 
@@ -145,15 +153,21 @@ def geometry_for(name):
 
 class UnitsManager:
     def isValidExpression(self, expression, units):
-        return expression in ("1 mm", "0.1 mm") and units == "cm"
+        return (
+            expression in ("1 mm", "0.1 mm", "0.001 mm") and units == "cm"
+        ) or (expression == "0.01 deg" and units == "rad")
 
     def evaluateExpression(self, expression, units):
+        if units == "rad" and expression == "0.01 deg":
+            return 0.00017453292519943296
         if units != "cm":
             raise ValueError("Unexpected fake unit expression")
         if expression == "1 mm":
             return 0.1
         if expression == "0.1 mm":
             return 0.01
+        if expression == "0.001 mm":
+            return 0.0001
         raise ValueError("Unexpected fake unit expression")
 
 
@@ -166,7 +180,9 @@ class Design(Base):
         self.parentDocument = document
         self.rootComponent = Component()
         body = Body(self.rootComponent)
-        self.rootComponent.bRepBodies = Collection([body])
+        self.rootComponent.bRepBodies = Collection(
+            [] if request.get("bodyCandidateDrift") else [body]
+        )
         first_geometry = (
             None
             if request.get("missingGeometry")
@@ -188,7 +204,7 @@ class Design(Base):
         self.entities_by_token = {
             "edge-1": first,
             "edge-2": second,
-            "body-1": body,
+            body.entityToken: body,
         }
         if request.get("tokenDrift"):
             self.entities_by_token["edge-1"] = Edge(
@@ -247,6 +263,7 @@ core.NurbsCurve3D = NurbsCurve3D
 core.Application = Application
 fusion = types.ModuleType("adsk.fusion")
 fusion.Design = Design
+fusion.BRepBody = Body
 adsk = types.ModuleType("adsk")
 adsk.core = core
 adsk.fusion = fusion

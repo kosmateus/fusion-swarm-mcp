@@ -26,6 +26,18 @@ const input: JsonValue = {
   expect: { min: 0 },
   groupBy: ["body", "geometry"],
 };
+const bodyInput: JsonValue = { kind: "body" };
+const expectedBodyPayload = {
+  classes: {
+    _CadDocumentContext: ["__init__", "assert_identity"],
+    _CadRootBodyContext: ["ref"],
+    _CadPinDocumentReferences: ["count"],
+    _CadPinDocument: ["name", "creationId", "allDocumentReferences"],
+    _CadProducts: ["itemByProductType"],
+  },
+  typeAliases: ["JsonObject", "JsonRecord", "JsonValue"],
+  typeVariables: [],
+};
 
 const rootFor = (data: JsonValue = input): CadObservedRoot => ({
   clientId: "offline-entity-stats",
@@ -100,6 +112,33 @@ const jsonResult = (stdout: string): JsonValue => ({
   returnValue: null,
 });
 
+const isRecord = (value: JsonValue): value is Record<string, JsonValue> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const bodyStatisticsOracle = (): JsonValue => {
+  const oracle = path.resolve("tests/fixtures/entity-stats-test.py");
+  const code = [
+    "import importlib.util, json",
+    `spec = importlib.util.spec_from_file_location('entity_stats_oracle', ${JSON.stringify(oracle)})`,
+    "module = importlib.util.module_from_spec(spec)",
+    "spec.loader.exec_module(module)",
+    "context = module.QUERY.Context()",
+    "context.doc.name = 'Observed entity stats'",
+    "context.doc.creationId = 'fake-edge-document'",
+    "context.doc.dataFile = None",
+    "context.body.area = 12.5",
+    "context.body.volume = 7.25",
+    "result = module.namespace['entity_stats'](context, {'kind': 'body'})",
+    "print(json.dumps(result, sort_keys=True))",
+  ].join("\n");
+  const result = spawnSync(python, ["-I", "-S", "-c", code], {
+    encoding: "utf8",
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  return JSON.parse(result.stdout) as JsonValue;
+};
+
 const observationFor = (root: CadObservedRoot): JsonValue => {
   const planner = createPlanner(root);
   const step = planner.next(root, []);
@@ -134,6 +173,260 @@ test("the public entity.stats cadMethod registers its source-free planner", () =
     first.prepared.sourceHash,
     createHash("sha256").update(first.prepared.request.code).digest("hex")
   );
+});
+
+test("the public entity.stats planner selects a native body query closure", () => {
+  const root = rootFor(bodyInput);
+  const planner = cadMethod.createObservedPlanner!({
+    sourceRoot: process.cwd(),
+    build: createCadObservedBuildFence(root.buildId),
+  });
+  const query = planner.next(root, []);
+  assert.equal(query.kind, "observe");
+  assert.match(
+    query.prepared.request.code,
+    /def _reference_query_candidates_body\(/
+  );
+  assert.match(
+    query.prepared.request.code,
+    /def _cad_entity_candidate_bodies\(/
+  );
+  assert.doesNotMatch(query.prepared.request.code, /def _entity_query\(/);
+  assert.doesNotMatch(query.prepared.request.code, /def _entity_describe\(/);
+  assert.doesNotMatch(
+    query.prepared.request.code,
+    /def _cad_entity_native_body_snapshot\(/
+  );
+  assert.doesNotMatch(query.prepared.request.code, /_entity_neighbors/);
+  assert.deepEqual(
+    inspectPreparedPayload(query.prepared.request.code),
+    expectedBodyPayload
+  );
+});
+
+test("body continuation uses the native snapshot and matches the canonical query oracle", async () => {
+  const root = rootFor(bodyInput);
+  const planner = cadMethod.createObservedPlanner!({
+    sourceRoot: process.cwd(),
+    build: createCadObservedBuildFence(root.buildId),
+  });
+  const query = planner.next(root, []);
+  assert.equal(query.kind, "observe");
+  assert.equal(
+    query.prepared.request.requestId,
+    cadObservedChildRequestId(root, 0)
+  );
+  const queryCode = query.prepared.request.code;
+  assert.match(queryCode, /def _reference_query_candidates_body\(/);
+  assert.match(queryCode, /def _cad_entity_candidate_bodies\(/);
+  assert.doesNotMatch(queryCode, /def _cad_entity_native_body_snapshot\(/);
+  assert.doesNotMatch(queryCode, /def _entity_query\(/);
+  assert.doesNotMatch(queryCode, /def _entity_describe\(/);
+  assert.doesNotMatch(queryCode, /_entity_neighbors/);
+
+  const queryObservation = jsonResult(runFake(queryCode));
+  const shape = planner.next(root, [queryObservation]);
+  assert.equal(shape.kind, "observe");
+  assert.equal(
+    shape.prepared.request.requestId,
+    cadObservedChildRequestId(root, 1)
+  );
+  const shapeCode = shape.prepared.request.code;
+  assert.deepEqual(inspectPreparedPayload(shapeCode), expectedBodyPayload);
+  assert.match(shapeCode, /def _cad_entity_native_body_snapshot\(/);
+  assert.match(shapeCode, /def _entity_stats_assert_observed_bodies\(/);
+  assert.doesNotMatch(shapeCode, /def _entity_query\(/);
+  assert.doesNotMatch(shapeCode, /def _entity_describe\(/);
+  assert.doesNotMatch(shapeCode, /def _entity_neighbors/);
+  assert.doesNotMatch(shapeCode, /def _cad_entity_arc_geometry_snapshot\(/);
+
+  const shapeObservation = jsonResult(runFake(shapeCode));
+  const final = planner.next(root, [queryObservation, shapeObservation]);
+  assert.equal(final.kind, "execute");
+  assert.equal(
+    final.prepared.request.requestId,
+    cadObservedChildRequestId(root, 2)
+  );
+  const finalCode = final.prepared.request.code;
+  assert.deepEqual(inspectPreparedPayload(finalCode), expectedBodyPayload);
+  assert.match(finalCode, /def _cad_entity_native_body_snapshot\(/);
+  assert.match(finalCode, /def _entity_stat_area\(/);
+  assert.match(finalCode, /def _entity_stat_volume\(/);
+  assert.doesNotMatch(finalCode, /def _entity_stat_radius\(/);
+  assert.doesNotMatch(finalCode, /def _entity_stat_length\(/);
+  assert.doesNotMatch(finalCode, /def _entity_query\(/);
+  assert.doesNotMatch(finalCode, /def _entity_describe\(/);
+  assert.doesNotMatch(finalCode, /_entity_neighbors/);
+
+  const admission = createPythonAdmission({
+    pythonExecutable: python,
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(queryCode));
+  await admission.check(admission.prepare(shapeCode));
+  await admission.check(admission.prepare(finalCode));
+
+  const observedResult = JSON.parse(runFake(finalCode)) as JsonValue;
+  const canonical = bodyStatisticsOracle();
+  assert.ok(isRecord(observedResult));
+  assert.ok(isRecord(canonical));
+  for (const key of [
+    "success",
+    "status",
+    "documentIdentity",
+    "count",
+    "candidateCount",
+    "rejected",
+    "ambiguous",
+    "expect",
+    "statistics",
+    "groups",
+    "units",
+    "frame",
+    "associativity",
+    "affected",
+    "warnings",
+    "method",
+    "limitations",
+    "provenance",
+  ] as const)
+    assert.deepEqual(observedResult[key], canonical[key], key);
+  assert.deepEqual(observedResult["refs"], [
+    {
+      token: "body-1",
+      kind: "body",
+      name: "Body",
+      component: { kind: "component", name: "root" },
+    },
+  ]);
+  assert.deepEqual(observedResult["entities"], [
+    {
+      token: "body-1",
+      kind: "body",
+      name: "Body",
+      component: { kind: "component", name: "root" },
+      objectType: "adsk::fusion::BRepBody",
+      isValid: true,
+      isVisible: true,
+      isSolid: true,
+      boundingBox: {
+        min: [0, 0, 0],
+        max: [1, 0, 0],
+        units: "cm",
+      },
+      area: { value: 12.5, units: "cm^2" },
+      volume: { value: 7.25, units: "cm^3" },
+    },
+  ]);
+});
+
+test("body continuation omits shape work for empty matches and rejects observation drift", async () => {
+  const root = rootFor({
+    kind: "body",
+    filters: { name: "missing" },
+    expect: { min: 0 },
+  });
+  const planner = createPlanner(root);
+  const query = planner.next(root, []);
+  const queryObservation = jsonResult(runFake(query.prepared.request.code));
+  const final = planner.next(root, [queryObservation]);
+  assert.equal(final.kind, "execute");
+  const admission = createPythonAdmission({
+    pythonExecutable: python,
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(query.prepared.request.code));
+  await admission.check(admission.prepare(final.prepared.request.code));
+  assert.doesNotMatch(
+    final.prepared.request.code,
+    /def _cad_entity_native_body_snapshot\(/
+  );
+  assert.doesNotMatch(
+    final.prepared.request.code,
+    /def _entity_stats_assert_observed_bodies\(/
+  );
+  const result = JSON.parse(runFake(final.prepared.request.code)) as {
+    count: number;
+    candidateCount: number;
+    entities: unknown[];
+    rejected: Array<{ reasons: string[] }>;
+    statistics: Record<string, { count: number; missing: number }>;
+    success: boolean;
+  };
+  assert.equal(result.success, true);
+  assert.equal(result.count, 0);
+  assert.equal(result.candidateCount, 1);
+  assert.deepEqual(result.entities, []);
+  assert.deepEqual(result.rejected[0]?.reasons, ["name"]);
+  assert.equal(result.statistics["area"]?.count, 0);
+  assert.equal(result.statistics["area"]?.missing, 0);
+  assert.equal(result.statistics["volume"]?.count, 0);
+  assert.equal(result.statistics["volume"]?.missing, 0);
+
+  const populatedRoot = rootFor(bodyInput);
+  const populatedPlanner = createPlanner(populatedRoot);
+  const populatedQuery = populatedPlanner.next(populatedRoot, []);
+  const populatedObservation = jsonResult(
+    runFake(populatedQuery.prepared.request.code)
+  );
+  const shape = populatedPlanner.next(populatedRoot, [populatedObservation]);
+  assert.throws(
+    () => runFake(shape.prepared.request.code, { bodyCandidateDrift: true }),
+    /Observed body query facts or rejection order changed/
+  );
+  const shapeObservation = jsonResult(runFake(shape.prepared.request.code));
+  const execute = populatedPlanner.next(populatedRoot, [
+    populatedObservation,
+    shapeObservation,
+  ]);
+  assert.throws(
+    () => runFake(execute.prepared.request.code, { bodyTokenDrift: true }),
+    /Observed body token no longer resolves/
+  );
+  assert.throws(
+    () => runFake(execute.prepared.request.code, { bodyOwnerDrift: true }),
+    /Observed body owner or shape changed/
+  );
+  assert.throws(
+    () => runFake(execute.prepared.request.code, { bodyShapeDrift: true }),
+    /Observed body shape or order changed/
+  );
+});
+
+test("body planner rejects unsupported scope, grouping, frame, and instance inputs", () => {
+  for (const data of [
+    { kind: "body", scope: { component: { name: "root" } } },
+    { kind: "body", groupBy: ["kind"] },
+    { kind: "body", frame: "root" },
+    { kind: "body", instances: true },
+    { kind: "body", filters: { length: { max: "1 mm" } } },
+    { kind: "body", filters: { adjacency: { kind: "edge" } } },
+  ]) {
+    const root = rootFor(data);
+    assert.throws(() => createPlanner(root).next(root, []), /body planner/);
+  }
+});
+
+test("body source planning excludes unused geometry and statistics helpers", () => {
+  const root = rootFor(bodyInput);
+  const query = createPlanner(root).next(root, []);
+  const queryCode = query.prepared.request.code;
+  assert.doesNotMatch(queryCode, /def _entity_stat_/);
+  assert.doesNotMatch(queryCode, /def _entity_statistics\(/);
+  assert.doesNotMatch(queryCode, /def _cad_entity_native_body_snapshot\(/);
+  assert.doesNotMatch(
+    queryCode,
+    /def _reference_query_filter_radius_reasons\(/
+  );
+  assert.doesNotMatch(
+    queryCode,
+    /def _reference_query_filter_length_reasons\(/
+  );
+  assert.doesNotMatch(queryCode, /def _entity_frame/);
+  assert.doesNotMatch(queryCode, /def _entity_owner_matrix/);
+  assert.doesNotMatch(queryCode, /def _entity_matrix/);
+  assert.doesNotMatch(queryCode, /def _entity_resolve_reference_impl\(/);
+  assert.doesNotMatch(queryCode, /def _entity_neighbors/);
 });
 
 test("observed edge stages select count/filter/geometry sources for concrete inputs", () => {
