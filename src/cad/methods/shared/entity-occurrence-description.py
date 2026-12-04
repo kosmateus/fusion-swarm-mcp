@@ -1,13 +1,27 @@
+import adsk.core
 import adsk.fusion
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 
-def _cad_occurrence_value_is_none(value: object) -> bool:
-    return value is None
+if TYPE_CHECKING:
+    from typing import Protocol
+
+    class _CadOccurrenceDescriptionInput(Protocol):
+        @property
+        def objectType(self) -> str: ...
+        @property
+        def isValid(self) -> object: ...
+        @property
+        def isVisible(self) -> object: ...
+        @property
+        def boundingBox(self) -> adsk.core.BoundingBox3D | None: ...
+        @property
+        def transform2(self) -> adsk.core.Matrix3D | None: ...
 
 
 def _cad_entity_native_occurrence_snapshot(
-        occurrence: 'adsk.fusion.Occurrence', reference: 'Mapping[str, object]'
+        occurrence: '_CadOccurrenceDescriptionInput', reference: 'Mapping[str, object]'
         ) -> 'dict[str, object]':
     object_type = occurrence.objectType
     if object_type != 'adsk::fusion::Occurrence':
@@ -17,13 +31,13 @@ def _cad_entity_native_occurrence_snapshot(
     if not hasattr(occurrence, 'isValid'):
         raise ValueError('Occurrence description shape changed')
     valid = occurrence.isValid
-    if not _cad_occurrence_value_is_none(valid) and type(valid) is not bool:
+    if valid is not None and type(valid) is not bool:
         raise ValueError('Occurrence description shape changed')
     result['isValid'] = valid
     if not hasattr(occurrence, 'isVisible'):
         raise ValueError('Occurrence description shape changed')
     visible = occurrence.isVisible
-    if not _cad_occurrence_value_is_none(visible) and type(visible) is not bool:
+    if visible is not None and type(visible) is not bool:
         raise ValueError('Occurrence description shape changed')
     result['isVisible'] = visible
     for key in ('isSolid', 'isSuppressed', 'errorOrWarningMessage'):
@@ -34,7 +48,7 @@ def _cad_entity_native_occurrence_snapshot(
     if not hasattr(occurrence, 'boundingBox'):
         raise ValueError('Occurrence description shape changed')
     bounds = occurrence.boundingBox
-    if _cad_occurrence_value_is_none(bounds):
+    if bounds is None:
         result['boundingBox'] = None
     else:
         if bounds.objectType != 'adsk::core::BoundingBox3D':
@@ -53,7 +67,7 @@ def _cad_entity_native_occurrence_snapshot(
         if hasattr(occurrence, key):
             raise ValueError('Occurrence description shape changed')
     transform = occurrence.transform2
-    if _cad_occurrence_value_is_none(transform):
+    if transform is None:
         result['transform'] = None
     else:
         if transform.objectType != 'adsk::core::Matrix3D':

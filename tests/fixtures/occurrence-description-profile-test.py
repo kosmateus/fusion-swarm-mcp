@@ -10,13 +10,10 @@ TREE = ast.parse(SOURCE)
 FUNCTIONS = [
     node for node in TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in (
-        '_cad_occurrence_value_is_none',
-        '_cad_entity_native_occurrence_snapshot',
-    )
+    and node.name == '_cad_entity_native_occurrence_snapshot'
 ]
-if len(FUNCTIONS) != 2:
-    raise AssertionError('Expected the occurrence null helper and snapshot')
+if len(FUNCTIONS) != 1:
+    raise AssertionError('Expected only the occurrence snapshot')
 SNAPSHOT = {}
 exec(compile(ast.Module(body=FUNCTIONS, type_ignores=[]), '<occurrence-snapshot>', 'exec'), SNAPSHOT)
 
