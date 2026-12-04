@@ -1,0 +1,71 @@
+{
+  "document": {
+    "name": "SwarmMigration-attribute-get-8f449d2b4f",
+    "creationId": "eed0494a-6d62-41c8-b9f1-d9d71d32b04d"
+  },
+  "data": {
+    "ref": {
+      "kind": "component",
+      "name": "root"
+    },
+    "group": "coverage",
+    "name": "source"
+  },
+  "attributeRows": [
+    {
+      "group": "coverage",
+      "name": "source",
+      "value": "second"
+    },
+    {
+      "group": "coverage",
+      "name": "revision",
+      "value": "r3"
+    },
+    {
+      "group": "other",
+      "name": "source",
+      "value": "isolated"
+    }
+  ],
+  "expected": {
+    "resourceIdentity": {
+      "kind": "component",
+      "name": "root"
+    },
+    "group": "coverage",
+    "attributes": [
+      {
+        "name": "source",
+        "value": "second"
+      }
+    ],
+    "count": 1,
+    "limitations": [
+      "Reads the named group only; other namespaces are not enumerated."
+    ],
+    "schemaVersion": 1,
+    "operation": "entity.attribute.get",
+    "status": "pass",
+    "success": true,
+    "documentIdentity": {
+      "creationId": "eed0494a-6d62-41c8-b9f1-d9d71d32b04d",
+      "name": "SwarmMigration-attribute-get-8f449d2b4f"
+    },
+    "units": {},
+    "frame": {
+      "space": "component",
+      "component": {
+        "kind": "component",
+        "name": "root"
+      }
+    },
+    "warnings": [],
+    "method": "Public Fusion Attributes.itemByName/itemsByGroup API (GM29)",
+    "provenance": {
+      "requirement": "GM29",
+      "source": "docs/APPEARANCES.md"
+    }
+  },
+  "calls": [["itemByName", "coverage", "source"]]
+}

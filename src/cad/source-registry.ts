@@ -206,7 +206,9 @@ export const prepareRegisteredCadSources = (
       typingClosure: true,
       runtime: [...units.map((unit) => unit.source), wrapperSource],
       types: typing.map((unit, index) => ({
-        symbol: typingReferences[index]!.symbol,
+        symbol:
+          typingReferences[index]!.typeOnlyClassName ??
+          typingReferences[index]!.symbol,
         source: unit.source,
       })),
     });

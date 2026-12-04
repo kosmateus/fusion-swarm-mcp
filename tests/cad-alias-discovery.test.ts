@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import {
   decodeCadAliasObservation,
+  discoverCadReferenceGraph,
   discoverCadReferenceObservations,
 } from "../src/cad/routing/alias-observations";
 
@@ -27,6 +28,65 @@ test("alias capabilities follow raw target graphs without replacing physical nam
   );
 });
 
+test("top-level reference arrays collect alias observations for every root", () => {
+  const references = [
+    { kind: "body", name: "Body" },
+    { kind: "face", name: "Face", component: "Owner" },
+  ];
+
+  assert.deepEqual(discoverCadReferenceObservations(references, {}), {
+    missing: ["Body", "Face", "Owner"],
+    queries: [],
+  });
+  assert.deepEqual(
+    discoverCadReferenceObservations(references, {
+      Body: null,
+      Face: null,
+      Owner: null,
+    }),
+    { missing: [], queries: [] }
+  );
+});
+
+test("reference graph exposes hidden aliases and normalized references from canonical traversal", () => {
+  const query = { kind: "sketch", scope: { component: "part" } };
+  assert.deepEqual(
+    discoverCadReferenceGraph(
+      { kind: "profile", sketch: "sketch-alias", index: 0 },
+      {
+        "sketch-alias": JSON.stringify({ query }),
+        part: null,
+      },
+      "profile"
+    ),
+    {
+      missing: [],
+      queries: [query],
+      references: [
+        {
+          reference: {
+            kind: "profile",
+            sketch: "sketch-alias",
+            index: 0,
+          },
+          expectedKind: "profile",
+        },
+        {
+          reference: { name: "sketch-alias" },
+          expectedKind: "sketch",
+          parentIndex: 0,
+        },
+        { reference: { query }, parentIndex: 1 },
+        {
+          reference: "part",
+          expectedKind: "component",
+          parentIndex: 2,
+        },
+      ],
+    }
+  );
+});
+
 test("only resolver reference slots contribute alias observations", () => {
   const result = discoverCadReferenceObservations(
     {
@@ -42,6 +102,14 @@ test("only resolver reference slots contribute alias observations", () => {
   assert.deepEqual(
     discoverCadReferenceObservations({ token: [], name: "real-name" }, {}),
     { missing: ["real-name"], queries: [] }
+  );
+  assert.deepEqual(
+    discoverCadReferenceObservations(
+      { kind: "face", name: "stale-name", component: "unreachable" },
+      {},
+      "body"
+    ),
+    { missing: [], queries: [] }
   );
 });
 
@@ -116,13 +184,15 @@ component = types.SimpleNamespace()
 body = types.SimpleNamespace(objectType="adsk::fusion::BRepBody", parentComponent=component)
 raw = '{"kind":"body","name":"Target"}'
 component.attributes = types.SimpleNamespace(itemByName=lambda group, name: types.SimpleNamespace(value=raw))
-ctx = types.SimpleNamespace(root=component, _entities=lambda *args: [], _proxy=lambda entity, occurrence: entity)
+ctx = types.SimpleNamespace(root=component, component=component, occurrence=None, entities=lambda *args: [], proxy=lambda entity, occurrence: entity)
+ctx.basic_reference_aliases = None
+ctx.resolve = lambda reference, kind: target(reference, kind)
+ctx._scope = lambda data: (component, None)
 received = []
 def target(reference, kind):
     received.append({"reference": reference, "kind": kind})
     return body
-result = canonical["CadContext"]._cad_resolve_basic_reference(
-    ctx, "alias", "body", target, lambda data: (component, None))
+result = canonical["_cad_resolve_basic_reference_full"](ctx, "alias", "body")
 assert result is body
 print(json.dumps(received))
 `,
