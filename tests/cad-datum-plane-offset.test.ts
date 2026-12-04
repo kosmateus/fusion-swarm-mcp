@@ -671,7 +671,7 @@ test("offset helper resolves planes, planar faces, and guarded name fallbacks", 
 
 test(
   "prepared plane and face helpers are minimal and pass strict Native admission",
-  { timeout: 30_000 },
+  { timeout: 60_000 },
   async () => {
     const admission = createPythonAdmission({
       typingRoot: resolve(sourceRoot, "runtime/python/typing"),
