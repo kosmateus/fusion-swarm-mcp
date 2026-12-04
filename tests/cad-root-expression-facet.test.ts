@@ -167,6 +167,26 @@ const classMethods = (source: string, name: string): readonly string[] => {
   return JSON.parse(result.stdout) as string[];
 };
 
+const classMethodSource = (
+  source: string,
+  className: string,
+  methodName: string
+): string => {
+  const script = [
+    "import ast, sys",
+    "tree = ast.parse(sys.stdin.read())",
+    `cls = next(node for node in ast.walk(tree) if isinstance(node, ast.ClassDef) and node.name == ${JSON.stringify(className)})`,
+    `method = next(node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name == ${JSON.stringify(methodName)})`,
+    "print(ast.unparse(method))",
+  ].join("\n");
+  const result = spawnSync("python3", ["-I", "-S", "-B", "-c", script], {
+    encoding: "utf8",
+    input: source,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trimEnd();
+};
+
 const moduleSymbols = (source: string): readonly string[] => {
   const script = [
     "import ast, json, sys",
@@ -191,6 +211,82 @@ const moduleSymbols = (source: string): readonly string[] => {
   return JSON.parse(result.stdout) as string[];
 };
 
+const assertMinimalExpressionMethodProjection = (
+  payload: string,
+  methods: readonly CadRootExpressionMethod[]
+) => {
+  assert.deepEqual(classMethods(payload, "_CadQueryContext"), [
+    "_expression_text",
+    "_expression_require_explicit_units",
+    "_expression_dimensional",
+    ...(methods.includes("length") ? ["length"] : []),
+    ...(methods.includes("angle") ? ["angle"] : []),
+  ]);
+  assert.match(
+    classMethodSource(payload, "_CadQueryContext", "_expression_text"),
+    /if not isinstance\(expression, str\) or not expression\.strip\(\)/
+  );
+  assert.match(
+    classMethodSource(
+      payload,
+      "_CadQueryContext",
+      "_expression_require_explicit_units"
+    ),
+    /not any/
+  );
+  assert.match(
+    classMethodSource(
+      payload,
+      "_CadQueryContext",
+      "_expression_require_explicit_units"
+    ),
+    /w not in constants/
+  );
+  assert.doesNotMatch(
+    classMethodSource(
+      payload,
+      "_CadQueryContext",
+      "_expression_require_explicit_units"
+    ),
+    /unitless/
+  );
+  const dimensionalSource = classMethodSource(
+    payload,
+    "_CadQueryContext",
+    "_expression_dimensional"
+  );
+  assert.match(
+    dimensionalSource,
+    /manager\.isValidExpression\(expression, units\)/
+  );
+  assert.match(
+    dimensionalSource,
+    /manager\.isValidExpression\(expression, _CAD_UNITLESS\)/
+  );
+  assert.match(
+    dimensionalSource,
+    /manager\.evaluateExpression\(expression, units\)/
+  );
+  assert.match(dimensionalSource, /math\.isfinite\(value\)/);
+  assert.doesNotMatch(
+    dimensionalSource,
+    /unitless:\s*bool|units is not None|candidates|_CAD_UNITLESS\]/
+  );
+  assert.doesNotMatch(payload, /def _expression\(/);
+  if (methods.includes("length"))
+    assert.match(
+      classMethodSource(payload, "_CadQueryContext", "length"),
+      /return self\._expression_dimensional\(expression, ['"]cm['"]\)/
+    );
+  else assert.doesNotMatch(payload, /def length\(/);
+  if (methods.includes("angle"))
+    assert.match(
+      classMethodSource(payload, "_CadQueryContext", "angle"),
+      /return self\._expression_dimensional\(expression, ['"]rad['"]\)/
+    );
+  else assert.doesNotMatch(payload, /def angle\(/);
+};
+
 const assertMinimalRootExpressionPayload = (
   payload: string,
   methods: readonly CadRootExpressionMethod[]
@@ -213,11 +309,7 @@ const assertMinimalRootExpressionPayload = (
     "assert_identity",
     "ref",
   ]);
-  assert.deepEqual(classMethods(payload, "_CadQueryContext"), [
-    "_expression",
-    ...(methods.includes("length") ? ["length"] : []),
-    ...(methods.includes("angle") ? ["angle"] : []),
-  ]);
+  assertMinimalExpressionMethodProjection(payload, methods);
   assert.match(payload, /def _cad_basic_reference_resolver/);
   assert.match(payload, /_cad_basic_reference_root\(ctx\)/);
   assert.match(payload, /ctx\.ref\(entity\)/);
@@ -248,6 +340,12 @@ const checkStrictAdmission = async (
     [],
     prepared.typeCheckPrelude
   );
+  assert.ok(
+    native.code.includes(
+      `compile(${JSON.stringify(prepared.request.code)}, "<swarm-caller>"`
+    ),
+    "Native must compile the exact inspected caller payload"
+  );
   const admission = createPythonAdmission({
     typingRoot: join(sourceRoot, "runtime/python/typing"),
   });
@@ -277,7 +375,13 @@ test("adds canonical length and angle methods only after exact root-plan proof",
   const rootContext = root.sources.find(
     ({ symbol }) => symbol === "_CadQueryContext"
   );
-  assert.deepEqual(rootContext?.members, ["length", "_expression", "angle"]);
+  assert.deepEqual(rootContext?.members, [
+    "length",
+    "_expression_dimensional",
+    "_expression_text",
+    "_expression_require_explicit_units",
+    "angle",
+  ]);
   const basicContext = root.sources.find(
     ({ symbol }) => symbol === "CadContext"
   );
@@ -352,8 +456,26 @@ test("prepared root caller contains only the selected canonical expression closu
 
 test("each root capability remains independently minimal", async () => {
   for (const [method, expectedMethods, absentMethod] of [
-    ["length", ["_expression", "length"], "angle"],
-    ["angle", ["_expression", "angle"], "length"],
+    [
+      "length",
+      [
+        "_expression_text",
+        "_expression_require_explicit_units",
+        "_expression_dimensional",
+        "length",
+      ],
+      "angle",
+    ],
+    [
+      "angle",
+      [
+        "_expression_text",
+        "_expression_require_explicit_units",
+        "_expression_dimensional",
+        "angle",
+      ],
+      "length",
+    ],
   ] as const) {
     const prepared = prepareRootExpression([method]);
     assertMinimalRootExpressionPayload(prepared.request.code, [method]);
@@ -380,11 +502,11 @@ test("each root capability remains independently minimal", async () => {
 test("independent oracle rejects payloads missing canonical expression guards", () => {
   const mutations = [
     contextSource.replace(
-      "        if not unitless and not any(w not in constants for w in words):\n",
+      "        if not any(w not in constants for w in words):\n",
       "        if False:\n"
     ),
     contextSource.replace(
-      "        if units and manager.isValidExpression(expression, _CAD_UNITLESS):\n",
+      "        if manager.isValidExpression(expression, _CAD_UNITLESS):\n",
       "        if False:\n"
     ),
     contextSource.replace(
