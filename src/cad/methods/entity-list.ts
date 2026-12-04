@@ -48,11 +48,7 @@ export const cadMethod: CadMethodModule = {
           prefix.queries
         );
         const method = cadEntityListProfileMethodForSnapshot(prefix.snapshot);
-        const runtime = createCadRuntime({
-          sourceRoot,
-          methods: [method],
-          detachTypeCheckSources: true,
-        });
+        const runtime = createCadRuntime({ sourceRoot, methods: [method] });
         return {
           kind: "execute",
           prepared: runtime.prepare({
