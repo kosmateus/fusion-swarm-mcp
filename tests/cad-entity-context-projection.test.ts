@@ -413,7 +413,11 @@ test("projects canonical runtime expression, length, and point closures through 
   const cases = [
     {
       requested: ["_expression"],
-      runtime: ["_expression"],
+      runtime: [
+        "_expression_text",
+        "_expression_require_explicit_units",
+        "_expression",
+      ],
       typeOnly: [],
       absent: ["describe", "length", "angle", "point"],
       absentSymbols: ["adsk", "json", "_CAD_KINDS"],
@@ -423,7 +427,12 @@ test("projects canonical runtime expression, length, and point closures through 
     },
     {
       requested: ["length"],
-      runtime: ["_expression", "length"],
+      runtime: [
+        "_expression_text",
+        "_expression_require_explicit_units",
+        "_expression_dimensional",
+        "length",
+      ],
       typeOnly: ["length"],
       absent: ["describe", "angle", "point"],
       absentSymbols: ["adsk", "json", "_CAD_KINDS"],
@@ -436,7 +445,13 @@ test("projects canonical runtime expression, length, and point closures through 
     },
     {
       requested: ["point"],
-      runtime: ["_expression", "length", "point"],
+      runtime: [
+        "_expression_text",
+        "_expression_require_explicit_units",
+        "_expression_dimensional",
+        "length",
+        "point",
+      ],
       typeOnly: ["length", "point"],
       absent: ["describe", "angle"],
       absentSymbols: ["json", "_CAD_KINDS"],
@@ -496,7 +511,7 @@ test("projects canonical runtime expression, length, and point closures through 
 });
 
 test("compiler-projected expression, length, and point methods pass the historical offline oracle", () => {
-  const prepared = prepareRuntimeProjection(["point"]);
+  const prepared = prepareRuntimeProjection(["point", "_expression"]);
   const result = spawnSync(
     "python3",
     [
