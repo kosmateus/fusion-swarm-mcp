@@ -199,6 +199,7 @@ const cadContextTypeOnlyMembers = new Set([
 ]);
 
 const cadContextConstructorBindings = new Set([
+  "basic_reference_serializer",
   "basic_reference_aliases",
   "track_profile_selections",
   "track_reference_scope",
@@ -518,6 +519,18 @@ export const cadEntityContextMethodProjection = (
     dependencies.sources.forEach((symbol) => sourceSymbols.add(symbol));
   };
   requestedMembers.forEach(visit);
+  if (
+    Object.hasOwn(constructorBindings, "basic_reference_serializer") &&
+    members.has("ref")
+  )
+    throw new Error("Basic reference serializer is required by ref");
+  if (
+    Object.hasOwn(constructorBindings, "track_profile_selections") &&
+    members.has("record_profile_selection")
+  )
+    throw new Error(
+      "Profile selection tracking is required by record_profile_selection"
+    );
 
   const selectedMembers = [...members];
   const selectedSourceSymbols = [...sourceSymbols];
@@ -536,13 +549,18 @@ export const cadEntityContextMethodProjection = (
   const selectedSources = cadEntityContextSources.filter(
     ({ symbol }) => symbol !== "CadContext"
   );
+  const projectedConstructorBindings = members.has("resolve")
+    ? constructorBindings
+    : { ...constructorBindings, basic_reference_resolver: null };
   const contextSource: CadSourceReference = {
     id: sourceId("CadContext"),
     filename,
     symbol: "CadContext",
     members: selectedMembers,
-    ...(Object.keys(constructorBindings).length
-      ? { bindings: { __init__: constructorBindings } }
+    ...(Object.keys(projectedConstructorBindings).length
+      ? {
+          bindings: { __init__: projectedConstructorBindings },
+        }
       : {}),
   };
   const contextTypeSource: CadSourceReference = {
@@ -551,6 +569,9 @@ export const cadEntityContextMethodProjection = (
     symbol: "CadContext",
     typeOnly: true,
     members: selectedMembers,
+    ...(Object.keys(projectedConstructorBindings).length
+      ? { bindings: { __init__: projectedConstructorBindings } }
+      : {}),
     typingMembers: [...selectedTypeOnly],
     typeOnlyClassName: "CadContextInterface",
     typeOnlyProtocol: true,

@@ -12,7 +12,7 @@ import {
 } from "../src/contracts";
 import type { ExecuteRequest, JobView } from "../src/contracts";
 import { createCadRuntime } from "../src/cad/compiler";
-import { cadMethod } from "../src/cad/methods/entity-attribute-get";
+import { cadMethod } from "../src/cad/methods/document-status-readback";
 import {
   assertRawCadAdmissionRequest,
   createCadAdmissionContext,
@@ -26,17 +26,10 @@ import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
 
 const input = {
-  requestId: "attribute-get-root-source",
-  operation: "entity.attribute.get",
-  document: {
-    name: "SwarmMigration-attribute-get-8f449d2b4f",
-    creationId: "eed0494a-6d62-41c8-b9f1-d9d71d32b04d",
-  },
-  data: {
-    ref: { kind: "component", name: "root" },
-    group: "FMCAD_COVERAGE_attribute_get_8f449d2b4f",
-    name: "source",
-  },
+  requestId: "document-readback",
+  operation: "document.status.readback",
+  document: { name: "Owned", creationId: "owned", fileId: "owned-file" },
+  data: {},
 };
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
@@ -64,9 +57,8 @@ test("detached host context preserves the legacy facet's complete wire bytes", a
   assert.ok(host.typeCheckPrelude);
   assert.doesNotMatch(
     host.request.code,
-    /TYPE_CHECKING|class _AttributeCollection/
+    /TYPE_CHECKING|import adsk|cast\(|app\.documents/
   );
-  assert.doesNotMatch(host.request.code, /itemsByGroup\(/);
   const admission = createPythonAdmission({
     typingRoot: path.join(sourceRoot, "runtime/python/typing"),
   });
@@ -123,6 +115,35 @@ test("source-free public DTO detaches JSON and rejects code or typing context", 
       },
     })
   );
+  assert.deepEqual(
+    decodeBrokerIpcRequest({
+      version: 1,
+      method: "discover-open-documents",
+      clientId: "trusted-client",
+      input: { requestId: "read-current-documents" },
+    }),
+    {
+      version: 1,
+      method: "discover-open-documents",
+      clientId: "trusted-client",
+      input: { requestId: "read-current-documents" },
+    }
+  );
+  for (const input of [
+    { requestId: "read", code: "pass" },
+    { requestId: "read", scope: "document" },
+    { requestId: "read", document: { name: "target", creationId: "id" } },
+    { requestId: "read", operationId: "shape.box" },
+  ]) {
+    assert.throws(() =>
+      decodeBrokerIpcRequest({
+        version: 1,
+        method: "discover-open-documents",
+        clientId: "trusted-client",
+        input,
+      })
+    );
+  }
 });
 
 test("typed IPC chooses the host compiler and cannot submit a forged checked intent", async () => {
@@ -191,20 +212,8 @@ test("typed IPC chooses the host compiler and cannot submit a forged checked int
     assert.ok(context?.typeCheckPrelude);
     assert.doesNotMatch(
       request.code,
-      /TYPE_CHECKING|class _AttributeCollection|itemsByGroup\(/
+      /TYPE_CHECKING|class _ParameterAttribute/
     );
-    const native = preparePinnedPython(
-      request.code,
-      request.document,
-      request.resultMode,
-      request.activateDocument,
-      request.documentBinding,
-      [],
-      context.typeCheckPrelude
-    );
-    assert.doesNotMatch(native.code, /TYPE_CHECKING|itemsByGroup\(/);
-    assert.match(native.admissionCode, /TYPE_CHECKING/);
-    assert.match(native.admissionCode, /class _AttributeCollection/);
     assert.equal(Object.hasOwn(request, "typeCheckPrelude"), false);
     await assert.rejects(client.submit("client", request), {
       code: "CAD_ADMISSION_CONFLICT",
@@ -273,13 +282,6 @@ test("typed IPC chooses the host compiler and cannot submit a forged checked int
       },
     });
     assert.equal(requests.length, 3);
-    const publicRequest = requests[2]!;
-    assert.equal(hash(publicRequest.code), expected.sourceHash);
-    assert.match(publicRequest.code, /def _attr_get_named\(/);
-    assert.doesNotMatch(
-      publicRequest.code,
-      /TYPE_CHECKING|itemsByGroup\(|def entity_attribute_get\(/
-    );
   } finally {
     await server.close();
     fs.rmSync(directory, { recursive: true });

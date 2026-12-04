@@ -16,7 +16,9 @@ import {
   createCadRuntime,
   loadPackagedCadMethodModules,
 } from "../cad/compiler";
+import { prepareApplicationDocumentsDiscovery } from "../cad/application-documents-discovery";
 import { createCadObservationJournal } from "../cad/observed-journal";
+import { createObservedCadAdmission } from "./observed-cad-admission";
 import { claimBrokerLifetime } from "../lifecycle";
 import { listenBrokerIpc, resolveBrokerIpcEndpoint } from "../ipc";
 import { prepareNativeRuntime } from "../native/runtime";
@@ -148,9 +150,10 @@ export const startBrokerRuntime = async (options: {
         return evidence.listReconciliations(...args);
       },
     };
+    const methodModules = loadPackagedCadMethodModules();
     const cad = createCadRuntime({
       sourceRoot: root,
-      methods: loadPackagedCadMethodModules(),
+      methods: methodModules,
       detachTypeCheckSources: true,
     });
     const cadAdmission = createCadAdmissionContext({
@@ -167,12 +170,49 @@ export const startBrokerRuntime = async (options: {
         },
       },
     });
+    const observedCad = createObservedCadAdmission({
+      sourceRoot: root,
+      buildId: source.hash,
+      methods: methodModules,
+      journal: createCadObservationJournal(
+        path.join(directory, "cad-observed-continuation")
+      ),
+      broker: {
+        submit: async (clientId, request) => {
+          assertOwner();
+          if (!createdBroker) throw new Error("CAD broker is not ready");
+          const job = await createdBroker.submit(clientId, request);
+          assertOwner();
+          return job;
+        },
+        get: async (clientId, requestId) => {
+          assertOwner();
+          if (!createdBroker) throw new Error("CAD broker is not ready");
+          const job = await createdBroker.get(clientId, requestId);
+          assertOwner();
+          return job;
+        },
+        cancel: async (clientId, requestId) => {
+          assertOwner();
+          if (!createdBroker) throw new Error("CAD broker is not ready");
+          const job = await createdBroker.cancel(clientId, requestId);
+          assertOwner();
+          return job;
+        },
+      },
+      fallback: cadAdmission.submit,
+      assertOwner,
+    });
     const executor = createNativeExecutor({
       directory,
       runtime,
       admission,
       assertOwner,
-      resolveAdmissionContext: cadAdmission.resolve,
+      brokerNonce: physicalOwner.owner.nonce,
+      prepareApplicationDocumentsDiscovery,
+      resolveAdmissionContext: async (input) =>
+        (await cadAdmission.resolve(input)) ??
+        observedCad.resolveAdmissionContext(input),
     });
     const broker = await createBroker({
       snapshotStore: {
@@ -187,6 +227,9 @@ export const startBrokerRuntime = async (options: {
       },
       evidenceStore,
       executor,
+      applicationDocumentsDiscovery: {
+        execute: executor.discoverOpenDocuments,
+      },
       prepareConcurrency: options.prepareConcurrency ?? 10,
       startPaused: options.startPaused ?? false,
     });
@@ -202,16 +245,24 @@ export const startBrokerRuntime = async (options: {
         assertOwner();
         switch (message.method) {
           case "cad-submit":
-            return cadAdmission.submit(message.clientId, message.input);
+            return observedCad.submitOperation(message.clientId, message.input);
           case "submit": {
             const request = decodeExecuteRequest(message.input);
             assertRawCadAdmissionRequest(request);
             return broker.submit(message.clientId, request);
           }
+          case "discover-open-documents":
+            return broker.discoverOpenDocuments(
+              message.clientId,
+              message.input.requestId
+            );
           case "get":
-            return broker.get(message.clientId, message.input.requestId);
+            return observedCad.get(message.clientId, message.input.requestId);
           case "cancel":
-            return broker.cancel(message.clientId, message.input.requestId);
+            return observedCad.cancel(
+              message.clientId,
+              message.input.requestId
+            );
           case "status":
             return broker.status();
           case "control":
