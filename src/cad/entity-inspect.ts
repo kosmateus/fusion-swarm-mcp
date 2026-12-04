@@ -1372,16 +1372,9 @@ const moduleForStage = (stage: EntityInspectStage): CadMethodModule => {
   };
 };
 
-export interface CadEntityInspectObservedPlanner extends CadObservedPlanner {
-  typeCheckPreludeFor(
-    prepared: Pick<PreparedCadOperation, "request" | "sourceHash">
-  ): string;
-}
-
 export interface CadEntityInspectObservedPlannerOptions {
   readonly sourceRoot: string;
   readonly build: CadObservedBuildFence;
-  readonly detachedTypeCheck?: boolean;
 }
 
 /**
@@ -1392,21 +1385,19 @@ export interface CadEntityInspectObservedPlannerOptions {
 export const createEntityInspectObservedPlanner = ({
   sourceRoot,
   build,
-  detachedTypeCheck = true,
-}: CadEntityInspectObservedPlannerOptions): CadEntityInspectObservedPlanner => {
-  const typeCheckPreludes = new Map<string, string>();
-  const preparedKey = (
-    prepared: Pick<PreparedCadOperation, "request" | "sourceHash">
-  ) => JSON.stringify([prepared.request.requestId, prepared.sourceHash]);
+}: CadEntityInspectObservedPlannerOptions): CadObservedPlanner => {
   const compile = (
     root: CadObservedRoot,
     index: number,
     method: CadMethodModule
-  ): Pick<PreparedCadOperation, "request" | "sourceHash"> => {
+  ): Pick<
+    PreparedCadOperation,
+    "request" | "sourceHash" | "typeCheckPrelude"
+  > => {
     const runtime = createCadRuntime({
       sourceRoot,
       methods: [method],
-      detachTypeCheckSources: detachedTypeCheck,
+      detachTypeCheckSources: true,
     });
     const prepared = runtime.prepare({
       operation,
@@ -1414,25 +1405,19 @@ export const createEntityInspectObservedPlanner = ({
       document: root.input.document,
       requestId: cadObservedChildRequestId(root, index),
     });
-    if (detachedTypeCheck && prepared.typeCheckPrelude === undefined)
+    if (prepared.typeCheckPrelude === undefined)
       throw new Error(
         "entity.inspect requires host-owned Python type admission."
       );
-    if (prepared.typeCheckPrelude !== undefined)
-      typeCheckPreludes.set(preparedKey(prepared), prepared.typeCheckPrelude);
-    return { request: prepared.request, sourceHash: prepared.sourceHash };
+    return {
+      request: prepared.request,
+      sourceHash: prepared.sourceHash,
+      typeCheckPrelude: prepared.typeCheckPrelude,
+    };
   };
   return {
     currentBuildId: () => build.currentBuildId(),
     withBuild: (expected, admit) => build.withBuild(expected, admit),
-    typeCheckPreludeFor: (prepared) => {
-      const prelude = typeCheckPreludes.get(preparedKey(prepared));
-      if (prelude === undefined)
-        throw new Error(
-          "No host type-check context is bound to this prepared child."
-        );
-      return prelude;
-    },
     next: (root, observations) => {
       if (root.input.operation !== operation)
         throw new Error(
