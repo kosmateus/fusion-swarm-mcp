@@ -68,6 +68,27 @@ class Component:
         self.value = value
         self.label = label
         self._bounding_box = BoundingBox(value["boundingBox"], label + ".bounds")
+        self._bodies = Collection(
+            [
+                types.SimpleNamespace(
+                    objectType=body.get("objectType", "adsk::fusion::BRepBody"),
+                    entityToken=body.get("entityToken"),
+                    name=body.get("name"),
+                    nativeObject=None,
+                    parentComponent=self,
+                    isValid=body["isValid"],
+                    isVisible=body["isVisible"],
+                    isSolid=body["isSolid"],
+                    boundingBox=BoundingBox(
+                        body["boundingBox"], label + ".body.bounds"
+                    ),
+                    area=body["area"],
+                    volume=body["volume"],
+                )
+                for body in value.get("bodies", [])
+            ],
+            label + ".bodies",
+        )
 
     @property
     def objectType(self):
@@ -103,6 +124,11 @@ class Component:
     def boundingBox(self):
         events.append(self.label + ".boundingBox")
         return self._bounding_box
+
+    @property
+    def bRepBodies(self):
+        events.append(self.label + ".bRepBodies")
+        return self._bodies
 
     def __getattr__(self, name):
         events.append(self.label + "." + name + ".hasattr")

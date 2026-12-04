@@ -67,14 +67,38 @@
           "creationId": "offline-placeholder-not-a-readback"
         }
       }
+    },
+    {
+      "id": "readonly-body-in-component-query-scope",
+      "purpose": "List bodies inside the unique component selected by a name-only component query.",
+      "request": {
+        "requestId": "entity-list-offline-component-query-body",
+        "operation": "entity.list",
+        "data": {
+          "kind": "body",
+          "component": {
+            "query": {
+              "kind": "component",
+              "filters": {
+                "name": "Qualification Component"
+              }
+            }
+          }
+        },
+        "document": {
+          "name": "OFFLINE-PLACEHOLDER-NOT-A-REAL-DOCUMENT",
+          "creationId": "offline-placeholder-not-a-readback"
+        }
+      }
     }
   ],
   "qualificationRules": [
-    "Do not submit either request while the document pin is synthetic.",
+    "Do not submit any request while the document pin is synthetic.",
     "Replace both pin fields only with a fresh exact name and creationId read from the existing open document.",
     "No fileId, projectId, saved-state requirement, or owned-model requirement is needed for this read-only readback.",
     "An owned fixture readback does not by itself qualify the public entity.list method.",
     "The default enumeration requires independent readback of its body, sketch, feature, plane, axis, and point results.",
+    "The component query scope uses a name-only component selection; its prepared offline oracle does not qualify public execution.",
     "RPC, live execution, and actual target qualification remain pending."
   ]
 }

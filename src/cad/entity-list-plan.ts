@@ -386,7 +386,8 @@ export const cadEntityListScopePlans = (
         queries: cadObservedReferenceQueryPlans(
           reference as JsonValue,
           snapshot,
-          expectedKind
+          expectedKind,
+          false
         ),
       },
     ];
@@ -404,7 +405,7 @@ export const cadEntityListScopeSourcePlan = (
   const allQueries =
     references.length === 0
       ? []
-      : cadObservedReferenceQueryPlans(references, snapshot);
+      : cadObservedReferenceQueryPlans(references, snapshot, undefined, false);
   const discovered = { queries: graph.queries };
   const queryPlans: CadReferenceQueryPlan[] = [];
   const queryValues: JsonValue[] = [];
@@ -474,6 +475,7 @@ export const cadEntityListScopeSourcePlan = (
     ...(basic?.roots ?? []),
     ...scopeReferenceRoots,
     ...queries.flatMap(({ roots: queryRoots }) => queryRoots),
+    ...(queries.length > 0 ? ["_entity_resolve_reference_impl"] : []),
     ...queries.flatMap(
       ({ componentSelection }) => componentSelection?.roots ?? []
     ),
@@ -633,6 +635,170 @@ const selectedQueryResolverSource = (
   return [...selected.map(({ source }) => source), "", ...dispatch, ""].join(
     "\n"
   );
+};
+
+const referenceKindsByType: Readonly<Record<string, readonly string[]>> = {
+  component: ["Component"],
+  occurrence: ["Occurrence"],
+  body: ["BRepBody"],
+  face: ["BRepFace"],
+  edge: ["BRepEdge"],
+  vertex: ["BRepVertex"],
+  sketch: ["Sketch"],
+  profile: ["Profile"],
+  plane: ["ConstructionPlane"],
+  axis: ["ConstructionAxis"],
+  point: ["ConstructionPoint", "SketchPoint"],
+  parameter: ["UserParameter", "ModelParameter"],
+};
+
+const entityListReferenceSerializerSource = (
+  outputKinds: readonly string[],
+  requiresOccurrenceProxy: boolean,
+  trackProfileSelections: boolean
+): string => {
+  const kinds = new Set(outputKinds);
+  if (kinds.has("profile")) kinds.add("sketch");
+  if (requiresOccurrenceProxy) kinds.add("occurrence");
+  if (
+    [...kinds].some((kind) =>
+      [
+        "occurrence",
+        "body",
+        "sketch",
+        "feature",
+        "face",
+        "edge",
+        "vertex",
+        "profile",
+        "plane",
+        "axis",
+        "point",
+      ].includes(kind)
+    )
+  )
+    kinds.add("component");
+
+  const typeEntries = [...kinds].flatMap((kind) =>
+    (referenceKindsByType[kind] ?? []).map(
+      (typeName) => [typeName, kind] as const
+    )
+  );
+  const lines = [
+    'def _cad_entity_list_reference(ctx: "CadContext", entity: "adsk.core.Base") -> "JsonRecord":',
+    ...(kinds.has("component")
+      ? [
+          "    if entity == ctx.root:",
+          "        return {'kind': 'component', 'name': 'root'}",
+        ]
+      : []),
+    "    object_type = entity.objectType.split('::')[-1]",
+    `    kind = ${pythonLiteral(Object.fromEntries(typeEntries))}.get(object_type)`,
+  ];
+  if (kinds.has("feature"))
+    lines.push(
+      "    if kind is None and object_type.endswith('Feature'):",
+      "        kind = 'feature'"
+    );
+  lines.push(
+    "    if kind is None:",
+    "        raise ValueError('Entity type is outside the selected entity.list reference kinds')",
+    "    result: JsonRecord = {",
+    "        'token': _cad_cast('str | None', getattr(entity, 'entityToken', None)),",
+    "        'kind': kind,",
+    "        'name': _cad_cast('str | None', getattr(entity, 'name', None)),",
+    "    }"
+  );
+
+  const ownerKinds = [...kinds].filter((kind) =>
+    [
+      "occurrence",
+      "body",
+      "sketch",
+      "feature",
+      "face",
+      "edge",
+      "vertex",
+      "profile",
+      "plane",
+      "axis",
+      "point",
+    ].includes(kind)
+  );
+  if (ownerKinds.length > 0) {
+    lines.push(
+      "    native = _cad_cast('adsk.core.Base', getattr(entity, 'nativeObject', None) or entity)",
+      "    owner: 'adsk.fusion.Component | None' = None"
+    );
+    for (const [index, kind] of ownerKinds.entries()) {
+      lines.push(
+        `    ${index === 0 ? "if" : "elif"} kind == ${JSON.stringify(kind)}:`
+      );
+      if (kind === "occurrence")
+        lines.push(
+          "        owner = _cad_cast('adsk.fusion.Component', getattr(native, 'component'))"
+        );
+      else if (["body", "sketch", "feature"].includes(kind))
+        lines.push(
+          "        owner = _cad_cast('adsk.fusion.Component | None', getattr(native, 'parentComponent', None))"
+        );
+      else if (["face", "edge", "vertex"].includes(kind))
+        lines.push(
+          "        body = _cad_cast('adsk.fusion.BRepBody', getattr(native, 'body'))",
+          "        owner = _cad_cast('adsk.fusion.Component | None', getattr(body, 'parentComponent', None))"
+        );
+      else if (kind === "profile")
+        lines.push(
+          "        sketch = _cad_cast('adsk.fusion.Sketch', getattr(native, 'parentSketch'))",
+          "        owner = _cad_cast('adsk.fusion.Component | None', getattr(sketch, 'parentComponent', None))"
+        );
+      else if (kind === "point")
+        lines.push(
+          "        if object_type == 'SketchPoint':",
+          "            sketch = _cad_cast('adsk.fusion.Sketch', getattr(native, 'parentSketch'))",
+          "            owner = _cad_cast('adsk.fusion.Component | None', getattr(sketch, 'parentComponent', None))",
+          "        else:",
+          "            owner = _cad_cast('adsk.fusion.Component | None', getattr(native, 'component', None))"
+        );
+      else
+        lines.push(
+          "        owner = _cad_cast('adsk.fusion.Component | None', getattr(native, 'component', None))"
+        );
+    }
+    lines.push(
+      "    if owner is not None and owner != entity:",
+      "        result['component'] = ctx.ref(owner)"
+    );
+  }
+  if (kinds.has("occurrence"))
+    lines.push(
+      "    if kind == 'occurrence':",
+      "        result['path'] = _cad_cast('adsk.fusion.Occurrence', entity).fullPathName"
+    );
+  if (requiresOccurrenceProxy)
+    lines.push(
+      "    if kind != 'occurrence':",
+      "        occurrence = _cad_cast('adsk.fusion.Occurrence | None', getattr(entity, 'assemblyContext', None))",
+      "        if occurrence is not None:",
+      "            result['occurrence'] = ctx.ref(occurrence)"
+    );
+  if (outputKinds.includes("profile")) {
+    lines.push(
+      "    if kind == 'profile':",
+      "        sketch = _cad_cast('adsk.fusion.Sketch', getattr(entity, 'parentSketch'))",
+      "        result['sketch'] = ctx.ref(sketch)"
+    );
+    if (trackProfileSelections)
+      lines.push(
+        "        profile_selections = _cad_cast('list[tuple[adsk.fusion.Profile, int]]', getattr(ctx, '_profile_selections', []))",
+        "        for selected, index in profile_selections:",
+        "            if selected == entity:",
+        "                result['index'] = index",
+        "                break"
+      );
+  }
+  lines.push("    return result");
+  return lines.join("\n");
 };
 
 const componentValidator = (
@@ -1360,7 +1526,7 @@ const resolveGeneralProfile = (
     snapshot,
     cadEntityContextMethodProjection,
     undefined,
-    true
+    false
   );
   const contextMembers = [
     ...(hasScope ? ["resolve"] : []),
@@ -1394,11 +1560,10 @@ const resolveGeneralProfile = (
     ...(Object.values(snapshot).includes(null)
       ? ["_cad_alias_assert_absent"]
       : []),
+    "_cad_cast",
     ...context.roots,
-    "_cad_basic_reference_ref_full",
     ...enumeration.roots,
     ...scope.roots,
-    "_cad_basic_reference_ref_full",
     ...(queryMethods.length > 0 ? ["_CadEntityListQueryContext"] : []),
     ...descriptions.flatMap(({ roots: descriptionRoots }) => descriptionRoots),
   ];
@@ -1504,6 +1669,11 @@ const generalWrapper = (
   const aliasExpression = general.aliasExpression;
   const aliasGuards = cadAliasObservationGuardLines(snapshot);
   const profileTracking = general.scope.basic?.trackProfileSelections ?? false;
+  const referenceSerializerSource = entityListReferenceSerializerSource(
+    general.descriptions.map(({ kind }) => kind),
+    general.enumeration.requiresOccurrenceProxy,
+    profileTracking
+  );
   const lines = [
     ...(selectedImports.has("adsk.core") ? [] : ["import adsk.core"]),
     ...(selectedImports.has("json") ? [] : ["import json"]),
@@ -1511,6 +1681,8 @@ const generalWrapper = (
       ? ["import math"]
       : []),
     ...(hasQueryExpression && !selectedImports.has("re") ? ["import re"] : []),
+    referenceSerializerSource,
+    "",
     "app = adsk.core.Application.get()",
     ...documentPlan.selectionLines({ pin }),
     'doc = _cad_document_cast("adsk.core.Document", doc)',
@@ -1581,11 +1753,11 @@ const generalWrapper = (
   const contextArguments = general.hasScope
     ? [
         referenceResolver,
-        "_cad_basic_reference_ref_full",
+        "_cad_entity_list_reference",
         aliasExpression,
         ...(profileTracking ? ["True"] : []),
       ]
-    : ["_cad_basic_reference_ref_full"];
+    : ["_cad_entity_list_reference"];
   lines.push(
     `ctx = ${contextClass}(doc, design, ${contextArguments.join(", ")})`,
     "ctx.assert_identity()",
