@@ -536,13 +536,18 @@ export const cadEntityContextMethodProjection = (
   const selectedSources = cadEntityContextSources.filter(
     ({ symbol }) => symbol !== "CadContext"
   );
+  const projectedConstructorBindings = members.has("resolve")
+    ? constructorBindings
+    : { ...constructorBindings, basic_reference_resolver: null };
   const contextSource: CadSourceReference = {
     id: sourceId("CadContext"),
     filename,
     symbol: "CadContext",
     members: selectedMembers,
-    ...(Object.keys(constructorBindings).length
-      ? { bindings: { __init__: constructorBindings } }
+    ...(Object.keys(projectedConstructorBindings).length
+      ? {
+          bindings: { __init__: projectedConstructorBindings },
+        }
       : {}),
   };
   const contextTypeSource: CadSourceReference = {
@@ -551,6 +556,9 @@ export const cadEntityContextMethodProjection = (
     symbol: "CadContext",
     typeOnly: true,
     members: selectedMembers,
+    ...(Object.keys(projectedConstructorBindings).length
+      ? { bindings: { __init__: projectedConstructorBindings } }
+      : {}),
     typingMembers: [...selectedTypeOnly],
     typeOnlyClassName: "CadContextInterface",
     typeOnlyProtocol: true,
