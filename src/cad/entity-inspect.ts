@@ -19,12 +19,18 @@ import {
   cadEntityAliasAbsenceAssertionPlan,
   cadEntityAliasAssertionPlan,
   cadEntityAliasSnapshotPlan,
+  cadEntityBodyCandidatesPlan,
+  cadEntityBodySnapshotPlan,
   cadEntityContextDefinitions,
   cadEntityContextSources,
+  cadEntityContextTypingSources,
   cadEntityRootBodyContextPlan,
   cadEntityRootBodySnapshotPlan,
 } from "./methods/shared/entity-context";
-import { cadEntityComponentBoxDescriptionPlan } from "./methods/shared/entity-description-profiles";
+import {
+  cadEntityComponentBoxDescriptionPlan,
+  cadEntityComponentEnumerationPlan,
+} from "./methods/shared/entity-description-profiles";
 import type {
   CadMethodBuildInput,
   CadMethodModule,
@@ -88,6 +94,11 @@ type EntityInspectStage =
       readonly kind: "execute-body";
       readonly aliases: CadAliasSnapshot;
       readonly bodyNames: readonly string[];
+    }
+  | {
+      readonly kind: "execute-scoped-body";
+      readonly bodyName: string;
+      readonly componentName: string;
     };
 
 interface EntityInspectStagePlan {
@@ -110,29 +121,46 @@ const exactlyKeys = (
   Object.keys(value).sort().join(",") === [...keys].sort().join(",");
 
 const entityInspectProfile = (data: JsonValue): EntityInspectProfile => {
-  if (
-    !isRecord(data) ||
-    !exactlyKeys(data, ["ref"]) ||
-    !isRecord(data["ref"]) ||
-    !exactlyKeys(data["ref"], ["kind", "name"])
-  )
+  if (!isRecord(data) || !exactlyKeys(data, ["ref"]) || !isRecord(data["ref"]))
     throw new Error(
       "entity.inspect input is outside the qualified ref-only profiles"
     );
   const reference = data["ref"];
   const kind = reference["kind"];
-  const name = reference["name"];
+  if (kind === "component") {
+    if (
+      !exactlyKeys(reference, ["kind", "name"]) ||
+      reference["name"] !== "root"
+    )
+      throw new Error(
+        "entity.inspect only qualifies the root component profile."
+      );
+    return { kind, reference };
+  }
+  if (kind !== "body")
+    throw new Error("entity.inspect requires a qualified body reference.");
+  const allowedBodyReferenceKeys = [
+    "kind",
+    "name",
+    "token",
+    "path",
+    "component",
+    "occurrence",
+  ];
+  const hasToken =
+    typeof reference["token"] === "string" && Boolean(reference["token"]);
+  const hasNamedReference =
+    typeof reference["name"] === "string" &&
+    Boolean(reference["name"]) &&
+    !reservedReferenceNames.has(reference["name"]);
   if (
-    (kind !== "component" && kind !== "body") ||
-    typeof name !== "string" ||
-    !name
+    Object.keys(reference).some(
+      (key) => !allowedBodyReferenceKeys.includes(key)
+    ) ||
+    (!hasToken && !hasNamedReference)
   )
     throw new Error(
-      "entity.inspect currently requires a named component or body reference"
-    );
-  if (kind === "component" && name !== "root")
-    throw new Error(
-      "entity.inspect only qualifies the root component profile."
+      "entity.inspect body reference is outside the qualified basic-reference profile."
     );
   return { kind, reference };
 };
@@ -208,7 +236,7 @@ const decodeBodyAliasChain = (
   reference: JsonValue,
   snapshot: CadAliasSnapshot,
   requireComplete: boolean
-): readonly string[] => {
+): readonly string[] | undefined => {
   const names: string[] = [];
   const visited = new Set<string>();
   let current = reference;
@@ -219,13 +247,11 @@ const decodeBodyAliasChain = (
       !exactlyKeys(current, ["kind", "name"]) ||
       current["kind"] !== "body" ||
       typeof current["name"] !== "string" ||
-      !current["name"] ||
-      reservedReferenceNames.has(current["name"])
+      !current["name"]
     )
-      throw new Error(
-        "entity.inspect body alias is outside the qualified named-body profile."
-      );
+      return undefined;
     const name = current["name"];
+    if (reservedReferenceNames.has(name)) return undefined;
     if (visited.has(name))
       throw new Error("entity.inspect body alias contains a cycle.");
     visited.add(name);
@@ -239,10 +265,6 @@ const decodeBodyAliasChain = (
     if (typeof raw !== "string")
       throw new Error("entity.inspect body alias observation is invalid.");
     current = JSON.parse(raw) as JsonValue;
-    if (isRecord(current) && Object.hasOwn(current, "query"))
-      throw new Error(
-        "entity.inspect alias contains an unqualified query reference."
-      );
   }
   const observedNames = names.filter((name) => Object.hasOwn(snapshot, name));
   const snapshotNames = Object.keys(snapshot);
@@ -255,6 +277,47 @@ const decodeBodyAliasChain = (
       "entity.inspect body aliases differ from the qualified named-body chain."
     );
   return Object.freeze(names);
+};
+
+const decodeScopedBodyReference = (
+  reference: JsonValue,
+  snapshot: CadAliasSnapshot
+):
+  | {
+      readonly bodyName: string;
+      readonly componentName: string;
+    }
+  | undefined => {
+  if (
+    !isRecord(reference) ||
+    !exactlyKeys(reference, ["kind", "name", "component"]) ||
+    reference["kind"] !== "body" ||
+    typeof reference["name"] !== "string" ||
+    !reference["name"] ||
+    reservedReferenceNames.has(reference["name"]) ||
+    !isRecord(reference["component"]) ||
+    !exactlyKeys(reference["component"], ["kind", "name"]) ||
+    reference["component"]["kind"] !== "component" ||
+    typeof reference["component"]["name"] !== "string" ||
+    !reference["component"]["name"] ||
+    reservedReferenceNames.has(reference["component"]["name"])
+  )
+    return undefined;
+  const bodyName = reference["name"];
+  const componentName = reference["component"]["name"];
+  const names = [...new Set([bodyName, componentName])].sort();
+  if (
+    Object.keys(snapshot).sort().join(",") !== names.join(",") ||
+    names.some((name) => snapshot[name] === undefined)
+  )
+    throw new Error(
+      "entity.inspect scoped body aliases differ from the qualified reference."
+    );
+  if (names.some((name) => snapshot[name] !== null))
+    throw new Error(
+      "entity.inspect scoped body profile requires observed physical references."
+    );
+  return { bodyName, componentName };
 };
 
 const uniqueDefinitions = (
@@ -308,6 +371,11 @@ const entityInspectDefinitions: readonly CadSourceDefinition[] = [
     symbol: "_entity_inspect_body",
     sourceId: "entity.inspect.body",
     dependencies: [{ symbol: "_cad_entity_native_body_snapshot" }],
+  },
+  {
+    symbol: "_entity_inspect_body_reference",
+    sourceId: "entity.inspect.body-reference",
+    dependencies: [],
   },
 ];
 
@@ -480,6 +548,35 @@ const bodyWrapper = (
   ].join("\n");
 };
 
+const scopedBodyWrapper = (
+  bodyName: string,
+  componentName: string,
+  aliases: CadAliasSnapshot
+): string => {
+  const bodyReference = JSON.stringify(bodyName);
+  const componentReference = JSON.stringify(componentName);
+  return [
+    "def _entity_inspect_entrypoint() -> None:",
+    "    doc = __swarm_document__",
+    "    design = _cad_document_design(doc)",
+    "    ctx = _CadDocumentContext(doc, design)",
+    "    ctx.assert_identity()",
+    ...cadAliasObservationGuardLines(aliases, "ctx.root").map(
+      (line) => `    ${line}`
+    ),
+    "    components = _cad_entities_component(design)",
+    `    component = _cad_unique([candidate for candidate in components if candidate.name == ${componentReference}], ${JSON.stringify(`Reference ${componentName}`)})`,
+    "    bodies = _cad_entity_candidate_bodies(component)",
+    `    body = _cad_unique([candidate for candidate in bodies if candidate.name == ${bodyReference}], ${JSON.stringify(`Reference ${bodyName}`)})`,
+    "    reference = _entity_inspect_body_reference(ctx.root, body, component)",
+    "    result = _cad_entity_native_body_snapshot(body, reference)",
+    "    ctx.assert_identity()",
+    "    print(json.dumps(result, allow_nan=False))",
+    "_entity_inspect_entrypoint()",
+    "",
+  ].join("\n");
+};
+
 const moduleForStage = (stage: EntityInspectStage): CadMethodModule => {
   const buildInput = (input: CadMethodBuildInput): EntityInspectStagePlan => {
     if (stage.kind === "alias") {
@@ -554,6 +651,61 @@ const moduleForStage = (stage: EntityInspectStage): CadMethodModule => {
       };
     }
 
+    if (stage.kind === "execute-scoped-body") {
+      const aliasPlan = aliasExecutionPlan({
+        [stage.bodyName]: null,
+        [stage.componentName]: null,
+      });
+      return {
+        roots: [
+          "_CadDocumentContext",
+          "_cad_document_design",
+          "json",
+          ...cadEntityComponentEnumerationPlan.roots,
+          ...cadEntityBodyCandidatesPlan.roots,
+          ...cadEntityBodySnapshotPlan.roots,
+          "_cad_unique",
+          "_entity_inspect_body_reference",
+          ...aliasPlan.roots,
+        ],
+        definitions: uniqueDefinitions(
+          cadDocumentDefinitions,
+          documentContextDefinitions,
+          entityInspectDefinitions,
+          cadEntityComponentEnumerationPlan.definitions,
+          cadEntityBodyCandidatesPlan.definitions,
+          cadEntityBodySnapshotPlan.definitions,
+          aliasPlan.definitions,
+          [jsonDefinition],
+          [bodyUniqueDefinition]
+        ),
+        sources: uniqueSources(
+          cadDocumentSources,
+          documentContextSources,
+          entityInspectSources,
+          cadEntityComponentEnumerationPlan.sources,
+          cadEntityBodyCandidatesPlan.sources,
+          cadEntityBodySnapshotPlan.sources,
+          aliasPlan.sources,
+          [jsonSource],
+          [bodyUniqueSource]
+        ),
+        typeCheckSources: uniqueSources(
+          documentTypeCheckSources,
+          cadDocumentTypingSources,
+          cadEntityContextTypingSources,
+          cadEntityRootBodyContextPlan.typingSources,
+          cadEntityComponentEnumerationPlan.typeCheckSources,
+          cadEntityBodyCandidatesPlan.typingSources,
+          cadEntityBodySnapshotPlan.typingSources
+        ),
+        wrapper: scopedBodyWrapper(stage.bodyName, stage.componentName, {
+          [stage.bodyName]: null,
+          [stage.componentName]: null,
+        }),
+      };
+    }
+
     const aliasPlan = aliasExecutionPlan(stage.aliases);
     const definitions = uniqueDefinitions(
       cadDocumentDefinitions,
@@ -622,9 +774,9 @@ export interface CadEntityInspectObservedPlannerOptions {
 }
 
 /**
- * Method-owned staged preparation for the qualified root-component and body
- * ref-only profiles. Frame/schemaVersion, query refs, and other kinds fail
- * closed until their exact per-input source profiles exist.
+ * Method-owned staged preparation for exact root-component and body profiles.
+ * Frame/schemaVersion, query refs, and other kinds fail closed until their
+ * exact per-input source profiles exist.
  */
 export const createEntityInspectObservedPlanner = ({
   sourceRoot,
@@ -688,14 +840,32 @@ export const createEntityInspectObservedPlanner = ({
         throw new Error(
           "entity.inspect alias contains an unqualified query reference."
         );
+      const bodyReference = profile.reference;
+      const bodyName = isRecord(bodyReference)
+        ? bodyReference["name"]
+        : undefined;
+      const rootScopedBody =
+        isRecord(bodyReference) &&
+        exactlyKeys(bodyReference, ["kind", "name", "component"]) &&
+        isRecord(bodyReference["component"]) &&
+        exactlyKeys(bodyReference["component"], ["kind", "name"]) &&
+        bodyReference["component"]["kind"] === "component" &&
+        bodyReference["component"]["name"] === "root";
+      const bodyAliasReference =
+        profile.kind === "body" &&
+        isRecord(bodyReference) &&
+        typeof bodyName === "string" &&
+        (exactlyKeys(bodyReference, ["kind", "name"]) || rootScopedBody)
+          ? { kind: "body", name: bodyName }
+          : undefined;
       const bodyChain =
-        profile.kind === "body"
-          ? decodeBodyAliasChain(
-              profile.reference,
+        bodyAliasReference === undefined
+          ? undefined
+          : decodeBodyAliasChain(
+              bodyAliasReference,
               prefix.snapshot,
               prefix.kind === "closed"
-            )
-          : undefined;
+            );
       if (prefix.kind === "observe")
         return {
           kind: "observe",
@@ -746,6 +916,28 @@ export const createEntityInspectObservedPlanner = ({
         throw new Error(
           "entity.inspect body profile received an unexpected observation."
         );
+      if (bodyChain === undefined) {
+        const scoped = decodeScopedBodyReference(
+          profile.reference,
+          prefix.snapshot
+        );
+        if (scoped === undefined)
+          throw new Error(
+            "entity.inspect body reference is outside the qualified physical-scope profile."
+          );
+        return {
+          kind: "execute",
+          prepared: compile(
+            root,
+            prefix.consumed,
+            moduleForStage({
+              kind: "execute-scoped-body",
+              bodyName: scoped.bodyName,
+              componentName: scoped.componentName,
+            })
+          ),
+        };
+      }
       return {
         kind: "execute",
         prepared: compile(
@@ -754,7 +946,7 @@ export const createEntityInspectObservedPlanner = ({
           moduleForStage({
             kind: "execute-body",
             aliases: prefix.snapshot,
-            bodyNames: bodyChain!,
+            bodyNames: bodyChain,
           })
         ),
       };

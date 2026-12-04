@@ -269,6 +269,16 @@ const qualifyPayload = async (
   return { code, native };
 };
 
+const executePayload = (code: string, prelude: string) => {
+  const result = spawnSync(
+    python,
+    ["-I", "-S", "-B", "-c", `${prelude}\n${code}`],
+    { encoding: "utf8", timeout: 10_000 }
+  );
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  return JSON.parse(result.stdout) as unknown;
+};
+
 const assertPayloadText = (
   code: string,
   required: readonly RegExp[],
@@ -647,11 +657,173 @@ test("body profile observes nested raw aliases then selects only native snapshot
   assert.doesNotMatch(directPayload.code, /candidate\.name == "Block"/);
 });
 
+test("physically scoped body references use only component and body profiles", async () => {
+  const planner = plannerFor();
+  const root = rootFor({
+    ref: {
+      kind: "body",
+      name: "Scoped body",
+      component: { kind: "component", name: "Part" },
+    },
+  });
+  const observation = planner.next(root, []);
+  assert.equal(observation.kind, "observe");
+  if (observation.kind !== "observe") throw new Error("Expected alias stage.");
+  assert.match(observation.prepared.request.code, /"Scoped body"/);
+  assert.match(observation.prepared.request.code, /"Part"/);
+  assert.doesNotMatch(
+    observation.prepared.request.code,
+    /_cad_basic_reference_resolver|_cad_entity_native_body_snapshot/
+  );
+
+  const execution = planner.next(root, [
+    aliasResult({ "Scoped body": null, Part: null }),
+  ]);
+  assert.equal(execution.kind, "execute");
+  if (execution.kind !== "execute") throw new Error("Expected body execution.");
+  const payload = await qualifyPayload(planner, execution);
+  const required = [
+    /def _cad_entities_component\(/,
+    /def _cad_entity_candidate_bodies\(/,
+    /def _cad_unique\(/,
+    /def _cad_alias_assert_absent\(/,
+    /def _entity_inspect_body_reference\(/,
+    /def _cad_entity_native_body_snapshot\(/,
+    /candidate\.name == "Part"/,
+    /candidate\.name == "Scoped body"/,
+    /_entity_inspect_body_reference\(ctx\.root, body, component\)/,
+  ];
+  const forbidden = [
+    /_CadRootBodyContext|CadContext/,
+    /_entity_inspect_body\(/,
+    /_cad_basic_reference_resolver|_cad_basic_reference_name/,
+    /_cad_entity_proxy|_cad_owner|_cad_kind|_CAD_KINDS|_cad_type/,
+    /_CadQueryContext|_cad_entity_query_context|_entity_describe/,
+    /_entity_frame_target|_entity_geometry|_cad_geometry/,
+    /adsk\.fusion\.Occurrence|Profile|Feature|Sketch/,
+  ];
+  assertPayloadText(payload.code, required, forbidden);
+  assertPayloadText(
+    payload.native.code,
+    [
+      /def _cad_entities_component\(/,
+      /def _cad_entity_candidate_bodies\(/,
+      /def _entity_inspect_body_reference\(/,
+      /def _cad_entity_native_body_snapshot\(/,
+      /Scoped body/,
+      /Part/,
+    ],
+    forbidden
+  );
+  assert.deepEqual(classNames(payload.code), ["_CadDocumentContext"]);
+  assert.deepEqual(classMethods(payload.code, "_CadDocumentContext"), [
+    "__init__",
+    "assert_identity",
+  ]);
+  assert.deepEqual(
+    inspectFunction(payload.code, "_entity_inspect_body_reference").branches,
+    [
+      "body.parentComponent != component or getattr(body, 'assemblyContext', None) is not None",
+      "component == root",
+    ]
+  );
+
+  const result = executePayload(
+    payload.code,
+    `
+import sys, types
+adsk = types.ModuleType("adsk")
+fusion = types.ModuleType("adsk.fusion")
+class Design:
+    @staticmethod
+    def cast(value):
+        return value
+fusion.Design = Design
+adsk.fusion = fusion
+sys.modules["adsk"] = adsk
+sys.modules["adsk.fusion"] = fusion
+class Collection:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+    def item(self, index):
+        return self.values[index]
+class Attributes:
+    def itemByName(self, _group, _name):
+        return None
+class Point:
+    def __init__(self, x, y, z):
+        self.x, self.y, self.z = x, y, z
+class Bounds:
+    objectType = "adsk::core::BoundingBox3D"
+    minPoint = Point(0, 1, 2)
+    maxPoint = Point(3, 4, 5)
+class Body:
+    objectType = "adsk::fusion::BRepBody"
+    entityToken = "body-token"
+    name = "Scoped body"
+    isValid = True
+    isVisible = True
+    isSolid = True
+    area = 6.0
+    volume = 7.0
+    boundingBox = Bounds()
+    assemblyContext = None
+class Component:
+    def __init__(self, name, token):
+        self.objectType = "adsk::fusion::Component"
+        self.name = name
+        self.entityToken = token
+        self.attributes = Attributes()
+class ProductCollection:
+    def __init__(self, design):
+        self.design = design
+    def itemByProductType(self, _product_type):
+        return self.design
+class Document:
+    name = "Offline entity.inspect fixture"
+    creationId = "entity-inspect-planner-fixture"
+    isValid = True
+root = Component("root", "root-token")
+part = Component("Part", "part-token")
+body = Body()
+body.parentComponent = part
+part.bRepBodies = Collection([body])
+design = types.SimpleNamespace(
+    rootComponent=root,
+    allComponents=Collection([root, part]),
+    parentDocument=None,
+)
+doc = Document()
+doc.products = ProductCollection(design)
+design.parentDocument = doc
+__swarm_document__ = doc
+`
+  );
+  assert.deepEqual(result, {
+    token: "body-token",
+    kind: "body",
+    name: "Scoped body",
+    component: { token: "part-token", kind: "component", name: "Part" },
+    objectType: "adsk::fusion::BRepBody",
+    isValid: true,
+    isVisible: true,
+    isSolid: true,
+    boundingBox: {
+      min: [0, 1, 2],
+      max: [3, 4, 5],
+      units: "cm",
+    },
+    area: { value: 6, units: "cm^2" },
+    volume: { value: 7, units: "cm^3" },
+  });
+});
+
 test("unsupported inputs, query aliases, stale shapes, and extra suffixes fail closed", () => {
   const planner = plannerFor();
   for (const data of [
     { ref: { kind: "component", name: "Part" } },
-    { ref: { kind: "body", token: "token" } },
+    { ref: { kind: "body", token: "token", extra: true } },
     { ref: { kind: "body", name: "Block" }, frame: "root" },
     { ref: { kind: "body", name: "Block" }, schemaVersion: 1 },
     { ref: { query: { kind: "body", name: "Block" } } },
@@ -682,23 +854,31 @@ test("unsupported inputs, query aliases, stale shapes, and extra suffixes fail c
       ]),
     /unqualified query reference/
   );
-  for (const target of [
-    { name: "Physical body" },
-    { kind: "body", name: "Physical body", token: "token" },
-    {
-      kind: "body",
-      name: "Physical body",
-      component: { kind: "component", name: "root" },
-    },
-  ] satisfies readonly JsonValue[]) {
-    assert.throws(
-      () =>
-        planner.next(bodyRoot, [
-          aliasResult({ Block: JSON.stringify(target) }),
-        ]),
-      /qualified named-body profile/
-    );
-  }
+  const untypedAlias = planner.next(bodyRoot, [
+    aliasResult({ Block: JSON.stringify({ name: "Physical body" }) }),
+  ]);
+  assert.equal(untypedAlias.kind, "observe");
+  assert.throws(
+    () =>
+      planner.next(bodyRoot, [
+        aliasResult({ Block: JSON.stringify({ name: "Physical body" }) }),
+        aliasResult({ "Physical body": null }),
+      ]),
+    /physical-scope profile/
+  );
+  assert.throws(
+    () =>
+      planner.next(bodyRoot, [
+        aliasResult({
+          Block: JSON.stringify({
+            kind: "body",
+            name: "Physical body",
+            token: "token",
+          }),
+        }),
+      ]),
+    /physical-scope profile/
+  );
   assert.throws(
     () =>
       planner.next(rootFor({ ref: { kind: "component", name: "root" } }), [
@@ -726,7 +906,7 @@ test("unsupported inputs, query aliases, stale shapes, and extra suffixes fail c
       planner.next(rootFor({ ref: { kind: "body", name: "root" } }), [
         aliasResult({ root: null }),
       ]),
-    /outside the qualified named-body profile/
+    /basic-reference profile/
   );
 });
 

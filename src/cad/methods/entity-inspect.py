@@ -114,3 +114,30 @@ def _entity_inspect_body(
     result = _cad_entity_native_body_snapshot(body, ctx.ref(body))
     ctx.assert_identity()
     return result
+
+
+def _entity_inspect_body_reference(
+    root: "adsk.fusion.Component",
+    body: "adsk.fusion.BRepBody",
+    component: "adsk.fusion.Component",
+) -> "dict[str, object]":
+    if (
+        body.parentComponent != component
+        or getattr(body, "assemblyContext", None) is not None
+    ):
+        raise RuntimeError("Body owner changed during scoped entity resolution")
+    component_reference: dict[str, object]
+    if component == root:
+        component_reference = {"kind": "component", "name": "root"}
+    else:
+        component_reference = {
+            "token": component.entityToken,
+            "kind": "component",
+            "name": component.name,
+        }
+    return {
+        "token": body.entityToken,
+        "kind": "body",
+        "name": body.name,
+        "component": component_reference,
+    }
