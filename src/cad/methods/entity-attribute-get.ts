@@ -1,4 +1,18 @@
-import type { CadMethodBuildInput, CadMethodModule } from "../types";
+import type { JsonValue } from "../../contracts";
+import {
+  cadAliasObservationGuardLines,
+  createCadAliasObservationPreparer,
+} from "../alias-observation-preparer";
+import { createCadRuntime } from "../compiler";
+import { createCadObservedAliasPlanner } from "../observed-alias-planner";
+import { cadObservedChildRequestId } from "../observed-advance";
+import type { CadObservedRoot } from "../observed-advance";
+import type { CadAliasSnapshot } from "../routing/alias-observations";
+import type {
+  CadMethodBuildInput,
+  CadMethodModule,
+  CadSourceReference,
+} from "../types";
 import { entityAttributeGetReferencePlan } from "../routing/entity-attribute-get-reference-plan";
 import type { EntityAttributeGetReferencePlan } from "../routing/entity-attribute-get-reference-plan";
 import {
@@ -9,9 +23,12 @@ import {
   cadDocumentTypingSources,
 } from "./shared/document";
 import {
+  cadEntityAliasAbsenceAssertionPlan,
+  cadEntityBodyCandidatesPlan,
   cadEntityContextDefinitions,
   cadEntityContextSources,
   cadEntityContextTypingSources,
+  cadEntityRootBodyContextPlan,
   cadEntityQueryContextDefinitions,
   cadEntityQueryContextSources,
 } from "./shared/entity-context";
@@ -120,6 +137,48 @@ const referencePlan = (input: CadMethodBuildInput): EntityAttributeGetPlan => {
   );
 };
 
+const rootBodyNamedAttributeInput = (
+  input: CadMethodBuildInput
+):
+  | {
+      readonly bodyName: "Body";
+      readonly group: "coverage";
+      readonly name: "source";
+    }
+  | undefined => {
+  const data = input.data;
+  if (
+    !record(data) ||
+    Object.keys(data).length !== 3 ||
+    !Object.keys(data).every((key) => ["ref", "group", "name"].includes(key))
+  )
+    return undefined;
+  const reference = data["ref"];
+  if (
+    !record(reference) ||
+    Object.keys(reference).length !== 2 ||
+    !Object.keys(reference).every((key) => ["kind", "name"].includes(key)) ||
+    reference["kind"] !== "body" ||
+    reference["name"] !== "Body" ||
+    data["group"] !== "coverage" ||
+    data["name"] !== "source"
+  )
+    return undefined;
+  return { bodyName: "Body", group: "coverage", name: "source" };
+};
+
+const observedRootBodyNamedAttributeInput = (
+  input: CadMethodBuildInput,
+  aliases: CadAliasSnapshot
+) => {
+  const bodyInput = rootBodyNamedAttributeInput(input);
+  return bodyInput !== undefined &&
+    Object.keys(aliases).length === 1 &&
+    aliases["Body"] === null
+    ? bodyInput
+    : undefined;
+};
+
 const attributeDefinitions = [
   {
     symbol: "cast",
@@ -130,6 +189,19 @@ const attributeDefinitions = [
     symbol: "_attr_entity",
     sourceId: "entity.attribute.get.attr_entity",
     dependencies: [{ symbol: "cast" }],
+  },
+  {
+    symbol: "_attr_root_body_by_name",
+    sourceId: "entity.attribute.get.root-body-by-name",
+    dependencies: [{ symbol: "_cad_entity_candidate_bodies" }],
+  },
+  {
+    symbol: "entity_attribute_get_body_named",
+    sourceId: "entity.attribute.get.body-named",
+    dependencies: [
+      { symbol: "_attr_root_body_by_name" },
+      { symbol: "_cad_document_cast" },
+    ],
   },
   {
     symbol: "entity_attribute_get",
@@ -178,6 +250,16 @@ const attributeSources = [
     symbol: "_attr_entity",
   },
   {
+    id: "entity.attribute.get.root-body-by-name",
+    filename,
+    symbol: "_attr_root_body_by_name",
+  },
+  {
+    id: "entity.attribute.get.body-named",
+    filename,
+    symbol: "entity_attribute_get_body_named",
+  },
+  {
     id: "entity.attribute.get.handler",
     filename,
     symbol: "entity_attribute_get",
@@ -198,6 +280,87 @@ const attributeSources = [
     symbol: "_cad_document_parameter_identity",
   },
 ] as const;
+
+const namedAttributeCollectionTypingSource: CadSourceReference = {
+  id: "entity.attribute.get.type.named-attribute-collection",
+  filename,
+  symbol: "_AttributeCollection",
+  typeOnly: true,
+  members: ["itemByName"],
+};
+
+const rootBodyNamedTypeCheckSources: readonly CadSourceReference[] = [
+  ...cadDocumentTypingSources.filter(({ symbol }) =>
+    ["_CAD_PROTOCOL", "Callable", "_CadProducts"].includes(symbol)
+  ),
+  ...cadEntityRootBodyContextPlan.typingSources,
+  namedAttributeCollectionTypingSource,
+];
+
+const rootBodyNamedSourcePlan = {
+  definitions: [
+    ...cadDocumentPinDefinitions,
+    ...cadEntityRootBodyContextPlan.definitions,
+    ...cadEntityBodyCandidatesPlan.definitions,
+    ...cadEntityAliasAbsenceAssertionPlan.definitions,
+    ...cadEntityContextDefinitions.filter(({ symbol }) => symbol === "json"),
+    ...attributeDefinitions,
+  ],
+  sources: [
+    ...cadDocumentPinSources,
+    ...cadEntityRootBodyContextPlan.sources,
+    ...cadEntityBodyCandidatesPlan.sources,
+    ...cadEntityAliasAbsenceAssertionPlan.sources,
+    ...cadEntityContextSources.filter(({ symbol }) => symbol === "json"),
+    ...attributeSources,
+  ],
+};
+
+const buildRootBodyNamedAttributeWrapper = (
+  input: CadMethodBuildInput,
+  aliases: CadAliasSnapshot
+): string => {
+  const bodyInput = observedRootBodyNamedAttributeInput(input, aliases);
+  if (!bodyInput)
+    throw new Error(
+      "BODY name-read wrapper requires an absent alias snapshot."
+    );
+  const aliasGuards = cadAliasObservationGuardLines(aliases);
+  return [
+    'doc = _cad_document_cast("adsk.core.Document", globals()["__swarm_document__"])',
+    "design = _cad_document_design(doc)",
+    "ctx = _cad_entity_root_body_context(doc, design)",
+    ...aliasGuards,
+    `result = entity_attribute_get_body_named(ctx, ${JSON.stringify(bodyInput.bodyName)}, ${JSON.stringify(bodyInput.group)}, ${JSON.stringify(bodyInput.name)})`,
+    ...aliasGuards,
+    "ctx.assert_identity()",
+    "print(json.dumps(result, allow_nan=False))",
+    "",
+  ].join("\n");
+};
+
+const observedRootBodyMethod = (
+  input: CadMethodBuildInput,
+  aliases: CadAliasSnapshot
+): CadMethodModule => ({
+  ...cadMethod,
+  activateDocument: false,
+  documentBinding: "__swarm_document__",
+  roots: () => [
+    "json",
+    "entity_attribute_get_body_named",
+    ...cadEntityRootBodyContextPlan.roots,
+    ...cadEntityBodyCandidatesPlan.roots,
+    ...cadEntityAliasAbsenceAssertionPlan.roots,
+    "_cad_document_design",
+  ],
+  conditions: () => ({ entityAttributeGetBodyNamed: true }),
+  definitions: rootBodyNamedSourcePlan.definitions,
+  sources: rootBodyNamedSourcePlan.sources,
+  typingSources: () => [],
+  typeCheckSources: () => rootBodyNamedTypeCheckSources,
+  buildWrapper: () => buildRootBodyNamedAttributeWrapper(input, aliases),
+});
 
 export const buildEntityAttributeGetWrapper = (
   input: CadMethodBuildInput,
@@ -234,6 +397,53 @@ export const buildEntityAttributeGetWrapper = (
 
 export const cadMethod: CadMethodModule = {
   operation: "entity.attribute.get",
+  createObservedPlanner: ({ sourceRoot, build }) => {
+    const runtime = createCadRuntime({
+      sourceRoot,
+      methods: [cadMethod],
+    });
+    const observation = createCadAliasObservationPreparer({ sourceRoot });
+    return createCadObservedAliasPlanner({
+      build,
+      reference: (root: CadObservedRoot): JsonValue => {
+        const input = {
+          data: root.input.data,
+          document: root.input.document,
+        };
+        if (rootBodyNamedAttributeInput(input) === undefined) return null;
+        const data = input.data;
+        return record(data) && Object.hasOwn(data, "ref")
+          ? (data["ref"] as JsonValue)
+          : null;
+      },
+      observation,
+      execution: (
+        root: CadObservedRoot,
+        aliases: CadAliasSnapshot,
+        _queries: readonly JsonValue[],
+        index: number
+      ) => {
+        const input = {
+          operation: root.input.operation,
+          data: root.input.data,
+          document: root.input.document,
+          requestId: cadObservedChildRequestId(root, index),
+          ...(root.input.timeoutMs === undefined
+            ? {}
+            : { timeoutMs: root.input.timeoutMs }),
+        };
+        if (observedRootBodyNamedAttributeInput(input, aliases) !== undefined) {
+          const method = observedRootBodyMethod(input, aliases);
+          return createCadRuntime({
+            sourceRoot,
+            methods: [method],
+            detachTypeCheckSources: true,
+          }).prepare(input);
+        }
+        return runtime.prepare(input);
+      },
+    });
+  },
   resultMode: "none",
   roots: (input) => [
     ...(referencePlan(input) === "parameter-name"
