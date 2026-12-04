@@ -17,8 +17,10 @@ import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
 
 const python =
+  process.env["REFERENCE_TEST_PYTHON"] ??
+  process.env["FMCAD_REFERENCE_PYTHON"] ??
   process.env["FMCAD_PYTHON"] ??
-  "/tmp/opencode/reference-python-20261203/bin/python";
+  "python3";
 const fixture = path.resolve(
   "tests/fixtures/cad-entity-stats-observed-fake-sdk.py"
 );
