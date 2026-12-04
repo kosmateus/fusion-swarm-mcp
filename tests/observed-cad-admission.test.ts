@@ -435,14 +435,20 @@ test("public entity.attribute.get submits, advances, and cancels its own alias o
       executionRequest.requestId,
       cadObservedChildRequestId({ clientId, requestId: rootId }, 1)
     );
-    assert.match(executionRequest.code, /def entity_attribute_get\(/);
+    assert.match(executionRequest.code, /def _attr_get_named\(/);
+    assert.match(
+      executionRequest.code,
+      /result = _attr_get_named\(ctx, _attr_operation_data\(data\)\)/
+    );
     assert.match(
       executionRequest.code,
       /_cad_alias_assert_absent\(ctx\.root, "Body"\)/
     );
+    const aliasGuard = '_cad_alias_assert_absent(ctx.root, "Body")';
+    assert.equal(executionRequest.code.split(aliasGuard).length - 1, 2);
     assert.doesNotMatch(
       executionRequest.code,
-      /class _CadQueryContext|def _entity_query\(|entity_attribute_set/
+      /class _CadQueryContext|def _entity_query\(|def entity_attribute_get\(|def _attr_get_group\(|itemsByGroup\(|entity_attribute_set/
     );
 
     f.broker.setSucceeded(clientId, executionRequest.requestId, {
