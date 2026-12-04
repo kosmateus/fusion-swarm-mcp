@@ -17,7 +17,8 @@ const document = { name: "Reference query plan", creationId: "rq-plan-test" };
 
 const preparePlan = (
   plan: CadReferenceQueryPlan,
-  extraRoots: readonly string[] = []
+  extraRoots: readonly string[] = [],
+  includeReferenceResolver = true
 ) => {
   const method: CadMethodModule = {
     operation: "fixture.reference-query-plan",
@@ -26,7 +27,8 @@ const preparePlan = (
     definitions: plan.definitions,
     sources: plan.sources,
     typingSources: plan.typingSources,
-    buildWrapper: () => `${cadReferenceQueryResolverSource(plan)}pass\n`,
+    buildWrapper: () =>
+      `${cadReferenceQueryResolverSource(plan, includeReferenceResolver)}pass\n`,
   };
   return createCadRuntime({ sourceRoot, methods: [method] }).prepare({
     operation: method.operation,
@@ -454,6 +456,154 @@ print(json.dumps([resolved.name, ctx._entity_reference_depth]))
 `
     ),
     ["Housing", 0]
+  );
+});
+
+test("a query-only payload omits the unused reference-resolver wrapper", async () => {
+  const plan = cadReferenceQueryPlan(
+    {
+      kind: "body",
+      filters: { name: "Housing" },
+    },
+    undefined,
+    false
+  );
+  assert.ok(!plan.roots.includes(plan.resolverSymbol));
+  const method: CadMethodModule = {
+    operation: "fixture.reference-query-plan",
+    roots: plan.roots,
+    conditions: {},
+    definitions: plan.definitions,
+    sources: plan.sources,
+    typingSources: plan.typingSources,
+    buildWrapper: () => `${cadReferenceQueryResolverSource(plan, false)}pass\n`,
+  };
+  const prepared = createCadRuntime({ sourceRoot, methods: [method] }).prepare({
+    operation: method.operation,
+    data: {},
+    document,
+    requestId: "reference-query-plan-query-only",
+  });
+
+  assertPayload(
+    prepared.request.code,
+    [
+      "def _reference_query_query_for_plan",
+      "def _reference_query_candidates_for_plan",
+      "def _reference_query_reasons_for_plan",
+    ],
+    [
+      "def _reference_query_resolve_for_plan",
+      "def _entity_resolve_reference_impl",
+    ]
+  );
+  await admission.check(admission.prepare(prepared.request.code));
+  assert.deepEqual(
+    runPayload(
+      prepared.request.code,
+      `
+class Collection:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+    def item(self, index):
+        return self.values[index]
+class Component:
+    def __init__(self):
+        self.bRepBodies = Collection([
+            type("Body", (), {"name": "Housing", "isValid": True})(),
+            type("Body", (), {"name": "Bracket", "isValid": True})(),
+        ])
+component = Component()
+class Context:
+    component = component
+    occurrence = None
+    def _scope(self, _data):
+        return component, None
+    def _proxy(self, entity, _occurrence):
+        return entity
+    def assert_identity(self):
+        return None
+ctx = Context()
+matches, result = _reference_query_query_for_plan(
+    ctx, {"kind": "body", "filters": {"name": "Housing"}})
+print(json.dumps([matches[0].name, result["count"], result["success"]]))
+`
+    ),
+    ["Housing", 1, true]
+  );
+});
+
+test("a query-only component payload omits both resolver wrapper and root", async () => {
+  const query = {
+    kind: "component",
+    filters: { name: "Fixture component" },
+  };
+  const plan = cadReferenceQueryPlan(query, undefined, false);
+  const prepared = preparePlan(plan, [], false);
+
+  assert.ok(!plan.roots.includes(plan.resolverSymbol));
+  assertPayload(
+    prepared.request.code,
+    [
+      "def _reference_query_query_for_plan",
+      "def _component_global_candidates",
+      "_component_query_identity(context)",
+    ],
+    [
+      "def _reference_query_resolve_for_plan",
+      "def _entity_resolve_reference_impl",
+    ]
+  );
+  await admission.check(admission.prepare(prepared.request.code));
+});
+
+test("a query-only component scope keeps its required resolver root", async () => {
+  const query = {
+    kind: "component",
+    scope: { component: { name: "Parent" } },
+    filters: { name: "Parent" },
+    expect: 1,
+  };
+  const plan = cadReferenceQueryPlan(query, undefined, false);
+
+  assert.equal(plan.requiresReferenceResolution, true);
+  assert.ok(plan.roots.includes(plan.resolverSymbol));
+  const prepared = preparePlan(plan, [], false);
+
+  assertPayload(
+    prepared.request.code,
+    [
+      "def _entity_resolve_reference_impl",
+      "def _component_scope(",
+      "def _reference_query_query_for_plan",
+    ],
+    ["def _reference_query_resolve_for_plan"]
+  );
+  await admission.check(admission.prepare(prepared.request.code));
+  assert.deepEqual(
+    runPayload(
+      prepared.request.code,
+      `
+class Component:
+    def __init__(self, name):
+        self.name = name
+parent = Component("Parent")
+class Context:
+    root = parent
+    design = object()
+    def _scope(self, _scope):
+        return parent, None
+    def assert_identity(self):
+        return None
+ctx = Context()
+matches, result = _reference_query_query_for_plan(
+    ctx, {"kind": "component", "scope": {"component": {"name": "Parent"}},
+          "filters": {"name": "Parent"}, "expect": 1})
+print(json.dumps([matches[0].name, result["count"], result["success"]]))
+`
+    ),
+    ["Parent", 1, true]
   );
 });
 

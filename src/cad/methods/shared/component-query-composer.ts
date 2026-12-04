@@ -65,6 +65,7 @@ const needsValue = (step: CadComponentFilterStep): boolean =>
 export const cadComponentReferenceQueryResolverSource = (input: {
   readonly selection: CadComponentSelectionPlan;
   readonly queryFields: readonly string[];
+  readonly includeReferenceResolver?: boolean;
   readonly candidateSource: string;
   readonly frameLiteral?: string;
 }): string => {
@@ -213,11 +214,14 @@ export const cadComponentReferenceQueryResolverSource = (input: {
     "        'candidateCount': len(candidates),",
     "        'expect': {'min': expected[0], 'max': expected[1], 'passed': passed},",
     "    }",
-    "    return matches, result",
-    "",
-    'def _reference_query_resolve_for_plan(ctx: object, ref: "JsonObject", kind: "str | None" = None) -> "adsk.core.Base":',
-    "    return _entity_resolve_reference_impl(ctx, ref, kind, _reference_query_query_for_plan)",
-    ""
+    "    return matches, result"
   );
+  if (input.includeReferenceResolver !== false)
+    lines.push(
+      "",
+      'def _reference_query_resolve_for_plan(ctx: object, ref: "JsonObject", kind: "str | None" = None) -> "adsk.core.Base":',
+      "    return _entity_resolve_reference_impl(ctx, ref, kind, _reference_query_query_for_plan)"
+    );
+  lines.push("");
   return lines.join("\n");
 };
