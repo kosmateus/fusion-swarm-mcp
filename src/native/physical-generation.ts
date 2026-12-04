@@ -405,10 +405,44 @@ export const createPhysicalGenerationAuthorization = (
           );
     return turnBinding(local.physicalRequestId, target);
   };
+  const bindApplicationDiscoveryTurn = (local: {
+    physicalRequestId: string;
+    brokerNonce: string;
+    brokerInstanceId: string;
+    clientId: string;
+    requestId: string;
+    sourceHash: string;
+    wireHash: string;
+  }): PhysicalTurnBinding => {
+    options.assertBrokerOwner();
+    if (
+      Object.keys(local).sort().join(",") !==
+        "brokerInstanceId,brokerNonce,clientId,physicalRequestId,requestId,sourceHash,wireHash" ||
+      local.brokerNonce !== expected.brokerOwner.nonce ||
+      !/^[a-f0-9-]{36}$/i.test(local.brokerInstanceId) ||
+      !/^[\x21-\x7e]{1,256}$/.test(local.clientId) ||
+      !/^[\x21-\x7e]{1,256}$/.test(local.requestId) ||
+      !/^[a-f0-9]{64}$/.test(local.sourceHash) ||
+      !/^[a-f0-9]{64}$/.test(local.wireHash)
+    )
+      return denied();
+    const target = JSON.stringify({
+      scope: "application",
+      command: "open-documents-discovery-v1",
+      brokerInstanceId: local.brokerInstanceId,
+      brokerOwner: expected.brokerOwner,
+      clientId: local.clientId,
+      requestId: local.requestId,
+      sourceHash: local.sourceHash,
+      wireHash: local.wireHash,
+    });
+    return turnBinding(local.physicalRequestId, target);
+  };
   return {
     headers,
     turnBinding,
     bindPhysicalTurn,
+    bindApplicationDiscoveryTurn,
     withPhysicalTurn,
     physicalTurnQuiescence,
   };

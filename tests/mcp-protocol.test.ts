@@ -17,6 +17,11 @@ import {
 
 type BrokerCall =
   | { method: "submit"; clientId: string; request: ExecuteRequest }
+  | {
+      method: "discover";
+      clientId: string;
+      requestId: string;
+    }
   | { method: "get" | "cancel"; clientId: string; requestId: string }
   | { method: "control"; action: "pause" | "resume"; requestId: string };
 
@@ -48,6 +53,21 @@ class FakeBroker implements BrokerPort {
   async submit(clientId: string, request: ExecuteRequest): Promise<JobView> {
     this.calls.push({ method: "submit", clientId, request });
     return job(request.requestId);
+  }
+
+  async discoverOpenDocuments(clientId: string, requestId: string) {
+    this.calls.push({ method: "discover", clientId, requestId });
+    return {
+      requestId,
+      documents: [
+        {
+          name: "Open design",
+          creationId: "creation-1",
+          fileId: "file-1",
+          version: 3,
+        },
+      ],
+    };
   }
 
   async get(clientId: string, id: string): Promise<JobView> {
@@ -231,6 +251,7 @@ test("stdio exposes broker and local catalog tools and assigns one owner per tra
       ) as unknown[]
     ).map((tool) => field(tool, "name")),
     [
+      "discover_open_documents",
       "fmcad_cad_capabilities_probe",
       "fmcad_cad_capabilities_inspect",
       "run_coordinator",
@@ -867,4 +888,72 @@ test("supported protocol versions retain the prior MCP compatibility set", () =>
     "2025-06-18",
     "2025-11-25",
   ]);
+});
+
+test("MCP exposes fixed read-only open-document discovery and rejects caller code or scope", async () => {
+  const broker = new FakeBroker();
+  const transport = start(broker);
+  const requests = [
+    { jsonrpc: "2.0", id: 1, method: "tools/list" },
+    {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "discover_open_documents",
+        arguments: { requestId: "discover-mcp-1" },
+      },
+    },
+    ...[
+      { requestId: "raw-code", code: "pass" },
+      { requestId: "scope", scope: "document" },
+      { requestId: "target", document: { name: "target", creationId: "id" } },
+    ].map((arguments_, index) => ({
+      jsonrpc: "2.0",
+      id: 3 + index,
+      method: "tools/call",
+      params: { name: "discover_open_documents", arguments: arguments_ },
+    })),
+  ];
+  transport.input.end(
+    requests.map((request) => JSON.stringify(request)).join("\n") + "\n"
+  );
+  await transport.session.closed;
+
+  const replies = messages(transport.frames);
+  const listedTools = field(replies[0], "result", "tools") as {
+    name: string;
+    inputSchema: Record<string, unknown>;
+  }[];
+  const discoveryTool = listedTools.find(
+    (tool) => tool.name === "discover_open_documents"
+  );
+  assert.ok(discoveryTool);
+  assert.equal(discoveryTool.inputSchema["additionalProperties"], false);
+  assert.equal(
+    (discoveryTool.inputSchema["properties"] as Record<string, unknown>)[
+      "requestId"
+    ] !== undefined,
+    true
+  );
+  assert.deepEqual(field(replies[1], "result", "structuredContent"), {
+    requestId: "discover-mcp-1",
+    documents: [
+      {
+        name: "Open design",
+        creationId: "creation-1",
+        fileId: "file-1",
+        version: 3,
+      },
+    ],
+  });
+  assert.equal(broker.calls.length, 1);
+  const discoveryCall = broker.calls[0];
+  assert.ok(discoveryCall && discoveryCall.method === "discover");
+  assert.equal(discoveryCall.requestId, "discover-mcp-1");
+  assert.match(discoveryCall.clientId, /^[0-9a-f-]{36}$/i);
+  assert.deepEqual(
+    replies.slice(2).map((reply) => field(reply, "error", "code")),
+    [-32602, -32602, -32602]
+  );
 });

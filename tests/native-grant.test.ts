@@ -483,6 +483,47 @@ test("broker binding factory pins the physical child ID and exact canonical sele
   );
 });
 
+test("application document discovery requires the private owner proof and binds exact runtime source", (t) => {
+  const f = fixture(t);
+  const authorization = createPhysicalGenerationAuthorization(f.options);
+  const input = {
+    physicalRequestId: "physical-discovery-turn",
+    brokerNonce: f.expected.brokerOwner.nonce,
+    brokerInstanceId: "c4491b5b-1c9a-4f4b-9f66-45f1ed2b4550",
+    clientId: "trusted-mcp-client",
+    requestId: "discovery-request",
+    sourceHash: "a".repeat(64),
+    wireHash: "b".repeat(64),
+  };
+  const binding = authorization.bindApplicationDiscoveryTurn(input);
+  const target = JSON.parse(binding.target) as Record<string, unknown>;
+  assert.deepEqual(target, {
+    scope: "application",
+    command: "open-documents-discovery-v1",
+    brokerInstanceId: input.brokerInstanceId,
+    brokerOwner: f.expected.brokerOwner,
+    clientId: input.clientId,
+    requestId: input.requestId,
+    sourceHash: input.sourceHash,
+    wireHash: input.wireHash,
+  });
+  assert.deepEqual(binding.generation, f.expected.generation);
+  assert.deepEqual(binding.physicalRuntime, f.expected.physicalRuntime);
+  assert.equal("document" in target, false);
+  assert.equal("creationId" in target, false);
+  for (const invalid of [
+    { ...input, brokerNonce: "foreign-owner" },
+    { ...input, sourceHash: "bad" },
+    { ...input, wireHash: "bad" },
+    { ...input, physicalRuntime: { pid: 7 } },
+  ]) {
+    assert.throws(
+      () => authorization.bindApplicationDiscoveryTurn(invalid as typeof input),
+      { code: "PHYSICAL_GENERATION_REJECTED" }
+    );
+  }
+});
+
 for (const state of [
   "released",
   "released-before-sdk",

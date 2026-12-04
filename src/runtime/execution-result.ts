@@ -1,6 +1,10 @@
 import type { DocumentPin } from "../contracts";
 import type { TerminalExecution } from "../broker/executor";
 import { decodeAdmissionJson } from "../native/admission-json";
+import {
+  decodeApplicationDocumentsDiscoveryResult,
+  type JsonValue,
+} from "../contracts";
 
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -82,5 +86,73 @@ export const decodeNativeExecution = (
       returnValue: receipt["returnValue"],
     },
     resolvedCreationId,
+  };
+};
+
+/** Receipt for the fixed, host-owned application document discovery command. */
+export const decodeNativeApplicationDocuments = (
+  result: Record<string, unknown>,
+  expected: {
+    readonly sourceHash: string;
+    readonly requestId: string;
+    readonly pid: number;
+  }
+): TerminalExecution => {
+  const content = result["content"];
+  if (
+    !Array.isArray(content) ||
+    content.length !== 1 ||
+    !object(content[0]) ||
+    content[0]["type"] !== "text" ||
+    typeof content[0]["text"] !== "string"
+  )
+    throw new Error(
+      "Native application discovery response is not a single result"
+    );
+  const payload = decodeAdmissionJson(content[0]["text"]);
+  if (
+    !object(payload) ||
+    typeof payload["stdout"] !== "string" ||
+    typeof payload["stderr"] !== "string" ||
+    typeof payload["success"] !== "boolean"
+  )
+    throw new Error("Native application discovery result is incomplete");
+  if (!payload["success"]) {
+    if (result["isError"] !== true || typeof payload["error"] !== "string")
+      throw new Error("Native application discovery failure is inconsistent");
+    return {
+      kind: "failed",
+      error: {
+        code: "APPLICATION_DISCOVERY_FAILED",
+        message: payload["error"].slice(0, 8192),
+      },
+    };
+  }
+  if (
+    result["isError"] !== false ||
+    typeof payload["return_value"] !== "string"
+  )
+    throw new Error("Native application discovery has no bound receipt");
+  const receipt = decodeAdmissionJson(payload["return_value"]);
+  if (
+    !object(receipt) ||
+    Object.keys(receipt).sort().join(",") !==
+      "documents,pid,requestId,schema,sourceHash" ||
+    receipt["schema"] !== "fmcad.application-documents.v1" ||
+    receipt["sourceHash"] !== expected.sourceHash ||
+    receipt["requestId"] !== expected.requestId ||
+    receipt["pid"] !== expected.pid
+  )
+    throw new Error("Native application discovery receipt identity changed");
+  const decoded = decodeApplicationDocumentsDiscoveryResult(
+    {
+      requestId: receipt["requestId"],
+      documents: receipt["documents"],
+    },
+    expected.requestId
+  );
+  return {
+    kind: "completed",
+    result: decoded as unknown as JsonValue,
   };
 };
