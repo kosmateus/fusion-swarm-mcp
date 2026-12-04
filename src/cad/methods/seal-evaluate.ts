@@ -220,10 +220,13 @@ const sealEvaluateSources: readonly CadSourceReference[] = [
 
 const documentTypeCheckSources = [
   ...cadDocumentPinTypingSources,
-  ...cadDocumentTypingSources.filter(({ symbol }) =>
-    ["Callable", "_CadProducts"].includes(symbol)
-  ),
+  ...cadDocumentTypingSources.filter(({ symbol }) => symbol === "_CadProducts"),
 ];
+// The context projection already contributes the same Protocol import.
+const rootExpressionTypeCheckSources =
+  rootExpressionPlan.typeCheckSources.filter(
+    ({ id }) => id !== "shared.root-expression-facet.typing.Protocol"
+  );
 
 export const cadMethod: CadMethodModule = {
   operation: "seal.evaluate",
@@ -249,7 +252,7 @@ export const cadMethod: CadMethodModule = {
   ],
   typeCheckSources: [
     ...documentTypeCheckSources,
-    ...rootExpressionPlan.typeCheckSources,
+    ...rootExpressionTypeCheckSources,
   ],
   buildWrapper: (input) => {
     const pinPlan = documentPinPlan(input);

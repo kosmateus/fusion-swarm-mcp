@@ -36,6 +36,32 @@ const commonFunctions = [
   "_seal_evaluate_result",
   "_seal_evaluate_state",
 ] as const;
+const callerImports = [
+  "from typing import cast as _cad_cast",
+  "import math as _seal_evaluate_math",
+  "import re",
+  "import math",
+  "from typing import cast as _cad_document_cast",
+  "import adsk.fusion as _cad_document_fusion",
+  "import adsk.core",
+  "import json",
+].sort();
+const nativeImports = [
+  "import adsk.core",
+  "import os as _swarm_os",
+  "import json as _swarm_json",
+].sort();
+const typeCheckImports = [
+  "from typing import TYPE_CHECKING",
+  "from typing import Protocol as _CAD_PROTOCOL",
+  "from collections.abc import Callable",
+  "import adsk.core",
+  "import adsk.fusion",
+  "from collections.abc import Mapping",
+  "from collections.abc import Sequence",
+  "from typing import Protocol",
+  "from typing import TypeAlias",
+].sort();
 
 const prepare = (data: JsonValue) => {
   const prepared = runtime.prepare({
@@ -63,6 +89,25 @@ const functionNames = (code: string): readonly string[] =>
     .map((match) => match[1] ?? "")
     .sort();
 
+const importStatements = (code: string): readonly string[] =>
+  [...code.matchAll(/^\s*(?:from\s+\S+\s+import\s+.+|import\s+.+)$/gm)]
+    .map(([statement]) => statement?.trim() ?? "")
+    .sort();
+
+const classNames = (code: string): readonly string[] =>
+  [...code.matchAll(/^class ([A-Za-z_][A-Za-z_0-9]*)/gm)]
+    .map((match) => match[1] ?? "")
+    .sort();
+
+const typeDeclarationNames = (code: string): readonly string[] =>
+  [
+    ...code.matchAll(
+      /^\s*(?:class ([A-Za-z_][A-Za-z_0-9]*)|([A-Za-z_][A-Za-z_0-9]*): TypeAlias)/gm
+    ),
+  ]
+    .map((match) => match[1] ?? match[2] ?? "")
+    .sort();
+
 const classMethods = (source: string, className: string): readonly string[] => {
   const classStart = source.indexOf(`class ${className}`);
   assert.notEqual(classStart, -1, `${className} must be present`);
@@ -70,6 +115,20 @@ const classMethods = (source: string, className: string): readonly string[] => {
   const nextClass = classBody.search(/\nclass /);
   const block = nextClass < 0 ? classBody : classBody.slice(0, nextClass + 1);
   return [...block.matchAll(/^\s{4,}def ([A-Za-z_][A-Za-z_0-9]*)\(/gm)].map(
+    (match) => match[1] ?? ""
+  );
+};
+
+const typeCheckClassMethods = (
+  source: string,
+  className: string
+): readonly string[] => {
+  const classStart = source.indexOf(`    class ${className}(`);
+  assert.notEqual(classStart, -1, `${className} type must be present`);
+  const classBody = source.slice(classStart);
+  const nextClass = classBody.search(/\n\x20{4}class /);
+  const block = nextClass < 0 ? classBody : classBody.slice(0, nextClass + 1);
+  return [...block.matchAll(/^\s{8,}def ([A-Za-z_][A-Za-z_0-9]*)\(/gm)].map(
     (match) => match[1] ?? ""
   );
 };
@@ -176,7 +235,8 @@ const runPreparedNative = (
 const assertRequiredAndAbsent = (
   caller: string,
   native: string,
-  expected: readonly string[]
+  expected: readonly string[],
+  typeCheckPrelude: string
 ) => {
   assert.deepEqual(
     functionNames(caller),
@@ -190,6 +250,49 @@ const assertRequiredAndAbsent = (
     ].sort()
   );
   assertMinimalExpressionPayload(caller);
+  assert.deepEqual(importStatements(caller), callerImports);
+  assert.deepEqual(importStatements(native), nativeImports);
+  assert.deepEqual(classNames(caller), ["CadContext", "_CadQueryContext"]);
+  assert.deepEqual(importStatements(typeCheckPrelude), typeCheckImports);
+  assert.deepEqual(typeDeclarationNames(typeCheckPrelude), [
+    "CadRootExpressionContext",
+    "JsonRecord",
+    "JsonValue",
+    "_CadPinDocument",
+    "_CadPinDocumentReferences",
+    "_CadProducts",
+  ]);
+  assert.deepEqual(classMethods(caller, "CadContext"), [
+    "__init__",
+    "assert_identity",
+    "ref",
+  ]);
+  assert.deepEqual(classMethods(caller, "_CadQueryContext"), [
+    "_expression_text",
+    "_expression_require_explicit_units",
+    "_expression_dimensional",
+    "length",
+  ]);
+  assert.match(
+    classMethodSource(caller, "CadContext", "ref"),
+    /self\._basic_reference_serializer\(/
+  );
+  assert.deepEqual(
+    typeCheckClassMethods(typeCheckPrelude, "_CadPinDocumentReferences"),
+    ["count"]
+  );
+  assert.deepEqual(typeCheckClassMethods(typeCheckPrelude, "_CadPinDocument"), [
+    "name",
+    "creationId",
+    "allDocumentReferences",
+  ]);
+  assert.deepEqual(typeCheckClassMethods(typeCheckPrelude, "_CadProducts"), [
+    "itemByProductType",
+  ]);
+  assert.deepEqual(
+    typeCheckClassMethods(typeCheckPrelude, "CadRootExpressionContext"),
+    ["assert_identity", "ref", "length"]
+  );
   assert.match(
     caller,
     /runtime_ctx = _CadQueryContext\(doc, design, _cad_basic_reference_ref_root\)/
@@ -241,7 +344,7 @@ const baseInput = {
   gland: { depth: "1.6 mm", width: "2.4 mm" },
 };
 
-test("seal.evaluate compiles the minimal helper closure for every optional-field selection", () => {
+test("seal.evaluate compiles and admits the minimal helper closure for every optional-field selection", async () => {
   for (const hasSwell of [false, true]) {
     for (const hasGap of [false, true]) {
       for (const hasGapLimit of [false, true]) {
@@ -265,7 +368,12 @@ test("seal.evaluate compiles the minimal helper closure for every optional-field
           if (hasHardStop) expected.push("_seal_evaluate_hard_stop");
 
           const { prepared, native } = prepare(data);
-          assertRequiredAndAbsent(prepared.request.code, native.code, expected);
+          assertRequiredAndAbsent(
+            prepared.request.code,
+            native.code,
+            expected,
+            prepared.typeCheckPrelude ?? ""
+          );
           assert.ok(
             native.code.includes(
               `compile(${JSON.stringify(prepared.request.code)}, "<swarm-caller>"`
@@ -273,6 +381,11 @@ test("seal.evaluate compiles the minimal helper closure for every optional-field
             "Native must compile this selection's exact Caller payload"
           );
           assert.equal(native.sourceHash, prepared.sourceHash);
+          const checked = await admission.check(
+            admission.prepare(native.admissionCode)
+          );
+          assert.equal(checked.report.status, "passed");
+          assert.deepEqual(checked.report.diagnostics, []);
         }
       }
     }
@@ -315,7 +428,12 @@ test("seal.evaluate selects input-specific handlers and executes prepared Native
     const { prepared, native } = prepare(variant.data);
     const caller = prepared.request.code;
 
-    assertRequiredAndAbsent(caller, native.code, variant.expected);
+    assertRequiredAndAbsent(
+      caller,
+      native.code,
+      variant.expected,
+      prepared.typeCheckPrelude ?? ""
+    );
     assert.match(caller, /_seal_evaluate_state\(ctx, _data, \(/);
     assert.match(caller, /ctx\.assert_identity\(\)/);
     assert.match(caller, /_cad_basic_reference_ref_root/);
@@ -340,7 +458,10 @@ test("seal.evaluate selects input-specific handlers and executes prepared Native
       /basic_reference_resolver/
     );
     assert.deepEqual(
-      classMethods(prepared.typeCheckPrelude ?? "", "CadRootExpressionContext"),
+      typeCheckClassMethods(
+        prepared.typeCheckPrelude ?? "",
+        "CadRootExpressionContext"
+      ),
       ["assert_identity", "ref", "length"]
     );
     assert.ok(
