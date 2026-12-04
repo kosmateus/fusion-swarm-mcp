@@ -14,6 +14,10 @@ import {
   type JobView,
   type OperationRequest,
 } from "../src/contracts";
+import {
+  createCadRuntime,
+  loadPackagedCadMethodModules,
+} from "../src/cad/compiler";
 import { cadObservedChildRequestId } from "../src/cad/observed-advance";
 import { createCadObservationJournal } from "../src/cad/observed-journal";
 import type { CadObservedRoot } from "../src/cad/observed-advance";
@@ -161,6 +165,130 @@ const methodOwnedMethod: CadMethodModule = {
   }),
 };
 
+test("public joint.inspect dispatches through the registered observed planner", async () => {
+  const jointInspectMethod = loadPackagedCadMethodModules().find(
+    ({ operation: id }) => id === "joint.inspect"
+  );
+  assert.ok(jointInspectMethod?.createObservedPlanner);
+  const input: OperationRequest = {
+    requestId: "joint-inspect-public",
+    operation: "joint.inspect",
+    data: { joint: { token: "joint-revolute", kind: "Joint" } },
+    document: {
+      name: "Observed joint",
+      creationId: "joint-inspect-owned",
+    },
+  };
+  assert.throws(
+    () =>
+      createCadRuntime({
+        sourceRoot: process.cwd(),
+        methods: [jointInspectMethod],
+      }).prepare({
+        operation: input.operation,
+        data: input.data,
+        document: input.document,
+      }),
+    /joint\.inspect requires the observed public CAD admission path/
+  );
+  const f = await fixture([jointInspectMethod]);
+  try {
+    const clientId = "joint-inspect-public-client";
+    const dispatch = createMcpDispatcher(
+      f.client,
+      clientId,
+      { execute: async () => assert.fail("Unexpected coordinator request") },
+      f.client
+    );
+    const rootId = rootRequestId(clientId, input);
+    const submitted = await dispatch({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "execute_cad", arguments: input },
+    });
+    assert.ok(submitted && "result" in submitted);
+    assert.equal(f.broker.requests.length, 1);
+    const observationRequest = f.broker.requests[0]!.request;
+    assert.equal(
+      observationRequest.requestId,
+      cadObservedChildRequestId({ clientId, requestId: rootId }, 0)
+    );
+    assert.deepEqual(observationRequest.document, input.document);
+    assert.equal(observationRequest.resultMode, "none");
+    assert.equal(observationRequest.activateDocument, false);
+    assert.equal(observationRequest.documentBinding, "__swarm_document__");
+    assert.match(
+      observationRequest.code,
+      /def _joint_inspect_observe_motion_type\(/
+    );
+    assert.doesNotMatch(
+      observationRequest.code,
+      /def _joint_inspect_observe_rotation\(/
+    );
+    assert.doesNotMatch(
+      observationRequest.code,
+      /def _joint_inspect_observe_slide\(/
+    );
+    const nativeObservation = f.nativePayloads[0]!;
+    assert.equal(nativeObservation.sourceHash, hash(observationRequest.code));
+    assert.equal(nativeObservation.wireHash, hash(nativeObservation.code));
+    assert.ok(
+      nativeObservation.code.includes(JSON.stringify(observationRequest.code))
+    );
+    assert.ok(nativeObservation.code.includes('"swarmSourceHash":'));
+    f.broker.setSucceeded(clientId, observationRequest.requestId, {
+      stdout: JSON.stringify({
+        document: input.document,
+        observation: { motionType: "RigidJointMotion" },
+      }),
+      stderr: "",
+      returnValue: null,
+    });
+
+    const continued = await dispatch({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "get_request", arguments: { requestId: rootId } },
+    });
+    assert.ok(continued && "result" in continued);
+    assert.equal(f.broker.requests.length, 2);
+    const executionRequest = f.broker.requests[1]!.request;
+    assert.equal(
+      executionRequest.requestId,
+      cadObservedChildRequestId({ clientId, requestId: rootId }, 1)
+    );
+    assert.match(executionRequest.code, /def _joint_inspect_base\(/);
+    assert.doesNotMatch(
+      executionRequest.code,
+      /rotationValue|slideValue|rotationLimits|slideLimits/
+    );
+    const nativeExecution = f.nativePayloads[1]!;
+    assert.equal(nativeExecution.sourceHash, hash(executionRequest.code));
+    assert.equal(nativeExecution.wireHash, hash(nativeExecution.code));
+    assert.ok(
+      nativeExecution.code.includes(JSON.stringify(executionRequest.code))
+    );
+    f.broker.setSucceeded(clientId, executionRequest.requestId, {
+      stdout: JSON.stringify({ result: { motionType: "RigidJointMotion" } }),
+      stderr: "",
+      returnValue: null,
+    });
+    const finished = await dispatch({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "get_request", arguments: { requestId: rootId } },
+    });
+    assert.ok(finished && "result" in finished);
+    assert.equal(f.broker.requests.length, 2);
+    assert.equal((await f.client.get(clientId, rootId)).state, "succeeded");
+  } finally {
+    await f.close();
+  }
+});
+
 class FakeBroker implements BrokerPort {
   readonly requests: {
     readonly clientId: string;
@@ -257,6 +385,7 @@ class FakeBroker implements BrokerPort {
 
 const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "observed-cad-"));
+  const nativePayloads: ReturnType<typeof preparePinnedPython>[] = [];
   const admission = createPythonAdmission({
     typingRoot: path.join(process.cwd(), "runtime/python/typing"),
     pythonExecutable: process.env["FMCAD_PYTHON"] ?? "python3",
@@ -274,6 +403,7 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
       admission.prepare(wrapper.admissionCode)
     );
     certificate.fence(wrapper.admissionCode);
+    nativePayloads.push(wrapper);
   });
   const createObserved = () =>
     createObservedCadAdmission({
@@ -313,6 +443,7 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
     broker,
     client: createBrokerIpcClient(endpoint),
     directory,
+    nativePayloads,
     reopen: () => {
       observed = createObserved();
     },
