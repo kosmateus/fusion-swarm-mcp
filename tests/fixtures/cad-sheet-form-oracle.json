@@ -31,7 +31,10 @@
     "units": { "length": "cm", "angle": "deg" },
     "associativity": "snapshot",
     "documentIdentity": null,
-    "frame": { "space": "component", "component": null },
+    "frame": {
+      "space": "component",
+      "component": { "token": "1", "kind": "Component", "name": "Selected" }
+    },
     "warnings": [],
     "method": "GM32 local external sheet-metal recipe evaluation",
     "limitations": [
