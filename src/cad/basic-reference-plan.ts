@@ -4,6 +4,10 @@ import {
   cadEntityContextSources,
 } from "./methods/shared/entity-context";
 import {
+  cadEntityContextFaceReferenceDefinitions,
+  cadEntityContextFaceReferenceSources,
+} from "./methods/shared/entity-context-face-reference";
+import {
   discoverCadReferenceGraph,
   type CadAliasSnapshot,
 } from "./routing/alias-observations";
@@ -784,6 +788,14 @@ export const cadObservedBasicReferenceSourcePlan = (
   const hasResolvableBranch = branches.some(
     (branch) => branch !== "invalid" && branch !== "kind-conflict"
   );
+  const allFaceReferences =
+    hasResolvableBranch &&
+    serializerKinds.length > 0 &&
+    serializerKinds.every((kind) => kind === "face");
+  const allBodyReferences =
+    hasResolvableBranch &&
+    serializerKinds.length > 0 &&
+    serializerKinds.every((kind) => kind === "body");
   let referenceSerializerSymbol: string | undefined;
   if (includeReferenceSerializer) {
     if (
@@ -793,10 +805,9 @@ export const cadObservedBasicReferenceSourcePlan = (
       !hasExplicitScope
     )
       referenceSerializerSymbol = "_cad_basic_reference_ref_root";
-    else if (
-      serializerKinds.length > 0 &&
-      serializerKinds.every((kind) => kind === "body")
-    )
+    else if (allFaceReferences)
+      referenceSerializerSymbol = "_cad_basic_reference_ref_face";
+    else if (allBodyReferences)
       referenceSerializerSymbol = "_cad_basic_reference_ref_body";
     else if (
       hasResolvableBranch &&
@@ -818,11 +829,23 @@ export const cadObservedBasicReferenceSourcePlan = (
   if (includeReferenceSerializer) members.add("ref");
   const projection = projectContext([...members], constructorBindings);
   const definitions = mergedBy(
-    [...cadEntityContextDefinitions, ...projection.definitions],
+    [
+      ...cadEntityContextDefinitions,
+      ...(referenceSerializerSymbol === "_cad_basic_reference_ref_face"
+        ? cadEntityContextFaceReferenceDefinitions
+        : []),
+      ...projection.definitions,
+    ],
     ({ symbol }) => symbol
   );
   const sources = mergedBy(
-    [...cadEntityContextSources, ...projection.sources],
+    [
+      ...cadEntityContextSources,
+      ...(referenceSerializerSymbol === "_cad_basic_reference_ref_face"
+        ? cadEntityContextFaceReferenceSources
+        : []),
+      ...projection.sources,
+    ],
     ({ id }) => id
   );
   const handlerRoots = branches.flatMap((branch) => {
