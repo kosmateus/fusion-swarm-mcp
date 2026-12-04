@@ -17,6 +17,8 @@ import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
 
 const root = process.cwd();
+const sha256 = (value: string) =>
+  createHash("sha256").update(value, "utf8").digest("hex");
 const source = fs.readFileSync(
   path.join(root, "runtime/python/cad/entity_attribute_get.py"),
   "utf8"
@@ -509,6 +511,16 @@ test("observed alias absence selects the canonical read-only physical-name fallb
   assert.equal(final.prepared.request.activateDocument, false);
   assert.equal(final.prepared.request.documentBinding, "__swarm_document__");
   const callerCode = final.prepared.request.code;
+  assert.equal(final.prepared.sourceHash, sha256(callerCode));
+  assert.equal(
+    final.prepared.sourceHash,
+    "8d7d2e597649be1be8c381cbc339629cbbe13516082d6e2e8c8cf90d7d70de82"
+  );
+  assert.deepEqual(
+    callerCode.match(/^from typing import cast(?: as \w+)?$/gm),
+    ["from typing import cast as _cad_document_cast"]
+  );
+  assert.doesNotMatch(callerCode, /^import adsk\.core$/m);
   assert.match(callerCode, /def entity_attribute_get_body_named\(/);
   assert.match(callerCode, /_cad_entity_candidate_bodies\(ctx\.root\)/);
   assert.match(
@@ -599,8 +611,12 @@ test("observed alias absence selects the canonical read-only physical-name fallb
   assert.equal(native.sourceHash, final.prepared.sourceHash);
   assert.equal(
     native.wireHash,
-    createHash("sha256").update(native.code, "utf8").digest("hex")
+    "dbfb73c70c42dd70511ec19ab9c82b0da8665fa4d024daa1349668ef12a6a857"
   );
+  assert.deepEqual(native.code.match(/from typing import cast(?: as \w+)?/g), [
+    "from typing import cast as _cad_document_cast",
+  ]);
+  assert.doesNotMatch(native.code, /import adsk\.core(?:\\n|\\r)/);
   assert.ok(native.code.includes(JSON.stringify(callerCode)));
   assert.ok(
     native.admissionCode.includes(
