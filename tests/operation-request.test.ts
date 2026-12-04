@@ -33,7 +33,7 @@ const input = {
     creationId: "eed0494a-6d62-41c8-b9f1-d9d71d32b04d",
   },
   data: {
-    ref: { kind: "component", name: "root" },
+    ref: { kind: "component", name: "XY" },
     group: "FMCAD_COVERAGE_attribute_get_8f449d2b4f",
     name: "source",
   },

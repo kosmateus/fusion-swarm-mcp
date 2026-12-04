@@ -1,11 +1,5 @@
 {
-  "byteLength": 8141,
-  "sourceHash": "89e094c04fcc757c8672891a6cc0c2fc7a1b0ffbafa413601a2e3968ff261655",
-  "cadContextMethods": [
-    "__init__",
-    "assert_identity",
-    "resolve",
-    "_cad_resolve_basic_reference",
-    "ref"
-  ]
+  "byteLength": 5983,
+  "sourceHash": "01b97922f5131be6a296683b41477d150b74fa5bf234195dc6899d2ea7546dc1",
+  "cadContextMethods": ["__init__", "assert_identity", "ref"]
 }

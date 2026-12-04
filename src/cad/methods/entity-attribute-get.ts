@@ -128,6 +128,45 @@ const basicReferenceSourcePlan = (input: CadMethodBuildInput) => {
     true
   );
 };
+const rootNamedAttributeInput = (
+  input: CadMethodBuildInput
+): { readonly group: string; readonly name: string } | undefined => {
+  const data = input.data;
+  if (
+    !record(data) ||
+    Object.keys(data).length !== 3 ||
+    !Object.keys(data).every((key) => ["ref", "group", "name"].includes(key))
+  )
+    return undefined;
+  const reference = data["ref"];
+  const rootReference =
+    reference === "root" ||
+    (record(reference) &&
+      reference["name"] === "root" &&
+      Object.keys(reference).every((key) => ["name", "kind"].includes(key)) &&
+      (reference["kind"] === undefined || reference["kind"] === "component"));
+  const { group, name } = data;
+  if (
+    !rootReference ||
+    typeof group !== "string" ||
+    !/^[\x21-\x7e]+$/.test(group) ||
+    typeof name !== "string" ||
+    !/^[\x21-\x7e]+$/.test(name)
+  )
+    return undefined;
+  return { group, name };
+};
+const rootNamedReferenceSourcePlan = () => {
+  const projection = cadEntityContextMethodProjection(["ref"], {
+    basic_reference_aliases: null,
+    track_profile_selections: null,
+    track_reference_scope: null,
+  });
+  return {
+    ...projection,
+    roots: [...projection.roots, "_cad_basic_reference_ref_root"],
+  };
+};
 const attributeCollectionTypingSource = {
   id: "entity.attribute.get.type.attribute-collection",
   filename,
@@ -192,6 +231,11 @@ const attributeDefinitions = [
         when: "entityAttributeGetQuery",
       },
     ],
+  },
+  {
+    symbol: "entity_attribute_get_root_named",
+    sourceId: "entity.attribute.get.root-named",
+    dependencies: [{ symbol: "_attr_get_result" }, { symbol: "cast" }],
   },
   {
     symbol: "_attr_get_group",
@@ -264,6 +308,11 @@ const attributeSources = [
     symbol: "_attr_get_named",
   },
   {
+    id: "entity.attribute.get.root-named",
+    filename,
+    symbol: "entity_attribute_get_root_named",
+  },
+  {
     id: "entity.attribute.get.group",
     filename,
     symbol: "_attr_get_group",
@@ -306,40 +355,53 @@ export const buildEntityAttributeGetWrapper = (
     ? "app"
     : `cast("_CadPinApplication[${pinDocumentType}]", app)`;
   const context =
-    plan === "query"
-      ? "ctx = _cad_entity_query_context(cast('adsk.core.Document', doc), design, _entity_resolve_reference)"
-      : (() => {
-          const sourcePlan = basicReferenceSourcePlan(input);
-          const serializerSymbol = sourcePlan.referenceSerializerSymbol;
-          if (serializerSymbol === undefined)
-            throw new Error(
-              "Basic reference source plan omitted its requested serializer"
-            );
-          const constructorArguments = [
-            "_cad_basic_reference_resolver",
-            serializerSymbol,
-          ];
-          if (
-            sourcePlan.aliasSnapshotExpression !== undefined ||
-            sourcePlan.trackProfileSelections
-          )
-            constructorArguments.push(
-              sourcePlan.aliasSnapshotExpression ?? "None"
-            );
-          if (sourcePlan.trackProfileSelections)
-            constructorArguments.push("True");
-          return [
-            sourcePlan.resolverSource,
-            `ctx = CadContext(cast('adsk.core.Document', doc), design, ${constructorArguments.join(", ")})`,
-            "ctx.assert_identity()",
-          ].join("\n");
-        })();
-  const handler = hasAttributeName(input)
-    ? "_attr_get_named(ctx, _attr_operation_data(data))"
-    : "entity_attribute_get(ctx, data)";
+    rootNamedAttributeInput(input) !== undefined
+      ? [
+          `ctx = CadContext(cast('adsk.core.Document', doc), design, _cad_basic_reference_ref_root)`,
+          "ctx.assert_identity()",
+        ].join("\n")
+      : plan === "query"
+        ? "ctx = _cad_entity_query_context(cast('adsk.core.Document', doc), design, _entity_resolve_reference)"
+        : (() => {
+            const sourcePlan = basicReferenceSourcePlan(input);
+            const serializerSymbol = sourcePlan.referenceSerializerSymbol;
+            if (serializerSymbol === undefined)
+              throw new Error(
+                "Basic reference source plan omitted its requested serializer"
+              );
+            const constructorArguments = [
+              "_cad_basic_reference_resolver",
+              serializerSymbol,
+            ];
+            if (
+              sourcePlan.aliasSnapshotExpression !== undefined ||
+              sourcePlan.trackProfileSelections
+            )
+              constructorArguments.push(
+                sourcePlan.aliasSnapshotExpression ?? "None"
+              );
+            if (sourcePlan.trackProfileSelections)
+              constructorArguments.push("True");
+            return [
+              sourcePlan.resolverSource,
+              `ctx = CadContext(cast('adsk.core.Document', doc), design, ${constructorArguments.join(", ")})`,
+              "ctx.assert_identity()",
+            ].join("\n");
+          })();
+  const rootNamed = rootNamedAttributeInput(input);
+  const handler =
+    rootNamed !== undefined
+      ? `entity_attribute_get_root_named(ctx, ${JSON.stringify(rootNamed.group)}, ${JSON.stringify(rootNamed.name)})`
+      : hasAttributeName(input)
+        ? "_attr_get_named(ctx, _attr_operation_data(data))"
+        : "entity_attribute_get(ctx, data)";
   return [
     "import adsk.core",
-    `data = cast('dict[str, object]', json.loads(${JSON.stringify(JSON.stringify(data))}))`,
+    ...(rootNamed === undefined
+      ? [
+          `data = cast('dict[str, object]', json.loads(${JSON.stringify(JSON.stringify(data))}))`,
+        ]
+      : []),
     "app = adsk.core.Application.get()",
     `document_pin: dict[str, object] = ${JSON.stringify(document)}`,
     ...pinPlan.selectionLines({ app, pin: "document_pin" }),
@@ -356,6 +418,13 @@ export const cadMethod: CadMethodModule = {
   resultMode: "none",
   roots: (input) => {
     const plan = referencePlan(input);
+    if (plan === "basic" && rootNamedAttributeInput(input) !== undefined)
+      return [
+        "json",
+        "entity_attribute_get_root_named",
+        ...rootNamedReferenceSourcePlan().roots,
+        ...documentRoots(input),
+      ];
     if (plan === "basic")
       return [
         "json",
@@ -406,7 +475,9 @@ export const cadMethod: CadMethodModule = {
       definitions: [
         ...cadDocumentPinDefinitions,
         ...(plan === "basic"
-          ? basicReferenceSourcePlan(input).definitions
+          ? rootNamedAttributeInput(input) !== undefined
+            ? rootNamedReferenceSourcePlan().definitions
+            : basicReferenceSourcePlan(input).definitions
           : plan === "query"
             ? cadEntityContextDefinitions
             : cadEntityContextDefinitions.filter(
@@ -419,7 +490,9 @@ export const cadMethod: CadMethodModule = {
       sources: [
         ...cadDocumentPinSources,
         ...(plan === "basic"
-          ? basicReferenceSourcePlan(input).sources
+          ? rootNamedAttributeInput(input) !== undefined
+            ? rootNamedReferenceSourcePlan().sources
+            : basicReferenceSourcePlan(input).sources
           : plan === "query"
             ? cadEntityContextSources
             : cadEntityContextSources.filter(
@@ -454,7 +527,9 @@ export const cadMethod: CadMethodModule = {
     referencePlan(input) === "basic"
       ? [
           ...documentTypingSources,
-          ...basicReferenceSourcePlan(input).typeCheckSources,
+          ...(rootNamedAttributeInput(input) !== undefined
+            ? rootNamedReferenceSourcePlan().typeCheckSources
+            : basicReferenceSourcePlan(input).typeCheckSources),
           ...(hasAttributeName(input)
             ? [namedAttributeCollectionTypingSource]
             : [attributeCollectionTypingSource]),

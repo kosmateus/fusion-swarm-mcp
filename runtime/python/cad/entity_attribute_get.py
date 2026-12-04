@@ -94,6 +94,29 @@ def _attr_get_named(
     return _attr_get_result(ctx, entity, group, attributes)
 
 
+def entity_attribute_get_root_named(
+    ctx: "CadContext", group: str, name: str
+) -> dict[str, object]:
+    entity = ctx.root
+    if not hasattr(entity, "attributes"):
+        raise ValueError(
+            "Target does not expose attributes; select a component, body, face, occurrence, or parameter"
+        )
+    attributes_value = cast("object | None", getattr(entity, "attributes", None))
+    if attributes_value is None:
+        raise ValueError(
+            "Target does not expose attributes; select a component, body, face, occurrence, or parameter"
+        )
+    collection = cast("_AttributeCollection", attributes_value)
+    attribute = collection.itemByName(group, name)
+    attributes = (
+        []
+        if attribute is None
+        else [{"name": attribute.name, "value": attribute.value}]
+    )
+    return _attr_get_result(ctx, entity, group, attributes)
+
+
 def _attr_get_group(
     ctx: "CadContext", operation_data: dict[str, object]
 ) -> dict[str, object]:
