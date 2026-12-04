@@ -8,9 +8,12 @@ import type {
   OperationPort,
   OperationRequest,
 } from "../contracts";
+import type { PrepareRequest } from "../broker/executor";
 import {
   cadObservedRootCancellationKey,
   advanceObservedCad,
+  cadObservedAdmissionContextKey,
+  cadObservedChildRequestId,
   resolveObservedCurrentChild,
 } from "../cad/observed-advance";
 import type {
@@ -48,6 +51,9 @@ const conflict = (message: string): never => {
     code: "CAD_OBSERVATION_CONFLICT",
   });
 };
+
+const hash = (value: string): string =>
+  createHash("sha256").update(value).digest("hex");
 
 const publicRootKey = (clientId: string, requestId: string): string =>
   `public/${JSON.stringify([clientId, requestId])}`;
@@ -418,6 +424,142 @@ export const createObservedCadAdmission = (options: {
   };
 
   return Object.freeze({
+    resolveAdmissionContext: async (input: PrepareRequest) => {
+      options.assertOwner();
+      const requestId = input.request.requestId;
+      const value = await options.journal.read(
+        cadObservedAdmissionContextKey(requestId)
+      );
+      options.assertOwner();
+      if (value === undefined) return undefined;
+      if (typeof value !== "string")
+        return conflict("Observed typing context has an invalid record.");
+
+      let context: Record<string, unknown>;
+      try {
+        const decoded: unknown = JSON.parse(value);
+        if (!isRecord(decoded))
+          return conflict("Observed typing context is invalid.");
+        context = decoded;
+      } catch {
+        return conflict("Observed typing context is invalid.");
+      }
+
+      const contextKeys = [
+        "version",
+        "buildId",
+        "clientId",
+        "rootRequestId",
+        "index",
+        "requestId",
+        "kind",
+        "inputHash",
+        "sourceHash",
+        "contextHash",
+        "typeCheckPrelude",
+      ];
+      if (
+        Object.keys(context).length !== contextKeys.length ||
+        contextKeys.some((key) => !Object.hasOwn(context, key)) ||
+        context["version"] !== 1 ||
+        context["buildId"] !== options.buildId ||
+        typeof context["clientId"] !== "string" ||
+        typeof context["rootRequestId"] !== "string" ||
+        typeof context["index"] !== "number" ||
+        !Number.isSafeInteger(context["index"]) ||
+        context["index"] < 0 ||
+        context["requestId"] !== requestId ||
+        (context["kind"] !== "observe" && context["kind"] !== "execute") ||
+        typeof context["inputHash"] !== "string" ||
+        typeof context["sourceHash"] !== "string" ||
+        typeof context["contextHash"] !== "string" ||
+        typeof context["typeCheckPrelude"] !== "string" ||
+        !context["typeCheckPrelude"].trim()
+      )
+        return conflict("Observed typing context has an invalid binding.");
+
+      const clientId = context["clientId"];
+      const rootRequestId = context["rootRequestId"];
+      const index = context["index"];
+      const typeCheckPrelude = context["typeCheckPrelude"];
+      const sourceHash = context["sourceHash"];
+      const contextHash = context["contextHash"];
+      const inputHash = context["inputHash"];
+      const prefix = JSON.stringify([clientId, rootRequestId]);
+      if (
+        requestId !==
+          cadObservedChildRequestId(
+            { clientId, requestId: rootRequestId },
+            index
+          ) ||
+        sourceHash !== input.hashes.sourceHash ||
+        sourceHash !== hash(input.request.code) ||
+        inputHash !== hash(JSON.stringify(input.request)) ||
+        contextHash !== hash(typeCheckPrelude)
+      )
+        return conflict(
+          "Observed typing context does not match the child request."
+        );
+
+      const rootValue = await options.journal.read(`${prefix}/root`);
+      options.assertOwner();
+      if (typeof rootValue !== "string")
+        return conflict("Observed typing context has no durable root binding.");
+      let rootBinding: unknown;
+      try {
+        rootBinding = JSON.parse(rootValue);
+      } catch {
+        return conflict("Observed typing context root binding is invalid.");
+      }
+      if (
+        !isRecord(rootBinding) ||
+        Object.keys(rootBinding).length !== 4 ||
+        rootBinding["clientId"] !== clientId ||
+        rootBinding["requestId"] !== rootRequestId ||
+        rootBinding["buildId"] !== options.buildId
+      )
+        return conflict("Observed typing context root identity changed.");
+      let rootInput: OperationRequest;
+      try {
+        rootInput = decodeOperationRequest(rootBinding["input"]);
+      } catch {
+        return conflict("Observed typing context root input is invalid.");
+      }
+      if (!isDeepStrictEqual(rootInput.document, input.request.document))
+        return conflict("Observed typing context target changed.");
+
+      const intentValue = await options.journal.read(
+        `${prefix}/${index}/intent`
+      );
+      options.assertOwner();
+      if (typeof intentValue !== "string")
+        return conflict("Observed typing context has no durable child intent.");
+      let intent: unknown;
+      try {
+        intent = JSON.parse(intentValue);
+      } catch {
+        return conflict("Observed typing context child intent is invalid.");
+      }
+      if (
+        !isDeepStrictEqual(intent, {
+          kind: context["kind"],
+          request: input.request,
+          sourceHash,
+          typeCheckPrelude,
+        })
+      )
+        return conflict(
+          "Observed typing context differs from its child intent."
+        );
+
+      return Object.freeze({
+        buildId: options.buildId,
+        inputHash,
+        sourceHash,
+        contextHash,
+        typeCheckPrelude,
+      });
+    },
     submitOperation: async (clientId: string, supplied: OperationRequest) => {
       options.assertOwner();
       const input = decodeOperationRequest(supplied);
