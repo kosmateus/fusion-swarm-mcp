@@ -217,7 +217,9 @@ test("spring.evaluate prepares minimal per-input Caller and Native payloads and 
       "ref",
     ]);
     assert.deepEqual(classMethods(caller, "_CadQueryContext"), [
-      "_expression",
+      "_expression_text",
+      "_expression_require_explicit_units",
+      "_expression_dimensional",
       "length",
     ]);
     assert.deepEqual([...classNames(caller)].sort(), [
@@ -228,7 +230,7 @@ test("spring.evaluate prepares minimal per-input Caller and Native payloads and 
     assert.match(caller, /ctx\.ref\(ctx\.component\)/);
     assert.doesNotMatch(
       caller,
-      /def spring_evaluate\(|def angle\(|def point\(|def describe\(|def resolve\(|_cad_basic_reference_ref_full|_cad_basic_reference_token|_cad_basic_reference_profile|_cad_basic_reference_name/
+      /def spring_evaluate\(|def _expression\(|def angle\(|def point\(|def describe\(|def resolve\(|_cad_basic_reference_ref_full|_cad_basic_reference_token|_cad_basic_reference_profile|_cad_basic_reference_name/
     );
     assert.doesNotMatch(
       caller,
