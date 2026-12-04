@@ -316,11 +316,14 @@ const curveReferencePlan = (
     requestedMembers: readonly string[],
     constructorBindings: Readonly<Record<string, null>> = {}
   ) => {
-    const methodBindings = Object.fromEntries(
-      Object.entries(constructorBindings).filter(
-        ([name]) => name !== "track_reference_scope"
-      )
-    );
+    const methodBindings = {
+      ...Object.fromEntries(
+        Object.entries(constructorBindings).filter(
+          ([name]) => name !== "track_reference_scope"
+        )
+      ),
+      basic_reference_serializer: null,
+    };
     return contextProjector(
       [...new Set([...requestedMembers, ...queryContextMembers])],
       methodBindings
@@ -331,7 +334,9 @@ const curveReferencePlan = (
     snapshot,
     projectContext,
     undefined,
-    false
+    false,
+    undefined,
+    { useRootCandidateSources: true }
   );
   const basic =
     observedSlots === undefined
