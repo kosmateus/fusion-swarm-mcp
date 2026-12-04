@@ -7,6 +7,11 @@ import type {
   ResultMode,
 } from "../contracts";
 import type { PreparedPythonArtifact } from "../python/types";
+import type { CadObservedPlanner } from "./observed-advance";
+import type { CadObservedBuildFence } from "./observed-build";
+import type { CadOperationInput } from "./operation-input";
+
+export type { CadOperationInput } from "./operation-input";
 
 export interface CadSourceDependency {
   readonly symbol: string;
@@ -47,6 +52,11 @@ export interface CadMethodBuildInput {
 /** One independently-owned CAD operation module and its exact Python source plan. */
 export interface CadMethodModule {
   readonly operation: string;
+  /** Host-only planner inputs; never accepted from an OperationRequest. */
+  readonly createObservedPlanner?: (options: {
+    readonly sourceRoot: string;
+    readonly build: CadObservedBuildFence;
+  }) => CadObservedPlanner;
   readonly resultMode?: ResultMode;
   readonly activateDocument?: boolean;
   readonly documentBinding?: ExecuteRequest["documentBinding"];
@@ -76,14 +86,6 @@ export type CadSourcePlan = Omit<
   readonly typingSources?: readonly CadSourceReference[];
   readonly typeCheckSources?: readonly CadSourceReference[];
 };
-
-export interface CadOperationInput {
-  readonly operation: string;
-  readonly data: JsonValue;
-  readonly document: DocumentPin;
-  readonly requestId?: string;
-  readonly timeoutMs?: number;
-}
 
 export interface PreparedCadOperation {
   readonly operation: string;

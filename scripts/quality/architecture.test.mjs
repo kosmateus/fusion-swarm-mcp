@@ -30,6 +30,41 @@ test("actual graph keeps the discovery executor port in core and runtime impleme
   assert.deepEqual(findBoundaryViolations(graph.dependencies), []);
 });
 
+test("observed continuation stays behind the CAD planner and host routing seams", async () => {
+  const graph = await readDependencyGraph(
+    path.join(projectRoot, "src"),
+    projectRoot
+  );
+  for (const source of [
+    "cad/observed-advance.ts",
+    "cad/observed-alias-planner.ts",
+    "cad/observed-alias-prefix.ts",
+  ]) {
+    const dependencies = graph.dependencies[source] ?? [];
+    assert.ok(
+      !dependencies.some((dependency) => dependency.startsWith("runtime/")),
+      `${source} must not depend on runtime composition`
+    );
+  }
+
+  const admissionDependencies =
+    graph.dependencies["runtime/observed-cad-admission.ts"] ?? [];
+  assert.ok(admissionDependencies.includes("cad/observed-advance.ts"));
+  assert.ok(admissionDependencies.includes("cad/observed-build.ts"));
+  assert.ok(
+    !admissionDependencies.some((dependency) =>
+      ["ipc/", "native/", "transport/"].some((prefix) =>
+        dependency.startsWith(prefix)
+      )
+    )
+  );
+  assert.ok(
+    graph.dependencies["runtime/broker.ts"]?.includes(
+      "runtime/observed-cad-admission.ts"
+    )
+  );
+});
+
 test("UI observation contract cannot reach host or native adapters", () => {
   for (const target of [
     "composition/ui-snapshot.ts",
