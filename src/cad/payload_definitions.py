@@ -56,34 +56,45 @@ class NullSpecializer(ast.NodeTransformer):
         return self.generic_visit(node) if value is None else self.visit(node.body if value else node.orelse)
 
 
-def omit_basic_reference_resolver(node, method):
-    """Project the resolver out only from the canonical CadContext constructor."""
+def omit_basic_reference_callback(node, method, callback, members):
+    """Omit one explicitly unused canonical constructor callback, not arbitrary code."""
+    if callback not in ('resolver', 'serializer'):
+        raise ValueError('Unknown basic reference callback')
+    parameter = 'basic_reference_' + callback
+    attribute = '_' + parameter
     if node.name != 'CadContext' or method.name != '__init__':
-        raise ValueError('Basic reference resolver binding requires CadContext.__init__')
+        raise ValueError(f'Basic reference {callback} binding requires CadContext.__init__')
     arguments = method.args.posonlyargs + method.args.args
     names = [argument.arg for argument in arguments]
-    if ('basic_reference_resolver' not in names
-            or names.index('basic_reference_serializer') !=
-            names.index('basic_reference_resolver') + 1):
-        raise ValueError('CadContext resolver must precede its serializer')
+    successor = 'basic_reference_serializer' if callback == 'resolver' else 'basic_reference_aliases'
+    if (parameter not in names or successor not in names
+            or names.index(successor) != names.index(parameter) + 1):
+        raise ValueError(f'CadContext {callback} argument order changed')
+    if callback == 'serializer' and any(
+            isinstance(child, ast.Attribute) and child.attr == attribute
+            for other in node.body
+            if isinstance(other, ast.FunctionDef) and other is not method
+            and other.name in members
+            for child in ast.walk(other)):
+        raise ValueError('Basic reference serializer is required by a selected method')
     assignments = [
         statement for statement in ast.walk(method)
         if isinstance(statement, ast.Assign)
         and len(statement.targets) == 1
         and isinstance(statement.targets[0], ast.Attribute)
-        and statement.targets[0].attr == '_basic_reference_resolver'
+        and statement.targets[0].attr == attribute
         and isinstance(statement.targets[0].value, ast.Name)
         and statement.targets[0].value.id == 'self'
         and isinstance(statement.value, ast.Name)
-        and statement.value.id == 'basic_reference_resolver'
+        and statement.value.id == parameter
     ]
     if len(assignments) != 1 or assignments[0] not in method.body:
-        raise ValueError('CadContext resolver assignment needs an explicit source plan')
+        raise ValueError(f'CadContext {callback} assignment needs an explicit source plan')
     method.body.remove(assignments[0])
-    if any(isinstance(child, ast.Name) and child.id == 'basic_reference_resolver'
+    if any(isinstance(child, ast.Name) and child.id == parameter
            for child in ast.walk(method)):
-        raise ValueError('Pinned resolver argument is still used')
-    argument = arguments[names.index('basic_reference_resolver')]
+        raise ValueError(f'Pinned {callback} argument is still used')
+    argument = arguments[names.index(parameter)]
     index = arguments.index(argument)
     defaults = method.args.defaults
     default_start = len(arguments) - len(defaults)
@@ -157,9 +168,11 @@ def project_class(node, members, bindings, overloads, typing_members=(),
                    for decorator in method.decorator_list):
                 raise ValueError('Unsupported type-only class member decorator')
             names = dict(bindings.get(method.name, {}))
-            if 'basic_reference_resolver' in names:
-                omit_basic_reference_resolver(node, method)
-                del names['basic_reference_resolver']
+            for callback in ('resolver', 'serializer'):
+                parameter = 'basic_reference_' + callback
+                if parameter in names:
+                    omit_basic_reference_callback(node, method, callback, members)
+                    del names[parameter]
             if names:
                 parameters = {arg.arg for arg in method.args.posonlyargs + method.args.args}
                 if not set(names) <= parameters or any(v is not None for v in names.values()):
@@ -198,9 +211,11 @@ def project_class(node, members, bindings, overloads, typing_members=(),
                             or isinstance(child, ast.MatchMapping) and child.rest in names
                             or isinstance(child, ast.alias) and (child.asname or child.name.split('.')[0]) in names):
                         raise ValueError('Pinned argument is rebound')
-                if 'basic_reference_resolver' in names:
-                    omit_basic_reference_resolver(node, method)
-                    del names['basic_reference_resolver']
+                for callback in ('resolver', 'serializer'):
+                    parameter = 'basic_reference_' + callback
+                    if parameter in names:
+                        omit_basic_reference_callback(node, method, callback, members)
+                        del names[parameter]
                 method = NullSpecializer(names).visit(method)
                 if not method.body:
                     method.body = [ast.Pass()]
