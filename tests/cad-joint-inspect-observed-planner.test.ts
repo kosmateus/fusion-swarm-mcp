@@ -18,6 +18,7 @@ import {
 import type { CadObservedStep } from "../src/cad/observed-advance";
 import type { DocumentPin } from "../src/contracts";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 interface JointFixture {
   readonly name: string;
@@ -136,16 +137,43 @@ const admission = createPythonAdmission({
   typingRoot: path.resolve("runtime/python/typing"),
 });
 
-const checkPrepared = (
+const assertHostTypingStaysOffWire = (
   prepared: CadObservedStep["prepared"]
-): ReturnType<typeof admission.check> =>
-  admission.check(
+): void => {
+  const { request } = prepared;
+  const hostTyping = /\b(?:Protocol|TYPE_CHECKING)\b/;
+  assert.doesNotMatch(request.code, hostTyping);
+  const native = preparePinnedPython(
+    request.code,
+    request.document,
+    request.resultMode,
+    request.activateDocument,
+    request.documentBinding,
+    [],
+    prepared.typeCheckPrelude
+  );
+  assert.doesNotMatch(native.code, hostTyping);
+  assert.equal(native.sourceHash, prepared.sourceHash);
+  assert.equal(
+    native.wireHash,
+    createHash("sha256").update(native.code).digest("hex")
+  );
+  if (prepared.typeCheckPrelude !== undefined)
+    assert.match(prepared.typeCheckPrelude, hostTyping);
+};
+
+const checkPrepared = async (
+  prepared: CadObservedStep["prepared"]
+): ReturnType<typeof admission.check> => {
+  assertHostTypingStaysOffWire(prepared);
+  return admission.check(
     admission.prepare(
       prepared.typeCheckPrelude === undefined
         ? prepared.request.code
         : `${prepared.typeCheckPrelude}\n${prepared.request.code}`
     )
   );
+};
 
 const assertPayloadMinimum = (
   code: string,
@@ -308,7 +336,7 @@ test("joint.inspect preserves staged behavior in the historical offline simulati
   }
 });
 
-test("joint.inspect plans from the independently read actual joint inputs and derived motion shapes", () => {
+test("joint.inspect plans from the independently read actual joint inputs and derived motion shapes", async () => {
   for (const fixture of actualMotionOracle.cases) {
     assert.equal(fixture.actualInput.operation, "joint.inspect");
     assert.equal(
@@ -353,10 +381,7 @@ test("joint.inspect plans from the independently read actual joint inputs and de
         createHash("sha256").update(step.prepared.request.code).digest("hex")
       );
       assert.ok(step.prepared.typeCheckPrelude, fixture.jointKey);
-      assert.doesNotMatch(
-        step.prepared.request.code,
-        /Protocol|TYPE_CHECKING|class _CadJointInspect/
-      );
+      await checkPrepared(step.prepared);
       observations.push({
         stdout: JSON.stringify({
           document: root.input.document,
@@ -387,6 +412,8 @@ test("joint.inspect plans from the independently read actual joint inputs and de
           .map((key) => key.slice(0, -"Value".length))
       )
     );
+    assert.ok(step.prepared.typeCheckPrelude, fixture.jointKey);
+    await checkPrepared(step.prepared);
   }
 });
 
