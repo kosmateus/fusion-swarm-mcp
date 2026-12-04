@@ -5,7 +5,10 @@ import path from "node:path";
 import test from "node:test";
 import { createCadRuntime } from "../src/cad";
 import { cadMethod as documentBinding } from "../src/cad/methods/document-status-readback";
-import { cadEntityNativeEdgeDescriptionPlan } from "../src/cad/methods/shared/entity-description-profiles";
+import {
+  cadEntityArcGeometryDescriptionPlan,
+  cadEntityNativeEdgeDescriptionPlan,
+} from "../src/cad/methods/shared/entity-description-profiles";
 import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
 
@@ -93,78 +96,157 @@ print('canonical native edge snapshot and drift guards passed')
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 });
 
-test("the prepared edge fragment excludes unrelated descriptions and admits detached types", async () => {
-  const fragment = cadEntityNativeEdgeDescriptionPlan;
-  const runtime = createCadRuntime({
-    sourceRoot: process.cwd(),
-    detachTypeCheckSources: true,
-    methods: [
-      {
-        operation: "test.native-edge-description",
-        conditions: {},
-        resultMode: "none",
-        activateDocument: false,
-        documentBinding: "__swarm_document__",
-        roots: fragment.roots,
-        definitions: fragment.definitions,
-        sources: fragment.sources,
-        typeCheckSources: (input) => [
-          ...fragment.typeCheckSources,
-          ...(typeof documentBinding.typeCheckSources === "function"
-            ? documentBinding.typeCheckSources(input)
-            : (documentBinding.typeCheckSources ?? [])),
-        ],
-        // This unregistered test consumer checks the fragment's typed callback,
-        // not a public method or a qualified geometry serializer.
-        buildWrapper: () =>
-          [
-            "import adsk.core",
-            "import adsk.fusion",
-            "import json",
-            "def _offline_geometry(geometry: object) -> dict[str, object]:",
-            "    if not isinstance(geometry, adsk.core.Curve3D):",
-            "        raise ValueError('Offline callback guard')",
-            "    return {'type': geometry.objectType}",
-            "def _read_edge() -> dict[str, object]:",
-            "    design = __swarm_document__.products.itemByProductType('DesignProductType')",
-            "    if not isinstance(design, adsk.fusion.Design):",
-            "        raise RuntimeError('No Fusion Design product in pinned document')",
-            "    edge = design.rootComponent.bRepBodies.item(0).edges.item(0)",
-            "    return _cad_entity_native_edge_snapshot(edge, {'kind': 'edge', 'token': edge.entityToken}, _offline_geometry)",
-            "print(json.dumps(_read_edge()))",
-          ].join("\n"),
-      },
-    ],
-  });
-  const prepared = runtime.prepare({
-    operation: "test.native-edge-description",
-    data: {},
-    document: { name: "Offline edge", creationId: "offline-edge" },
-  });
-  const code = prepared.request.code;
-  assert.match(code, /def _cad_entity_native_edge_snapshot/);
-  assert.doesNotMatch(
-    code,
-    /def _cad_geometry|_CadQueryContext|_cad_kind|TYPE_CHECKING|import Callable|import Mapping|FeatureHealthStates|areaProperties|profileLoops|startVertex|endVertex|\.faces\b/
-  );
-  assert.match(prepared.typeCheckPrelude ?? "", /import.*Callable/);
-  const native = preparePinnedPython(
-    code,
-    prepared.request.document,
-    prepared.request.resultMode,
-    prepared.request.activateDocument,
-    prepared.request.documentBinding,
-    [],
-    prepared.typeCheckPrelude
-  );
-  const admission = createPythonAdmission({
-    typingRoot: path.resolve("runtime/python/typing"),
-  });
-  const checked = await admission
-    .check(admission.prepare(native.admissionCode))
-    .catch((error: unknown) => {
-      throw new Error(JSON.stringify(error, null, 2), { cause: error });
+for (const geometryPlan of [
+  undefined,
+  cadEntityArcGeometryDescriptionPlan,
+] as const) {
+  test(`the prepared edge ${geometryPlan ? "Arc3D" : "callback"} fragment excludes unrelated descriptions and admits detached types`, async () => {
+    const fragment = cadEntityNativeEdgeDescriptionPlan;
+    const runtime = createCadRuntime({
+      sourceRoot: process.cwd(),
+      detachTypeCheckSources: true,
+      methods: [
+        {
+          operation: "test.native-edge-description",
+          conditions: {},
+          resultMode: "none",
+          activateDocument: false,
+          documentBinding: "__swarm_document__",
+          roots: [...fragment.roots, ...(geometryPlan?.roots ?? [])],
+          definitions: [
+            ...fragment.definitions,
+            ...(geometryPlan?.definitions ?? []),
+          ],
+          sources: [...fragment.sources, ...(geometryPlan?.sources ?? [])],
+          typeCheckSources: (input) => [
+            ...fragment.typeCheckSources,
+            ...(typeof documentBinding.typeCheckSources === "function"
+              ? documentBinding.typeCheckSources(input)
+              : (documentBinding.typeCheckSources ?? [])),
+          ],
+          // This unregistered test consumer checks the fragment's typed callback,
+          // not a public method or a qualified geometry serializer.
+          buildWrapper: () =>
+            [
+              ...(geometryPlan ? [] : ["import adsk.core"]),
+              "import adsk.fusion",
+              "import json",
+              ...(geometryPlan
+                ? []
+                : [
+                    "def _offline_geometry(geometry: object) -> dict[str, object]:",
+                    "    if not isinstance(geometry, adsk.core.Curve3D):",
+                    "        raise ValueError('Offline callback guard')",
+                    "    return {'type': geometry.objectType}",
+                  ]),
+              "def _read_edge() -> dict[str, object]:",
+              "    design = __swarm_document__.products.itemByProductType('DesignProductType')",
+              "    if not isinstance(design, adsk.fusion.Design):",
+              "        raise RuntimeError('No Fusion Design product in pinned document')",
+              "    edge = design.rootComponent.bRepBodies.item(0).edges.item(0)",
+              `    return _cad_entity_native_edge_snapshot(edge, {'kind': 'edge', 'token': edge.entityToken}, ${geometryPlan ? "_cad_entity_arc_geometry_snapshot" : "_offline_geometry"})`,
+              "print(json.dumps(_read_edge()))",
+            ].join("\n"),
+        },
+      ],
     });
-  assert.equal(checked.report.status, "passed");
-  assert.deepEqual(checked.report.diagnostics, []);
+    const prepared = runtime.prepare({
+      operation: "test.native-edge-description",
+      data: {},
+      document: { name: "Offline edge", creationId: "offline-edge" },
+    });
+    const code = prepared.request.code;
+    assert.match(code, /def _cad_entity_native_edge_snapshot/);
+    assert.doesNotMatch(
+      code,
+      /def _cad_geometry|_CadQueryContext|_cad_kind|TYPE_CHECKING|import Callable|import Mapping|FeatureHealthStates|areaProperties|profileLoops|startVertex|endVertex|\.faces\b/
+    );
+    assert.match(prepared.typeCheckPrelude ?? "", /import.*Callable/);
+    if (geometryPlan) {
+      assert.match(code, /isinstance\(geometry, adsk\.core\.Arc3D\)/);
+      assert.doesNotMatch(
+        code,
+        /_offline_geometry|Line3D|Ellipse3D|Plane|Sphere|['"]majorRadius['"]\s*:|['"]minorRadius['"]\s*:/
+      );
+      assert.equal((code.match(/import adsk\.core/g) ?? []).length, 1);
+    }
+    const native = preparePinnedPython(
+      code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding,
+      [],
+      prepared.typeCheckPrelude
+    );
+    const admission = createPythonAdmission({
+      typingRoot: path.resolve("runtime/python/typing"),
+    });
+    const checked = await admission
+      .check(admission.prepare(native.admissionCode))
+      .catch((error: unknown) => {
+        throw new Error(JSON.stringify(error, null, 2), { cause: error });
+      });
+    assert.equal(checked.report.status, "passed");
+    assert.deepEqual(checked.report.diagnostics, []);
+  });
+}
+
+test("the Arc3D fragment preserves canonical geometry without unrelated members", () => {
+  const source = fs.readFileSync(
+    "src/cad/methods/shared/entity-description-profiles.py",
+    "utf8"
+  );
+  const oracle = fs.readFileSync(
+    "tests/fixtures/cad-geometry-description-oracle.py",
+    "utf8"
+  );
+  const result = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      `
+import ast, types
+oracle = {}
+exec(${JSON.stringify(oracle)}, oracle)
+class Arc:
+    objectType = 'adsk::core::Arc3D'
+    center = types.SimpleNamespace(x=1, y=2, z=3)
+    normal = types.SimpleNamespace(x=0, y=0, z=1)
+    startPoint = types.SimpleNamespace(x=4, y=2, z=3)
+    endPoint = types.SimpleNamespace(x=1, y=5, z=3)
+    radius, startAngle, endAngle = 3, 0, 1.5707963267948966
+namespace = dict(oracle, adsk=types.SimpleNamespace(core=types.SimpleNamespace(Arc3D=Arc)))
+functions = [node for node in ast.parse(${JSON.stringify(source)}).body
+             if isinstance(node, ast.FunctionDef) and node.name == '_cad_entity_arc_geometry_snapshot']
+assert len(functions) == 1, 'missing Arc3D description'
+exec(compile(ast.Module(body=functions, type_ignores=[]), '<arc>', 'exec'), namespace)
+describe = namespace['_cad_entity_arc_geometry_snapshot']
+assert describe(Arc()) == oracle['canonical_geometry'](Arc())
+assert describe(Arc())['center'] == [1.0, 2.0, 3.0]
+for field in ('origin', 'axis', 'direction', 'majorRadius', 'minorRadius', 'halfAngle'):
+    geometry = Arc()
+    setattr(geometry, field, object())
+    try:
+        describe(geometry)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(('accepted changed Arc3D shape', field))
+for geometry in (None, object()):
+    try:
+        describe(geometry)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('accepted non-Arc3D')
+print('canonical Arc3D description and drift guards passed')
+`,
+    ],
+    { encoding: "utf8" }
+  );
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 });

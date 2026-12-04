@@ -1,4 +1,5 @@
 """Input-qualified fragments of the canonical read-only entity context."""
+import adsk.core
 import adsk.fusion
 from collections.abc import Callable, Mapping
 
@@ -91,3 +92,23 @@ def _cad_entity_native_edge_snapshot(
     result['geometry'] = description
     result['length'] = {'value': float(edge.length), 'units': 'cm'}
     return result
+
+
+def _cad_entity_arc_geometry_snapshot(geometry: object) -> 'dict[str, object]':
+    if not isinstance(geometry, adsk.core.Arc3D):
+        raise ValueError('Arc geometry shape changed')
+    if any(hasattr(geometry, key) for key in (
+            'origin', 'axis', 'direction', 'majorRadius', 'minorRadius', 'halfAngle')):
+        raise ValueError('Arc geometry shape changed')
+    return {
+        'type': _cad_type(geometry),
+        'lengthUnits': 'cm',
+        'angleUnits': 'rad',
+        'center': _cad_xyz(geometry.center),
+        'normal': _cad_xyz(geometry.normal),
+        'startPoint': _cad_xyz(geometry.startPoint),
+        'endPoint': _cad_xyz(geometry.endPoint),
+        'radius': float(geometry.radius),
+        'startAngle': float(geometry.startAngle),
+        'endAngle': float(geometry.endAngle),
+    }
