@@ -3,6 +3,8 @@ import type { ApplicationDocumentsDiscoveryInput } from "../contracts";
 
 const requestMarker = "__FMCAD_DISCOVERY_REQUEST_ID__";
 const sourceMarker = "__FMCAD_DISCOVERY_SOURCE_HASH__";
+const typeCheckPrelude =
+  "_discovery_rows: list[dict[str, object]]\n_discovery_row: dict[str, object]";
 
 const template = `import adsk.core
 import json as _discovery_json
@@ -95,6 +97,7 @@ export const prepareApplicationDocumentsDiscovery = (
     );
   return Object.freeze({
     code,
+    typeCheckPrelude,
     sourceHash,
     wireHash: digest(code),
   });

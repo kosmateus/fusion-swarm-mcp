@@ -100,6 +100,7 @@ export const createNativeExecutor = (options: {
     readonly requestId: string;
   }) => {
     readonly code: string;
+    readonly typeCheckPrelude: string;
     readonly sourceHash: string;
     readonly wireHash: string;
   };
@@ -291,6 +292,8 @@ export const createNativeExecutor = (options: {
     });
     if (
       !preparedSource ||
+      typeof preparedSource.typeCheckPrelude !== "string" ||
+      !preparedSource.typeCheckPrelude.trim() ||
       typeof options.brokerNonce !== "string" ||
       !options.brokerNonce ||
       !/^[a-f0-9]{64}$/.test(preparedSource.sourceHash) ||
@@ -366,11 +369,12 @@ export const createNativeExecutor = (options: {
       const code = preparedSource.code;
       if (hash(code) !== preparedSource.wireHash)
         return notStarted("Application discovery source changed");
+      const admissionCode = `${preparedSource.typeCheckPrelude}\n${code}`;
       const certificate = await options.admission.check(
-        options.admission.prepare(code)
+        options.admission.prepare(admissionCode)
       );
       options.assertOwner();
-      certificate.fence(code);
+      certificate.fence(admissionCode);
       const attemptId = input.attemptId;
       const binding = runtime.physical.bindApplicationDiscoveryTurn({
         physicalRequestId: attemptId,
@@ -395,7 +399,7 @@ export const createNativeExecutor = (options: {
         binding,
       };
       const fence = () => {
-        certificate.fence(code);
+        certificate.fence(admissionCode);
         if (hash(code) !== preparedSource.wireHash)
           throw new Error("Native application discovery wire bytes changed");
         options.assertOwner();

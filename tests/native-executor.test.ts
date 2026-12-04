@@ -816,6 +816,12 @@ test("real checker → private journal → Native protocol → Python → bound 
       ],
     });
   const discoveryWire = nativePayloads.at(-1)!;
+  assert.equal(
+    discoveryWire,
+    prepareApplicationDocumentsDiscovery({
+      requestId: discoveryRequestId,
+    }).code
+  );
   assert.match(discoveryWire, /Application\.get\(\)/);
   assert.match(discoveryWire, /application-documents\.v1/);
   assert.doesNotMatch(

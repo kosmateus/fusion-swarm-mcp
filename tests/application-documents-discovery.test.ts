@@ -64,6 +64,11 @@ test("minimal discovery payload has stable ordinary wire bytes", () => {
   const prepared = prepareApplicationDocumentsDiscovery({
     requestId: "application-documents-live-capture-20261203",
   });
+  assert.ok("typeCheckPrelude" in prepared);
+  assert.equal(
+    prepared.typeCheckPrelude,
+    "_discovery_rows: list[dict[str, object]]\n_discovery_row: dict[str, object]"
+  );
   assert.equal(
     prepared.sourceHash,
     "51993c8ccb934120fb091c55dc6102f51f0e8a1731754a4fb04dd16eb4e6e35a"
