@@ -26,6 +26,8 @@ export interface CadObservedStep {
   readonly prepared: {
     readonly request: ExecuteRequest;
     readonly sourceHash: string;
+    /** Host-only checker context; advanceObservedCad omits it from durable intent. */
+    readonly typeCheckPrelude?: string;
   };
 }
 

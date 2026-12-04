@@ -771,7 +771,8 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
       prepared.request.resultMode,
       prepared.request.activateDocument,
       prepared.request.documentBinding,
-      []
+      [],
+      prepared.typeCheckPrelude
     );
     assert.equal(native.sourceHash, callerHash);
     assert.equal(native.wireHash, hash(native.code));
@@ -863,9 +864,18 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
       for (const payload of [prepared.request.code, native.code]) {
         assert.doesNotMatch(
           payload,
-          /_cad_occurrence_value_is_none|_CadOccurrenceDescriptionInput/
+          /_cad_occurrence_value_is_none|class _CadOccurrenceDescriptionInput|from typing import Protocol/
         );
       }
+      assert.match(
+        prepared.typeCheckPrelude ?? "",
+        /from typing import Protocol/
+      );
+      assert.match(prepared.typeCheckPrelude ?? "", /import adsk\.core/);
+      assert.match(
+        prepared.typeCheckPrelude ?? "",
+        /class _CadOccurrenceDescriptionInput/
+      );
       assert.doesNotMatch(
         prepared.request.code,
         /def _cad_(?:entities_(?:component|parameter|sketch|feature|face|edge|vertex|profile|plane|axis|point)|entity_parameter_description|parameter_snapshot)\(/
