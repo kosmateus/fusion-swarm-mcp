@@ -21,7 +21,9 @@ def _seal_evaluate_fields(
     return fields
 
 
-def _seal_evaluate_mm(ctx: "CadContext", expression: object) -> float:
+def _seal_evaluate_mm(
+    ctx: "CadRootExpressionContext", expression: object
+) -> float:
     return ctx.length(expression) * 10.0
 
 
@@ -39,7 +41,7 @@ def _seal_evaluate_fraction(value: object, label: str) -> float:
 
 
 def _seal_evaluate_o_ring_dimensions(
-    ctx: "CadContext", o_ring: object
+    ctx: "CadRootExpressionContext", o_ring: object
 ) -> dict[str, float]:
     if not isinstance(o_ring, dict):
         raise ValueError("oRing must be an object with id and cs")
@@ -63,52 +65,15 @@ def _seal_evaluate_o_ring_dimensions(
     return {"cs": cs, "volume": volume}
 
 
-def _seal_evaluate_contract(
-    ctx: "CadContext", result: dict[str, object], status: str
-) -> dict[str, object]:
-    doc = ctx.doc
-    identity = {
-        "creationId": doc.creationId,
-        "name": doc.name,
-    }
-    component = None
-    try:
-        component = ctx.ref(ctx.component)
-    except Exception:
-        component = None
-
-    contract: dict[str, object] = {
-        "schemaVersion": 1,
-        "operation": "seal.evaluate",
-        "status": status,
-        "success": status == "pass",
-        "documentIdentity": identity,
-        "units": {
-            "length": "mm",
-            "angle": "rad",
-            "volume": "mm^3",
-            "ratio": "1",
-        },
-        "frame": {"space": "component", "component": component},
-        "associativity": "snapshot",
-        "warnings": [],
-        "method": "GM15 seal geometry and seal-sequence resolution",
-        "limitations": [
-            "Geometry is a geometric envelope; it does not certify leak-tightness, contact pressure or service life.",
-            "Gland values come from declared dimensions/tolerances, never from diameter alone.",
-        ],
-        "provenance": {"requirement": "GM15", "source": "docs/SEALS.md"},
-        "affected": [],
-    }
-    contract.update(result)
-    return contract
-
-
-def seal_evaluate(ctx: "CadContext", data: object) -> dict[str, object]:
+def _seal_evaluate_state(
+    ctx: "CadRootExpressionContext",
+    data: object,
+    optional_fields: tuple[str, ...],
+) -> tuple[dict[str, object], dict[str, float], float, float]:
     fields = _seal_evaluate_fields(
         data,
         ("schemaVersion", "frame", "oRing", "gland"),
-        ("type", "gap", "swell", "stretch", "extrusionGapLimit", "hardStop"),
+        optional_fields,
     )
     if fields.get("schemaVersion") != 1 or fields.get("frame") != "component":
         raise ValueError(
@@ -127,8 +92,21 @@ def seal_evaluate(ctx: "CadContext", data: object) -> dict[str, object]:
     if depth <= 0 or width <= 0:
         raise ValueError("gland depth and width must be positive")
 
-    swell = _seal_evaluate_fraction(fields.get("swell", 0.0), "swell")
-    cs_installed = dims["cs"] * _seal_evaluate_math.sqrt(1.0 + swell)
+    return fields, dims, depth, width
+
+
+def _seal_evaluate_swell(value: object, cs: float) -> float:
+    swell = _seal_evaluate_fraction(value, "swell")
+    return cs * _seal_evaluate_math.sqrt(1.0 + swell)
+
+
+def _seal_evaluate_result(
+    fields: dict[str, object],
+    dims: dict[str, float],
+    depth: float,
+    width: float,
+    cs_installed: float,
+) -> tuple[dict[str, object], str]:
     squeeze = (cs_installed - depth) / cs_installed
     fill = (
         (_seal_evaluate_math.pi / 4.0)
@@ -181,59 +159,6 @@ def seal_evaluate(ctx: "CadContext", data: object) -> dict[str, object]:
             }
         )
 
-    if "gap" in fields:
-        gap = _seal_evaluate_mm(ctx, fields["gap"])
-        limit = (
-            _seal_evaluate_mm(ctx, fields["extrusionGapLimit"])
-            if "extrusionGapLimit" in fields
-            else None
-        )
-        if limit is None:
-            checks.append(
-                {
-                    "check": "extrusion-gap",
-                    "status": "notEvaluated",
-                    "value": {"value": gap, "units": "mm"},
-                    "message": "extrusion gap limit requires pressure and material hardness data; not derived from diameter",
-                }
-            )
-        else:
-            ok = gap <= limit
-            checks.append(
-                {
-                    "check": "extrusion-gap",
-                    "status": "pass" if ok else "fail",
-                    "value": {"value": gap, "units": "mm"},
-                    "limit": {"value": limit, "units": "mm"},
-                }
-            )
-            status = "fail" if not ok else status
-    else:
-        checks.append(
-            {
-                "check": "extrusion-gap",
-                "status": "notEvaluated",
-                "message": "no diametral clearance declared",
-            }
-        )
-
-    if "hardStop" in fields:
-        hard_value = fields["hardStop"]
-        if not isinstance(hard_value, dict):
-            raise ValueError("hardStop must be an object")
-        hard = _seal_evaluate_fields(
-            _cad_cast("dict[str, object]", hard_value), ("clearance",)
-        )
-        clearance = _seal_evaluate_mm(ctx, hard["clearance"])
-        checks.append(
-            {
-                "check": "hard-stop",
-                "status": "pass" if clearance >= 0 else "fail",
-                "clearance": {"value": clearance, "units": "mm"},
-            }
-        )
-        status = "fail" if clearance < 0 else status
-
     result: dict[str, object] = {
         "type": fields.get("type", "radial"),
         "squeeze": squeeze,
@@ -245,4 +170,154 @@ def seal_evaluate(ctx: "CadContext", data: object) -> dict[str, object]:
         "installedEnvelope": "geometric groove fit only; no material/sealing solution is implied",
         "checks": checks,
     }
-    return _seal_evaluate_contract(ctx, result, status)
+    return result, status
+
+
+def _seal_evaluate_no_gap(result: dict[str, object]) -> None:
+    checks = _cad_cast("list[dict[str, object]]", result["checks"])
+    checks.append(
+        {
+            "check": "extrusion-gap",
+            "status": "notEvaluated",
+            "message": "no diametral clearance declared",
+        }
+    )
+
+
+def _seal_evaluate_gap_without_limit(
+    ctx: "CadRootExpressionContext",
+    fields: dict[str, object],
+    result: dict[str, object],
+) -> None:
+    gap = _seal_evaluate_mm(ctx, fields["gap"])
+    checks = _cad_cast("list[dict[str, object]]", result["checks"])
+    checks.append(
+        {
+            "check": "extrusion-gap",
+            "status": "notEvaluated",
+            "value": {"value": gap, "units": "mm"},
+            "message": "extrusion gap limit requires pressure and material hardness data; not derived from diameter",
+        }
+    )
+
+
+def _seal_evaluate_gap_with_limit(
+    ctx: "CadRootExpressionContext",
+    fields: dict[str, object],
+    result: dict[str, object],
+    status: str,
+) -> str:
+    gap = _seal_evaluate_mm(ctx, fields["gap"])
+    limit = _seal_evaluate_mm(ctx, fields["extrusionGapLimit"])
+    ok = gap <= limit
+    checks = _cad_cast("list[dict[str, object]]", result["checks"])
+    checks.append(
+        {
+            "check": "extrusion-gap",
+            "status": "pass" if ok else "fail",
+            "value": {"value": gap, "units": "mm"},
+            "limit": {"value": limit, "units": "mm"},
+        }
+    )
+    return "fail" if not ok else status
+
+
+def _seal_evaluate_hard_stop(
+    ctx: "CadRootExpressionContext",
+    fields: dict[str, object],
+    result: dict[str, object],
+    status: str,
+) -> str:
+    hard_value = fields["hardStop"]
+    if not isinstance(hard_value, dict):
+        raise ValueError("hardStop must be an object")
+    hard = _seal_evaluate_fields(
+        _cad_cast("dict[str, object]", hard_value), ("clearance",)
+    )
+    clearance = _seal_evaluate_mm(ctx, hard["clearance"])
+    checks = _cad_cast("list[dict[str, object]]", result["checks"])
+    checks.append(
+        {
+            "check": "hard-stop",
+            "status": "pass" if clearance >= 0 else "fail",
+            "clearance": {"value": clearance, "units": "mm"},
+        }
+    )
+    return "fail" if clearance < 0 else status
+
+
+def _seal_evaluate_contract(
+    result: dict[str, object],
+    status: str,
+    document_identity: "JsonRecord",
+    component_ref: "JsonRecord | None",
+) -> dict[str, object]:
+    contract: dict[str, object] = {
+        "schemaVersion": 1,
+        "operation": "seal.evaluate",
+        "status": status,
+        "success": status == "pass",
+        "documentIdentity": document_identity,
+        "units": {
+            "length": "mm",
+            "angle": "rad",
+            "volume": "mm^3",
+            "ratio": "1",
+        },
+        "frame": {"space": "component", "component": component_ref},
+        "associativity": "snapshot",
+        "warnings": [],
+        "method": "GM15 seal geometry and seal-sequence resolution",
+        "limitations": [
+            "Geometry is a geometric envelope; it does not certify leak-tightness, contact pressure or service life.",
+            "Gland values come from declared dimensions/tolerances, never from diameter alone.",
+        ],
+        "provenance": {"requirement": "GM15", "source": "docs/SEALS.md"},
+        "affected": [],
+    }
+    contract.update(result)
+    return contract
+
+
+def seal_evaluate(ctx: "CadContext", data: object) -> dict[str, object]:
+    optional_fields = (
+        "type",
+        "gap",
+        "swell",
+        "stretch",
+        "extrusionGapLimit",
+        "hardStop",
+    )
+    fields, dims, depth, width = _seal_evaluate_state(
+        ctx, data, optional_fields
+    )
+    cs_installed = (
+        _seal_evaluate_swell(fields["swell"], dims["cs"])
+        if "swell" in fields
+        else dims["cs"]
+    )
+    result, status = _seal_evaluate_result(
+        fields, dims, depth, width, cs_installed
+    )
+    if "gap" in fields:
+        if "extrusionGapLimit" in fields:
+            status = _seal_evaluate_gap_with_limit(
+                ctx, fields, result, status
+            )
+        else:
+            _seal_evaluate_gap_without_limit(ctx, fields, result)
+    else:
+        _seal_evaluate_no_gap(result)
+    if "hardStop" in fields:
+        status = _seal_evaluate_hard_stop(ctx, fields, result, status)
+
+    identity: "JsonRecord" = {
+        "creationId": ctx.doc.creationId,
+        "name": ctx.doc.name,
+    }
+    component_ref = None
+    try:
+        component_ref = ctx.ref(ctx.component)
+    except Exception:
+        component_ref = None
+    return _seal_evaluate_contract(result, status, identity, component_ref)

@@ -274,8 +274,15 @@ test("seal.evaluate module contains only operation-specific helpers", () => {
     "_seal_evaluate_contract",
     "_seal_evaluate_fields",
     "_seal_evaluate_fraction",
+    "_seal_evaluate_gap_with_limit",
+    "_seal_evaluate_gap_without_limit",
+    "_seal_evaluate_hard_stop",
     "_seal_evaluate_mm",
+    "_seal_evaluate_no_gap",
     "_seal_evaluate_o_ring_dimensions",
+    "_seal_evaluate_result",
+    "_seal_evaluate_state",
+    "_seal_evaluate_swell",
     "seal_evaluate",
   ]);
   assert.doesNotMatch(
@@ -298,6 +305,11 @@ class CadContext(Protocol):
     component: object
     def length(self, expression: object) -> float: ...
     def ref(self, entity: object) -> dict[str, object]: ...
+
+class CadRootExpressionContext(Protocol):
+    def length(self, expression: object) -> float: ...
+
+JsonRecord = dict[str, object]
 `;
   await admission.check(admission.prepare(contextTyping + candidateSource));
 });
