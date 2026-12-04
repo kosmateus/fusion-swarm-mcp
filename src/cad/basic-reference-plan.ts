@@ -461,7 +461,8 @@ const pythonBasicReferenceResolver = (
     Record<string, CadBasicReferenceNameCandidatePlan>
   >,
   tokenVariants: readonly CadBasicReferenceTokenVariant[],
-  hasExplicitScope: boolean
+  hasExplicitScope: boolean,
+  useRootCandidateSources: boolean
 ): string => {
   const indent = (source: string, spaces: number) =>
     source
@@ -484,7 +485,10 @@ const pythonBasicReferenceResolver = (
     source: CadBasicReferenceNameCandidateSource,
     name: string
   ): string => {
-    const rootSelected = !hasExplicitScope && source.rootSymbol !== undefined;
+    const rootSelected =
+      useRootCandidateSources &&
+      !hasExplicitScope &&
+      source.rootSymbol !== undefined;
     const symbol = rootSelected ? source.rootSymbol! : source.symbol;
     const occurrence = rootSelected ? "" : ", occurrence";
     return source.global
@@ -502,9 +506,9 @@ const pythonBasicReferenceResolver = (
       const statements = [
         ...(tokenVariant.scope
           ? [
-              hasExplicitScope
-                ? "component, occurrence = _cad_basic_reference_scope(ctx, data)"
-                : "component, occurrence = ctx.component, ctx.occurrence",
+              useRootCandidateSources && !hasExplicitScope
+                ? "component, occurrence = ctx.component, ctx.occurrence"
+                : "component, occurrence = _cad_basic_reference_scope(ctx, data)",
             ]
           : []),
         "candidates = _cad_basic_reference_token_candidates(ctx, data)",
@@ -621,9 +625,9 @@ const pythonBasicReferenceResolver = (
       indent(
         needsBranchScope
           ? [
-              hasExplicitScope
-                ? "component, occurrence = _cad_basic_reference_scope(ctx, data)"
-                : "component, occurrence = ctx.component, ctx.occurrence",
+              useRootCandidateSources && !hasExplicitScope
+                ? "component, occurrence = ctx.component, ctx.occurrence"
+                : "component, occurrence = _cad_basic_reference_scope(ctx, data)",
               handler,
             ].join("\n")
           : handler,
@@ -689,9 +693,9 @@ const pythonBasicReferenceResolver = (
         const handler = callHandler(branch, candidateMode, tokenVariant);
         const body = needsBranchScope
           ? [
-              hasExplicitScope
-                ? "        component, occurrence = _cad_basic_reference_scope(ctx, data)"
-                : "        component, occurrence = ctx.component, ctx.occurrence",
+              useRootCandidateSources && !hasExplicitScope
+                ? "        component, occurrence = ctx.component, ctx.occurrence"
+                : "        component, occurrence = _cad_basic_reference_scope(ctx, data)",
               ...indent(handler, 8).split("\n"),
             ].join("\n")
           : indent(handler, 8);
@@ -769,7 +773,8 @@ export const cadObservedBasicReferenceSourcePlan = (
   projectContext: CadBasicReferenceContextProjector,
   expectedKind?: string,
   includeReferenceSerializer = false,
-  referenceSerializerKind?: string
+  referenceSerializerKind?: string,
+  options: { readonly useRootCandidateSources?: boolean } = {}
 ): CadBasicReferenceSourcePlan => {
   const branches = cadObservedBasicReferenceBranches(
     reference,
@@ -778,6 +783,7 @@ export const cadObservedBasicReferenceSourcePlan = (
   );
   const graph = discoverCadReferenceGraph(reference, snapshot, expectedKind);
   const tokenVariants = tokenVariantsFor(reference, snapshot, expectedKind);
+  const useRootCandidateSources = options.useRootCandidateSources === true;
   const hasExplicitScope = graph.references.some(
     ({ reference: ref, expectedKind: observedKind }) => {
       if (!record(ref)) return false;
@@ -890,22 +896,26 @@ export const cadObservedBasicReferenceSourcePlan = (
     const symbol = handlerSymbolFor(branch, snapshot);
     return symbol === undefined ? [] : [symbol];
   });
-  if (hasExplicitScope) handlerRoots.push("_cad_basic_reference_scope");
+  if (useRootCandidateSources ? hasExplicitScope : needsScope)
+    handlerRoots.push("_cad_basic_reference_scope");
   for (const branch of branches) {
     if (!branch.startsWith("name:")) continue;
     const plan = nameCandidatePlan[branch.slice("name:".length)];
     for (const source of Object.values(plan?.byKind ?? {}))
       handlerRoots.push(
-        hasExplicitScope ? source.symbol : (source.rootSymbol ?? source.symbol)
+        useRootCandidateSources && !hasExplicitScope
+          ? (source.rootSymbol ?? source.symbol)
+          : source.symbol
       );
     if (plan?.untyped)
-      for (const kind of untypedNameCandidateKinds)
+      for (const kind of untypedNameCandidateKinds) {
+        const source = nameCandidateSources[kind]!;
         handlerRoots.push(
-          hasExplicitScope
-            ? nameCandidateSources[kind]!.symbol
-            : (nameCandidateSources[kind]!.rootSymbol ??
-                nameCandidateSources[kind]!.symbol)
+          useRootCandidateSources && !hasExplicitScope
+            ? (source.rootSymbol ?? source.symbol)
+            : source.symbol
         );
+      }
   }
   if (tokenVariants.length) {
     handlerRoots.push("_cad_basic_reference_token_candidates", "_cad_unique");
@@ -952,7 +962,8 @@ export const cadObservedBasicReferenceSourcePlan = (
       needsReferenceData,
       nameCandidatePlan,
       tokenVariants,
-      hasExplicitScope
+      hasExplicitScope,
+      useRootCandidateSources
     ),
   };
 };

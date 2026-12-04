@@ -28,13 +28,17 @@ const helperSource = (
 const observedSourcePlan = (
   reference: Parameters<typeof buildCadObservedBasicReferenceSourcePlan>[0],
   snapshot: Parameters<typeof buildCadObservedBasicReferenceSourcePlan>[1],
-  expectedKind?: string
+  expectedKind?: string,
+  useRootCandidateSources = false
 ) =>
   buildCadObservedBasicReferenceSourcePlan(
     reference,
     snapshot,
     cadEntityContextMethodProjection,
-    expectedKind
+    expectedKind,
+    false,
+    undefined,
+    { useRootCandidateSources }
   );
 
 test("selects only the token branch for a token reference", () => {
@@ -120,9 +124,9 @@ test("selects alias and physical-name handlers from the observed raw snapshot", 
   assert.doesNotMatch(source, /def _cad_basic_reference_name_snapshot\(/);
   assert.doesNotMatch(source, /def _cad_basic_reference_name_candidates\(/);
   for (const candidate of [
-    "_cad_basic_reference_name_candidates_bodies_root",
-    "_cad_basic_reference_name_candidates_collection_root",
-    "_cad_basic_reference_name_candidates_points_root",
+    "_cad_basic_reference_name_candidates_bodies",
+    "_cad_basic_reference_name_candidates_collection",
+    "_cad_basic_reference_name_candidates_points",
     "_cad_basic_reference_name_candidates_components",
     "_cad_basic_reference_name_candidates_occurrences",
   ])
@@ -306,7 +310,9 @@ test("one source plan unions only the branches required by reference arrays", ()
       { kind: "body", name: "Body" },
       { kind: "face", name: "Face" },
     ],
-    { Body: null, Face: null }
+    { Body: null, Face: null },
+    undefined,
+    true
   );
   const symbols = planPayloadDependencies(plan.definitions, plan.roots, {});
 
@@ -327,6 +333,28 @@ test("one source plan unions only the branches required by reference arrays", ()
   assert.match(plan.resolverSource, /name == "Body" and kind == "body"/);
   assert.match(plan.resolverSource, /name == "Face" and kind == "face"/);
   assert.doesNotMatch(plan.resolverSource, /ctx\.entities/);
+});
+
+test("root candidate sources are opt-in and omit scoped collection helpers", () => {
+  const plan = observedSourcePlan(
+    { kind: "sketch", name: "Sketch" },
+    { Sketch: null },
+    undefined,
+    true
+  );
+  const symbols = planPayloadDependencies(plan.definitions, plan.roots, {});
+
+  assert.ok(
+    symbols.includes("_cad_basic_reference_name_candidates_collection_root")
+  );
+  assert.ok(
+    !symbols.includes("_cad_basic_reference_name_candidates_collection")
+  );
+  assert.ok(!symbols.includes("_cad_basic_reference_scope"));
+  assert.match(
+    plan.resolverSource,
+    /_cad_basic_reference_name_candidates_collection_root/
+  );
 });
 
 test("the same observed name dispatches only through its required kind", () => {

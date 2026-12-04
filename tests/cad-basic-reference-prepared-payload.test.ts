@@ -24,7 +24,8 @@ const planFor = (
   snapshot: CadAliasSnapshot,
   expectedKind?: string,
   includeReferenceSerializer = false,
-  referenceSerializerKind?: string
+  referenceSerializerKind?: string,
+  useRootCandidateSources = false
 ) =>
   cadObservedBasicReferenceSourcePlan(
     reference,
@@ -32,23 +33,37 @@ const planFor = (
     cadEntityContextMethodProjection,
     expectedKind,
     includeReferenceSerializer,
-    referenceSerializerKind
+    referenceSerializerKind,
+    { useRootCandidateSources }
   );
 
 const methodFor = (
   snapshot: CadAliasSnapshot,
   expectedKind: string | undefined,
-  includeReferenceSerializer = false
+  includeReferenceSerializer = false,
+  useRootCandidateSources = false
 ): CadMethodModule => ({
   operation,
   roots: (input) => [
-    ...planFor(input.data, snapshot, expectedKind, includeReferenceSerializer)
-      .roots,
+    ...planFor(
+      input.data,
+      snapshot,
+      expectedKind,
+      includeReferenceSerializer,
+      undefined,
+      useRootCandidateSources
+    ).roots,
     "json",
   ],
   conditions: (input) =>
-    planFor(input.data, snapshot, expectedKind, includeReferenceSerializer)
-      .conditions,
+    planFor(
+      input.data,
+      snapshot,
+      expectedKind,
+      includeReferenceSerializer,
+      undefined,
+      useRootCandidateSources
+    ).conditions,
   definitions: cadEntityContextDefinitions,
   sources: cadEntityContextSources,
   selectSourcePlan: (input) => {
@@ -56,19 +71,29 @@ const methodFor = (
       input.data,
       snapshot,
       expectedKind,
-      includeReferenceSerializer
+      includeReferenceSerializer,
+      undefined,
+      useRootCandidateSources
     );
     return { definitions: plan.definitions, sources: plan.sources };
   },
   typeCheckSources: (input) =>
-    planFor(input.data, snapshot, expectedKind, includeReferenceSerializer)
-      .typeCheckSources,
+    planFor(
+      input.data,
+      snapshot,
+      expectedKind,
+      includeReferenceSerializer,
+      undefined,
+      useRootCandidateSources
+    ).typeCheckSources,
   buildWrapper: (input: CadMethodBuildInput) => {
     const plan = planFor(
       input.data,
       snapshot,
       expectedKind,
-      includeReferenceSerializer
+      includeReferenceSerializer,
+      undefined,
+      useRootCandidateSources
     );
     const dataType = Array.isArray(input.data)
       ? "list[JsonValue]"
@@ -107,11 +132,19 @@ const prepareFor = (
   reference: JsonValue,
   snapshot: CadAliasSnapshot,
   expectedKind: string | undefined,
-  includeReferenceSerializer = false
+  includeReferenceSerializer = false,
+  useRootCandidateSources = false
 ) =>
   createCadRuntime({
     sourceRoot: process.cwd(),
-    methods: [methodFor(snapshot, expectedKind, includeReferenceSerializer)],
+    methods: [
+      methodFor(
+        snapshot,
+        expectedKind,
+        includeReferenceSerializer,
+        useRootCandidateSources
+      ),
+    ],
     detachTypeCheckSources: true,
   }).prepare({
     operation,
@@ -127,8 +160,9 @@ const prepare = (
 
 const prepareUnqualified = (
   reference: JsonValue,
-  snapshot: CadAliasSnapshot = {}
-) => prepareFor(reference, snapshot, undefined);
+  snapshot: CadAliasSnapshot = {},
+  useRootCandidateSources = false
+) => prepareFor(reference, snapshot, undefined, false, useRootCandidateSources);
 
 const symbols = (code: string): readonly string[] => {
   const script = [
@@ -470,7 +504,7 @@ test(
       { kind: "face", name: "Face" },
     ];
     const snapshot = { Body: null, Face: null };
-    const prepared = prepareUnqualified(references, snapshot);
+    const prepared = prepareUnqualified(references, snapshot, true);
 
     assert.deepEqual(
       functionBranches(prepared.request.code, "_cad_basic_reference_resolver"),
