@@ -14,6 +14,7 @@ import {
   type OperationRequest,
 } from "../src/contracts";
 import { cadObservedChildRequestId } from "../src/cad/observed-advance";
+import { assertRawCadAdmissionRequest } from "../src/cad/admission-context";
 import type { CadObservationJournal } from "../src/cad/observed-advance";
 import { createCadObservationJournal } from "../src/cad/observed-journal";
 import type { CadMethodModule } from "../src/cad/types";
@@ -292,7 +293,8 @@ const createFixture = async (
         case "cancel":
           return observed.cancel(message.clientId, message.input.requestId);
         case "submit":
-          return assert.fail("Source-free client attempted raw submit");
+          assertRawCadAdmissionRequest(message.input);
+          return broker.submit(message.clientId, message.input);
         case "status":
           return broker.status();
         case "control":
@@ -445,5 +447,29 @@ test("mutated source, context, document, result mode, and timeout fail before br
     } finally {
       await fixture.close();
     }
+  }
+});
+
+test("raw IPC cannot replay another client's observed child after journal restart", async () => {
+  const fixture = await createFixture();
+  try {
+    await fixture.client.submitOperation(clientId, operation);
+    assert.equal(fixture.broker.sdkDispatches, 1);
+    const acceptedChild = fixture.broker.accepted[0]!;
+    assert.match(acceptedChild.requestId, /^cad-observed:/);
+    fixture.reopen();
+    await assert.rejects(
+      () => fixture.client.submit("different-client", acceptedChild),
+      { code: "CAD_ADMISSION_CONFLICT" }
+    );
+    assert.equal(fixture.broker.submitAttempts, 1);
+    assert.equal(fixture.broker.sdkDispatches, 1);
+    await assert.rejects(() => fixture.client.submit(clientId, acceptedChild), {
+      code: "CAD_ADMISSION_CONFLICT",
+    });
+    assert.equal(fixture.broker.submitAttempts, 1);
+    assert.equal(fixture.broker.sdkDispatches, 1);
+  } finally {
+    await fixture.close();
   }
 });
