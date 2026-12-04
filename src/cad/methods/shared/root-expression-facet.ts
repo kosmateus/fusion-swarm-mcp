@@ -8,8 +8,6 @@ import type {
 const filename = "src/cad/methods/shared/root-expression-facet.py";
 const entityContextFilename = "src/cad/methods/shared/entity-context.py";
 const entityContextTypeId = "shared.entity-context.type-check.CadContext";
-const queryContextSourceId =
-  "shared.entity-context.runtime-method._CadQueryContext";
 
 export type CadRootExpressionMethod = "length" | "angle";
 
@@ -82,7 +80,7 @@ const withRootExpressionMethods = (
   return (requestedMembers, constructorBindings = {}) => {
     const runtimeMembers = [
       ...(methods.includes("length") ? ["length"] : []),
-      ...(methods.includes("angle") ? ["_expression"] : []),
+      ...(methods.includes("angle") ? ["angle"] : []),
     ];
     const contextMembers = rootOnlyReference
       ? requestedMembers.filter((member) => member !== "resolve")
@@ -110,29 +108,6 @@ const withRootExpressionMethods = (
         (member) => member !== "length" && member !== "angle"
       ),
     };
-
-    if (methods.includes("angle")) {
-      const queryContextIndex = sources.findIndex(
-        (source) =>
-          source.id === queryContextSourceId &&
-          source.filename === entityContextFilename &&
-          source.symbol === "_CadQueryContext"
-      );
-      if (queryContextIndex < 0)
-        throw new Error(
-          "Root angle projection omitted the canonical query-context source"
-        );
-      const queryContext = sources[queryContextIndex]!;
-      const members = queryContext.members ?? [];
-      if (!members.includes("_expression"))
-        throw new Error(
-          "Root angle projection omitted the canonical expression helper"
-        );
-      sources[queryContextIndex] = {
-        ...queryContext,
-        members: members.includes("angle") ? members : [...members, "angle"],
-      };
-    }
 
     return {
       ...projection,

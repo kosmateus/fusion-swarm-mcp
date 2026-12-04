@@ -103,6 +103,12 @@ class RootExpressionTests(unittest.TestCase):
                 with self.subTest(method=method, expression=expression), \
                         self.assertRaises(ValueError):
                     evaluate(expression)
+            with self.subTest(method=method, expression='2*pi'), \
+                    self.assertRaisesRegex(
+                        ValueError,
+                        'Explicit units or a parameter reference are required'):
+                evaluate('2*pi')
+            self.assertEqual(self.units.calls, [])
 
     def test_rejects_dimensionless_and_incompatible_expressions(self):
         cases = []
