@@ -24,7 +24,6 @@ def _cad_entities_parameter(
 def _cad_entity_component_box_snapshot(
         component: 'adsk.fusion.Component', reference: 'Mapping[str, object]'
         ) -> 'dict[str, object]':
-    """Canonical describe for the guarded, observed Component/BoundingBox3D shape."""
     object_type = component.objectType
     if object_type != 'adsk::fusion::Component':
         raise ValueError('Component description shape changed')

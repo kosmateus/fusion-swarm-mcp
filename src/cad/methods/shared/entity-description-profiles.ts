@@ -13,12 +13,13 @@ const fragmentPlan = (symbol: string) => {
     sources: [
       { id: sourceId, filename, symbol },
     ] satisfies readonly CadSourceReference[],
-    typingSources: [
+    typeCheckSources: [
       {
         id: "shared.entity-description-profiles.component-typing.adsk.fusion",
         filename,
         symbol: "adsk",
         importName: "adsk.fusion",
+        typeOnly: true,
       },
     ] satisfies readonly CadSourceReference[],
   } as const;
@@ -43,13 +44,14 @@ export const cadEntityParameterEnumerationPlan = fragmentPlan(
 const componentBoxSnapshot = fragmentPlan("_cad_entity_component_box_snapshot");
 export const cadEntityComponentBoxDescriptionPlan = {
   ...componentBoxSnapshot,
-  typingSources: [
-    ...componentBoxSnapshot.typingSources,
+  typeCheckSources: [
+    ...componentBoxSnapshot.typeCheckSources,
     {
       id: "shared.entity-description-profiles.component-description-typing.Mapping",
       filename,
       symbol: "Mapping",
       importName: "collections.abc.Mapping",
+      typeOnly: true,
     },
   ] satisfies readonly CadSourceReference[],
 } as const;

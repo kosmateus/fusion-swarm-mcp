@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { createCadRuntime } from "../src/cad";
-import { cadMethod as documentStatus } from "../src/cad/methods/document-status";
+import { cadMethod as documentBinding } from "../src/cad/methods/document-status-readback";
 import { cadEntityBodySnapshotPlan } from "../src/cad/methods/shared/entity-context";
 import {
   cadEntityBodyDescriptionPlan,
@@ -13,6 +13,7 @@ import {
   cadEntityParameterEnumerationPlan,
 } from "../src/cad/methods/shared/entity-description-profiles";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 test("component enumeration fragment preserves the pinned SDK collection branch", () => {
   const source = fs.readFileSync(
@@ -125,42 +126,38 @@ for (const [kind, fragment, owner, member] of [
   ["parameter", cadEntityParameterEnumerationPlan, "design", "allParameters"],
 ] as const) {
   test(`the prepared ${kind} fragment excludes other entity families and passes strict admission`, async () => {
-    // An unregistered test consumer uses the existing document selection guards.
+    // An unregistered test consumer uses Native's existing document binding.
     // It is not a new public method or evidence of live qualification.
     const runtime = createCadRuntime({
       sourceRoot: process.cwd(),
+      detachTypeCheckSources: true,
       methods: [
         {
-          ...documentStatus,
           operation: `test.${kind}-enumeration-fragment`,
-          roots: (input) => [
-            ...(typeof documentStatus.roots === "function"
-              ? documentStatus.roots(input)
-              : documentStatus.roots
-            ).filter((symbol) => symbol !== "_document_status"),
-            ...fragment.roots,
+          conditions: {},
+          resultMode: "none",
+          activateDocument: false,
+          documentBinding: "__swarm_document__",
+          roots: fragment.roots,
+          definitions: fragment.definitions,
+          sources: fragment.sources,
+          typeCheckSources: (input) => [
+            ...fragment.typeCheckSources,
+            ...(typeof documentBinding.typeCheckSources === "function"
+              ? documentBinding.typeCheckSources(input)
+              : (documentBinding.typeCheckSources ?? [])),
           ],
-          definitions: [...documentStatus.definitions, ...fragment.definitions],
-          sources: [...documentStatus.sources, ...fragment.sources],
-          typingSources: (input) => [
-            ...(typeof documentStatus.typingSources === "function"
-              ? documentStatus.typingSources(input)
-              : (documentStatus.typingSources ?? [])),
-            ...fragment.typingSources,
-          ],
-          buildWrapper: (input) =>
-            documentStatus
-              .buildWrapper(input)
-              .replace(
-                "print(json.dumps(_document_status(doc)))",
-                [
-                  "import adsk.fusion",
-                  "design = doc.products.itemByProductType('DesignProductType')",
-                  "if not isinstance(design, adsk.fusion.Design):",
-                  "    raise RuntimeError('No Fusion Design product in pinned document')",
-                  `print(json.dumps([entity.name for entity in _cad_entities_${kind}(${owner})]))`,
-                ].join("\n")
-              ),
+          buildWrapper: () =>
+            [
+              "import adsk.fusion",
+              "import json",
+              `def _read_${kind}_names() -> list[str]:`,
+              "    design = __swarm_document__.products.itemByProductType('DesignProductType')",
+              "    if not isinstance(design, adsk.fusion.Design):",
+              "        raise RuntimeError('No Fusion Design product in pinned document')",
+              `    return [entity.name for entity in _cad_entities_${kind}(${owner})]`,
+              `print(json.dumps(_read_${kind}_names()))`,
+            ].join("\n"),
         },
       ],
     });
@@ -184,13 +181,24 @@ for (const [kind, fragment, owner, member] of [
     }
     assert.doesNotMatch(
       code,
-      /CadContext|def _entities\(|_CAD_KINDS|_proxy|bRepBodies|sketches|_document_status|_cad_geometry|adjacency/
+      /CadContext|def _entities\(|_CAD_KINDS|_proxy|bRepBodies|sketches|_document_status|_cad_geometry|adjacency|TYPE_CHECKING|_select_document/
     );
     const admission = createPythonAdmission({
       typingRoot: path.resolve("runtime/python/typing"),
     });
+    const native = preparePinnedPython(
+      code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding,
+      [],
+      prepared.typeCheckPrelude
+    );
+    assert.equal((code.match(/import adsk\.fusion/g) ?? []).length, 1);
+    assert.match(prepared.typeCheckPrelude ?? "", /import adsk\.fusion/);
     const checked = await admission
-      .check(admission.prepare(code))
+      .check(admission.prepare(native.admissionCode))
       .catch((error: unknown) => {
         throw new Error(JSON.stringify(error, null, 2), { cause: error });
       });
