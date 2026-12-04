@@ -68,7 +68,8 @@ const offsetMethod = (
         ? []
         : ["import json"]),
       `data = _datum_plane_cast("JsonObject", json.loads(${JSON.stringify(data)}))`,
-      'ctx = _datum_plane_cast("_CadQueryContext", None)',
+      'runtime_ctx = _datum_plane_cast("_CadQueryContext", None)',
+      'ctx = _datum_plane_cast("_DatumPlaneOffsetContext", runtime_ctx)',
       `result = ${handlerCall}`,
       "",
     ].join("\n");
@@ -786,10 +787,8 @@ test(
       if (label === "face token") {
         assert.deepEqual(basicReferenceDefinitions(code), [
           "_cad_basic_reference_data",
-          "_cad_basic_reference_input",
           "_cad_basic_reference_ref_full",
-          "_cad_basic_reference_scope",
-          "_cad_basic_reference_token",
+          "_cad_basic_reference_token_candidates",
         ]);
         assert.deepEqual(classMethods(code, "CadContext"), [
           "__init__",
@@ -807,14 +806,13 @@ test(
       if (label === "observed alias to face") {
         assert.deepEqual(basicReferenceDefinitions(code), [
           "_cad_basic_reference_data",
-          "_cad_basic_reference_input",
           "_cad_basic_reference_name_alias",
           "_cad_basic_reference_name_alias_target",
           "_cad_basic_reference_name_candidates_body_subentities",
           "_cad_basic_reference_name_present_snapshot",
           "_cad_basic_reference_ref_full",
           "_cad_basic_reference_scope",
-          "_cad_basic_reference_token",
+          "_cad_basic_reference_token_candidates",
         ]);
         assert.doesNotMatch(
           code,

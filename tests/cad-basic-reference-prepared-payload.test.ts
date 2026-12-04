@@ -801,7 +801,7 @@ test(
     ])
       assert.ok(serializer.includes(fragment), fragment);
     assert.match(code, /ctx\.assert_identity\(\)/);
-    assert.match(code, /ctx\.ref\(ctx\.root\)/);
+    assert.match(code, /ctx\.ref\(entity\)/);
 
     const mutation = "result['path'] = occurrence.fullPathName";
     assert.ok(serializer.includes(mutation));

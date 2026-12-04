@@ -439,6 +439,7 @@ const tokenVariantCondition = (
 const pythonBasicReferenceResolver = (
   branches: readonly CadBasicReferenceBranch[],
   snapshot: CadAliasSnapshot,
+  needsReferenceData: boolean,
   nameCandidatePlansByName: Readonly<
     Record<string, CadBasicReferenceNameCandidatePlan>
   >,
@@ -703,7 +704,9 @@ const pythonBasicReferenceResolver = (
     : "";
   return [
     "def _cad_basic_reference_resolver(ctx: 'CadContext', ref: object, required_kind: str | None) -> 'CadEntity':",
-    "    data, kind = _cad_basic_reference_data(ref, required_kind)",
+    ...(needsReferenceData
+      ? ["    data, kind = _cad_basic_reference_data(ref, required_kind)"]
+      : []),
     ...(needsMatchesType ? ["    matches: list[CadEntity]"] : []),
     ...(needsDispatch &&
     callableBranches.some(
@@ -765,8 +768,14 @@ export const cadObservedBasicReferenceSourcePlan = (
         branch !== "root" &&
         branch !== "invalid" &&
         branch !== "kind-conflict" &&
+        branch !== "final-kind" &&
         branch !== "token"
     );
+  const rootOnly =
+    expectedKind === undefined &&
+    branches.length === 1 &&
+    branches[0] === "root";
+  const needsReferenceData = needsScope || !rootOnly;
   const nameCandidatePlan = nameCandidatePlansFor(
     reference,
     snapshot,
@@ -885,7 +894,7 @@ export const cadObservedBasicReferenceSourcePlan = (
   const roots = [...projection.roots, ...handlerRoots];
   if (referenceSerializerSymbol !== undefined)
     roots.push(referenceSerializerSymbol);
-  roots.push("_cad_basic_reference_data");
+  if (needsReferenceData) roots.push("_cad_basic_reference_data");
   planPayloadDependencies([...definitions.values()], roots, {});
   const aliasSnapshotExpression = pythonAliasSnapshot(branches, snapshot);
   return {
@@ -904,6 +913,7 @@ export const cadObservedBasicReferenceSourcePlan = (
     resolverSource: pythonBasicReferenceResolver(
       branches,
       snapshot,
+      needsReferenceData,
       nameCandidatePlan,
       tokenVariants,
       hasExplicitScope
