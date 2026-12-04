@@ -42,7 +42,6 @@ const expectedRootPlanSymbols = [
   "_CadQueryContext",
   "_cad_basic_reference_root",
   "_cad_basic_reference_ref_root",
-  "_cad_basic_reference_data",
 ];
 if (
   rootExpressionPlan.roots.length !== expectedRootPlanSymbols.length ||
@@ -53,9 +52,7 @@ if (
   throw new Error("seal.evaluate received an unexpected root-reference plan");
 
 const rootExpressionRoots = rootExpressionPlan.roots.filter(
-  (symbol) =>
-    symbol !== "_cad_basic_reference_root" &&
-    symbol !== "_cad_basic_reference_data"
+  (symbol) => symbol !== "_cad_basic_reference_root"
 );
 
 const documentPinPlan = (input: CadMethodBuildInput) =>
@@ -289,7 +286,7 @@ export const cadMethod: CadMethodModule = {
       ...pinLines,
       'doc = _cad_document_cast("adsk.core.Document", doc)',
       "design = _cad_document_design(doc)",
-      `runtime_ctx = _CadQueryContext(doc, design, _cad_cast("Callable[[CadContext, object, str | None], CadEntity]", None), ${rootExpressionPlan.referenceSerializerSymbol})`,
+      `runtime_ctx = _CadQueryContext(doc, design, ${rootExpressionPlan.referenceSerializerSymbol})`,
       'ctx: "CadRootExpressionContext" = runtime_ctx',
       "ctx.assert_identity()",
       `_data = _cad_cast("object", json.loads(${JSON.stringify(JSON.stringify(input.data))}))`,

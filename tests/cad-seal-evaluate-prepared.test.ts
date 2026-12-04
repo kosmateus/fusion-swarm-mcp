@@ -197,6 +197,16 @@ const assertRequiredAndAbsent = (
     "point",
   ])
     assert.doesNotMatch(caller, new RegExp(`def ${unnecessary}\\(`));
+  assert.doesNotMatch(caller, /basic_reference_resolver/);
+  assert.match(caller, /basic_reference_serializer:/);
+  assert.match(
+    caller,
+    /self\._basic_reference_serializer = basic_reference_serializer/
+  );
+  assert.match(
+    caller,
+    /Pinned document identity changed during entity reference resolution/
+  );
 };
 
 const baseInput = {
@@ -284,6 +294,10 @@ test("seal.evaluate selects input-specific handlers and executes prepared Native
     assert.match(caller, /_seal_evaluate_state\(ctx, _data, \(/);
     assert.match(caller, /ctx\.assert_identity\(\)/);
     assert.match(caller, /_cad_basic_reference_ref_root/);
+    assert.match(
+      caller,
+      /runtime_ctx = _CadQueryContext\(doc, design, _cad_basic_reference_ref_root\)/
+    );
     assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
     assert.match(native.code, /swarmSourceHash/);
     assert.doesNotMatch(caller, /class CadRootExpressionContext/);
@@ -295,6 +309,10 @@ test("seal.evaluate selects input-specific handlers and executes prepared Native
     assert.equal(native.sourceHash, prepared.sourceHash);
     assert.ok(
       prepared.typeCheckPrelude?.includes("class CadRootExpressionContext")
+    );
+    assert.doesNotMatch(
+      prepared.typeCheckPrelude ?? "",
+      /basic_reference_resolver/
     );
     assert.deepEqual(
       classMethods(prepared.typeCheckPrelude ?? "", "CadRootExpressionContext"),
