@@ -65,6 +65,33 @@ type BodyStage =
   "body-query-observation" | "body-shape-observation" | "body-execute";
 type NamedProfileStage = "component-query-observation" | "component-execute";
 type NamedProfileKind = "component" | "occurrence" | "parameter";
+type NamedProfileResultMetadata = {
+  readonly method: string;
+  readonly limitations: readonly string[];
+};
+const namedProfileResultMetadata: Record<
+  NamedProfileKind,
+  NamedProfileResultMetadata
+> = {
+  component: {
+    method: "current native component identity and bounding box",
+    limitations: [
+      "Re-run after component or topology changes; no native selection rule is stored.",
+    ],
+  },
+  occurrence: {
+    method: "current native occurrence identity, transform and bounding box",
+    limitations: [
+      "Re-run after occurrence, pose, or topology changes; no native selection rule is stored.",
+    ],
+  },
+  parameter: {
+    method: "current native parameter expression, value and metadata",
+    limitations: [
+      "Re-run after parameter changes; no native selection rule is stored.",
+    ],
+  },
+};
 type ObservedQuery = Readonly<{
   candidateCount: number;
   matches: readonly JsonRecord[];
@@ -1398,6 +1425,7 @@ const buildComponentWrapper = (args: {
   const { expect } = args.observedQuery;
   const expectLiteral = `{'min': ${expect.min ?? "None"}, 'max': ${expect.max ?? "None"}, 'passed': ${expect.passed ? "True" : "False"}}`;
   const hasMatches = args.observedQuery.matches.length > 0;
+  const resultMetadata = namedProfileResultMetadata[args.kind];
   return [
     ...common,
     `expected_query_result = _cad_cast("JsonRecord", json.loads(${expectedQuery}))`,
@@ -1417,7 +1445,7 @@ const buildComponentWrapper = (args: {
     `input_data = _cad_cast("JsonObject", json.loads(${JSON.stringify(serializedData)}))`,
     `expect = _cad_cast('JsonRecord', ${expectLiteral})`,
     `ambiguous = ${args.observedQuery.ambiguous ? "True" : "False"}`,
-    "result = _entity_stats_build_named_profile_result(doc, input_data, matches, query_result, _cad_cast('Sequence[JsonRecord]', rejected), references, rows, expect, ambiguous)",
+    `result = _entity_stats_build_named_profile_result(doc, input_data, matches, query_result, _cad_cast('Sequence[JsonRecord]', rejected), references, rows, expect, ambiguous, ${JSON.stringify(resultMetadata.method)}, ${JSON.stringify(resultMetadata.limitations)})`,
     "ctx.assert_identity()",
     "print(json.dumps(result, allow_nan=False))",
     "",
@@ -1533,7 +1561,16 @@ const sourcePlan = (args: {
       ? [
           cadEntityNativeEdgeDescriptionPlan.definitions,
           ...descriptionPlans.map(
-            ({ definitions: profileDefinitions }) => profileDefinitions
+            // The wrapper provides runtime adsk.core; quoted profile types need no adsk.fusion binding.
+            ({ definitions: profileDefinitions }) =>
+              profileDefinitions
+                .filter(({ symbol }) => symbol !== "adsk")
+                .map((definition) => ({
+                  ...definition,
+                  dependencies: definition.dependencies.filter(
+                    ({ symbol }) => symbol !== "adsk"
+                  ),
+                }))
           ),
         ]
       : []),

@@ -198,6 +198,94 @@ const inspectPreparedTopLevelFunctionBody = (
   return result.stdout.trim();
 };
 
+const inspectPreparedImports = (
+  code: string
+): Array<{ name: string; asname: string | null }> => {
+  const result = spawnSync(
+    python,
+    [
+      "-I",
+      "-S",
+      "-c",
+      [
+        "import ast, json, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        "imports = [",
+        "    {'name': alias.name, 'asname': alias.asname}",
+        "    for node in tree.body if isinstance(node, ast.Import)",
+        "    for alias in node.names",
+        "]",
+        "print(json.dumps(imports))",
+      ].join("\n"),
+    ],
+    { encoding: "utf8", input: code }
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  return JSON.parse(result.stdout) as Array<{
+    name: string;
+    asname: string | null;
+  }>;
+};
+
+const assertNamedProfileMetadata = (
+  code: string,
+  method: string,
+  limitation: string
+): void => {
+  const methods = [
+    "current native component identity and bounding box",
+    "current native occurrence identity, transform and bounding box",
+    "current native parameter expression, value and metadata",
+  ];
+  const limitations = [
+    "Re-run after component or topology changes; no native selection rule is stored.",
+    "Re-run after occurrence, pose, or topology changes; no native selection rule is stored.",
+    "Re-run after parameter changes; no native selection rule is stored.",
+  ];
+  assert.deepEqual(
+    methods.filter((value) => code.includes(value)),
+    [method]
+  );
+  assert.deepEqual(
+    limitations.filter((value) => code.includes(value)),
+    [limitation]
+  );
+  assert.doesNotMatch(code, /\bkind = data\.get\(['"]kind['"]\)/);
+  assert.doesNotMatch(code, /\bif kind ==|\belif kind ==/);
+};
+
+const assertEdgeImportsMinimal = (code: string): void => {
+  const imports = inspectPreparedImports(code);
+  assert.ok(
+    imports.some(
+      ({ name, asname }) =>
+        name === "adsk.fusion" && asname === "_cad_document_fusion"
+    )
+  );
+  assert.ok(imports.some(({ name }) => name === "adsk.core"));
+  assert.equal(
+    imports.some(
+      ({ name, asname }) => name === "adsk.fusion" && asname === null
+    ),
+    false
+  );
+};
+
+const assertEdgeVerifierGuards = (code: string): void => {
+  const verifier = inspectPreparedTopLevelFunctionBody(
+    code,
+    "_entity_stats_assert_observed_edges"
+  );
+  assert.match(
+    verifier,
+    /if candidate_count != observed_candidate_count or len\(matches\) != len\(observed\):/
+  );
+  assert.equal(verifier.match(/len\(matches\) != len\(observed\)/g)?.length, 1);
+  assert.match(verifier, /resolved != edge/);
+  assert.match(verifier, /assemblyContext/);
+};
+
 const expectedNamedProfileFunctions = (
   kind: "component" | "occurrence" | "parameter",
   final: boolean,
@@ -643,6 +731,11 @@ test("component stats preserve the named query result with only its prepared pro
     inspectPreparedTopLevelFunctions(finalCode),
     expectedNamedProfileFunctions("component", true)
   );
+  assertNamedProfileMetadata(
+    finalCode,
+    "current native component identity and bounding box",
+    "Re-run after component or topology changes; no native selection rule is stored."
+  );
   assert.match(finalCode, /def _cad_entity_component_box_snapshot\(/);
   assert.match(finalCode, /def _entity_statistics_missing\(/);
   assert.doesNotMatch(finalCode, /def _reference_query_query_for_plan\(/);
@@ -889,6 +982,11 @@ test("occurrence and numeric/text parameter stats emit only their guarded descri
         true,
         "valueType" in profile.entity ? profile.entity.valueType : undefined
       )
+    );
+    assertNamedProfileMetadata(
+      finalCode,
+      profile.method,
+      profile.limitations[0]
     );
     assert.match(finalCode, new RegExp(`def ${profile.descriptor}\\(`));
     assert.match(finalCode, /def _entity_statistics_missing\(/);
@@ -1444,6 +1542,7 @@ test("each observed curve selects only its qualified description profile", async
     assertDetachedPrelude(queryStep.prepared);
     assertNoShippedHostTyping(queryStep.prepared);
     assertContextCallbacksOmitted(queryStep.prepared.request);
+    assertEdgeImportsMinimal(queryStep.prepared.request.code);
     assert.match(
       queryStep.prepared.request.code,
       /def _reference_query_scope_root\(ctx: object\)[\s\S]*getattr\(ctx, "root"\)\), None/
@@ -1462,6 +1561,8 @@ test("each observed curve selects only its qualified description profile", async
     assertNoShippedHostTyping(geometryStep.prepared);
     assertContextCallbacksOmitted(geometryStep.prepared.request);
     const geometryCode = geometryStep.prepared.request.code;
+    assertEdgeImportsMinimal(geometryCode);
+    assertEdgeVerifierGuards(geometryCode);
     assert.match(geometryCode, new RegExp(`def ${profileSymbol}\\(`));
     for (const [, otherSymbol] of cases) {
       if (otherSymbol !== profileSymbol)
@@ -1476,6 +1577,8 @@ test("each observed curve selects only its qualified description profile", async
     assertNoShippedHostTyping(final.prepared);
     assertContextCallbacksOmitted(final.prepared.request);
     const finalCode = final.prepared.request.code;
+    assertEdgeImportsMinimal(finalCode);
+    assertEdgeVerifierGuards(finalCode);
     assert.match(finalCode, new RegExp(`def ${profileSymbol}\\(`));
     for (const [, otherSymbol] of cases) {
       if (otherSymbol !== profileSymbol)

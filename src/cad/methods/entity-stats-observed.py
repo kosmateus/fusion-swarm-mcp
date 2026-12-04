@@ -244,8 +244,6 @@ def _entity_stats_assert_observed_edges(
                 geometry is None or
                 _cad_type(_cad_cast('adsk.core.Base', geometry)) != expected.get('geometryType')):
             raise RuntimeError('Observed edge geometry shape changed')
-    if len(matches) != len(observed):
-        raise RuntimeError('Observed edge selection contains a stale entity')
 
 
 def _entity_stats_assert_empty_edges(
@@ -922,27 +920,13 @@ def _entity_stats_build_named_profile_result(
         references: "Sequence[JsonRecord]",
         rows: "Sequence[JsonRecord]",
         expect: "JsonRecord",
-        ambiguous: bool
+        ambiguous: bool,
+        method: str,
+        limitations: "list[str]"
         ) -> "JsonRecord":
     if len(matches) != len(references) or len(matches) != len(rows):
         raise RuntimeError('Observed entity descriptions do not match selection')
     data_file = getattr(document, 'dataFile', None)
-    kind = data.get('kind')
-    if kind == 'parameter':
-        method = 'current native parameter expression, value and metadata'
-        limitations = [
-            'Re-run after parameter changes; no native selection rule is stored.',
-        ]
-    elif kind == 'occurrence':
-        method = 'current native occurrence identity, transform and bounding box'
-        limitations = [
-            'Re-run after occurrence, pose, or topology changes; no native selection rule is stored.',
-        ]
-    else:
-        method = 'current native component identity and bounding box'
-        limitations = [
-            'Re-run after component or topology changes; no native selection rule is stored.',
-        ]
     return {
         'schemaVersion': 1,
         'operation': 'entity.stats',
