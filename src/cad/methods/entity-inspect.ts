@@ -8,7 +8,6 @@ export const cadMethod: CadMethodModule = {
     createEntityInspectObservedPlanner({
       sourceRoot,
       build,
-      detachedTypeCheck: false,
     }),
   resultMode: "none",
   activateDocument: false,

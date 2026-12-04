@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
 import {
+  decodeExecuteRequest,
   hostOperationRequestId,
   type DocumentPin,
   type ExecuteRequest,
@@ -262,7 +263,8 @@ const qualifyPayload = async (
   step: CadObservedStep
 ) => {
   const code = step.prepared.request.code;
-  const prelude = planner.typeCheckPreludeFor(step.prepared);
+  const prelude = step.prepared.typeCheckPrelude;
+  assert.ok(prelude);
   const native = preparePinnedPython(
     code,
     step.prepared.request.document,
@@ -1070,7 +1072,8 @@ test("path-pinned occurrences select only the canonical occurrence snapshot", as
   const execution = planner.next(root, [aliasResult({ [name]: null })]);
   assert.equal(execution.kind, "execute");
   const { code, native } = await qualifyPayload(planner, execution);
-  const typeCheckPrelude = planner.typeCheckPreludeFor(execution.prepared);
+  const typeCheckPrelude = execution.prepared.typeCheckPrelude;
+  assert.ok(typeCheckPrelude);
   assert.match(code, /_cad_entities_occurrence/);
   assert.match(code, /_cad_entity_native_occurrence_snapshot/);
   assert.match(code, /candidate\.fullPathName == "Assembly:1\/Part:1"/);
@@ -1372,25 +1375,34 @@ test("public observed children pass strict admission without client typing conte
   });
   const observed = planner.next(root, []);
   assert.equal(observed.kind, "observe");
-  assert.match(observed.prepared.request.code, /if TYPE_CHECKING:/);
+  assert.ok(observed.prepared.typeCheckPrelude);
+  assert.doesNotMatch(observed.prepared.request.code, /TYPE_CHECKING|Protocol/);
   const execution = planner.next(root, [
     aliasResult({ "Scoped body": null, Part: null }),
   ]);
   assert.equal(execution.kind, "execute");
-  assert.match(execution.prepared.request.code, /if TYPE_CHECKING:/);
+  assert.ok(execution.prepared.typeCheckPrelude);
+  assert.doesNotMatch(
+    execution.prepared.request.code,
+    /TYPE_CHECKING|Protocol/
+  );
 
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
   });
   for (const step of [observed, execution]) {
+    assert.ok(step.prepared.typeCheckPrelude);
     const native = preparePinnedPython(
       step.prepared.request.code,
       step.prepared.request.document,
       step.prepared.request.resultMode,
       step.prepared.request.activateDocument,
       step.prepared.request.documentBinding,
-      []
+      [],
+      step.prepared.typeCheckPrelude
     );
+    assert.doesNotMatch(native.code, /TYPE_CHECKING|Protocol/);
+    assert.match(native.admissionCode, /if TYPE_CHECKING:/);
     const checked = await admission.check(
       admission.prepare(native.admissionCode)
     );
@@ -1432,6 +1444,8 @@ test("public cad-submit advances body, parameter, edge, occurrence, and componen
   const journal = new Map<string, JsonValue>();
   const requests: ExecuteRequest[] = [];
   const jobs = new Map<string, JobView>();
+  let tamperNextSource = false;
+  let sdkDispatches = 0;
   const key = (clientId: string, requestId: string) =>
     JSON.stringify([clientId, requestId]);
   const admission = createPythonAdmission({
@@ -1439,19 +1453,46 @@ test("public cad-submit advances body, parameter, edge, occurrence, and componen
   });
   const broker = {
     submit: async (clientId: string, request: ExecuteRequest) => {
-      const native = preparePinnedPython(
-        request.code,
-        request.document,
-        request.resultMode,
-        request.activateDocument,
-        request.documentBinding,
-        []
+      const submitted = decodeExecuteRequest(
+        tamperNextSource
+          ? { ...request, code: `${request.code}\n# changed after planning` }
+          : request
       );
+      tamperNextSource = false;
+      const context = await publicCad.resolveAdmissionContext({
+        jobId: `entity-inspect-job-${requests.length + 1}`,
+        request: submitted,
+        hashes: {
+          inputHash: createHash("sha256")
+            .update(JSON.stringify(submitted))
+            .digest("hex"),
+          sourceHash: createHash("sha256")
+            .update(submitted.code, "utf8")
+            .digest("hex"),
+        },
+      });
+      assert.ok(
+        context,
+        "Observed child must recover its bound typing context."
+      );
+      const native = preparePinnedPython(
+        submitted.code,
+        submitted.document,
+        submitted.resultMode,
+        submitted.activateDocument,
+        submitted.documentBinding,
+        [],
+        context.typeCheckPrelude
+      );
+      assert.doesNotMatch(submitted.code, /TYPE_CHECKING|Protocol/);
+      assert.doesNotMatch(native.code, /TYPE_CHECKING|Protocol/);
+      assert.match(native.admissionCode, /if TYPE_CHECKING:/);
       const checked = await admission.check(
         admission.prepare(native.admissionCode)
       );
       assert.equal(checked.report.status, "passed");
       assert.deepEqual(checked.report.diagnostics, []);
+      sdkDispatches += 1;
       requests.push(request);
       const job: JobView = {
         id: `entity-inspect-job-${requests.length}`,
@@ -1626,6 +1667,19 @@ test("public cad-submit advances body, parameter, edge, occurrence, and componen
   assert.equal(finished.requestId, publicRequestId);
   assert.equal(finished.state, "succeeded");
   assert.equal(requests.length, 2);
+
+  const dispatchesBeforeTamperedSource = sdkDispatches;
+  const requestsBeforeTamperedSource = requests.length;
+  tamperNextSource = true;
+  await assert.rejects(
+    publicClient.submitOperation(clientId, {
+      ...input,
+      requestId: "entity-inspect-public-tampered-source",
+    }),
+    /Broker operation failed/
+  );
+  assert.equal(sdkDispatches, dispatchesBeforeTamperedSource);
+  assert.equal(requests.length, requestsBeforeTamperedSource);
 
   const parameterInput: OperationRequest = {
     requestId: "entity-inspect-parameter-request",
