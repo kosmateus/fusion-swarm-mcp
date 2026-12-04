@@ -1,4 +1,148 @@
-"""Method-owned observed edge stages for entity.stats."""
+"""Method-owned observed body and edge stages for entity.stats."""
+
+
+def _entity_stats_body_proxy(
+        entity: "adsk.core.Base",
+        occurrence: "adsk.fusion.Occurrence | None"
+        ) -> "adsk.core.Base":
+    if occurrence is not None or getattr(entity, 'assemblyContext', None) is not None:
+        raise ValueError('Observed body query requires native root topology')
+    if entity.objectType != 'adsk::fusion::BRepBody':
+        raise ValueError('Observed body query candidate changed kind')
+    return entity
+
+
+def _entity_stats_body_reference(
+        ctx: "_CadRootBodyContext",
+        body: "adsk.core.Base"
+        ) -> "JsonRecord":
+    if body.objectType != 'adsk::fusion::BRepBody':
+        raise ValueError('Observed body reference kind changed')
+    if getattr(body, 'parentComponent', None) != ctx.root:
+        raise ValueError('Observed body left the pinned root component')
+    token = getattr(body, 'entityToken', None)
+    if not isinstance(token, str) or not token:
+        raise ValueError('Observed body has no resolvable entity token')
+    return _cad_cast(
+        'JsonRecord',
+        ctx.ref(_cad_cast('adsk.fusion.BRepBody', body))
+    )
+
+
+def _entity_stats_observe_bodies(
+        ctx: "_CadRootBodyContext",
+        bodies: "Sequence[adsk.core.Base]"
+        ) -> "list[JsonRecord]":
+    observed: list[JsonRecord] = []
+    seen_tokens: list[str] = []
+    for body in bodies:
+        if body.objectType != 'adsk::fusion::BRepBody':
+            raise ValueError('Observed entity is no longer a BRepBody')
+        if body.isValid is not True:
+            raise ValueError('Invalid body; re-query current topology')
+        if getattr(body, 'assemblyContext', None) is not None:
+            raise ValueError('Observed body occurrence context is unsupported')
+        reference = _entity_stats_body_reference(ctx, body)
+        token = _cad_cast('str', reference['token'])
+        if token in seen_tokens:
+            raise RuntimeError('Observed body selection contains a duplicate token')
+        seen_tokens.append(token)
+        resolved = list(ctx.design.findEntityByToken(token))
+        if len(resolved) != 1 or resolved[0] != body:
+            raise ValueError('Observed body token does not resolve to this entity')
+        observed.append({
+            'token': token,
+            'entityType': body.objectType,
+            'owner': {'kind': 'component', 'name': 'root'},
+        })
+    return observed
+
+
+def _entity_stats_assert_observed_bodies(
+        ctx: "_CadRootBodyContext",
+        bodies: "Sequence[adsk.core.Base]",
+        observed: "Sequence[JsonRecord]",
+        candidate_count: int,
+        observed_candidate_count: int
+        ) -> None:
+    if candidate_count != observed_candidate_count or len(bodies) != len(observed):
+        raise RuntimeError('Body selection changed after shape observation')
+    resolved_by_observation: list[adsk.core.Base] = []
+    for item in observed:
+        token = item.get('token')
+        if not isinstance(token, str) or not token:
+            raise ValueError('Observed body token is invalid')
+        resolved = list(ctx.design.findEntityByToken(token))
+        if len(resolved) != 1:
+            raise RuntimeError('Observed body token no longer resolves')
+        resolved_by_observation.append(resolved[0])
+    seen_bodies: list[adsk.core.Base] = []
+    for body, resolved, expected in zip(bodies, resolved_by_observation, observed):
+        if resolved != body or any(previous == body for previous in seen_bodies):
+            raise RuntimeError('Observed body identity, uniqueness, or order changed')
+        seen_bodies.append(body)
+        if (
+                body.objectType != expected.get('entityType') or
+                body.objectType != 'adsk::fusion::BRepBody' or
+                body.isValid is not True or
+                getattr(body, 'parentComponent', None) != ctx.root or
+                getattr(body, 'assemblyContext', None) is not None or
+                expected.get('owner') != {'kind': 'component', 'name': 'root'}):
+            raise RuntimeError('Observed body owner or shape changed')
+
+
+def _entity_stats_build_body_result(
+        ctx: "_CadRootBodyContext",
+        data: "JsonObject",
+        bodies: "Sequence[adsk.core.Base]",
+        query: "JsonRecord",
+        rejected: "Sequence[JsonRecord]",
+        rows: "Sequence[JsonRecord]"
+        ) -> "JsonRecord":
+    if len(rows) != len(bodies):
+        raise RuntimeError('Observed body descriptions do not match selection')
+    expect = _cad_cast('JsonRecord', query['expect'])
+    expect_max = _cad_cast('int | None', expect['max'])
+    passed = _cad_cast(bool, query['success'])
+    document = ctx.doc
+    data_file = getattr(document, 'dataFile', None)
+    return {
+        'schemaVersion': 1,
+        'operation': 'entity.stats',
+        'success': passed,
+        'status': 'pass' if passed else 'fail',
+        'documentIdentity': {
+            'name': document.name,
+            'creationId': getattr(document, 'creationId', None),
+            'fileId': getattr(data_file, 'id', None),
+            'version': getattr(data_file, 'versionNumber', None),
+        },
+        'entities': list(rows),
+        'refs': [_entity_stats_body_reference(ctx, body) for body in bodies],
+        'count': len(bodies),
+        'candidateCount': query['candidateCount'],
+        'rejected': list(rejected),
+        'ambiguous': (
+            [_entity_stats_body_reference(ctx, body) for body in bodies]
+            if expect_max is not None and len(bodies) > expect_max
+            else []
+        ),
+        'expect': expect,
+        'statistics': _entity_statistics(rows),
+        'groups': [],
+        'units': {'length': 'cm', 'angle': 'rad', 'area': 'cm^2', 'volume': 'cm^3'},
+        'frame': 'context',
+        'associativity': 'snapshot',
+        'affected': [],
+        'warnings': [],
+        'method': 'current native topology, analytic filters and conservative transformed AABB',
+        'limitations': [
+            'Re-run after topology, pose, or parameter changes; no native selection rule is stored.',
+            'Bounding boxes are conservative transformed native boxes, not exact containment.',
+            'Grouping uses exact values; axis grouping canonicalizes unoriented directions to 12 decimals.',
+        ],
+        'provenance': {'query': data},
+    }
 
 
 def _entity_stats_native_proxy(

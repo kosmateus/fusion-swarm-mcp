@@ -556,6 +556,127 @@ test("public entity.stats submit/get/cancel advances only its registered CAD met
   }
 });
 
+test("public entity.stats body dispatch advances query, shape, and final plans", async () => {
+  const f = await fixture([entityStatsMethod]);
+  try {
+    const clientId = "entity-stats-body-public-client";
+    const input: OperationRequest = {
+      requestId: "entity-stats-body-public",
+      operation: "entity.stats",
+      data: { kind: "body" },
+      document: {
+        name: "Observed entity stats",
+        creationId: "fake-edge-document",
+      },
+    };
+    const rootId = rootRequestId(clientId, input);
+    const dispatch = createMcpDispatcher(
+      f.client,
+      clientId,
+      { execute: async () => assert.fail("Unexpected coordinator request") },
+      f.client
+    );
+    const submitted = await dispatch({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "execute_cad", arguments: input },
+    });
+    assert.ok(submitted && "result" in submitted);
+    assert.equal(f.broker.requests.length, 1);
+    const queryRequest = f.broker.requests[0]!.request;
+    assert.equal(
+      queryRequest.requestId,
+      cadObservedChildRequestId({ clientId, requestId: rootId }, 0)
+    );
+    assert.match(queryRequest.code, /def _reference_query_candidates_body\(/);
+    assert.doesNotMatch(
+      queryRequest.code,
+      /def _cad_entity_native_body_snapshot\(/
+    );
+    assert.doesNotMatch(queryRequest.code, /def _entity_query\(/);
+    assert.equal(
+      f.broker.jobs.get(JSON.stringify([clientId, queryRequest.requestId]))?.job
+        .sourceHash,
+      hash(queryRequest.code)
+    );
+    f.broker.setSucceeded(
+      clientId,
+      queryRequest.requestId,
+      executeEntityStatsFixture(queryRequest.code)
+    );
+
+    const shapeQueued = await dispatch({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "get_request", arguments: { requestId: rootId } },
+    });
+    assert.ok(shapeQueued && "result" in shapeQueued);
+    assert.equal(f.broker.requests.length, 2);
+    const shapeRequest = f.broker.requests[1]!.request;
+    assert.equal(
+      shapeRequest.requestId,
+      cadObservedChildRequestId({ clientId, requestId: rootId }, 1)
+    );
+    assert.match(shapeRequest.code, /def _cad_entity_native_body_snapshot\(/);
+    assert.match(
+      shapeRequest.code,
+      /def _entity_stats_assert_observed_bodies\(/
+    );
+    assert.doesNotMatch(shapeRequest.code, /def _entity_query\(/);
+    assert.equal(
+      f.broker.jobs.get(JSON.stringify([clientId, shapeRequest.requestId]))?.job
+        .sourceHash,
+      hash(shapeRequest.code)
+    );
+    f.broker.setSucceeded(
+      clientId,
+      shapeRequest.requestId,
+      executeEntityStatsFixture(shapeRequest.code)
+    );
+
+    const finalQueued = await dispatch({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "get_request", arguments: { requestId: rootId } },
+    });
+    assert.ok(finalQueued && "result" in finalQueued);
+    assert.equal(f.broker.requests.length, 3);
+    const finalRequest = f.broker.requests[2]!.request;
+    assert.equal(
+      finalRequest.requestId,
+      cadObservedChildRequestId({ clientId, requestId: rootId }, 2)
+    );
+    assert.match(finalRequest.code, /def _entity_stats_build_body_result\(/);
+    assert.match(finalRequest.code, /def _entity_stat_area\(/);
+    assert.match(finalRequest.code, /def _entity_stat_volume\(/);
+    assert.doesNotMatch(finalRequest.code, /def _entity_query\(/);
+    assert.equal(
+      f.broker.jobs.get(JSON.stringify([clientId, finalRequest.requestId]))?.job
+        .sourceHash,
+      hash(finalRequest.code)
+    );
+    f.broker.setSucceeded(
+      clientId,
+      finalRequest.requestId,
+      executeEntityStatsFixture(finalRequest.code)
+    );
+    const finished = await dispatch({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "get_request", arguments: { requestId: rootId } },
+    });
+    assert.ok(finished && "result" in finished);
+    assert.equal((await f.client.get(clientId, rootId)).state, "succeeded");
+    assert.equal(f.broker.requests.length, 3);
+  } finally {
+    await f.close();
+  }
+});
+
 test("public entity.stats UNKNOWN submit and changed root identity never replay", async () => {
   const f = await fixture([entityStatsMethod]);
   try {
