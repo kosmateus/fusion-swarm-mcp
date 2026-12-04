@@ -54,6 +54,10 @@ if _SPRING_EVALUATE_TYPE_CHECKING:
         stiffness: None
         volume: float
 
+    class _SpringEvaluateContext(CadRootExpressionContext):
+        doc: "adsk.core.Document"
+        component: "adsk.fusion.Component"
+
 
 # Method-specific projection of canonical
 # domain.geometry_model._model_fields.
@@ -62,6 +66,7 @@ def _spring_evaluate_model_fields(
 ) -> None:
     if not isinstance(data, dict):
         raise ValueError("Command data must be an object")
+    data = _spring_evaluate_cast("dict[str, object]", data)
     missing = set(required) - data.keys()
     unknown = data.keys() - set(required) - set(optional)
     if missing or unknown:
@@ -110,12 +115,14 @@ def _spring_evaluate_measure(
     return number * table[unit]
 
 
-def _spring_evaluate_length(ctx: "CadContext", expression: object) -> float:
+def _spring_evaluate_length(
+    ctx: "_SpringEvaluateContext", expression: object
+) -> float:
     return ctx.length(expression) * 10.0
 
 
 def _spring_evaluate_dimensions(
-    ctx: "CadContext", data: "JsonObject"
+    ctx: "_SpringEvaluateContext", data: "JsonObject"
 ) -> "_SpringEvaluateDimensions":
     _spring_evaluate_model_fields(
         data,
@@ -269,13 +276,13 @@ def _spring_evaluate_options_default(
 
 
 def _spring_evaluate_options_installed(
-    ctx: "CadContext",
+    ctx: "_SpringEvaluateContext",
     data: "JsonObject",
     geometry: "_SpringEvaluateGeometryPositive | _SpringEvaluateGeometryZero",
 ) -> tuple[float, None, list["JsonObject"]]:
     installed = _spring_evaluate_length(ctx, data["installedLength"])
     stiffness = _spring_evaluate_cast(float, geometry["stiffness"])
-    forces = []
+    forces: list["JsonObject"] = []
     if installed != geometry["freeLength"]:
         forces.append(
             _spring_evaluate_force(
@@ -286,7 +293,7 @@ def _spring_evaluate_options_installed(
 
 
 def _spring_evaluate_options_compressed(
-    ctx: "CadContext",
+    ctx: "_SpringEvaluateContext",
     data: "JsonObject",
     geometry: "_SpringEvaluateGeometryPositive | _SpringEvaluateGeometryZero",
 ) -> tuple[float, float, list["JsonObject"]]:
@@ -305,7 +312,7 @@ def _spring_evaluate_options_compressed(
 
 
 def _spring_evaluate_options_compressed_installed(
-    ctx: "CadContext",
+    ctx: "_SpringEvaluateContext",
     data: "JsonObject",
     geometry: "_SpringEvaluateGeometryPositive | _SpringEvaluateGeometryZero",
 ) -> tuple[float, float, list["JsonObject"]]:
@@ -331,7 +338,7 @@ def _spring_evaluate_options_compressed_installed(
 
 
 def _spring_evaluate_options_deflection(
-    ctx: "CadContext",
+    ctx: "_SpringEvaluateContext",
     data: "JsonObject",
     geometry: "_SpringEvaluateGeometryPositive | _SpringEvaluateGeometryZero",
 ) -> tuple[float, float, list["JsonObject"]]:
@@ -352,7 +359,7 @@ def _spring_evaluate_options_deflection(
 
 
 def _spring_evaluate_options_deflection_installed(
-    ctx: "CadContext",
+    ctx: "_SpringEvaluateContext",
     data: "JsonObject",
     geometry: "_SpringEvaluateGeometryPositive | _SpringEvaluateGeometryZero",
 ) -> tuple[float, float, list["JsonObject"]]:
@@ -414,7 +421,7 @@ def _spring_evaluate_result(
 
 
 def _spring_evaluate_contract(
-    ctx: "CadContext", result: "JsonObject"
+    ctx: "_SpringEvaluateContext", result: "JsonObject"
 ) -> "JsonObject":
     identity = None
     if hasattr(ctx, "doc") and getattr(ctx.doc, "name", None) is not None:
@@ -430,7 +437,7 @@ def _spring_evaluate_contract(
             component = None
     result_values = dict(result)
     affected = list(
-        _spring_evaluate_cast(list[object], result_values.pop("affected", []))
+        _spring_evaluate_cast("list[JsonValue]", result_values.pop("affected", []))
     )
     out: "JsonObject" = {
         "schemaVersion": 1,
@@ -462,7 +469,9 @@ def _spring_evaluate_contract(
     return out
 
 
-def spring_evaluate(ctx: "CadContext", data: "JsonObject") -> "JsonObject":
+def spring_evaluate(
+    ctx: "_SpringEvaluateContext", data: "JsonObject"
+) -> "JsonObject":
     dimensions = _spring_evaluate_dimensions(ctx, data)
     if dimensions["activeCoils"] == 0:
         geometry = _spring_evaluate_geometry_zero(dimensions)
