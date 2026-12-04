@@ -106,6 +106,7 @@ test("prepared parameter description reuses the canonical snapshot and passes ad
         "assert not any(isinstance(node, (ast.Import, ast.ImportFrom, ast.ClassDef, ast.Try)) for node in ast.walk(function))",
         "names = {node.id for node in ast.walk(function) if isinstance(node, ast.Name)}",
         "assert not names & {'CadContext', '_CadQueryContext', '_entity_query', '_entity_describe', '_cad_geometry', '_cad_json', 'FeatureHealthStates', 'allParameters'}",
+        "assert not any(isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id == 'metadata' for node in ast.walk(function))",
       ].join("\n"),
     ],
     { encoding: "utf8" }
@@ -129,6 +130,7 @@ test("prepared parameter description reuses the canonical snapshot and passes ad
       "allParameters",
       "Protocol",
       "TypeVar",
+      "metadata = snapshot['metadata']",
     ]) {
       assert.equal(payload.includes(unused), false, unused);
     }
