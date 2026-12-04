@@ -566,6 +566,7 @@ advanceObservedCad(createCadObservationJournal(process.argv[1]), broker, planner
     assert.deepEqual(JSON.parse(child.stdout), {
       state: "needs_reconciliation",
       requestId: cadObservedChildRequestId(root, 0),
+      sourceHash: createHash("sha256").update("print('observe')").digest("hex"),
     });
     assert.equal(f.submits(), 0);
   } finally {

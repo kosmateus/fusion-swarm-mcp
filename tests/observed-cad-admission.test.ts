@@ -1,0 +1,650 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import * as fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import test from "node:test";
+import {
+  hostOperationRequestId,
+  type BrokerPort,
+  type BrokerSnapshot,
+  type ExecuteRequest,
+  type JobView,
+  type OperationRequest,
+} from "../src/contracts";
+import { cadObservedChildRequestId } from "../src/cad/observed-advance";
+import { createCadObservationJournal } from "../src/cad/observed-journal";
+import type { CadObservedRoot } from "../src/cad/observed-advance";
+import { cadMethod as entityAttributeGetMethod } from "../src/cad/methods/entity-attribute-get";
+import { createCadObservedAliasPlanner } from "../src/cad/observed-alias-planner";
+import type { CadMethodModule } from "../src/cad/types";
+import { createBrokerIpcClient } from "../src/ipc/client";
+import { listenBrokerIpc } from "../src/ipc/server";
+import { createMcpDispatcher } from "../src/mcp/dispatcher";
+import { createObservedCadAdmission } from "../src/runtime/observed-cad-admission";
+import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
+
+const hash = (value: string): string =>
+  createHash("sha256").update(value).digest("hex");
+
+const operation: OperationRequest = {
+  requestId: "section-view-create",
+  operation: "section-view.create",
+  data: {
+    mode: "create",
+    name: "Cut",
+    plane: { kind: "plane", name: "Custom Plane" },
+    offset: "0 mm",
+  },
+  document: {
+    name: "Owned",
+    creationId: "owned",
+    fileId: "owned-file",
+  },
+};
+
+const attributeGetOperation: OperationRequest = {
+  ...operation,
+  requestId: "attribute-get-body",
+  operation: "entity.attribute.get",
+  data: {
+    ref: { kind: "body", name: "Body" },
+    group: "coverage",
+    name: "source",
+  },
+};
+
+const buildId = hash("observed-cad-admission-fixture-build");
+
+const prepared = (
+  root: CadObservedRoot,
+  index: number,
+  kind: string
+): { readonly request: ExecuteRequest; readonly sourceHash: string } => {
+  const code = `# ${kind} ${index}\nprint(${JSON.stringify(kind)})\n`;
+  return {
+    request: {
+      requestId: cadObservedChildRequestId(root, index),
+      code,
+      document: root.input.document,
+      resultMode: "capture",
+    },
+    sourceHash: hash(code),
+  };
+};
+
+const method: CadMethodModule = {
+  operation: "section-view.create",
+  roots: [],
+  conditions: {},
+  definitions: [],
+  sources: [],
+  buildWrapper: () => "pass\n",
+  createObservedPlanner: ({ build }) =>
+    createCadObservedAliasPlanner({
+      build,
+      reference: (root) => {
+        assert.deepEqual(root.input.data, operation.data);
+        return (root.input.data as { plane: OperationRequest["data"] }).plane;
+      },
+      expectedKind: () => "plane",
+      observation: (root, names, previous, index) => {
+        assert.deepEqual(names, ["Custom Plane"]);
+        assert.deepEqual(previous, {});
+        return prepared(root, index, "alias-observation");
+      },
+      execution: (root, snapshot, queries, index) => {
+        assert.deepEqual(snapshot, { "Custom Plane": null });
+        assert.deepEqual(queries, []);
+        return prepared(root, index, "section-view-execution");
+      },
+    }),
+};
+
+const methodOwnedOperation: OperationRequest = {
+  ...operation,
+  requestId: "method-owned-continuation",
+  operation: "fixture.method-owned-continuation",
+  data: { motionType: "rotate" },
+};
+
+const methodOwnedObservation: NonNullable<JobView["result"]> = {
+  stdout: JSON.stringify({ motionType: "rotate" }),
+  stderr: "",
+  returnValue: null,
+};
+
+const methodOwnedMethod: CadMethodModule = {
+  operation: methodOwnedOperation.operation,
+  roots: [],
+  conditions: {},
+  definitions: [],
+  sources: [],
+  buildWrapper: () => "pass\n",
+  createObservedPlanner: ({ build }) => ({
+    currentBuildId: () => build.currentBuildId(),
+    withBuild: (expected, admit) => build.withBuild(expected, admit),
+    next: (root, observations) => {
+      assert.equal(root.input.operation, methodOwnedOperation.operation);
+      if (observations.length === 0)
+        return {
+          kind: "observe",
+          prepared: prepared(root, 0, "method-owned-observation"),
+        };
+      assert.deepEqual(observations, [methodOwnedObservation]);
+      return {
+        kind: "execute",
+        prepared: prepared(root, 1, "method-owned-execution"),
+      };
+    },
+  }),
+};
+
+class FakeBroker implements BrokerPort {
+  readonly requests: {
+    readonly clientId: string;
+    readonly request: ExecuteRequest;
+  }[] = [];
+  readonly jobs = new Map<
+    string,
+    { readonly clientId: string; readonly job: JobView }
+  >();
+  loseNextSubmitReply = false;
+
+  constructor(
+    private readonly admit: (request: ExecuteRequest) => Promise<void>
+  ) {}
+
+  private key = (clientId: string, requestId: string): string =>
+    JSON.stringify([clientId, requestId]);
+
+  async submit(clientId: string, request: ExecuteRequest): Promise<JobView> {
+    await this.admit(request);
+    this.requests.push({ clientId, request });
+    const key = this.key(clientId, request.requestId);
+    if (this.jobs.has(key))
+      throw Object.assign(new Error("Duplicate child request"), {
+        code: "DUPLICATE_REQUEST",
+      });
+    const job: JobView = {
+      id: `job-${this.requests.length}`,
+      requestId: request.requestId,
+      state: "queued",
+      sourceHash: hash(request.code),
+    };
+    this.jobs.set(key, { clientId, job });
+    if (this.loseNextSubmitReply) {
+      this.loseNextSubmitReply = false;
+      throw new Error("Submit reply lost after acceptance");
+    }
+    return job;
+  }
+
+  async get(clientId: string, requestId: string): Promise<JobView> {
+    const found = this.jobs.get(this.key(clientId, requestId));
+    if (!found)
+      throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
+    return found.job;
+  }
+
+  async cancel(clientId: string, requestId: string): Promise<JobView> {
+    const job = await this.get(clientId, requestId);
+    const cancelled = { ...job, state: "cancelled" as const };
+    this.jobs.set(this.key(clientId, requestId), {
+      clientId,
+      job: cancelled,
+    });
+    return cancelled;
+  }
+
+  async status(): Promise<BrokerSnapshot> {
+    return {
+      instanceId: "fake",
+      generation: 1,
+      paused: false,
+      active: null,
+      unresolved: 0,
+    };
+  }
+
+  async control(): Promise<BrokerSnapshot> {
+    return this.status();
+  }
+
+  setSucceeded(
+    clientId: string,
+    requestId: string,
+    result: JobView["result"] = {
+      stdout: JSON.stringify({
+        version: 1,
+        document: { name: operation.document.name, creationId: "owned" },
+        aliases: { "Custom Plane": null },
+      }),
+      stderr: "",
+      returnValue: null,
+    }
+  ): void {
+    const key = this.key(clientId, requestId);
+    const found = this.jobs.get(key);
+    assert.ok(found);
+    this.jobs.set(key, {
+      clientId,
+      job: { ...found.job, state: "succeeded", result },
+    });
+  }
+}
+
+const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "observed-cad-"));
+  const admission = createPythonAdmission({
+    typingRoot: path.join(process.cwd(), "runtime/python/typing"),
+    pythonExecutable: process.env["FMCAD_PYTHON"] ?? "python3",
+  });
+  const broker = new FakeBroker(async (request) => {
+    const wrapper = preparePinnedPython(
+      request.code,
+      request.document,
+      request.resultMode,
+      request.activateDocument,
+      request.documentBinding,
+      []
+    );
+    const certificate = await admission.check(
+      admission.prepare(wrapper.admissionCode)
+    );
+    certificate.fence(wrapper.admissionCode);
+  });
+  const createObserved = () =>
+    createObservedCadAdmission({
+      sourceRoot: process.cwd(),
+      buildId,
+      methods,
+      journal: createCadObservationJournal(path.join(directory, "journal")),
+      broker,
+      fallback: async () => assert.fail("Unexpected alias-only fallback"),
+      assertOwner: () => {},
+    });
+  let observed = createObserved();
+  const endpoint = path.join(directory, "broker.sock");
+  const server = await listenBrokerIpc(
+    endpoint,
+    async (message) => {
+      switch (message.method) {
+        case "cad-submit":
+          return observed.submitOperation(message.clientId, message.input);
+        case "get":
+          return observed.get(message.clientId, message.input.requestId);
+        case "cancel":
+          return observed.cancel(message.clientId, message.input.requestId);
+        case "submit":
+          return assert.fail("Source-free client attempted raw submit");
+        case "discover-open-documents":
+          return assert.fail("Unexpected application document discovery");
+        case "status":
+          return broker.status();
+        case "control":
+          return broker.control();
+      }
+    },
+    { assertOwner: () => {} }
+  );
+  return {
+    broker,
+    client: createBrokerIpcClient(endpoint),
+    directory,
+    reopen: () => {
+      observed = createObserved();
+    },
+    close: async () => {
+      await server.close();
+      fs.rmSync(directory, { recursive: true });
+    },
+  };
+};
+
+const rootRequestId = (clientId: string, input = operation): string =>
+  hostOperationRequestId(clientId, input.requestId);
+
+test("typed IPC advances host-owned observations and reuses the durable public root", async () => {
+  const f = await fixture();
+  try {
+    const clientId = "typed-client";
+    const rootId = rootRequestId(clientId);
+    const first = await f.client.submitOperation(clientId, operation);
+    assert.equal(first.requestId, rootId);
+    assert.equal(first.state, "queued");
+    assert.equal(f.broker.requests.length, 1);
+    const firstRequest = f.broker.requests[0]!.request;
+    assert.equal(
+      firstRequest.requestId,
+      cadObservedChildRequestId(
+        {
+          clientId,
+          requestId: rootId,
+        },
+        0
+      )
+    );
+    assert.deepEqual(firstRequest.document, operation.document);
+    assert.equal(hash(firstRequest.code), first.sourceHash);
+
+    f.broker.setSucceeded(clientId, firstRequest.requestId);
+    f.reopen();
+    const second = await f.client.get(clientId, rootId);
+    assert.equal(second.requestId, rootId);
+    assert.equal(second.state, "queued");
+    assert.equal(f.broker.requests.length, 2);
+    const secondRequest = f.broker.requests[1]!.request;
+    assert.notEqual(secondRequest.requestId, firstRequest.requestId);
+    assert.equal(hash(secondRequest.code), second.sourceHash);
+    assert.equal(secondRequest.document.name, operation.document.name);
+    assert.equal(secondRequest.document.creationId, "owned");
+
+    f.broker.setSucceeded(clientId, secondRequest.requestId, {
+      stdout: "created",
+      stderr: "",
+      returnValue: null,
+    });
+    assert.equal((await f.client.get(clientId, rootId)).state, "succeeded");
+    assert.equal((await f.client.get(clientId, rootId)).state, "succeeded");
+    assert.equal(f.broker.requests.length, 2);
+  } finally {
+    await f.close();
+  }
+});
+
+test("host composition forwards method-owned observation suffixes to generic planners", async () => {
+  const f = await fixture([methodOwnedMethod]);
+  try {
+    const clientId = "method-owned-client";
+    const rootId = rootRequestId(clientId, methodOwnedOperation);
+    const submitted = await f.client.submitOperation(
+      clientId,
+      methodOwnedOperation
+    );
+    assert.equal(submitted.requestId, rootId);
+    assert.equal(f.broker.requests.length, 1);
+    const observationRequest = f.broker.requests[0]!.request;
+    f.broker.setSucceeded(
+      clientId,
+      observationRequest.requestId,
+      methodOwnedObservation
+    );
+
+    const continued = await f.client.get(clientId, rootId);
+    assert.equal(continued.requestId, rootId);
+    assert.equal(continued.state, "queued");
+    assert.equal(f.broker.requests.length, 2);
+    const executionRequest = f.broker.requests[1]!.request;
+    assert.notEqual(executionRequest.requestId, observationRequest.requestId);
+    f.broker.setSucceeded(clientId, executionRequest.requestId, {
+      stdout: "created",
+      stderr: "",
+      returnValue: null,
+    });
+
+    const finished = await f.client.get(clientId, rootId);
+    assert.equal(finished.requestId, rootId);
+    assert.equal(finished.state, "succeeded");
+    assert.equal(f.broker.requests.length, 2);
+  } finally {
+    await f.close();
+  }
+});
+
+test("public entity.attribute.get submits, advances, and cancels its own alias observation", async () => {
+  const f = await fixture([entityAttributeGetMethod]);
+  try {
+    const clientId = "attribute-get-client";
+    const rootId = rootRequestId(clientId, attributeGetOperation);
+    const submitted = await f.client.submitOperation(
+      clientId,
+      attributeGetOperation
+    );
+    assert.equal(submitted.requestId, rootId);
+    assert.equal(f.broker.requests.length, 1);
+    const observationRequest = f.broker.requests[0]!.request;
+    assert.equal(
+      observationRequest.requestId,
+      cadObservedChildRequestId({ clientId, requestId: rootId }, 0)
+    );
+    assert.match(
+      observationRequest.code,
+      /_cad_alias_snapshot\(ctx\.root, "Body"\)/
+    );
+
+    f.broker.setSucceeded(clientId, observationRequest.requestId, {
+      stdout: JSON.stringify({
+        version: 1,
+        document: {
+          name: attributeGetOperation.document.name,
+          creationId: attributeGetOperation.document.creationId,
+        },
+        aliases: { Body: null },
+      }),
+      stderr: "",
+      returnValue: null,
+    });
+    const advanced = await f.client.get(clientId, rootId);
+    assert.equal(advanced.requestId, rootId);
+    assert.equal(advanced.state, "queued");
+    assert.equal(f.broker.requests.length, 2);
+    const executionRequest = f.broker.requests[1]!.request;
+    assert.equal(
+      executionRequest.requestId,
+      cadObservedChildRequestId({ clientId, requestId: rootId }, 1)
+    );
+    assert.match(executionRequest.code, /def _attr_get_named\(/);
+    assert.match(
+      executionRequest.code,
+      /result = _attr_get_named\(ctx, _attr_operation_data\(data\)\)/
+    );
+    assert.match(
+      executionRequest.code,
+      /_cad_alias_assert_absent\(ctx\.root, "Body"\)/
+    );
+    const aliasGuard = '_cad_alias_assert_absent(ctx.root, "Body")';
+    assert.equal(executionRequest.code.split(aliasGuard).length - 1, 2);
+    assert.doesNotMatch(
+      executionRequest.code,
+      /class _CadQueryContext|def _entity_query\(|def entity_attribute_get\(|def _attr_get_group\(|itemsByGroup\(|entity_attribute_set/
+    );
+
+    f.broker.setSucceeded(clientId, executionRequest.requestId, {
+      stdout: JSON.stringify({ operation: "entity.attribute.get", count: 1 }),
+      stderr: "",
+      returnValue: null,
+    });
+    const finished = await f.client.get(clientId, rootId);
+    assert.equal(finished.requestId, rootId);
+    assert.equal(finished.state, "succeeded");
+
+    const cancelInput = {
+      ...attributeGetOperation,
+      requestId: "attribute-get-cancel",
+    };
+    const cancelRootId = rootRequestId(clientId, cancelInput);
+    await f.client.submitOperation(clientId, cancelInput);
+    const cancelChild = f.broker.requests.at(-1)!.request;
+    const cancelled = await f.client.cancel(clientId, cancelRootId);
+    assert.equal(cancelled.requestId, cancelRootId);
+    assert.equal(cancelled.state, "cancelled");
+    assert.equal(cancelled.sourceHash, hash(cancelChild.code));
+  } finally {
+    await f.close();
+  }
+});
+
+test("MCP and CLI continue the same source-free public operation through typed IPC", async () => {
+  const f = await fixture();
+  try {
+    const coordinators = {
+      execute: async () => assert.fail("Unexpected coordinator request"),
+    };
+    const clientId = "mcp-client";
+    const dispatch = createMcpDispatcher(
+      f.client,
+      clientId,
+      coordinators,
+      f.client
+    );
+    const submitted = await dispatch({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "execute_cad",
+        arguments: { ...operation, requestId: "mcp-section-view" },
+      },
+    });
+    assert.ok(submitted && "result" in submitted);
+    const mcpRootId = rootRequestId(clientId, {
+      ...operation,
+      requestId: "mcp-section-view",
+    });
+    const mcpFirst = f.broker.requests.at(-1)!.request;
+    assert.equal(
+      mcpFirst.requestId,
+      cadObservedChildRequestId(
+        {
+          clientId,
+          requestId: mcpRootId,
+        },
+        0
+      )
+    );
+    f.broker.setSucceeded(clientId, mcpFirst.requestId);
+    const polled = await dispatch({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "get_request",
+        arguments: { requestId: mcpRootId },
+      },
+    });
+    assert.ok(polled && "result" in polled);
+    assert.equal(f.broker.requests.length, 2);
+
+    const cliInput = { ...operation, requestId: "cli-section-view" };
+    const inputFile = path.join(f.directory, "cli-operation.json");
+    fs.writeFileSync(inputFile, JSON.stringify(cliInput));
+    const cliPath = path.resolve(__dirname, "../../dist/cli/index.js");
+    const exec = promisify(execFile);
+    const cliClientId = `fs-cli:${process.getuid?.() ?? "local"}`;
+    const cliSubmitted = await exec(
+      process.execPath,
+      [cliPath, "cad", inputFile, "--directory", f.directory],
+      { encoding: "utf8", timeout: 8000 }
+    );
+    const cliRootId = rootRequestId(cliClientId, cliInput);
+    assert.equal(JSON.parse(cliSubmitted.stdout).requestId, cliRootId);
+    const cliFirst = f.broker.requests.at(-1)!.request;
+    assert.equal(
+      cliFirst.requestId,
+      cadObservedChildRequestId(
+        {
+          clientId: cliClientId,
+          requestId: cliRootId,
+        },
+        0
+      )
+    );
+    f.broker.setSucceeded(cliClientId, cliFirst.requestId);
+    const cliGet = await exec(
+      process.execPath,
+      [cliPath, "get", cliRootId, "--directory", f.directory],
+      { encoding: "utf8", timeout: 8000 }
+    );
+    assert.equal(JSON.parse(cliGet.stdout).requestId, cliRootId);
+    assert.equal(f.broker.requests.length, 4);
+  } finally {
+    await f.close();
+  }
+});
+
+test("cancel maps a public root to its current child and preserves public identity", async () => {
+  const f = await fixture();
+  try {
+    const clientId = "cancel-client";
+    const rootId = rootRequestId(clientId);
+    await f.client.submitOperation(clientId, operation);
+    assert.equal(f.broker.requests.length, 1);
+    const childRequest = f.broker.requests[0]!.request;
+
+    const cancelled = await f.client.cancel(clientId, rootId);
+    assert.equal(cancelled.requestId, rootId);
+    assert.equal(cancelled.state, "cancelled");
+    assert.equal(cancelled.sourceHash, hash(childRequest.code));
+    assert.equal(f.broker.requests.length, 1);
+    assert.equal((await f.client.get(clientId, rootId)).state, "cancelled");
+  } finally {
+    await f.close();
+  }
+});
+
+test("lost child submit reply remains UNKNOWN and never resubmits; root ownership is scoped", async () => {
+  const f = await fixture();
+  try {
+    const clientId = "owner-a";
+    const rootId = rootRequestId(clientId);
+    f.broker.loseNextSubmitReply = true;
+    const first = await f.client.submitOperation(clientId, operation);
+    assert.equal(first.requestId, rootId);
+    assert.equal(first.state, "needs_reconciliation");
+    assert.equal(f.broker.requests.length, 1);
+    const childId = f.broker.requests[0]!.request.requestId;
+    assert.equal(
+      childId,
+      cadObservedChildRequestId({ clientId, requestId: rootId }, 0)
+    );
+
+    const repeated = await f.client.submitOperation(clientId, operation);
+    assert.equal(repeated.state, "needs_reconciliation");
+    assert.equal(
+      (await f.client.get(clientId, rootId)).state,
+      "needs_reconciliation"
+    );
+    assert.equal(f.broker.requests.length, 1);
+    await assert.rejects(f.client.get("owner-b", rootId), {
+      code: "NOT_FOUND",
+    });
+    const stored = f.broker.jobs.get(JSON.stringify([clientId, childId]));
+    assert.ok(stored);
+    f.broker.jobs.set(JSON.stringify([clientId, childId]), {
+      ...stored,
+      job: { ...stored.job, sourceHash: hash("foreign-source") },
+    });
+    await assert.rejects(f.client.get(clientId, rootId), {
+      code: "CAD_OBSERVATION_CONFLICT",
+    });
+    await assert.rejects(
+      f.client.submitOperation(clientId, {
+        ...operation,
+        data: {
+          mode: "create",
+          name: "Cut",
+          plane: { kind: "plane", name: "Custom Plane" },
+          offset: "0 mm",
+          snapshot: { "Custom Plane": null },
+        },
+      }),
+      { code: "CAD_OBSERVATION_CONFLICT" }
+    );
+    assert.equal(f.broker.requests.length, 1);
+    assert.throws(
+      () =>
+        f.client.submitOperation(clientId, {
+          ...operation,
+          typeCheckPrelude: "from typing import Any",
+        } as unknown as OperationRequest),
+      { name: "TypeError" }
+    );
+    assert.equal(f.broker.requests.length, 1);
+  } finally {
+    await f.close();
+  }
+});
