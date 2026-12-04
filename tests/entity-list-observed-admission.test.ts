@@ -11,7 +11,7 @@ import type {
   JobView,
   OperationRequest,
 } from "../src/contracts";
-import { hostOperationRequestId } from "../src/contracts";
+import { decodeExecuteRequest, hostOperationRequestId } from "../src/contracts";
 import { cadObservedChildRequestId } from "../src/cad/observed-advance";
 import { createCadObservationJournal } from "../src/cad/observed-journal";
 import { loadPackagedCadMethodModules } from "../src/cad/compiler";
@@ -119,14 +119,27 @@ const createFixture = async () => {
     typingRoot: path.join(process.cwd(), "runtime/python/typing"),
     pythonExecutable: process.env["FMCAD_PYTHON"] ?? "python3",
   });
+  const observedRef: {
+    current?: ReturnType<typeof createObservedCadAdmission>;
+  } = {};
   const broker = new FakeBroker(async (request) => {
+    const decoded = decodeExecuteRequest(request);
+    const context = await observedRef.current!.resolveAdmissionContext({
+      jobId: "entity-list-admission",
+      request: decoded,
+      hashes: {
+        inputHash: hash(JSON.stringify(decoded)),
+        sourceHash: hash(decoded.code),
+      },
+    });
     const native = preparePinnedPython(
       request.code,
       request.document,
       request.resultMode,
       request.activateDocument,
       request.documentBinding,
-      []
+      [],
+      context?.typeCheckPrelude
     );
     const checked = await admission.check(
       admission.prepare(native.admissionCode)
@@ -134,7 +147,7 @@ const createFixture = async () => {
     assert.equal(checked.report.status, "passed");
     assert.deepEqual(checked.report.diagnostics, []);
   });
-  const observed = createObservedCadAdmission({
+  observedRef.current = createObservedCadAdmission({
     sourceRoot: process.cwd(),
     buildId: hash("entity-list-public-build"),
     methods: [entityListMethod],
@@ -150,11 +163,20 @@ const createFixture = async () => {
     async (message) => {
       switch (message.method) {
         case "cad-submit":
-          return observed.submitOperation(message.clientId, message.input);
+          return observedRef.current!.submitOperation(
+            message.clientId,
+            message.input
+          );
         case "get":
-          return observed.get(message.clientId, message.input.requestId);
+          return observedRef.current!.get(
+            message.clientId,
+            message.input.requestId
+          );
         case "cancel":
-          return observed.cancel(message.clientId, message.input.requestId);
+          return observedRef.current!.cancel(
+            message.clientId,
+            message.input.requestId
+          );
         case "submit":
           return assert.fail("Source-free client attempted raw submit");
         case "status":
@@ -220,6 +242,7 @@ test("public entity.list observes aliases and routes query scopes through strict
       cadObservedChildRequestId({ clientId, requestId: rootId }, 1)
     );
     assert.match(execution.code, /_cad_entity_candidate_bodies\(component\)/);
+    assert.doesNotMatch(execution.code, /from typing import TYPE_CHECKING/);
     assert.match(
       execution.code,
       /def _cad_entity_list_root_body_description\(/
@@ -270,6 +293,7 @@ test("public entity.list observes aliases and routes query scopes through strict
       cadObservedChildRequestId({ clientId, requestId: queryRootId }, 0)
     );
     assert.match(queryExecution.code, /def _cad_entity_list_query_for_scope\(/);
+    assert.match(queryExecution.code, /def _component_matches\(/);
     assert.match(
       queryExecution.code,
       /Reference query changed after scope planning/

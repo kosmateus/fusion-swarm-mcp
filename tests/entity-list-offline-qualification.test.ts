@@ -771,7 +771,8 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
       prepared.request.resultMode,
       prepared.request.activateDocument,
       prepared.request.documentBinding,
-      []
+      [],
+      prepared.typeCheckPrelude
     );
     assert.equal(native.sourceHash, callerHash);
     assert.equal(native.wireHash, hash(native.code));
@@ -863,8 +864,13 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
       for (const payload of [prepared.request.code, native.code]) {
         assert.doesNotMatch(payload, /_cad_occurrence_value_is_none/);
       }
-      assert.match(
+      assert.match(prepared.request.code, /_CadOccurrenceDescriptionInput/);
+      assert.doesNotMatch(
         prepared.request.code,
+        /class _CadOccurrenceDescriptionInput/
+      );
+      assert.match(
+        prepared.typeCheckPrelude ?? "",
         /class _CadOccurrenceDescriptionInput/
       );
       assert.doesNotMatch(
