@@ -73,7 +73,7 @@ const methodFor = (
       : "JsonObject";
     const resolveSource = Array.isArray(input.data)
       ? "for reference in data:\n    ctx.resolve(reference, None)"
-      : `ctx.resolve(data, ${expectedKind === undefined ? "None" : JSON.stringify(expectedKind)})`;
+      : `${includeReferenceSerializer ? "entity = " : ""}ctx.resolve(data, ${expectedKind === undefined ? "None" : JSON.stringify(expectedKind)})`;
     const constructorArguments = ["_cad_basic_reference_resolver"];
     constructorArguments.push(
       plan.referenceSerializerSymbol ??
@@ -93,7 +93,9 @@ const methodFor = (
       `ctx = CadContext(doc, design, ${constructorArguments.join(", ")})`,
       "ctx.assert_identity()",
       resolveSource,
-      ...(includeReferenceSerializer ? ["ctx.ref(ctx.root)"] : []),
+      ...(includeReferenceSerializer
+        ? ["ctx.ref(entity)", "ctx.assert_identity()"]
+        : []),
       "",
     ].join("\n");
   },
@@ -225,6 +227,57 @@ const functionSource = (code: string, functionName: string): string => {
   return result.stdout.trim();
 };
 
+const classMethodSource = (
+  code: string,
+  className: string,
+  methodName: string
+): string => {
+  const script = [
+    "import ast, sys",
+    "tree = ast.parse(sys.stdin.read())",
+    "cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == sys.argv[1])",
+    "method = next(node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name == sys.argv[2])",
+    "print(ast.unparse(method))",
+  ].join("\n");
+  const result = spawnSync(
+    "python3",
+    ["-I", "-S", "-B", "-c", script, className, methodName],
+    {
+      encoding: "utf8",
+      input: code,
+    }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+};
+
+const embeddedCaller = (source: string): string => {
+  const match =
+    /exec\(compile\(("(?:\\.|[^"\\])*"), "<swarm-caller>", "exec"\),/.exec(
+      source
+    );
+  assert.ok(match);
+  return JSON.parse(match[1]!) as string;
+};
+
+const runFaceSerializer = (source: string): unknown => {
+  const result = spawnSync(
+    process.env["REFERENCE_TEST_PYTHON"] ?? "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      resolve("tests/fixtures/basic-reference-face-serializer-run.py"),
+    ],
+    {
+      encoding: "utf8",
+      input: JSON.stringify({ source }),
+    }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout) as unknown;
+};
+
 test(
   "prepared root-reference payload contains only the selected basic handler closure",
   { timeout: 30_000 },
@@ -331,12 +384,17 @@ test(
     );
     assert.ok(payloadSymbols.includes("_cad_basic_reference_ref_root"));
     assert.ok(!payloadSymbols.includes("_cad_basic_reference_ref_full"));
+    assert.ok(!payloadSymbols.includes("_cad_basic_reference_ref_face"));
     assert.doesNotMatch(
       prepared.request.code,
       /_scope|def proxy\(|def entities\(|self\.(?:component|occurrence|_profile_selections)|basic_reference_aliases/
     );
     assert.match(prepared.request.code, /ctx\.assert_identity\(\)/);
-    assert.match(prepared.request.code, /ctx\.ref\(ctx\.root\)/);
+    assert.match(prepared.request.code, /ctx\.ref\(entity\)/);
+    assert.equal(
+      (prepared.request.code.match(/ctx\.assert_identity\(\)/g) ?? []).length,
+      2
+    );
 
     const native = preparePinnedPython(
       prepared.request.code,
@@ -716,6 +774,7 @@ test(
 
     assert.ok(payloadSymbols.has("_cad_basic_reference_ref_body"));
     assert.equal(payloadSymbols.has("_cad_basic_reference_ref_full"), false);
+    assert.equal(payloadSymbols.has("_cad_basic_reference_ref_face"), false);
     for (const unnecessary of ["_cad_kind", "_CAD_KINDS", "_cad_owner"])
       assert.equal(payloadSymbols.has(unnecessary), false, unnecessary);
     assert.equal(payloadSymbols.has("_cad_basic_reference_profile"), false);
@@ -741,7 +800,7 @@ test(
     ])
       assert.ok(serializer.includes(fragment), fragment);
     assert.match(code, /ctx\.assert_identity\(\)/);
-    assert.match(code, /ctx\.ref\(ctx\.root\)/);
+    assert.match(code, /ctx\.ref\(entity\)/);
 
     const mutation = "result['path'] = occurrence.fullPathName";
     assert.ok(serializer.includes(mutation));
@@ -760,6 +819,231 @@ test(
       prepared.request.documentBinding,
       [],
       prepared.typeCheckPrelude
+    );
+    const admission = createPythonAdmission({
+      typingRoot: resolve("runtime/python/typing"),
+    });
+    const checked = await admission.check(
+      admission.prepare(native.admissionCode)
+    );
+    assert.equal(checked.report.status, "passed");
+    assert.deepEqual(checked.report.diagnostics, []);
+  }
+);
+
+test("observed face source plan selects a face serializer without profile state", () => {
+  const plan = planFor({ token: "radius-target" }, {}, "face", true);
+
+  assert.deepEqual(plan.branches, ["token"]);
+  assert.equal(plan.referenceSerializerSymbol, "_cad_basic_reference_ref_face");
+  assert.equal(plan.trackProfileSelections, false);
+  assert.ok(plan.roots.includes("_cad_basic_reference_ref_face"));
+  assert.equal(plan.roots.includes("_cad_basic_reference_ref_full"), false);
+  assert.equal(plan.roots.includes("_cad_basic_reference_profile"), false);
+  assert.equal(plan.roots.includes("_cad_basic_reference_scope"), false);
+
+  const explicitlyTyped = planFor(
+    { kind: "face", token: "radius-target" },
+    {},
+    undefined,
+    true
+  );
+  assert.equal(
+    explicitlyTyped.referenceSerializerSymbol,
+    "_cad_basic_reference_ref_face"
+  );
+  assert.match(explicitlyTyped.resolverSource, /_cad_kind\(entity\) == kind/);
+
+  const scoped = planFor(
+    {
+      kind: "face",
+      token: "radius-target",
+      path: "Assembly:1+Part:2",
+      component: { kind: "component", token: "part-token" },
+      occurrence: { kind: "occurrence", token: "occurrence-token" },
+    },
+    {},
+    undefined,
+    true
+  );
+  assert.equal(
+    scoped.referenceSerializerSymbol,
+    "_cad_basic_reference_ref_face"
+  );
+  for (const required of [
+    "_cad_basic_reference_scope",
+    "_cad_basic_reference_token_path",
+    "_cad_basic_reference_token_scope",
+    "_cad_basic_reference_token_proxy",
+  ])
+    assert.ok(scoped.roots.includes(required), required);
+  assert.equal(scoped.roots.includes("_cad_basic_reference_ref_full"), false);
+});
+
+test(
+  "prepared face Caller and Native use only the face serializer and preserve identity",
+  { timeout: 120_000 },
+  async () => {
+    const prepared = prepareFor({ token: "radius-target" }, {}, "face", true);
+    const code = prepared.request.code;
+    const serializer = functionSource(code, "_cad_basic_reference_ref_face");
+    const assertFaceSerializer = (source: string): void => {
+      for (const fragment of [
+        "entity == ctx.root",
+        "_cad_basic_reference_ref_root(ctx, entity)",
+        "_cad_type(entity) != 'BRepFace'",
+        "Expected a face reference",
+        "getattr(entity, 'nativeObject', None) or entity",
+        "getattr(native, 'body', None)",
+        "getattr(body, 'parentComponent', None)",
+        "component_reference(owner)",
+        "occurrence_reference(occurrence)",
+        "getattr(occurrence, 'nativeObject', None) or occurrence",
+        "result['path'] = occurrence.fullPathName",
+      ])
+        assert.ok(
+          source.includes(fragment),
+          `Missing required face serializer fragment: ${fragment}`
+        );
+      assert.doesNotMatch(
+        source,
+        /_cad_basic_reference_ref_full|profile_selections|_cad_owner|_cad_kind|_CAD_KINDS/
+      );
+    };
+
+    assert.deepEqual(classMethods(code), [
+      "__init__",
+      "assert_identity",
+      "resolve",
+      "_cad_resolve_basic_reference",
+      "ref",
+    ]);
+    assert.deepEqual(classMethodArguments(code, "__init__"), [
+      "self",
+      "doc",
+      "design",
+      "basic_reference_resolver",
+      "basic_reference_serializer",
+    ]);
+    const identityGuard = classMethodSource(
+      code,
+      "CadContext",
+      "assert_identity"
+    );
+    assert.match(identityGuard, /self\.doc\.isValid/);
+    assert.match(identityGuard, /self\.design\.parentDocument != self\.doc/);
+    assert.equal((code.match(/ctx\.assert_identity\(\)/g) ?? []).length, 2);
+    assert.doesNotMatch(
+      code,
+      /_cad_basic_reference_ref_full|_cad_basic_reference_profile|profile_selections|_cad_owner/
+    );
+    assert.doesNotMatch(
+      functionSource(code, "_cad_basic_reference_resolver"),
+      /_cad_basic_reference_(?:scope|token_path|token_proxy)|component|occurrence|path/
+    );
+    assertFaceSerializer(serializer);
+    assert.throws(
+      () =>
+        assertFaceSerializer(
+          serializer.replace("result['path'] = occurrence.fullPathName", "")
+        ),
+      /Missing required face serializer fragment/
+    );
+    assert.throws(
+      () => assertFaceSerializer(`${serializer}\n    profile_selections = []`),
+      /expected to not match/
+    );
+    assert.deepEqual(runFaceSerializer(code), {
+      root: { kind: "component", name: "root" },
+      native: {
+        token: "face-token",
+        kind: "face",
+        name: "Front face",
+        component: {
+          token: "part-proxy-token",
+          kind: "component",
+          name: "Part proxy",
+          occurrence: {
+            token: "owner-occurrence-token",
+            kind: "occurrence",
+            name: "Owner occurrence",
+            component: {
+              token: "part-token",
+              kind: "component",
+              name: "Part",
+            },
+            path: "Assembly:1+Part:1",
+          },
+        },
+      },
+      proxy: {
+        token: "face-token",
+        kind: "face",
+        name: "Front face",
+        component: {
+          token: "part-proxy-token",
+          kind: "component",
+          name: "Part proxy",
+          occurrence: {
+            token: "owner-occurrence-token",
+            kind: "occurrence",
+            name: "Owner occurrence",
+            component: {
+              token: "part-token",
+              kind: "component",
+              name: "Part",
+            },
+            path: "Assembly:1+Part:1",
+          },
+        },
+        occurrence: {
+          token: "face-occurrence-token",
+          kind: "occurrence",
+          name: "Face occurrence",
+          component: {
+            token: "part-token",
+            kind: "component",
+            name: "Part",
+          },
+          path: "Assembly:1+Part:2",
+        },
+      },
+      rootOwner: {
+        token: "root-face-token",
+        kind: "face",
+        name: "Root face",
+        component: { kind: "component", name: "root" },
+      },
+      invalid: {
+        name: "ValueError",
+        message: "Expected a face reference",
+      },
+    });
+
+    const native = preparePinnedPython(
+      code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding,
+      [],
+      prepared.typeCheckPrelude
+    );
+    const nativeCaller = embeddedCaller(native.code);
+    assertFaceSerializer(
+      functionSource(nativeCaller, "_cad_basic_reference_ref_face")
+    );
+    assert.equal(
+      classMethodSource(nativeCaller, "CadContext", "assert_identity"),
+      identityGuard
+    );
+    assert.equal(
+      (nativeCaller.match(/ctx\.assert_identity\(\)/g) ?? []).length,
+      2
+    );
+    assert.doesNotMatch(
+      nativeCaller,
+      /_cad_basic_reference_ref_full|_cad_basic_reference_profile|profile_selections|_cad_owner/
     );
     const admission = createPythonAdmission({
       typingRoot: resolve("runtime/python/typing"),
