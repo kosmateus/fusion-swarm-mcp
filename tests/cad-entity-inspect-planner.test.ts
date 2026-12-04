@@ -1070,6 +1070,7 @@ test("path-pinned occurrences select only the canonical occurrence snapshot", as
   const execution = planner.next(root, [aliasResult({ [name]: null })]);
   assert.equal(execution.kind, "execute");
   const { code, native } = await qualifyPayload(planner, execution);
+  const typeCheckPrelude = planner.typeCheckPreludeFor(execution.prepared);
   assert.match(code, /_cad_entities_occurrence/);
   assert.match(code, /_cad_entity_native_occurrence_snapshot/);
   assert.match(code, /candidate\.fullPathName == "Assembly:1\/Part:1"/);
@@ -1079,9 +1080,14 @@ test("path-pinned occurrences select only the canonical occurrence snapshot", as
   );
   assert.doesNotMatch(
     code,
-    /_CadQueryContext|_cad_entity_native_body_snapshot|_cad_entity_native_edge_snapshot|_cad_entity_arc_geometry_snapshot|_cad_parameter_info|_cad_geometry|_cad_entities_edge|_cad_entities_face/
+    /_CadQueryContext|_cad_entity_native_body_snapshot|_cad_entity_native_edge_snapshot|_cad_entity_arc_geometry_snapshot|_cad_parameter_info|_cad_geometry|_cad_entities_edge|_cad_entities_face|_cad_occurrence_value_is_none|class _CadOccurrenceDescriptionInput|import Protocol/
   );
   assert.match(native.code, /_cad_entity_native_occurrence_snapshot/);
+  assert.doesNotMatch(
+    native.code,
+    /_cad_occurrence_value_is_none|class _CadOccurrenceDescriptionInput|import Protocol/
+  );
+  assert.match(typeCheckPrelude, /class _CadOccurrenceDescriptionInput/);
   const occurrenceFixture = `
 import sys, types
 adsk = types.ModuleType("adsk")
@@ -1645,9 +1651,13 @@ test("public cad-submit advances body, parameter, edge, occurrence, and componen
   assert.match(parameterExecution.code, /_cad_parameter_snapshot\(parameter\)/);
   assert.doesNotMatch(
     parameterExecution.code,
-    /_cad_entity_native_body_snapshot|_cad_entity_candidate_bodies|_cad_geometry|_entity_describe|CadContext|Occurrence|Profile/
+    /_cad_entity_native_body_snapshot|_cad_entity_candidate_bodies|_cad_geometry|_entity_describe|CadContext|Occurrence|Profile|metadata = snapshot\['metadata'\]/
   );
   assert.match(parameterNative.code, /_cad_entity_parameter_description/);
+  assert.doesNotMatch(
+    parameterNative.code,
+    /metadata = snapshot\['metadata'\]/
+  );
   const parameterResult = executePayload(
     parameterExecution.code,
     `
