@@ -115,13 +115,20 @@ const prepare = (data: JsonValue, requestId = "sheet-bends-offline") =>
     requestId,
   });
 
-const runPython = (code: string): Record<string, unknown> => {
+const runPython = (
+  code: string,
+  parameters: Readonly<Record<string, number>> = {}
+): Record<string, unknown> => {
   const result = spawnSync(
     process.env["REFERENCE_TEST_PYTHON"] ??
       process.env["FMCAD_PYTHON"] ??
       "python3",
     ["-I", "-S", "-B", "-c", pythonHarness],
-    { input: JSON.stringify({ code }), encoding: "utf8", timeout: 15_000 }
+    {
+      input: JSON.stringify({ code, parameters }),
+      encoding: "utf8",
+      timeout: 15_000,
+    }
   );
   assert.equal(result.error, undefined, result.error?.message);
   assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -210,11 +217,7 @@ test("sheet.bends selects and executes only the concrete recipe closure", async 
       "_sheet_recipe_flat_segment",
       "_sheet_recipe_length",
     ],
-    flat_only: [
-      "_sheet_recipe_expression",
-      "_sheet_recipe_flat_segment",
-      "_sheet_recipe_length",
-    ],
+    flat_only: ["_sheet_recipe_expression", "_sheet_recipe_length"],
     bend_only_k: [
       "_sheet_recipe_angle",
       "_sheet_recipe_bend_k",
@@ -270,6 +273,11 @@ test("sheet.bends selects and executes only the concrete recipe closure", async 
 });
 
 test("sheet.bends rejects nonpositive evaluated thickness before segment parsing", () => {
+  const detachedRuntime = createCadRuntime({
+    sourceRoot,
+    methods: [cadMethod],
+    detachTypeCheckSources: true,
+  });
   const cases: ReadonlyArray<{
     readonly name: string;
     readonly input: JsonValue;
@@ -307,17 +315,32 @@ test("sheet.bends rejects nonpositive evaluated thickness before segment parsing
   ];
 
   for (const { name, input, parameters } of cases) {
-    const prepared = prepare(
-      input,
-      `sheet-bends-negative-thickness-${name}`
-    );
+    const prepared = detachedRuntime.prepare({
+      operation: "sheet.bends",
+      data: input,
+      document,
+      requestId: `sheet-bends-negative-thickness-${name}`,
+    });
     const caller = prepared.request.code;
     const native = selectedNative(prepared);
     assert.match(caller, /if thickness <= 0:/);
     assert.match(native.code, /thickness <= 0/);
+    assert.doesNotMatch(caller, /\b(?:TYPE_CHECKING|Protocol)\b/);
+    assert.doesNotMatch(native.code, /\b(?:TYPE_CHECKING|Protocol)\b/);
     assert.ok(native.code.includes(JSON.stringify(caller)));
     runPythonFailure(native.code, /thickness must be positive/, parameters);
   }
+});
+
+test("sheet.bends preserves the indexed positive flat-length error", () => {
+  const prepared = prepare({
+    thickness: "1 mm",
+    segments: [{ type: "flat", length: "0 mm" }],
+  });
+  runPythonFailure(
+    selectedNative(prepared).code,
+    /flat segment 0 length must be positive/
+  );
 });
 
 test("sheet.bends detaches recipe typing sources from Caller and Native", async () => {
@@ -329,7 +352,14 @@ test("sheet.bends detaches recipe typing sources from Caller and Native", async 
   const typingOnlyDeclarations = [
     /class _SheetRecipeUnitsManager\b/,
     /from typing import Protocol as _sheet_recipe_Protocol\b/,
-    /from collections\.abc import Callable as _sheet_recipe_Callable\b/,
+  ];
+  const recipeCallableDeclaration =
+    /from collections\.abc import Callable as _sheet_recipe_Callable\b/;
+  const hostOnlyWireDeclarations = [
+    /\bTYPE_CHECKING\b/,
+    /\bProtocol\b/,
+    /\b_SheetBendsDocument\b/,
+    /\b_sheet_bends_typing\b/,
   ];
 
   for (const [name, oracleCase] of Object.entries(oracle.cases)) {
@@ -342,6 +372,42 @@ test("sheet.bends detaches recipe typing sources from Caller and Native", async 
     const caller = prepared.request.code;
     const native = selectedNative(prepared);
     const typeCheckPrelude = prepared.typeCheckPrelude;
+
+    assert.match(caller, /__swarm_document__/);
+    assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
+    assert.match(native.code, /_swarm_assert_target\(\)/);
+    assert.match(native.code, /__swarm_document__/);
+    assert.match(caller, /"status": "pass"/);
+    assert.match(caller, /"success": True/);
+    assert.doesNotMatch(
+      caller,
+      /result\.setdefault|result\["success"\] = result\["status"\]/
+    );
+    assert.ok(native.code.includes(JSON.stringify(caller)));
+    for (const declaration of hostOnlyWireDeclarations) {
+      assert.doesNotMatch(
+        caller,
+        declaration,
+        `${name}: Caller excludes host-only declarations`
+      );
+      assert.doesNotMatch(
+        native.code,
+        declaration,
+        `${name}: Native excludes host-only declarations`
+      );
+    }
+    if (name === "flat_only") {
+      for (const payload of [caller, native.code]) {
+        assert.doesNotMatch(payload, /_sheet_recipe_flat_segment/);
+        assert.doesNotMatch(payload, /segments: list\[dict\[str, object\]\]/);
+        assert.doesNotMatch(payload, /"index":/);
+      }
+    }
+    if (name === "bend_only_mixed") {
+      const indexAssignment =
+        'index = _sheet_recipe_cast(int, segment["index"])';
+      assert.equal(caller.split(indexAssignment).length - 1, 1);
+    }
 
     for (const declaration of typingOnlyDeclarations) {
       assert.doesNotMatch(caller, declaration, `${name}: Caller stays lean`);
@@ -359,6 +425,11 @@ test("sheet.bends detaches recipe typing sources from Caller and Native", async 
         declaration,
         `${name}: host keeps declarations`
       );
+    }
+    if (name === "flat_only") {
+      assert.doesNotMatch(typeCheckPrelude, recipeCallableDeclaration);
+    } else {
+      assert.match(typeCheckPrelude, recipeCallableDeclaration);
     }
 
     await checkAdmission(`${typeCheckPrelude}\n${caller}`);
@@ -465,7 +536,7 @@ test("recipe root plans distinguish flat-only, bend-only and mixed segments", ()
     roots(flat.input),
     {}
   );
-  assert.ok(flatRoots.includes("_sheet_recipe_flat_segment"));
+  assert.ok(!flatRoots.includes("_sheet_recipe_flat_segment"));
   assert.ok(!flatRoots.includes("_sheet_recipe_bend_segment"));
   assert.ok(!flatRoots.includes("_sheet_recipe_angle"));
   assert.ok(!flatRoots.includes("_sheet_recipe_bend_table"));
