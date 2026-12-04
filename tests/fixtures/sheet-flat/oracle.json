@@ -215,11 +215,32 @@
         "status": "pass",
         "success": true,
         "representation": "external",
+        "thickness": 0.1,
         "flatCenterline": [
           [0, 0, 0],
           [2, 0, 0],
           [2.392699081698724, 0, 0],
           [4.392699081698725, 0, 0]
+        ],
+        "flatMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [2, 0, 0],
+            "developedLength": null
+          },
+          {
+            "index": 1,
+            "type": "bend",
+            "position": [2.392699081698724, 0, 0],
+            "developedLength": 0.39269908169872414
+          },
+          {
+            "index": 2,
+            "type": "flat",
+            "position": [4.392699081698725, 0, 0],
+            "developedLength": null
+          }
         ],
         "formedCenterline": [
           [0, 0, 0],
@@ -244,7 +265,25 @@
         ],
         "totalDevelopedLength": 4.392699081698725,
         "developedEqualsFormedNeutral": true,
-        "scaled": false
+        "scaled": false,
+        "correspondence": [
+          {
+            "segment": 0,
+            "flatPosition": [2, 0, 0],
+            "developedLength": null
+          },
+          {
+            "segment": 1,
+            "flatPosition": [2.392699081698724, 0, 0],
+            "developedLength": 0.39269908169872414
+          },
+          {
+            "segment": 2,
+            "flatPosition": [4.392699081698725, 0, 0],
+            "developedLength": null
+          }
+        ],
+        "association": "external recipe; no native flat-pattern associativity"
       },
       "formed": {
         "formedCenterline": [
@@ -304,11 +343,32 @@
         "status": "pass",
         "success": true,
         "representation": "external",
+        "thickness": 0.1,
         "flatCenterline": [
           [0, 0, 0],
           [0.5, 0, 0],
           [0.6963495408493621, 0, 0],
           [1.396349540849362, 0, 0]
+        ],
+        "flatMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [0.5, 0, 0],
+            "developedLength": null
+          },
+          {
+            "index": 1,
+            "type": "bend",
+            "position": [0.6963495408493621, 0, 0],
+            "developedLength": 0.19634954084936207
+          },
+          {
+            "index": 2,
+            "type": "flat",
+            "position": [1.396349540849362, 0, 0],
+            "developedLength": null
+          }
         ],
         "formedCenterline": [
           [0, 0, 0],
@@ -333,7 +393,25 @@
         ],
         "totalDevelopedLength": 1.396349540849362,
         "developedEqualsFormedNeutral": true,
-        "scaled": false
+        "scaled": false,
+        "correspondence": [
+          {
+            "segment": 0,
+            "flatPosition": [0.5, 0, 0],
+            "developedLength": null
+          },
+          {
+            "segment": 1,
+            "flatPosition": [0.6963495408493621, 0, 0],
+            "developedLength": 0.19634954084936207
+          },
+          {
+            "segment": 2,
+            "flatPosition": [1.396349540849362, 0, 0],
+            "developedLength": null
+          }
+        ],
+        "association": "external recipe; no native flat-pattern associativity"
       },
       "formed": {
         "formedCenterline": [
@@ -371,6 +449,116 @@
           [1.396349540849362, 0, 0]
         ],
         "totalDevelopedLength": 1.396349540849362
+      }
+    },
+    "mixed_k_and_allowance": {
+      "input": {
+        "schemaVersion": 1,
+        "thickness": "1 mm",
+        "segments": [
+          { "type": "flat", "length": "20 mm" },
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "90 deg",
+            "axis": "y",
+            "K": 0.5
+          },
+          {
+            "type": "bend",
+            "radius": "1 mm",
+            "angle": "-1 rad",
+            "axis": "x",
+            "allowance": "1.5 mm"
+          }
+        ]
+      },
+      "flat": {
+        "status": "pass",
+        "success": true,
+        "representation": "external",
+        "thickness": 0.1,
+        "flatCenterline": [
+          [0, 0, 0],
+          [2, 0, 0],
+          [2.392699081698724, 0, 0],
+          [2.542699081698724, 0, 0]
+        ],
+        "flatMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [2, 0, 0],
+            "developedLength": null
+          },
+          {
+            "index": 1,
+            "type": "bend",
+            "position": [2.392699081698724, 0, 0],
+            "developedLength": 0.39269908169872414
+          },
+          {
+            "index": 2,
+            "type": "bend",
+            "position": [2.542699081698724, 0, 0],
+            "developedLength": 0.15000000000000002
+          }
+        ],
+        "formedCenterline": [
+          [0, 0, 0],
+          [2, 0, 0],
+          [2.25, 0, -0.24999999999999997],
+          [2.25, 0.06895465411977905, -0.12377935227881548]
+        ],
+        "bendTable": [
+          {
+            "index": 1,
+            "type": "bend",
+            "radius": 0.2,
+            "angle": 1.5707963267948966,
+            "angleDeg": 90,
+            "axis": "y",
+            "K": 0.5,
+            "allowance": 0.39269908169872414,
+            "neutralRadius": 0.25,
+            "developedLength": 0.39269908169872414,
+            "direction": "up"
+          },
+          {
+            "index": 2,
+            "type": "bend",
+            "radius": 0.1,
+            "angle": -1,
+            "angleDeg": -57.29577951308232,
+            "axis": "x",
+            "K": null,
+            "allowance": 0.15000000000000002,
+            "neutralRadius": 0.15000000000000002,
+            "developedLength": 0.15000000000000002,
+            "direction": "down"
+          }
+        ],
+        "totalDevelopedLength": 2.542699081698724,
+        "developedEqualsFormedNeutral": true,
+        "scaled": false,
+        "correspondence": [
+          {
+            "segment": 0,
+            "flatPosition": [2, 0, 0],
+            "developedLength": null
+          },
+          {
+            "segment": 1,
+            "flatPosition": [2.392699081698724, 0, 0],
+            "developedLength": 0.39269908169872414
+          },
+          {
+            "segment": 2,
+            "flatPosition": [2.542699081698724, 0, 0],
+            "developedLength": 0.15000000000000002
+          }
+        ],
+        "association": "external recipe; no native flat-pattern associativity"
       }
     },
     "invalid": [
@@ -479,7 +667,13 @@
           "schemaVersion": 1,
           "thickness": "1 mm",
           "segments": [
-            { "type": "bend", "radius": "2 mm", "angle": "90 deg", "axis": "x", "K": 0.5 }
+            {
+              "type": "bend",
+              "radius": "2 mm",
+              "angle": "90 deg",
+              "axis": "x",
+              "K": 0.5
+            }
           ]
         },
         "errorType": "ValueError",
