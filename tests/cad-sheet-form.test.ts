@@ -55,6 +55,11 @@ const document: DocumentPin = {
   creationId: "sheet-form-target",
 };
 const runtime = createCadRuntime({ sourceRoot, methods: [cadMethod] });
+const detachedRuntime = createCadRuntime({
+  sourceRoot,
+  methods: [cadMethod],
+  detachTypeCheckSources: true,
+});
 
 const prepare = (data: JsonValue) =>
   runtime.prepare({
@@ -62,6 +67,14 @@ const prepare = (data: JsonValue) =>
     data,
     document,
     requestId: "sheet-form-offline",
+  });
+
+const prepareDetached = (data: JsonValue) =>
+  detachedRuntime.prepare({
+    operation: "sheet.form",
+    data,
+    document,
+    requestId: "sheet-form-detached-offline",
   });
 
 const pythonHarness = String.raw`
@@ -508,5 +521,41 @@ test("sheet.form legal and blocked caller/Native payloads pass strict Python adm
     );
     await checkAdmission(prepared.request.code);
     await checkAdmission(native.code);
+  }
+});
+
+test("detached sheet.form caller and Native payload keep typing declarations host-only", async () => {
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve(sourceRoot, "runtime/python/typing"),
+  });
+  for (const input of [
+    ...oracle.legalCases.map((oracleCase) => oracleCase.input),
+    mixedRecipe.cases.mixed.input,
+    oracle.blockedCase.input,
+  ]) {
+    const prepared = prepareDetached(input);
+    const caller = prepared.request.code;
+    const typeCheckPrelude = prepared.typeCheckPrelude;
+    if (input !== oracle.blockedCase.input) {
+      assert.ok(typeCheckPrelude);
+      assert.match(typeCheckPrelude, /class _SheetRecipeUnitsManager/);
+      assert.match(typeCheckPrelude, /Protocol/);
+    }
+
+    const native = preparePinnedPython(
+      caller,
+      prepared.request.document,
+      prepared.request.resultMode,
+      true,
+      undefined,
+      [],
+      typeCheckPrelude
+    );
+    const typingOnlyDeclarations =
+      /class _SheetRecipeUnitsManager|class _CadProducts\b|from typing import (?:TYPE_CHECKING|Protocol)|from collections\.abc import Callable/;
+    assert.doesNotMatch(caller, typingOnlyDeclarations);
+    assert.doesNotMatch(native.code, typingOnlyDeclarations);
+    assert.equal(inspectNativeCaller(native.code), caller);
+    await admission.check(admission.prepare(native.admissionCode));
   }
 });
