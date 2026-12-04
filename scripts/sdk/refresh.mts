@@ -15,7 +15,7 @@ export const modules = [
   "volume.py",
 ] as const;
 export const generator = "fmcad-annotated-copy-v2";
-export const overlay = "point3d-joint-contracts-v2";
+export const overlay = "point3d-joint-document-design-contracts-v3";
 export const authorization =
   "user-authorized-2026-10-24; Autodesk rights unverified; not legal clearance";
 export const overlayClaims = [
@@ -41,6 +41,30 @@ export const overlayClaims = [
       "The pinned signature annotates AsBuiltJoints.createInput.geometry as JointGeometry, while its docstring and Autodesk's method documentation say rigid joints require null geometry.",
     correction: "Annotate the geometry parameter as JointGeometry | None.",
   },
+  {
+    id: "document-types-literals",
+    upstreamPath: `${prefix}core.py`,
+    documentation: [
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_DocumentTypes.htm",
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_Documents_add.htm",
+    ],
+    facts:
+      "The pinned core.py declares only FusionDesignDocumentType = 0 and annotates Documents.add.documentType as DocumentTypes; Autodesk documents that same closed value and parameter contract.",
+    correction:
+      "Annotate the named constant as Literal[0] and Documents.add.documentType as the closed DocumentType = Literal[0].",
+  },
+  {
+    id: "design-types-literals",
+    upstreamPath: `${prefix}fusion.py`,
+    documentation: [
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_DesignTypes.htm",
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_Design_designType.htm",
+    ],
+    facts:
+      "The pinned fusion.py declares DirectDesignType = 0 and ParametricDesignType = 1; both designType property accessors annotate DesignTypes, matching Autodesk's documented closed values and read/write property.",
+    correction:
+      "Annotate each named constant with its exact literal and use DesignType = Literal[0, 1] consistently for the designType getter and setter.",
+  },
 ] as const;
 export const overlayCorrections = {
   version: overlay,
@@ -65,6 +89,18 @@ export const overlayCorrections = {
       sourceParameterType: "JointGeometry",
       correctedParameterType: "JointGeometry | None",
       matches: 1,
+    },
+    {
+      id: "document-types-literals",
+      values: [0],
+      parameterType: "Literal[0]",
+      documentsAddSignatures: 1,
+    },
+    {
+      id: "design-types-literals",
+      values: [0, 1],
+      propertyType: "Literal[0, 1]",
+      getterAndSetterType: "DesignType",
     },
   ],
 } as const;
@@ -185,10 +221,21 @@ const replaceOnce = (
   return source.replace(before, after);
 };
 const applyCoreOverlay = (source: string): string => {
-  const start = source.indexOf("class Point3D(Base):");
-  const end = source.indexOf("\nclass ", start + 1);
+  if (
+    source.includes("from typing import Literal") ||
+    source.includes("DocumentType = Literal")
+  )
+    throw new Error("Overlay conflict: DocumentTypes overlay already applied");
+  const updated = replaceOnce(
+    source,
+    "from collections.abc import Iterator\n",
+    "from collections.abc import Iterator\nfrom typing import Literal\n",
+    "DocumentTypes Literal import"
+  );
+  const start = updated.indexOf("class Point3D(Base):");
+  const end = updated.indexOf("\nclass ", start + 1);
   if (start < 0) throw new Error("Overlay conflict: missing Point3D");
-  const section = source.slice(start, end < 0 ? undefined : end);
+  const section = updated.slice(start, end < 0 ? undefined : end);
   const signature =
     "def create(x: float = 0.0, y: float = 0.0, z: float = 0.0) -> Point3D:";
   if (
@@ -198,13 +245,50 @@ const applyCoreOverlay = (source: string): string => {
     )
   )
     throw new Error("Overlay conflict: review Point3D.create");
-  const updated = replaceOnce(
+  const pointSectionUpdated = replaceOnce(
     section,
     signature,
     signature.replace("-> Point3D:", "-> Point3D | None:"),
     "Point3D.create"
   );
-  return source.slice(0, start) + updated + (end < 0 ? "" : source.slice(end));
+  const pointUpdated =
+    updated.slice(0, start) +
+    pointSectionUpdated +
+    (end < 0 ? "" : updated.slice(end));
+  let documentUpdated = replaceOnce(
+    pointUpdated,
+    "class DocumentTypes():",
+    "DocumentType = Literal[0]\n\nclass DocumentTypes():",
+    "DocumentTypes literal alias"
+  );
+  const enumStart = documentUpdated.indexOf("class DocumentTypes():");
+  const enumEnd = documentUpdated.indexOf("\nclass ", enumStart + 1);
+  if (enumStart < 0 || enumEnd < 0)
+    throw new Error("Overlay conflict: missing DocumentTypes enum");
+  let enumBlock = documentUpdated.slice(enumStart, enumEnd);
+  enumBlock = replaceOnce(
+    enumBlock,
+    "    FusionDesignDocumentType = 0",
+    "    FusionDesignDocumentType: Literal[0] = 0",
+    "DocumentTypes.FusionDesignDocumentType"
+  );
+  documentUpdated =
+    documentUpdated.slice(0, enumStart) +
+    enumBlock +
+    documentUpdated.slice(enumEnd);
+  documentUpdated = replaceOnce(
+    documentUpdated,
+    "def add(self, documentType: DocumentTypes, visible: bool = True, options: NamedValues = None) -> Document:",
+    "def add(self, documentType: DocumentType, visible: bool = True, options: NamedValues = None) -> Document:",
+    "Documents.add.documentType"
+  );
+  if (
+    !documentUpdated.includes(
+      "documentType : A value from the DocumentTypes enum that specifies the type of document to create."
+    )
+  )
+    throw new Error("Overlay conflict: review Documents.add documentation");
+  return documentUpdated;
 };
 const applyFusionOverlay = (source: string): string => {
   if (
@@ -270,6 +354,49 @@ const applyFusionOverlay = (source: string): string => {
     )
   )
     throw new Error("Overlay conflict: review AsBuiltJoints.createInput docs");
+  updated = replaceOnce(
+    updated,
+    "class DesignTypes():",
+    "DesignType = Literal[0, 1]\n\nclass DesignTypes():",
+    "DesignTypes literal alias"
+  );
+  const designTypesStart = updated.indexOf("class DesignTypes():");
+  const designTypesEnd = updated.indexOf("\nclass ", designTypesStart + 1);
+  if (designTypesStart < 0 || designTypesEnd < 0)
+    throw new Error("Overlay conflict: missing DesignTypes enum");
+  let designTypesBlock = updated.slice(designTypesStart, designTypesEnd);
+  for (const [name, value] of [
+    ["DirectDesignType", 0],
+    ["ParametricDesignType", 1],
+  ] as const)
+    designTypesBlock = replaceOnce(
+      designTypesBlock,
+      `    ${name} = ${value}`,
+      `    ${name}: Literal[${value}] = ${value}`,
+      `DesignTypes.${name}`
+    );
+  updated =
+    updated.slice(0, designTypesStart) +
+    designTypesBlock +
+    updated.slice(designTypesEnd);
+  updated = replaceOnce(
+    updated,
+    "def designType(self) -> DesignTypes:",
+    "def designType(self) -> DesignType:",
+    "Design.designType getter"
+  );
+  updated = replaceOnce(
+    updated,
+    "def designType(self, value: DesignTypes):",
+    "def designType(self, value: DesignType):",
+    "Design.designType setter"
+  );
+  if (
+    !updated.includes(
+      "Gets and sets the current design type (DirectDesignType or ParametricDesignType)"
+    )
+  )
+    throw new Error("Overlay conflict: review Design.designType documentation");
   return updated;
 };
 const regular = async (file: string): Promise<Buffer> => {
@@ -302,10 +429,17 @@ export const verifyCache = async (
     throw new Error("Cache manifest hash mismatch");
   const value = json(raw);
   const source = object(value["source"]);
+  const coreSource = object(source[`${prefix}core.py`]);
   const fusionSource = object(source[`${prefix}fusion.py`]);
   const overlayEvidence = {
     digest: overlayEvidenceHash,
     claims: overlayClaims,
+    upstreamCore: {
+      path: `${prefix}core.py`,
+      sha256: coreSource["sha256"],
+      gitBlob: coreSource["gitBlob"],
+      bytes: coreSource["bytes"],
+    },
     upstreamFusion: {
       path: `${prefix}fusion.py`,
       sha256: fusionSource["sha256"],
@@ -324,6 +458,11 @@ export const verifyCache = async (
     typeof value["commit"] !== "string" ||
     !/^[a-f0-9]{40}$/.test(value["commit"]) ||
     JSON.stringify(value["license"]) !== JSON.stringify(expected) ||
+    typeof coreSource["sha256"] !== "string" ||
+    !/^[a-f0-9]{64}$/.test(coreSource["sha256"]) ||
+    typeof coreSource["gitBlob"] !== "string" ||
+    !/^[a-f0-9]{40}$/.test(coreSource["gitBlob"]) ||
+    !Number.isSafeInteger(coreSource["bytes"]) ||
     typeof fusionSource["sha256"] !== "string" ||
     !/^[a-f0-9]{64}$/.test(fusionSource["sha256"]) ||
     typeof fusionSource["gitBlob"] !== "string" ||
@@ -472,7 +611,7 @@ export const refresh = async (
   outputs["LICENSE.upstream"] = get("LICENSE");
   outputs["README.upstream.md"] = get("README.md");
   outputs["NOTICES.md"] = Buffer.from(
-    `# Autodesk Fusion API definitions\n\nSource: https://github.com/${repository}/tree/${head}\nAPI label: ${release} (not installed-version compatibility).\n\nOfficial Autodesk-origin annotated editor definitions; not SDK implementations.\nRetained upstream LICENSE and README govern third-party material; fmcad's MIT license does not relicense it. Observed terms include CC BY-NC-SA 3.0 and appended Patrick Rainsberry MIT text of unresolved scope.\n\nDistribution decision: ${authorization}.\nNo Autodesk grant or legal clearance is asserted.\n\nModification: Point3D.create return annotated nullable per its upstream documentation. JointDirections values and setter arguments use documented integer literals; rigid AsBuiltJoints.createInput geometry is nullable per Autodesk documentation. The manifest separates upstream source hashes from the correction hash and records supporting documentation URLs. No live SDK probe is included. sim.py has no API declarations and is not complete simulation coverage. Never import these files for SDK execution.\n`
+    `# Autodesk Fusion API definitions\n\nSource: https://github.com/${repository}/tree/${head}\nAPI label: ${release} (not installed-version compatibility).\n\nOfficial Autodesk-origin annotated editor definitions; not SDK implementations.\nRetained upstream LICENSE and README govern third-party material; fmcad's MIT license does not relicense it. Observed terms include CC BY-NC-SA 3.0 and appended Patrick Rainsberry MIT text of unresolved scope.\n\nDistribution decision: ${authorization}.\nNo Autodesk grant or legal clearance is asserted.\n\nModification: Point3D.create return annotated nullable per its upstream documentation. JointDirections values and setter arguments use documented integer literals; rigid AsBuiltJoints.createInput geometry is nullable per Autodesk documentation. DocumentTypes and DesignTypes use closed integer Literal types matching their named constants, and Documents.add/designType accessor signatures accept those exact sets. The manifest separates upstream source hashes from the correction hash and records supporting documentation URLs. Runtime behavior is not implied by the annotated definitions. sim.py has no API declarations and is not complete simulation coverage. Never import these files for SDK execution.\n`
   );
   const manifest: Manifest = {
     schema: 2,
@@ -494,6 +633,10 @@ export const refresh = async (
     overlayEvidence: {
       digest: overlayEvidenceHash,
       claims: overlayClaims,
+      upstreamCore: {
+        path: `${prefix}core.py`,
+        ...hashes[`${prefix}core.py`]!,
+      },
       upstreamFusion: {
         path: `${prefix}fusion.py`,
         ...hashes[`${prefix}fusion.py`]!,
@@ -503,6 +646,7 @@ export const refresh = async (
       "sim.py contains no declarations",
       "API release label is not installed Fusion compatibility",
       "JointDirections Python runtime representation was not probed; integer literals are based on the pinned definition and Autodesk documentation",
+      "DocumentTypes and DesignTypes runtime representations were not probed; integer literals are based on the pinned definition and Autodesk documentation",
     ],
   };
   const serialized = Buffer.from(JSON.stringify(manifest, null, 2) + "\n");
