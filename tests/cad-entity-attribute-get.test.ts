@@ -191,7 +191,7 @@ test("registered method compiles its pinned projected basic-reference payload", 
     /_CadQueryContext|_cad_entity_context\(|_entity_resolve_reference|entity_attribute_set|fmcad\.adapters/
   );
   assert.match(prepared.request.code, /def _cad_basic_reference_resolver\(/);
-  assert.match(prepared.request.code, /def _cad_basic_reference_data\(/);
+  assert.doesNotMatch(prepared.request.code, /\b_cad_basic_reference_data\b/);
   assert.match(prepared.request.code, /def _cad_basic_reference_ref_root\(/);
   assert.match(prepared.request.code, /def _cad_basic_reference_root\(/);
   assert.match(
@@ -229,7 +229,7 @@ test("registered method compiles its pinned projected basic-reference payload", 
   );
   assert.doesNotMatch(native.code, /TYPE_CHECKING|itemsByGroup\(/);
   assert.match(native.code, /def _cad_basic_reference_resolver\(/);
-  assert.match(native.code, /def _cad_basic_reference_data\(/);
+  assert.doesNotMatch(native.code, /\b_cad_basic_reference_data\b/);
   assert.match(native.code, /def _cad_basic_reference_ref_root\(/);
   assert.match(native.code, /def _cad_basic_reference_root\(/);
   assert.doesNotMatch(
