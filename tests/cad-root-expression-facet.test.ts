@@ -47,7 +47,7 @@ const createWrapper = (
         `                                  ${method}_expression: object,`
     ),
     `                                  ) -> 'tuple[${[...methods.map(() => "float"), "JsonRecord"].join(", ")}]':`,
-    `    runtime_ctx = _CadQueryContext(doc, design, _cad_basic_reference_resolver, _cad_basic_reference_ref_root)`,
+    `    runtime_ctx = _CadQueryContext(doc, design, _cad_basic_reference_ref_root)`,
     '    ctx: "CadRootExpressionContext" = runtime_ctx',
     "    ctx.assert_identity()",
     "    entity = _cad_basic_reference_resolver(runtime_ctx, {'name': 'root'}, None)",
@@ -300,10 +300,10 @@ const assertMinimalRootExpressionPayload = (
     "_CadQueryContext",
     "_cad_basic_reference_root",
     "_cad_basic_reference_ref_root",
-    "_cad_basic_reference_data",
     "_cad_basic_reference_resolver",
     "_cad_root_expression_probe",
   ]);
+  assert.doesNotMatch(payload, /def _cad_basic_reference_data\(/);
   assert.deepEqual(classMethods(payload, "CadContext"), [
     "__init__",
     "assert_identity",
