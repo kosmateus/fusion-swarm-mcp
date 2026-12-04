@@ -636,10 +636,13 @@ test("public entity.attribute.get submits, advances, and cancels its own alias o
       executionRequest.requestId,
       cadObservedChildRequestId({ clientId, requestId: rootId }, 1)
     );
-    assert.match(executionRequest.code, /def _attr_get_named\(/);
     assert.match(
       executionRequest.code,
-      /result = _attr_get_named\(ctx, _attr_operation_data\(data\)\)/
+      /def entity_attribute_get_body_named\(/
+    );
+    assert.match(
+      executionRequest.code,
+      /result = entity_attribute_get_body_named\(ctx, "Body", "coverage", "source"\)/
     );
     assert.match(
       executionRequest.code,
@@ -649,7 +652,7 @@ test("public entity.attribute.get submits, advances, and cancels its own alias o
     assert.equal(executionRequest.code.split(aliasGuard).length - 1, 2);
     assert.doesNotMatch(
       executionRequest.code,
-      /class _CadQueryContext|def _entity_query\(|def entity_attribute_get\(|def _attr_get_group\(|itemsByGroup\(|entity_attribute_set/
+      /class _CadQueryContext|def _entity_query\(|def entity_attribute_get\(|def _attr_operation_data\(|def _attr_get_result\(|def _attr_get_named\(|def _attr_get_group\(|def itemsByGroup\(|entity_attribute_set/
     );
 
     f.broker.setSucceeded(clientId, executionRequest.requestId, {

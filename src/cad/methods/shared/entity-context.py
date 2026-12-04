@@ -949,7 +949,11 @@ class _CadDocumentContext:
 class _CadRootBodyContext(_CadDocumentContext):
     """Minimal identity/reference facade for a root-scoped body query."""
 
-    def ref(self, entity: 'adsk.fusion.BRepBody') -> 'dict[str, object]':
+    def ref(
+            self, entity: 'adsk.fusion.BRepBody | adsk.fusion.Component'
+            ) -> 'dict[str, object]':
+        if entity == self.root:
+            return {'kind': 'component', 'name': 'root'}
         return {
             'token': entity.entityToken,
             'kind': 'body',
