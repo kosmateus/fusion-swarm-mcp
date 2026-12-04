@@ -1,6 +1,11 @@
-import type { BrokerPort, JobView, JsonValue } from "../contracts";
 import { createHash } from "node:crypto";
-import type { CadOperationInput, PreparedCadOperation } from "./types";
+import type {
+  BrokerPort,
+  ExecuteRequest,
+  JobView,
+  JsonValue,
+} from "../contracts";
+import type { CadOperationInput } from "./operation-input";
 import type { CadObservedBuildFence } from "./observed-build";
 
 /** Immutable records: an interrupted claim is deliberately not a retry permit. */
@@ -18,14 +23,21 @@ export interface CadObservedRoot {
 
 export interface CadObservedStep {
   readonly kind: "observe" | "execute";
-  readonly prepared: Pick<PreparedCadOperation, "request" | "sourceHash">;
+  readonly prepared: {
+    readonly request: ExecuteRequest;
+    readonly sourceHash: string;
+  };
 }
 
 export type CadObservedAdvance =
   | { readonly state: "pending"; readonly job: JobView }
   | { readonly state: "observed"; readonly job: JobView }
   | { readonly state: "finished"; readonly job: JobView }
-  | { readonly state: "needs_reconciliation"; readonly requestId: string };
+  | {
+      readonly state: "needs_reconciliation";
+      readonly requestId: string;
+      readonly sourceHash: string;
+    };
 
 export interface CadObservedPlanner extends Pick<
   CadObservedBuildFence,
@@ -107,7 +119,7 @@ const checkJob = (
  */
 export const advanceObservedCad = async (
   journal: CadObservationJournal,
-  broker: BrokerPort,
+  broker: Pick<BrokerPort, "submit" | "get">,
   planner: CadObservedPlanner,
   supplied: CadObservedRoot
 ): Promise<CadObservedAdvance> => {
@@ -191,7 +203,11 @@ export const advanceObservedCad = async (
           broker.submit(root.clientId, prepared.request)
         );
       } catch {
-        return { state: "needs_reconciliation", requestId: childId };
+        return {
+          state: "needs_reconciliation",
+          requestId: childId,
+          sourceHash: prepared.sourceHash,
+        };
       }
       checkJob(job, prepared);
       const receipt: JsonValue = [job.id, job.requestId, job.sourceHash];
@@ -201,12 +217,20 @@ export const advanceObservedCad = async (
     }
     const receipt = await journal.read(`${key}/receipt`);
     if (receipt === undefined)
-      return { state: "needs_reconciliation", requestId: childId };
+      return {
+        state: "needs_reconciliation",
+        requestId: childId,
+        sourceHash: prepared.sourceHash,
+      };
     // Errors propagate. In particular NOT_FOUND is not a submit permission.
     const job = await broker.get(root.clientId, childId);
     checkJob(job, prepared, receipt);
     if (job.state === "needs_reconciliation")
-      return { state: "needs_reconciliation", requestId: childId };
+      return {
+        state: "needs_reconciliation",
+        requestId: childId,
+        sourceHash: prepared.sourceHash,
+      };
     if (job.state !== "succeeded" || step.kind === "execute")
       return {
         state:
