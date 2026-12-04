@@ -3,7 +3,9 @@ import { lstat, readFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export const sdkDefinitionsSnapshot =
-  "83dc3697aa61a47ada93c323e2f719c7be3d72091938415f666089a96b159179";
+  "30d2025944316c578283b2c04db83cca8e1e5dcb4c8f7f010a9e9b7340dcfaf6";
+const sdkCorrectionHash =
+  "baf9590e5ec9d29a40b787f848d83d529948de8b652dafd562ced05abf0155a5";
 
 export const checkerHash = (value: string | Uint8Array): string =>
   createHash("sha256").update(value).digest("hex");
@@ -40,10 +42,11 @@ export const stageCheckerDefinitions = async (
     throw new Error("Definitions manifest hash mismatch");
   const manifest = checkerObject(JSON.parse(raw.toString()) as unknown);
   if (
-    manifest["schema"] !== 1 ||
+    manifest["schema"] !== 2 ||
     manifest["repository"] !== "AutodeskFusion360/FusionAPIReference" ||
-    manifest["generator"] !== "fmcad-annotated-copy-v1" ||
-    manifest["overlay"] !== "point3d-nullable-v1" ||
+    manifest["generator"] !== "fmcad-annotated-copy-v2" ||
+    manifest["overlay"] !== "point3d-joint-contracts-v2" ||
+    manifest["correctionHash"] !== sdkCorrectionHash ||
     manifest["authorization"] !==
       "user-authorized-2026-10-24; Autodesk rights unverified; not legal clearance" ||
     typeof manifest["commit"] !== "string" ||
