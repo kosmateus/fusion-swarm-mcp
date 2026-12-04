@@ -441,10 +441,28 @@ test("observed BODY alias absence prepares the qualified minimal payload", async
   assert.ok(typeCheckPrelude);
   assert.equal(
     sha256(typeCheckPrelude),
-    "afb8f468aa5a74ee2d182b4cd93decd3077d2982bfd36aa5cf7b28276d76b9ce"
+    "02e8c5b044203339dec020e5643e41ffb58ac52a5d79e206642962269565c518"
   );
-  assert.match(typeCheckPrelude, /class _AttributeCollection\(Protocol\)/);
+  assert.match(typeCheckPrelude, /class _AttributeCollection\(_CAD_PROTOCOL\)/);
   assert.match(typeCheckPrelude, /class _CadProducts\(_CAD_PROTOCOL\)/);
+  const protocolImports = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      [
+        "import ast, json, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        "aliases = [alias.asname or alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module == 'typing' for alias in node.names if alias.name == 'Protocol']",
+        "print(json.dumps(aliases))",
+      ].join("\n"),
+    ],
+    { encoding: "utf8", input: typeCheckPrelude }
+  );
+  assert.equal(protocolImports.status, 0, protocolImports.stderr);
+  assert.deepEqual(JSON.parse(protocolImports.stdout), ["_CAD_PROTOCOL"]);
   assert.doesNotMatch(typeCheckPrelude, /__swarm_document__|_CadPinDocument/);
   assert.equal(
     (typeCheckPrelude.match(/from collections\.abc import Callable/g) ?? [])
@@ -508,7 +526,10 @@ test("observed BODY alias absence prepares the qualified minimal payload", async
   );
   assert.match(native.code, /"__swarm_document__": _swarm_document/);
   assert.match(native.code, /_swarm_assert_target\(\)/);
-  assert.match(native.admissionCode, /class _AttributeCollection\(Protocol\)/);
+  assert.match(
+    native.admissionCode,
+    /class _AttributeCollection\(_CAD_PROTOCOL\)/
+  );
   assert.equal(
     (native.admissionCode.match(/from collections\.abc import Callable/g) ?? [])
       .length,

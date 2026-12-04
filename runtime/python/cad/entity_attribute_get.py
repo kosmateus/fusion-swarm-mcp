@@ -1,9 +1,9 @@
 """Read namespaced attributes from one explicitly resolved Fusion entity."""
 
-from typing import Protocol, cast
+from typing import Protocol as _CAD_PROTOCOL, cast
 
 
-class _AttributeCollection(Protocol):
+class _AttributeCollection(_CAD_PROTOCOL):
     def itemByName(
         self, groupName: str, name: str, /
     ) -> "adsk.core.Attribute | None": ...
