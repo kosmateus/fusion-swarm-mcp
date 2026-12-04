@@ -314,9 +314,13 @@ const actualComponentContract = (
 
 const auditProjectedContextConstructor = (
   code: string,
-  expectsReferenceContext: boolean,
+  kind: string | null,
   id: string
 ): void => {
+  const expectsReferenceContext = kind !== "component";
+  const requiresComponentLocal =
+    kind !== "component" &&
+    (kind === null || !["occurrence", "parameter"].includes(kind));
   const script = [
     "import ast, json, sys",
     "tree = ast.parse(sys.stdin.read())",
@@ -335,6 +339,21 @@ const auditProjectedContextConstructor = (
     "    attrs = {node.attr for node in ast.walk(context) if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == 'self'}",
     "    assert not attrs.intersection({'basic_reference_aliases', '_profile_selections', 'component', 'occurrence'}), sorted(attrs)",
     "    assert not {'resolve', '_scope', 'record_profile_selection'}.intersection(methods), sorted(methods)",
+    "assigned = set()",
+    "for node in tree.body:",
+    "    if isinstance(node, ast.Assign):",
+    "        targets = node.targets",
+    "    elif isinstance(node, ast.AnnAssign):",
+    "        targets = [node.target]",
+    "    else:",
+    "        continue",
+    "    for target in targets:",
+    "        assigned.update(child.id for child in ast.walk(target) if isinstance(child, ast.Name))",
+    "assert 'data' not in assigned, sorted(assigned)",
+    "assert 'occurrence' not in assigned, sorted(assigned)",
+    "assert ('component' in assigned) is " +
+      (requiresComponentLocal ? "True" : "False") +
+      ", sorted(assigned)",
     "print(json.dumps({'methods': sorted(methods) if context else [], 'constructorArgs': args if context else []}))",
   ].join("\n");
   const result = spawnSync(python, ["-I", "-S", "-c", script], {
@@ -768,7 +787,7 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
     const data = request.data as Record<string, unknown>;
     auditProjectedContextConstructor(
       prepared.request.code,
-      data["kind"] !== "component",
+      typeof data["kind"] === "string" ? data["kind"] : null,
       template.id
     );
     let fixtureReadbackStatus: string | null = null;

@@ -1512,7 +1512,11 @@ const generalWrapper = (
     ...documentPlan.selectionLines({ pin }),
     'doc = _cad_document_cast("adsk.core.Document", doc)',
     "design = _cad_document_design(doc)",
-    `data = _cad_cast("JsonObject", json.loads(${JSON.stringify(JSON.stringify(input.data))}))`,
+    ...(general.hasScope
+      ? [
+          `data = _cad_cast("JsonObject", json.loads(${JSON.stringify(JSON.stringify(input.data))}))`,
+        ]
+      : []),
   ];
 
   if (general.hasScope) {
@@ -1586,7 +1590,8 @@ const generalWrapper = (
   );
   if (general.hasScope)
     lines.push("component, occurrence = _cad_entity_list_scope(ctx, data)");
-  else lines.push("component, occurrence = ctx.root, None");
+  else if (general.kind !== "occurrence" && general.kind !== "parameter")
+    lines.push("component = ctx.root");
 
   const groups: readonly (readonly [string, string])[] =
     general.kind === null
