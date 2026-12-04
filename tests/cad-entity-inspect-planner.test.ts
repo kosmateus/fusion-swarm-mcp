@@ -1480,6 +1480,8 @@ test("public cad-submit advances body, parameter, edge, occurrence, and componen
         case "status":
         case "control":
           throw new Error("Unexpected broker control request.");
+        default:
+          throw new Error(`Unexpected broker method: ${message.method}`);
       }
     },
     { assertOwner: () => {} }
