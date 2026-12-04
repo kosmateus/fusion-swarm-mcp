@@ -64,6 +64,10 @@ test("prepared parameter description reuses the canonical snapshot and passes ad
     },
   });
   const callerCode = prepared.request.code;
+  assert.deepEqual(callerCode.match(/^from typing import cast as .+$/gm), [
+    "from typing import cast as _cad_document_cast",
+  ]);
+  assert.match(callerCode, /^_cad_cast = _cad_document_cast$/m);
   const native = preparePinnedPython(
     callerCode,
     prepared.request.document,
@@ -73,6 +77,11 @@ test("prepared parameter description reuses the canonical snapshot and passes ad
     [],
     prepared.typeCheckPrelude
   );
+  assert.equal(
+    native.code.includes("from typing import cast as _cad_cast"),
+    false
+  );
+  assert.equal(native.code.includes("_cad_cast = _cad_document_cast"), true);
   assert.match(callerCode, /def _cad_entity_parameter_description\(/);
   assert.match(callerCode, /_cad_parameter_snapshot\(parameter\)/);
   assert.ok(native.code.includes(JSON.stringify(callerCode)));
