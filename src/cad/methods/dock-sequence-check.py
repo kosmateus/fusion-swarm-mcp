@@ -11,19 +11,30 @@ def _dock_sequence_explicit_disconnect(
     return _cad_cast("Sequence[JsonObject]", data["disconnect"])
 
 
-def _dock_sequence_mm(ctx: "CadContext", expression: object) -> float:
+def _dock_sequence_mm(
+    ctx: "CadRootExpressionContext", expression: object
+) -> float:
     return ctx.length(expression) * 10.0
 
 
 def _dock_sequence_contract(
-    ctx: "CadContext", result: "JsonRecord", status: str
+    ctx: "CadRootExpressionContext", result: "JsonRecord", status: str
 ) -> "JsonRecord":
     identity: JsonRecord | None = None
-    if hasattr(ctx, "doc") and getattr(ctx.doc, "name", None) is not None:
+    cad_context = _cad_cast("CadContext", ctx)
+    if (
+        hasattr(cad_context, "doc")
+        and getattr(cad_context.doc, "name", None) is not None
+    ):
         identity = {
-            "creationId": getattr(ctx.doc, "creationId", None),
-            "name": ctx.doc.name,
+            "creationId": getattr(cad_context.doc, "creationId", None),
+            "name": cad_context.doc.name,
         }
+    component: JsonValue = None
+    try:
+        component = _cad_cast("JsonValue", ctx.ref(cad_context.root))
+    except Exception:
+        component = None
     return dict(
         schemaVersion=1,
         operation="dock.sequence-check",
@@ -31,10 +42,7 @@ def _dock_sequence_contract(
         success=status == "pass",
         documentIdentity=identity,
         units={"length": "mm", "angle": "rad", "volume": "mm^3", "ratio": "1"},
-        frame={
-            "space": "component",
-            "component": {"kind": "component", "name": "root"},
-        },
+        frame={"space": "component", "component": component},
         associativity="snapshot",
         warnings=[],
         method="GM15 seal geometry and seal-sequence resolution",
@@ -51,12 +59,13 @@ def _dock_sequence_contract(
 
 
 def _dock_sequence_check(
-    ctx: "CadContext",
-    data: "JsonObject",
+    ctx: "CadRootExpressionContext",
+    data: object,
     disconnect_factory: "Callable[[JsonObject], Sequence[JsonObject]]",
 ) -> "JsonRecord":
     if not isinstance(data, dict):
         raise ValueError("Command data must be an object")
+    data = _cad_cast("JsonObject", data)
     missing = {"schemaVersion", "frame", "connect"} - data.keys()
     unknown = data.keys() - {
         "schemaVersion",

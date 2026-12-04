@@ -142,12 +142,14 @@ def outcome(handler, data):
         return {
             "value": handler(context, copy.deepcopy(data)),
             "lengthInputs": context.length_inputs,
+            "refCalls": context.ref_calls,
         }
     except Exception as error:
         return {
             "errorType": type(error).__name__,
             "error": str(error),
             "lengthInputs": context.length_inputs,
+            "refCalls": context.ref_calls,
         }
 
 
@@ -204,6 +206,32 @@ class DockSequenceCheckTests(unittest.TestCase):
             hashlib.sha256(source.encode()).hexdigest(),
             CANONICAL_DOCK_SEQUENCE_SHA256,
         )
+
+    def test_root_only_context_serializes_its_canonical_root_component(self):
+        class RootOnlyContext:
+            doc = Document()
+            root = object()
+            component = root
+
+            def __init__(self):
+                self.ref_calls = 0
+
+            def ref(self, entity):
+                self.ref_calls += 1
+                if entity is not self.root:
+                    raise AssertionError("dock frame must use the root component")
+                return {"kind": "component", "name": "root"}
+
+        context = RootOnlyContext()
+        contract = actual_module._dock_sequence_contract(context, {}, "pass")
+        self.assertEqual(
+            contract["frame"],
+            {
+                "space": "component",
+                "component": {"kind": "component", "name": "root"},
+            },
+        )
+        self.assertEqual(context.ref_calls, 1)
 
     def test_disconnect_variants_select_reverse_or_explicit_code_without_a_branch(self):
         source = METHOD_SOURCE.read_text()

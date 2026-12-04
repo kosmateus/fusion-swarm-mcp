@@ -5,6 +5,8 @@ import type {
   CadSourceDefinition,
   CadSourceReference,
 } from "../types";
+import { cadObservedBasicReferenceSourcePlan } from "../basic-reference-plan";
+import type { CadAliasSnapshot } from "../routing/alias-observations";
 import {
   cadDocumentPinDefinitions,
   cadDocumentPinPlan,
@@ -12,11 +14,13 @@ import {
   cadDocumentPinTypingSources,
   cadDocumentTypingSources,
 } from "./shared/document";
-import { cadEntityContextTypingSources } from "./shared/entity-context";
+import { cadEntityContextMethodProjection } from "./shared/entity-context";
+import { cadRootExpressionReferencePlan } from "./shared/root-expression-facet";
 
 const filename = "src/cad/methods/dock-sequence-check.py";
 const contextFilename = "src/cad/methods/shared/entity-context.py";
-const contextSourceId = (symbol: string) => `dock.sequence.context.${symbol}`;
+const rootReference: JsonValue = { name: "root" };
+const emptyAliasSnapshot: CadAliasSnapshot = Object.freeze({});
 
 const isRecord = (
   value: JsonValue
@@ -34,75 +38,15 @@ const documentPinPlan = (document: DocumentPin) =>
     knownPinDictionary: true,
   });
 
-const contextDefinitions: readonly CadSourceDefinition[] = [
-  {
-    symbol: "CadContext",
-    sourceId: contextSourceId("CadContext"),
-    dependencies: [],
-  },
-  {
-    symbol: "_CadQueryContext",
-    sourceId: contextSourceId("_CadQueryContext"),
-    dependencies: [
-      { symbol: "CadContext" },
-      { symbol: "_cad_cast" },
-      { symbol: "_CAD_UNITLESS" },
-      { symbol: "math" },
-      { symbol: "re" },
-    ],
-  },
-  {
-    symbol: "_cad_cast",
-    sourceId: contextSourceId("_cad_cast"),
-    dependencies: [],
-  },
-  {
-    symbol: "_CAD_UNITLESS",
-    sourceId: contextSourceId("_CAD_UNITLESS"),
-    dependencies: [],
-  },
-  { symbol: "math", sourceId: contextSourceId("math"), dependencies: [] },
-  { symbol: "re", sourceId: contextSourceId("re"), dependencies: [] },
-];
-
-const contextSources: readonly CadSourceReference[] = [
-  {
-    id: contextSourceId("CadContext"),
-    filename: contextFilename,
-    symbol: "CadContext",
-    members: ["__init__", "assert_identity"],
-    typingMembers: ["length"],
-  },
-  {
-    id: contextSourceId("_CadQueryContext"),
-    filename: contextFilename,
-    symbol: "_CadQueryContext",
-    members: ["_expression", "length"],
-  },
-  {
-    id: contextSourceId("_cad_cast"),
-    filename: contextFilename,
-    symbol: "_cad_cast",
-    importName: "typing.cast",
-  },
-  {
-    id: contextSourceId("_CAD_UNITLESS"),
-    filename: contextFilename,
-    symbol: "_CAD_UNITLESS",
-  },
-  {
-    id: contextSourceId("math"),
-    filename: contextFilename,
-    symbol: "math",
-    importName: "math",
-  },
-  {
-    id: contextSourceId("re"),
-    filename: contextFilename,
-    symbol: "re",
-    importName: "re",
-  },
-];
+const rootExpressionPlan = () =>
+  cadRootExpressionReferencePlan(
+    rootReference,
+    emptyAliasSnapshot,
+    cadEntityContextMethodProjection,
+    cadObservedBasicReferenceSourcePlan,
+    ["length"],
+    "component"
+  );
 
 const handlerDefinitions: readonly CadSourceDefinition[] = [
   {
@@ -134,11 +78,6 @@ const handlerDefinitions: readonly CadSourceDefinition[] = [
     sourceId: "dock.sequence.contract",
     dependencies: [{ symbol: "_cad_cast" }],
   },
-  {
-    symbol: "json",
-    sourceId: "dock.sequence.json",
-    dependencies: [],
-  },
   { symbol: "adsk", sourceId: "dock.sequence.adsk.core", dependencies: [] },
 ];
 
@@ -169,12 +108,6 @@ const handlerSources: readonly CadSourceReference[] = [
     symbol: "_dock_sequence_contract",
   },
   {
-    id: "dock.sequence.json",
-    filename: contextFilename,
-    symbol: "json",
-    importName: "json",
-  },
-  {
     id: "dock.sequence.adsk.core",
     filename: contextFilename,
     symbol: "adsk",
@@ -182,21 +115,7 @@ const handlerSources: readonly CadSourceReference[] = [
   },
 ];
 
-const contextTypingSymbols = new Set([
-  "CadEntity",
-  "Callable",
-  "JsonObject",
-  "JsonRecord",
-  "JsonValue",
-  "Mapping",
-  "Sequence",
-  "TypeAlias",
-]);
-
 const contextTypeSources: readonly CadSourceReference[] = [
-  ...cadEntityContextTypingSources.filter(({ symbol }) =>
-    contextTypingSymbols.has(symbol)
-  ),
   {
     id: "dock.sequence.context.typing.adsk.core",
     filename: contextFilename,
@@ -211,7 +130,7 @@ const contextTypeSources: readonly CadSourceReference[] = [
   },
 ];
 
-const typingSources: readonly CadSourceReference[] = [
+const typeCheckSources = (): readonly CadSourceReference[] => [
   ...cadDocumentPinTypingSources,
   ...cadDocumentTypingSources.filter(({ id }) =>
     [
@@ -219,38 +138,59 @@ const typingSources: readonly CadSourceReference[] = [
       "shared.document.type._CadProducts",
     ].includes(id)
   ),
+  ...rootExpressionPlan().typeCheckSources,
   ...contextTypeSources,
 ];
 
-const selectedRoots = (input: CadMethodBuildInput): readonly string[] => [
-  "_dock_sequence_check",
-  hasExplicitDisconnect(input.data)
-    ? "_dock_sequence_explicit_disconnect"
-    : "_dock_sequence_default_disconnect",
-  "json",
-  "adsk",
-  "_CadQueryContext",
-  "_cad_document_design",
-  ...documentPinPlan(input.document).roots,
-];
+const selectedRoots = (input: CadMethodBuildInput): readonly string[] => {
+  const expressionPlan = rootExpressionPlan();
+  return [
+    "_dock_sequence_check",
+    hasExplicitDisconnect(input.data)
+      ? "_dock_sequence_explicit_disconnect"
+      : "_dock_sequence_default_disconnect",
+    "json",
+    "adsk",
+    ...expressionPlan.roots,
+    "_cad_document_design",
+    ...documentPinPlan(input.document).roots,
+  ];
+};
 
-const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
+const buildWrapper = (input: CadMethodBuildInput): string => {
+  const { data, document } = input;
   const pin = JSON.stringify(document);
   if (!pin)
     throw new Error("dock.sequence-check requires an exact document pin");
   const pinPlan = documentPinPlan(document);
+  const expressionPlan = rootExpressionPlan();
+  const serializerSymbol = expressionPlan.referenceSerializerSymbol;
+  if (serializerSymbol === undefined)
+    throw new Error("Root reference plan omitted its serializer");
   const disconnect = hasExplicitDisconnect(data)
     ? "_dock_sequence_explicit_disconnect"
     : "_dock_sequence_default_disconnect";
+  const constructorArguments = [
+    "_cad_basic_reference_resolver",
+    serializerSymbol,
+  ];
+  if (
+    expressionPlan.aliasSnapshotExpression !== undefined ||
+    expressionPlan.trackProfileSelections
+  )
+    constructorArguments.push(expressionPlan.aliasSnapshotExpression ?? "None");
+  if (expressionPlan.trackProfileSelections) constructorArguments.push("True");
   return [
     `data = _cad_cast('JsonObject', json.loads(${JSON.stringify(JSON.stringify(data))}))`,
     "application = adsk.core.Application.get()",
     `document_pin: dict[str, object] = ${pin}`,
     ...pinPlan.selectionLines({ app: "application", pin: "document_pin" }),
     "design = _cad_document_design(doc)",
-    "ctx = _CadQueryContext(doc, design)",
+    expressionPlan.resolverSource,
+    `ctx = _CadQueryContext(_cad_cast('adsk.core.Document', doc), design, ${constructorArguments.join(", ")})`,
     "ctx.assert_identity()",
     `result = _dock_sequence_check(ctx, data, ${disconnect})`,
+    "ctx.assert_identity()",
     "print(json.dumps(result, allow_nan=False))",
     "",
   ].join("\n");
@@ -260,13 +200,27 @@ export const cadMethod: CadMethodModule = {
   operation: "dock.sequence-check",
   resultMode: "none",
   roots: selectedRoots,
-  conditions: ({ document }) => documentPinPlan(document).conditions,
-  definitions: [
-    ...cadDocumentPinDefinitions,
-    ...contextDefinitions,
-    ...handlerDefinitions,
-  ],
-  sources: [...cadDocumentPinSources, ...contextSources, ...handlerSources],
-  typingSources,
+  conditions: (input) => ({
+    ...documentPinPlan(input.document).conditions,
+    ...rootExpressionPlan().conditions,
+  }),
+  definitions: [...cadDocumentPinDefinitions, ...handlerDefinitions],
+  sources: [...cadDocumentPinSources, ...handlerSources],
+  typeCheckSources,
+  selectSourcePlan: () => {
+    const expressionPlan = rootExpressionPlan();
+    return {
+      definitions: [
+        ...cadDocumentPinDefinitions,
+        ...expressionPlan.definitions,
+        ...handlerDefinitions,
+      ],
+      sources: [
+        ...cadDocumentPinSources,
+        ...expressionPlan.sources,
+        ...handlerSources,
+      ],
+    };
+  },
   buildWrapper,
 };
