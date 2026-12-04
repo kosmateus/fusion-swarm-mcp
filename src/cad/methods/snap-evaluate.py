@@ -111,7 +111,7 @@ def _snap_evaluate_metrics(
             "strain": strain,
             "stress": {"value": stress, "units": "MPa"},
             "model": model,
-            "scope": "linear-elastic small-deflection analytical estimate only; no physical strength or fatigue certification",
+            "scope": "no fatigue-life or large-deflection claim",
         },
         strain,
         stress,

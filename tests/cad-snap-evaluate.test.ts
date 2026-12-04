@@ -30,6 +30,32 @@ const document: DocumentPin = {
   creationId: "snap-evaluate-creation",
 };
 
+// Compatibility oracle transcribed from the pinned GM16 fastener helper
+// (runtime source SHA d4d5b6d127a89b9b05b325f235b4a56e478176ab). Keep these
+// constants local so snap.evaluate does not ship the generic helper.
+const expectedGm16Envelope = {
+  schemaVersion: 1,
+  operation: "snap.evaluate",
+  units: {
+    length: "mm",
+    angle: "rad",
+    force: "N",
+    torque: "N*m",
+    pressure: "MPa",
+  },
+  associativity: "snapshot",
+  warnings: [],
+  method: "GM16 fastener/mount/bearing/shaft/retention/snap evaluation",
+  limitations: [
+    "No universal clearance, torque or fit is derived from diameter alone; use declared material/process/vendor data.",
+    "Analytical evaluations; geometry does not certify strength, fatigue or assembly feasibility.",
+    "Linear elastic beam estimate; explicit model scope, no fatigue-life claim.",
+    "Material modulus/yield are declared, never defaulted.",
+  ],
+  provenance: { requirement: "GM16", source: "docs/FASTENERS.md" },
+  affected: [],
+};
+
 const snapData = ({
   modulus = "2.1 GPa",
   materialName = "ABS",
@@ -85,6 +111,7 @@ interface PythonPayloadShape {
   >;
   readonly imports: readonly string[];
   readonly typingImports: readonly string[];
+  readonly literalResultFields: Readonly<Record<string, unknown>>;
   readonly moduleStatements: readonly string[];
 }
 
@@ -130,6 +157,19 @@ class_methods = {
     for node in ast.walk(tree)
     if isinstance(node, ast.ClassDef)
 }
+literal_result_fields = {}
+for node in tree.body:
+    if (
+        isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Dict)
+        and any(isinstance(target, ast.Name) and target.id == "result" for target in node.targets)
+    ):
+        for key, value in zip(node.value.keys, node.value.values):
+            if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                try:
+                    literal_result_fields[key.value] = ast.literal_eval(value)
+                except (TypeError, ValueError):
+                    pass
 imports = sorted(
     ast.unparse(node) for node in tree.body
     if isinstance(node, (ast.Import, ast.ImportFrom))
@@ -147,6 +187,7 @@ print(json.dumps({
     "functionBodies": function_bodies,
     "classes": classes,
     "classMethods": class_methods,
+    "literalResultFields": literal_result_fields,
     "imports": imports,
     "typingImports": typing_imports,
     "moduleStatements": [ast.unparse(node) for node in tree.body],
@@ -299,7 +340,7 @@ test("snap.evaluate wrapper preserves validation order and omits ignored inputs"
   assert.ok(dimensionGuard < modulusValue);
   assert.ok(modulusValue < yieldValue);
   assert.ok(yieldValue < metricCalculation);
-  assert.ok(!withYield.includes("angle"));
+  assert.ok(!withYield.includes('"angle": "15 deg"'));
   assert.ok(!withYield.includes("ABS"));
   assert.ok(withYield.includes(", 192, 12, "));
   assert.ok(
@@ -681,13 +722,20 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
     );
     assert.ok(prepared.request.code.includes('"warnings": [],'));
     assert.ok(prepared.request.code.includes('"affected": [],'));
-    assert.ok(!prepared.request.code.includes('"angle":'));
-    assert.ok(!prepared.request.code.includes('"torque":'));
+    assert.ok(!prepared.request.code.includes('"angle": "15 deg"'));
+    assert.equal((prepared.request.code.match(/"angle":/g) ?? []).length, 1);
+    assert.equal((prepared.request.code.match(/"torque":/g) ?? []).length, 1);
     const preparedShape = payloadShape(prepared.request.code);
     assert.deepEqual(preparedShape.functions, functions);
     assert.deepEqual(preparedShape.classes, expectedClasses);
     assert.deepEqual(preparedShape.imports, expectedImports);
     assert.deepEqual(preparedShape.typingImports, expectedTypingImports);
+    for (const [field, expected] of Object.entries(expectedGm16Envelope))
+      assert.deepEqual(
+        preparedShape.literalResultFields[field],
+        expected,
+        field
+      );
     assert.ok(
       preparedShape.moduleStatements.includes("component = ctx.ref(ctx.root)")
     );
@@ -701,6 +749,11 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
     assert.ok(
       metricFunction.includes(
         "strain = strain_factor * thickness * deflection / (length * length)"
+      )
+    );
+    assert.ok(
+      metricFunction.includes(
+        "'scope': 'no fatigue-life or large-deflection claim'"
       )
     );
     assert.ok(!metricFunction.includes("if support"));
