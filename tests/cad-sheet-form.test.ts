@@ -417,6 +417,15 @@ test("sheet.form dispatches mixed K-factor and explicit-allowance bends", () => 
     prepared.request.resultMode
   );
   const nativeCaller = inspectNativeCaller(native.code);
+  assert.equal(
+    prepared.sourceHash,
+    createHash("sha256").update(caller).digest("hex")
+  );
+  assert.equal(native.sourceHash, prepared.sourceHash);
+  assert.equal(
+    native.wireHash,
+    createHash("sha256").update(native.code).digest("hex")
+  );
   assert.equal(nativeCaller, caller);
   assert.match(caller, /def _sheet_recipe_bend_allowance\(/);
   assert.match(caller, /def _sheet_recipe_bend_k\(/);
@@ -488,6 +497,7 @@ test("sheet.form keeps historical validation errors and blocks native before rec
 test("sheet.form legal and blocked caller/Native payloads pass strict Python admission", async () => {
   for (const input of [
     ...oracle.legalCases.map((oracleCase) => oracleCase.input),
+    mixedRecipe.cases.mixed.input,
     oracle.blockedCase.input,
   ]) {
     const prepared = prepare(input);
