@@ -44,6 +44,7 @@ const prepare = (data: JsonValue) => {
     document,
     requestId: "seal-evaluate-prepared-test",
   });
+  assert.equal(prepared.request.activateDocument, false);
   assert.ok(prepared.typeCheckPrelude);
   const native = preparePinnedPython(
     prepared.request.code,
@@ -149,7 +150,8 @@ const assertMinimalExpressionPayload = (caller: string) => {
 
 const runPreparedNative = (
   code: string,
-  targetDocument: DocumentPin = document
+  targetDocument: DocumentPin = document,
+  backgroundIdentity = false
 ) => {
   return spawnSync(
     python,
@@ -160,7 +162,11 @@ const runPreparedNative = (
       resolve(sourceRoot, "tests/fixtures/seal-evaluate-prepared-test.py"),
     ],
     {
-      input: JSON.stringify({ code, document: targetDocument }),
+      input: JSON.stringify({
+        code,
+        document: targetDocument,
+        backgroundIdentity,
+      }),
       encoding: "utf8",
       timeout: 15_000,
     }
@@ -169,6 +175,7 @@ const runPreparedNative = (
 
 const assertRequiredAndAbsent = (
   caller: string,
+  native: string,
   expected: readonly string[]
 ) => {
   assert.deepEqual(
@@ -183,6 +190,24 @@ const assertRequiredAndAbsent = (
     ].sort()
   );
   assertMinimalExpressionPayload(caller);
+  assert.match(
+    caller,
+    /runtime_ctx = _CadQueryContext\(doc, design, _cad_basic_reference_ref_root\)/
+  );
+  const constructor = classMethodSource(caller, "CadContext", "__init__");
+  assert.match(
+    constructor,
+    /self\._basic_reference_serializer = basic_reference_serializer/
+  );
+  assert.doesNotMatch(constructor, /basic_reference_resolver/);
+  const identityGuard = classMethodSource(
+    caller,
+    "CadContext",
+    "assert_identity"
+  );
+  assert.match(identityGuard, /self\.doc\.isValid/);
+  assert.match(identityGuard, /self\.design\.parentDocument != self\.doc/);
+  assert.doesNotMatch(native, /basic_reference_resolver/);
   for (const unnecessary of [
     "_cad_basic_reference_data",
     "_cad_basic_reference_resolver",
@@ -240,7 +265,7 @@ test("seal.evaluate compiles the minimal helper closure for every optional-field
           if (hasHardStop) expected.push("_seal_evaluate_hard_stop");
 
           const { prepared, native } = prepare(data);
-          assertRequiredAndAbsent(prepared.request.code, expected);
+          assertRequiredAndAbsent(prepared.request.code, native.code, expected);
           assert.ok(
             native.code.includes(
               `compile(${JSON.stringify(prepared.request.code)}, "<swarm-caller>"`
@@ -290,7 +315,7 @@ test("seal.evaluate selects input-specific handlers and executes prepared Native
     const { prepared, native } = prepare(variant.data);
     const caller = prepared.request.code;
 
-    assertRequiredAndAbsent(caller, variant.expected);
+    assertRequiredAndAbsent(caller, native.code, variant.expected);
     assert.match(caller, /_seal_evaluate_state\(ctx, _data, \(/);
     assert.match(caller, /ctx\.assert_identity\(\)/);
     assert.match(caller, /_cad_basic_reference_ref_root/);
@@ -366,4 +391,18 @@ test("prepared Native code rejects a missing document target before payload exec
   assert.equal(run.error, undefined, run.error?.message);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /DOCUMENT_IDENTITY_MISMATCH/);
+});
+
+test("seal.evaluate keeps a different active background document pinned", () => {
+  const { prepared, native } = prepare(baseInput);
+  assert.equal(prepared.request.activateDocument, false);
+  const run = runPreparedNative(native.code, document, true);
+  assert.equal(run.error, undefined, run.error?.message);
+  assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+  assert.match(run.stderr, /BACKGROUND_DOCUMENT_UNCHANGED/);
+  const result = JSON.parse(run.stdout) as Record<string, unknown>;
+  assert.deepEqual(result["documentIdentity"], {
+    creationId: document.creationId,
+    name: document.name,
+  });
 });

@@ -46,14 +46,12 @@ class Document:
 
 
 class Documents:
-    def __init__(self, document):
-        self.document = document
-        self.count = 1
+    def __init__(self, documents):
+        self.documents = documents
+        self.count = len(documents)
 
     def item(self, index):
-        if index != 0:
-            raise IndexError(index)
-        return self.document
+        return self.documents[index]
 
 
 class Application:
@@ -89,6 +87,29 @@ design = types.SimpleNamespace(
 )
 document = Document(design, request["document"])
 design.parentDocument = document
-Application.instance = types.SimpleNamespace(documents=Documents(document))
+background_identity = request.get("backgroundIdentity", False)
+background_design = types.SimpleNamespace(
+    rootComponent=object(),
+    unitsManager=UnitsManager(),
+)
+background_document = Document(
+    background_design,
+    {"name": "Background peer", "creationId": "background-peer"},
+)
+background_design.parentDocument = background_document
+documents = [document]
+if background_identity:
+    documents.append(background_document)
+active_document = background_document if background_identity else None
+Application.instance = types.SimpleNamespace(
+    documents=Documents(documents),
+    activeDocument=active_document,
+)
+active_document_before = Application.instance.activeDocument
 
 exec(compile(request["code"], "<prepared-seal-evaluate-native>", "exec"), {})
+
+if background_identity:
+    if Application.instance.activeDocument is not active_document_before:
+        raise AssertionError("background active document changed")
+    print("BACKGROUND_DOCUMENT_UNCHANGED", file=sys.stderr)
