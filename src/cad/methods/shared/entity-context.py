@@ -437,21 +437,30 @@ def _cad_basic_reference_name_candidates(
 
 def _cad_basic_reference_name_candidates_components(
         ctx: 'CadContextDesignInterface', name: str) -> 'list[CadEntity]':
-    return [entity for entity in _cad_items(ctx.design.allComponents)
-            if _cad_cast('str | None', getattr(entity, 'name', None)) == name]
+    collection = ctx.design.allComponents
+    return [entity for index in range(collection.count)
+            if _cad_cast(
+                'str | None',
+                getattr((entity := collection.item(index)), 'name', None)) == name]
 
 
 def _cad_basic_reference_name_candidates_occurrences(
         ctx: 'CadContextRootInterface', name: str) -> 'list[CadEntity]':
-    return [entity for entity in _cad_items(ctx.root.allOccurrences)
-            if _cad_cast('str | None', getattr(entity, 'name', None)) == name or
+    collection = ctx.root.allOccurrences
+    return [entity for index in range(collection.count)
+            if _cad_cast(
+                'str | None',
+                getattr((entity := collection.item(index)), 'name', None)) == name or
             entity.fullPathName == name]
 
 
 def _cad_basic_reference_name_candidates_parameters(
         ctx: 'CadContextDesignInterface', name: str) -> 'list[CadEntity]':
-    return [entity for entity in _cad_items(ctx.design.allParameters)
-            if _cad_cast('str | None', getattr(entity, 'name', None)) == name]
+    collection = ctx.design.allParameters
+    return [entity for index in range(collection.count)
+            if _cad_cast(
+                'str | None',
+                getattr((entity := collection.item(index)), 'name', None)) == name]
 
 
 def _cad_basic_reference_name_candidates_bodies(
@@ -515,6 +524,87 @@ def _cad_basic_reference_name_candidates_points(
     candidates = [_cad_entity_proxy(entity, occurrence) for entity in candidates]
     return [entity for entity in candidates
             if _cad_cast('str | None', getattr(entity, 'name', None)) == name]
+
+
+def _cad_basic_reference_name_candidates_bodies_root(
+        name: str, component: 'adsk.fusion.Component'
+        ) -> 'list[CadEntity]':
+    bodies = component.bRepBodies
+    return [body for index in range(bodies.count)
+            if _cad_cast(
+                'str | None',
+                getattr((body := bodies.item(index)), 'name', None)) == name]
+
+
+def _cad_basic_reference_name_candidates_collection_root(
+        name: str, component: 'adsk.fusion.Component',
+        collection_name: str) -> 'list[CadEntity]':
+    collection = _cad_cast(
+        '_CadItemCollection[adsk.core.Base]',
+        getattr(component, collection_name))
+    return [entity for index in range(collection.count)
+            if _cad_cast(
+                'str | None',
+                getattr((entity := collection.item(index)), 'name', None)) == name]
+
+
+def _cad_basic_reference_name_candidates_body_subentities_root(
+        name: str, component: 'adsk.fusion.Component',
+        collection_name: str) -> 'list[CadEntity]':
+    bodies = component.bRepBodies
+    return [
+        entity
+        for body_index in range(bodies.count)
+        for body in (bodies.item(body_index),)
+        for collection in (
+            _cad_cast(
+                '_CadItemCollection[adsk.core.Base]',
+                getattr(body, collection_name)),
+        )
+        for index in range(collection.count)
+        if _cad_cast(
+            'str | None',
+            getattr((entity := collection.item(index)), 'name', None)) == name]
+
+
+def _cad_basic_reference_name_candidates_profiles_root(
+        name: str, component: 'adsk.fusion.Component'
+        ) -> 'list[CadEntity]':
+    sketches = component.sketches
+    return [
+        profile
+        for sketch_index in range(sketches.count)
+        for sketch in (sketches.item(sketch_index),)
+        for profiles in (sketch.profiles,)
+        for profile_index in range(profiles.count)
+        if _cad_cast(
+            'str | None',
+            getattr((profile := profiles.item(profile_index)), 'name', None)) == name]
+
+
+def _cad_basic_reference_name_candidates_points_root(
+        name: str, component: 'adsk.fusion.Component'
+        ) -> 'list[CadEntity]':
+    construction_points = component.constructionPoints
+    sketches = component.sketches
+    return [
+        _cad_cast('CadEntity', point)
+        for point_index in range(construction_points.count)
+        if _cad_cast(
+            'str | None',
+            getattr(
+                (point := construction_points.item(point_index)),
+                'name',
+                None)) == name
+    ] + [
+        _cad_cast('CadEntity', point)
+        for sketch_index in range(sketches.count)
+        for sketch in (sketches.item(sketch_index),)
+        for sketch_points in (sketch.sketchPoints,)
+        for point_index in range(sketch_points.count)
+        if _cad_cast(
+            'str | None',
+            getattr((point := sketch_points.item(point_index)), 'name', None)) == name]
 
 
 def _cad_basic_reference_name_snapshot(ctx: 'CadContextRootInterface', name: str) -> 'str | None':

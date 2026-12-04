@@ -203,6 +203,7 @@ const handlerSymbols: Readonly<
 
 interface CadBasicReferenceNameCandidateSource {
   readonly symbol: string;
+  readonly rootSymbol?: string;
   readonly property?: string;
   readonly global?: boolean;
 }
@@ -230,35 +231,51 @@ const nameCandidateSources: Readonly<
     symbol: "_cad_basic_reference_name_candidates_parameters",
     global: true,
   },
-  body: { symbol: "_cad_basic_reference_name_candidates_bodies" },
+  body: {
+    symbol: "_cad_basic_reference_name_candidates_bodies",
+    rootSymbol: "_cad_basic_reference_name_candidates_bodies_root",
+  },
   sketch: {
     symbol: "_cad_basic_reference_name_candidates_collection",
+    rootSymbol: "_cad_basic_reference_name_candidates_collection_root",
     property: "sketches",
   },
   feature: {
     symbol: "_cad_basic_reference_name_candidates_collection",
+    rootSymbol: "_cad_basic_reference_name_candidates_collection_root",
     property: "features",
   },
   plane: {
     symbol: "_cad_basic_reference_name_candidates_collection",
+    rootSymbol: "_cad_basic_reference_name_candidates_collection_root",
     property: "constructionPlanes",
   },
   axis: {
     symbol: "_cad_basic_reference_name_candidates_collection",
+    rootSymbol: "_cad_basic_reference_name_candidates_collection_root",
     property: "constructionAxes",
   },
-  point: { symbol: "_cad_basic_reference_name_candidates_points" },
-  profile: { symbol: "_cad_basic_reference_name_candidates_profiles" },
+  point: {
+    symbol: "_cad_basic_reference_name_candidates_points",
+    rootSymbol: "_cad_basic_reference_name_candidates_points_root",
+  },
+  profile: {
+    symbol: "_cad_basic_reference_name_candidates_profiles",
+    rootSymbol: "_cad_basic_reference_name_candidates_profiles_root",
+  },
   face: {
     symbol: "_cad_basic_reference_name_candidates_body_subentities",
+    rootSymbol: "_cad_basic_reference_name_candidates_body_subentities_root",
     property: "faces",
   },
   edge: {
     symbol: "_cad_basic_reference_name_candidates_body_subentities",
+    rootSymbol: "_cad_basic_reference_name_candidates_body_subentities_root",
     property: "edges",
   },
   vertex: {
     symbol: "_cad_basic_reference_name_candidates_body_subentities",
+    rootSymbol: "_cad_basic_reference_name_candidates_body_subentities_root",
     property: "vertices",
   },
 };
@@ -444,7 +461,7 @@ const pythonBasicReferenceResolver = (
     Record<string, CadBasicReferenceNameCandidatePlan>
   >,
   tokenVariants: readonly CadBasicReferenceTokenVariant[],
-  scopeRoot: boolean
+  hasExplicitScope: boolean
 ): string => {
   const indent = (source: string, spaces: number) =>
     source
@@ -466,10 +483,14 @@ const pythonBasicReferenceResolver = (
   const candidateCall = (
     source: CadBasicReferenceNameCandidateSource,
     name: string
-  ): string =>
-    source.global
-      ? `${source.symbol}(ctx, ${name})`
-      : `${source.symbol}(${name}, component, occurrence${source.property === undefined ? "" : `, ${JSON.stringify(source.property)}`})`;
+  ): string => {
+    const rootSelected = !hasExplicitScope && source.rootSymbol !== undefined;
+    const symbol = rootSelected ? source.rootSymbol! : source.symbol;
+    const occurrence = rootSelected ? "" : ", occurrence";
+    return source.global
+      ? `${symbol}(ctx, ${name})`
+      : `${symbol}(${name}, component${occurrence}${source.property === undefined ? "" : `, ${JSON.stringify(source.property)}`})`;
+  };
   const callHandler = (
     branch: CadBasicReferenceBranch,
     candidateMode?: NameCandidateMode,
@@ -480,7 +501,11 @@ const pythonBasicReferenceResolver = (
         throw new Error("Token branch has no observed source variant");
       const statements = [
         ...(tokenVariant.scope
-          ? ["component, occurrence = _cad_basic_reference_scope(ctx, data)"]
+          ? [
+              hasExplicitScope
+                ? "component, occurrence = _cad_basic_reference_scope(ctx, data)"
+                : "component, occurrence = ctx.component, ctx.occurrence",
+            ]
           : []),
         "candidates = _cad_basic_reference_token_candidates(ctx, data)",
         ...(tokenVariant.path
@@ -517,7 +542,7 @@ const pythonBasicReferenceResolver = (
       return "entity = _cad_basic_reference_profile(ctx, data, ctx.resolve)";
     if (branch === "root")
       return [
-        ...(scopeRoot
+        ...(hasExplicitScope
           ? [
               "if data.get('component') is not None or data.get('occurrence') is not None:",
               "    component, occurrence = _cad_basic_reference_scope(ctx, data)",
@@ -596,7 +621,9 @@ const pythonBasicReferenceResolver = (
       indent(
         needsBranchScope
           ? [
-              "component, occurrence = _cad_basic_reference_scope(ctx, data)",
+              hasExplicitScope
+                ? "component, occurrence = _cad_basic_reference_scope(ctx, data)"
+                : "component, occurrence = ctx.component, ctx.occurrence",
               handler,
             ].join("\n")
           : handler,
@@ -662,7 +689,9 @@ const pythonBasicReferenceResolver = (
         const handler = callHandler(branch, candidateMode, tokenVariant);
         const body = needsBranchScope
           ? [
-              "        component, occurrence = _cad_basic_reference_scope(ctx, data)",
+              hasExplicitScope
+                ? "        component, occurrence = _cad_basic_reference_scope(ctx, data)"
+                : "        component, occurrence = ctx.component, ctx.occurrence",
               ...indent(handler, 8).split("\n"),
             ].join("\n")
           : indent(handler, 8);
@@ -861,15 +890,22 @@ export const cadObservedBasicReferenceSourcePlan = (
     const symbol = handlerSymbolFor(branch, snapshot);
     return symbol === undefined ? [] : [symbol];
   });
-  if (needsScope) handlerRoots.push("_cad_basic_reference_scope");
+  if (hasExplicitScope) handlerRoots.push("_cad_basic_reference_scope");
   for (const branch of branches) {
     if (!branch.startsWith("name:")) continue;
     const plan = nameCandidatePlan[branch.slice("name:".length)];
     for (const source of Object.values(plan?.byKind ?? {}))
-      handlerRoots.push(source.symbol);
+      handlerRoots.push(
+        hasExplicitScope ? source.symbol : (source.rootSymbol ?? source.symbol)
+      );
     if (plan?.untyped)
       for (const kind of untypedNameCandidateKinds)
-        handlerRoots.push(nameCandidateSources[kind]!.symbol);
+        handlerRoots.push(
+          hasExplicitScope
+            ? nameCandidateSources[kind]!.symbol
+            : (nameCandidateSources[kind]!.rootSymbol ??
+                nameCandidateSources[kind]!.symbol)
+        );
   }
   if (tokenVariants.length) {
     handlerRoots.push("_cad_basic_reference_token_candidates", "_cad_unique");

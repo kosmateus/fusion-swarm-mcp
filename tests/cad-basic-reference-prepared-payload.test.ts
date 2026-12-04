@@ -478,13 +478,24 @@ test(
     );
     const payloadSymbols = new Set(symbols(prepared.request.code));
     assert.ok(
-      payloadSymbols.has("_cad_basic_reference_name_candidates_bodies")
+      payloadSymbols.has("_cad_basic_reference_name_candidates_bodies_root")
     );
     assert.ok(
       payloadSymbols.has(
+        "_cad_basic_reference_name_candidates_body_subentities_root"
+      )
+    );
+    assert.ok(
+      !payloadSymbols.has("_cad_basic_reference_name_candidates_bodies")
+    );
+    assert.ok(
+      !payloadSymbols.has(
         "_cad_basic_reference_name_candidates_body_subentities"
       )
     );
+    assert.ok(!payloadSymbols.has("_cad_basic_reference_scope"));
+    assert.ok(!payloadSymbols.has("_cad_entity_candidate_bodies"));
+    assert.ok(!payloadSymbols.has("_cad_items"));
     assert.ok(!payloadSymbols.has("_cad_basic_reference_name_candidates"));
     assert.match(prepared.request.code, /for reference in data:/);
     assert.match(prepared.request.code, /ctx\.resolve\(reference, None\)/);

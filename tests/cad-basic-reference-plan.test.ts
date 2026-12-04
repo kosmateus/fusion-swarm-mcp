@@ -120,9 +120,9 @@ test("selects alias and physical-name handlers from the observed raw snapshot", 
   assert.doesNotMatch(source, /def _cad_basic_reference_name_snapshot\(/);
   assert.doesNotMatch(source, /def _cad_basic_reference_name_candidates\(/);
   for (const candidate of [
-    "_cad_basic_reference_name_candidates_bodies",
-    "_cad_basic_reference_name_candidates_collection",
-    "_cad_basic_reference_name_candidates_points",
+    "_cad_basic_reference_name_candidates_bodies_root",
+    "_cad_basic_reference_name_candidates_collection_root",
+    "_cad_basic_reference_name_candidates_points_root",
     "_cad_basic_reference_name_candidates_components",
     "_cad_basic_reference_name_candidates_occurrences",
   ])
@@ -312,10 +312,17 @@ test("one source plan unions only the branches required by reference arrays", ()
 
   assert.deepEqual(plan.branches, ["name:Body", "name:Face"]);
   assert.equal(plan.aliasSnapshotExpression, '{"Body": None, "Face": None}');
-  assert.ok(symbols.includes("_cad_basic_reference_name_candidates_bodies"));
   assert.ok(
-    symbols.includes("_cad_basic_reference_name_candidates_body_subentities")
+    symbols.includes("_cad_basic_reference_name_candidates_bodies_root")
   );
+  assert.ok(
+    symbols.includes(
+      "_cad_basic_reference_name_candidates_body_subentities_root"
+    )
+  );
+  assert.ok(!symbols.includes("_cad_basic_reference_scope"));
+  assert.ok(!symbols.includes("_cad_entity_candidate_bodies"));
+  assert.ok(!symbols.includes("_cad_items"));
   assert.ok(!symbols.includes("_cad_basic_reference_name_candidates"));
   assert.match(plan.resolverSource, /name == "Body" and kind == "body"/);
   assert.match(plan.resolverSource, /name == "Face" and kind == "face"/);
