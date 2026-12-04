@@ -79,7 +79,7 @@ const prepareDetached = (data: JsonValue) =>
   });
 
 const pythonHarness = String.raw`
-import contextlib, io, json, math, sys, types
+import contextlib, io, json, math, re, sys, types
 
 request = json.load(sys.stdin)
 adsk = types.ModuleType("adsk")
@@ -91,21 +91,28 @@ class UnitsManager:
     def isValidExpression(self, expression, units):
         if not isinstance(expression, str):
             return False
-        parts = expression.strip().split()
-        if len(parts) != 2:
+        match = re.fullmatch(
+            r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([A-Za-zµμ][A-Za-z0-9µμ]*)",
+            expression.strip(),
+        )
+        if match is None:
             return False
         try:
-            float(parts[0])
+            float(match.group(1))
         except ValueError:
             return False
+        unit = match.group(2).lower()
         if units == "cm":
-            return parts[1] in ("cm", "mm")
+            return unit in ("cm", "mm")
         if units == "rad":
-            return parts[1] in ("rad", "deg")
+            return unit in ("rad", "deg")
         return False
     def evaluateExpression(self, expression, units):
-        number, unit = expression.strip().split()
-        value = float(number)
+        match = re.fullmatch(
+            r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([A-Za-zµμ][A-Za-z0-9µμ]*)",
+            expression.strip(),
+        )
+        value, unit = float(match.group(1)), match.group(2).lower()
         if unit == "mm":
             return value * 0.1
         if unit == "deg":
@@ -316,6 +323,10 @@ test("sheet.form preserves the frozen legal geometry oracle through the public c
 
     const outcome = runPython(caller);
     assert.equal(outcome.activeIsPeer, true, oracleCase.name);
+    assert.ok(
+      outcome.result,
+      `${oracleCase.name}: ${outcome.errorType}: ${outcome.error}`
+    );
     compareOracle(
       { ...oracle.expectedEnvelope, ...oracleCase.expected },
       outcome.result,
@@ -342,6 +353,9 @@ test("sheet.form emits only recipe and geometry code required by each legal inpu
     emittedRecipeFunctions(flatNativeCaller),
     emittedRecipeFunctions(flat)
   );
+  assert.match(flat, /units_manager\.isValidExpression/);
+  assert.match(flat, /import math as _sheet_recipe_math/);
+  assert.doesNotMatch(flat, /_sheet_recipe_(?:expression|length|re)\b/);
   assert.doesNotMatch(
     flat,
     /_sheet_recipe_(?:angle|bend_|degrees|formed_walk|flat_walk|parse_segments|rotate|vcross|vdot|vnorm|vunit|neutral_radii|developed_lengths)/
@@ -382,6 +396,9 @@ test("sheet.form emits only recipe and geometry code required by each legal inpu
     emittedRecipeFunctions(formedNativeCaller),
     emittedRecipeFunctions(formed)
   );
+  assert.match(formed, /units_manager\.isValidExpression/);
+  assert.match(formed, /import math as _sheet_recipe_math/);
+  assert.doesNotMatch(formed, /_sheet_recipe_(?:expression|length|angle|re)\b/);
   assert.doesNotMatch(
     formed,
     /_sheet_recipe_(?:bend_allowance|bend_explicit_allowance|bend_table|developed_lengths|flat_walk|formed_walk|neutral_radii|parse_segments)/
@@ -418,6 +435,14 @@ test("sheet.form emits only recipe and geometry code required by each legal inpu
   assert.doesNotMatch(
     allowanceNativeCaller,
     /def _sheet_recipe_bend_allowance\(/
+  );
+  assert.doesNotMatch(
+    allowance,
+    /_sheet_recipe_(?:expression|length|angle|re)\b/
+  );
+  assert.doesNotMatch(
+    allowanceNativeCaller,
+    /_sheet_recipe_(?:expression|length|angle|re)\b/
   );
 });
 
@@ -491,18 +516,78 @@ test("sheet.form qualified Caller and Native payloads omit fixed-input parser an
 
   assert.deepEqual(violations, []);
 
-  const missingAllowanceCaller = prepare(missingAllowance.input).request.code;
-  assert.match(
+  const missingPrepared = prepare(missingAllowance.input);
+  const missingAllowanceCaller = missingPrepared.request.code;
+  const missingAllowanceNative = preparePinnedPython(
     missingAllowanceCaller,
-    /_sheet_recipe_bend_explicit_allowance\(length, segments\[0\]\)/
+    missingPrepared.request.document,
+    missingPrepared.request.resultMode
   );
-  assert.doesNotMatch(
+  const missingAllowanceNativeCaller = inspectNativeCaller(
+    missingAllowanceNative.code
+  );
+  for (const payload of [
     missingAllowanceCaller,
-    /angle_0|formed_position|formed_points|flat_position|flat_points|bend_table|total_developed_length|"status": "pass"|"success": True|_sheet_recipe_(?:degrees|vadd|vscale|vdot|vcross|vnorm|vunit|rotate|formed_walk|flat_walk|bend_table|neutral_radii|developed_lengths)\(/
+    missingAllowanceNativeCaller,
+  ]) {
+    assert.match(
+      payload,
+      /requires exactly one of K \(K-factor\) or allowance/
+    );
+    assert.match(payload, /bend segment 0 radius must be positive/);
+    assert.doesNotMatch(
+      payload,
+      /segments: list|angle_0|formed_position|formed_points|flat_position|flat_points|bend_table|total_developed_length|"status": "pass"|"success": True|_sheet_recipe_(?:degrees|vadd|vscale|vdot|vcross|vnorm|vunit|rotate|formed_walk|flat_walk|bend_table|neutral_radii|developed_lengths)\(/
+    );
+  }
+  assert.deepEqual(emittedRecipeFunctions(missingAllowanceCaller), []);
+  assert.deepEqual(emittedRecipeFunctions(missingAllowanceNativeCaller), []);
+  const missingOutcome = runPython(missingAllowanceCaller);
+  assert.equal(missingOutcome.errorType, "ValueError");
+  assert.ok(
+    missingOutcome.error?.includes(
+      "bend segment 0 requires exactly one of K (K-factor) or allowance; neither may be guessed"
+    )
   );
+
+  const invalidPrecedenceCases = [
+    {
+      input: {
+        thickness: "1 mm",
+        segments: [{ type: "bend", radius: "0 mm", angle: "90 deg" }],
+      } as JsonValue,
+      error: "bend segment 0 radius must be positive",
+    },
+    {
+      input: {
+        thickness: "1 mm",
+        segments: [{ type: "bend", radius: "2 mm", angle: "0 deg" }],
+      } as JsonValue,
+      error: "bend segment 0 angle must be nonzero",
+    },
+    {
+      input: {
+        thickness: "1 mm",
+        segments: [
+          {
+            type: "bend",
+            radius: "2 mm",
+            angle: "90 deg",
+            axis: "q",
+          },
+        ],
+      } as JsonValue,
+      error: "bend segment 0 axis must be x, y or z",
+    },
+  ];
+  for (const precedenceCase of invalidPrecedenceCases) {
+    const outcome = runPython(prepare(precedenceCase.input).request.code);
+    assert.equal(outcome.errorType, "ValueError");
+    assert.ok(outcome.error?.includes(precedenceCase.error), outcome.error);
+  }
 });
 
-test("sheet.form rejects zero and negative external material thickness", () => {
+test("sheet.form rejects literal nonpositive thickness before emitting recipe geometry", () => {
   for (const thickness of ["0 mm", "-1 mm"]) {
     const prepared = prepare({
       thickness,
@@ -514,8 +599,22 @@ test("sheet.form rejects zero and negative external material thickness", () => {
       prepared.request.document,
       prepared.request.resultMode
     );
-
-    assert.equal(inspectNativeCaller(native.code), caller, thickness);
+    const nativeCaller = inspectNativeCaller(native.code);
+    assert.equal(nativeCaller, caller, thickness);
+    for (const payload of [caller, nativeCaller]) {
+      assert.match(payload, /thickness must be positive/);
+      assert.doesNotMatch(
+        payload,
+        /_sheet_recipe_(?:flat_segment|bend_segment)/
+      );
+      assert.doesNotMatch(
+        payload,
+        /segments: list|formed_position|formed_points|flat_position|flat_points|bend_table|total_developed_length|correspondence/
+      );
+    }
+    assert.deepEqual(emittedRecipeFunctions(caller), []);
+    assert.match(caller, /units_manager\.isValidExpression/);
+    assert.match(caller, /import math as _sheet_recipe_math/);
     const outcome = runPython(caller);
     assert.equal(outcome.activeIsPeer, true, thickness);
     assert.equal(outcome.errorType, "ValueError", thickness);
@@ -523,7 +622,7 @@ test("sheet.form rejects zero and negative external material thickness", () => {
   }
 });
 
-test("sheet.form retains the SDK expression parser for nonliteral dimensional expressions", async () => {
+test("sheet.form retains the general expression parser only for nonliteral expressions", () => {
   const prepared = prepare({
     thickness: "SheetGauge",
     segments: [{ type: "flat", length: "30 mm" }],
@@ -534,19 +633,69 @@ test("sheet.form retains the SDK expression parser for nonliteral dimensional ex
     prepared.request.document,
     prepared.request.resultMode
   );
+  const nativeCaller = inspectNativeCaller(native.code);
 
-  assert.match(caller, /def _sheet_recipe_expression\(/);
-  assert.match(
-    caller,
-    /Dimensionless expression cannot implicitly acquire units/
+  for (const payload of [caller, nativeCaller]) {
+    assert.match(payload, /def _sheet_recipe_expression\(/);
+    assert.match(
+      payload,
+      /Dimensionless expression cannot implicitly acquire units/
+    );
+    assert.match(
+      payload,
+      /return _sheet_recipe_length\(units_manager, expression\)/
+    );
+  }
+  assert.equal(nativeCaller, caller);
+});
+
+test("sheet.form does not statically classify a parameter expression as nonpositive", () => {
+  const prepared = prepare({
+    thickness: "-1 SheetGauge",
+    segments: [{ type: "flat", length: "30 mm" }],
+  });
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode
   );
-  assert.match(
-    caller,
-    /return _sheet_recipe_length\(units_manager, expression\)/
+  const nativeCaller = inspectNativeCaller(native.code);
+  for (const payload of [prepared.request.code, nativeCaller]) {
+    assert.match(payload, /def _sheet_recipe_expression\(/);
+    assert.match(payload, /_sheet_recipe_length/);
+    assert.match(payload, /segments: list\[dict\[str, object\]\] = \[\]/);
+    assert.match(payload, /formedCenterline/);
+  }
+});
+
+test("sheet.form omits the general parser for compact and case-insensitive literal units", async () => {
+  const legalCase = oracle.legalCases[0]!;
+  const prepared = prepare({
+    thickness: "1MM",
+    segments: [{ type: "flat", length: "30mm" }],
+  });
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode
   );
-  assert.equal(inspectNativeCaller(native.code), caller);
-  await checkAdmission(caller);
+  const nativeCaller = inspectNativeCaller(native.code);
+
+  for (const payload of [prepared.request.code, nativeCaller]) {
+    assert.doesNotMatch(payload, /_sheet_recipe_(?:expression|length|re)\b/);
+    assert.match(payload, /units_manager\.isValidExpression/);
+  }
+  assert.equal(nativeCaller, prepared.request.code);
+  await checkAdmission(prepared.request.code);
   await checkAdmission(native.code);
+
+  const outcome = runPython(prepared.request.code);
+  assert.ok(outcome.result, `${outcome.errorType}: ${outcome.error}`);
+  compareOracle(
+    { ...oracle.expectedEnvelope, ...legalCase.expected },
+    outcome.result,
+    "compact literal units"
+  );
 });
 
 test("sheet.form dispatches mixed K-factor and explicit-allowance bends", () => {
@@ -636,19 +785,31 @@ test("sheet.form keeps historical validation errors and blocks native before rec
     assert.deepEqual(outcome.result?.[key], value, key);
 });
 
-test("sheet.form legal and blocked caller/Native payloads pass strict Python admission", async () => {
-  for (const input of [
+test("sheet.form all nine qualification caller/Native payloads pass strict Python admission", async () => {
+  const missingAllowance = oracle.invalidCases.find(
+    (oracleCase) => oracleCase.name === "bend-allowance-not-guessed"
+  );
+  assert.ok(missingAllowance);
+  const qualificationInputs: readonly JsonValue[] = [
     ...oracle.legalCases.map((oracleCase) => oracleCase.input),
     mixedRecipe.cases.mixed.input,
     oracle.blockedCase.input,
-    oracle.invalidCases.find(
-      (oracleCase) => oracleCase.name === "bend-allowance-not-guessed"
-    )!.input,
+    missingAllowance.input,
     {
       thickness: "0 mm",
       segments: [{ type: "flat", length: "30 mm" }],
     },
-  ]) {
+    {
+      thickness: "-1 mm",
+      segments: [{ type: "flat", length: "30 mm" }],
+    },
+    {
+      thickness: "SheetGauge",
+      segments: [{ type: "flat", length: "30 mm" }],
+    },
+  ];
+  assert.equal(qualificationInputs.length, 9);
+  for (const input of qualificationInputs) {
     const prepared = prepare(input);
     const native = preparePinnedPython(
       prepared.request.code,
