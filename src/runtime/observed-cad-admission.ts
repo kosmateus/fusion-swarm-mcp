@@ -10,6 +10,7 @@ import type {
 } from "../contracts";
 import type { PrepareRequest } from "../broker/executor";
 import {
+  cadObservedRootCancellationKey,
   advanceObservedCad,
   cadObservedAdmissionContextKey,
   cadObservedChildRequestId,
@@ -30,6 +31,16 @@ interface ObservedRootRecord {
   readonly clientId: string;
   readonly requestId: string;
   readonly input: OperationRequest;
+}
+
+interface ObservedRootCancellationRecord {
+  readonly version: 1;
+  readonly buildId: string;
+  readonly clientId: string;
+  readonly requestId: string;
+  readonly childId: string | null;
+  readonly childRequestId: string | null;
+  readonly sourceHash: string | null;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -53,6 +64,9 @@ const rootRequestId = (clientId: string, input: OperationRequest): string =>
 const isObservedChildRequestId = (requestId: string): boolean =>
   requestId.startsWith("cad-observed:");
 
+// JobView requires a source hash even when cancellation precedes every child.
+const NO_CHILD_SOURCE_HASH = createHash("sha256").update("").digest("hex");
+
 const toObservedRoot = (record: ObservedRootRecord): CadObservedRoot => ({
   clientId: record.clientId,
   requestId: record.requestId,
@@ -64,6 +78,45 @@ const publicJob = (job: JobView, requestId: string): JobView => ({
   ...job,
   requestId,
 });
+
+const isCancellationRecord = (
+  value: unknown,
+  root: ObservedRootRecord,
+  buildId: string
+): value is ObservedRootCancellationRecord => {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).length !== 7 ||
+    ![
+      "version",
+      "buildId",
+      "clientId",
+      "requestId",
+      "childId",
+      "childRequestId",
+      "sourceHash",
+    ].every((key) => Object.hasOwn(value, key)) ||
+    value["version"] !== 1 ||
+    value["buildId"] !== buildId ||
+    value["clientId"] !== root.clientId ||
+    value["requestId"] !== root.requestId
+  )
+    return false;
+  const noChild =
+    value["childId"] === null &&
+    value["childRequestId"] === null &&
+    value["sourceHash"] === null;
+  const hasChild =
+    typeof value["childId"] === "string" &&
+    !!value["childId"].trim() &&
+    value["childId"].length <= 256 &&
+    typeof value["childRequestId"] === "string" &&
+    value["childRequestId"].length <= 256 &&
+    value["childRequestId"].startsWith("cad-observed:") &&
+    typeof value["sourceHash"] === "string" &&
+    /^[a-f0-9]{64}$/.test(value["sourceHash"]);
+  return noChild || hasChild;
+};
 
 /** Host-only source-free continuation routing over existing broker requests. */
 export const createObservedCadAdmission = (options: {
@@ -88,6 +141,29 @@ export const createObservedCadAdmission = (options: {
         return conflict("Method factories cannot replace the host build.");
     },
   });
+  const rootLocks = new Map<string, Promise<void>>();
+
+  /** Serialize root calls so the durable cancellation marker linearizes them. */
+  const withRootLock = async <T>(
+    clientId: string,
+    requestId: string,
+    work: () => Promise<T>
+  ): Promise<T> => {
+    const key = publicRootKey(clientId, requestId);
+    const previous = rootLocks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    rootLocks.set(key, current);
+    await previous;
+    try {
+      return await work();
+    } finally {
+      release();
+      if (rootLocks.get(key) === current) rootLocks.delete(key);
+    }
+  };
 
   const readRoot = async (
     clientId: string,
@@ -229,6 +305,122 @@ export const createObservedCadAdmission = (options: {
     if (!method?.createObservedPlanner)
       return conflict("Bound CAD operation has no observed planner factory.");
     return method;
+  };
+
+  const readCancellation = async (
+    record: ObservedRootRecord
+  ): Promise<ObservedRootCancellationRecord | undefined> => {
+    const value = await options.journal.read(
+      cadObservedRootCancellationKey(toObservedRoot(record))
+    );
+    options.assertOwner();
+    if (value === undefined) return undefined;
+    if (!isCancellationRecord(value, record, options.buildId))
+      return conflict("Observed root cancellation record is invalid.");
+    return value;
+  };
+
+  /** Expose root cancellation only; never project a child's private result. */
+  const cancelledRootView = (
+    record: ObservedRootRecord,
+    cancellation: ObservedRootCancellationRecord,
+    child: JobView
+  ): JobView => {
+    if (
+      cancellation.childId === null ||
+      cancellation.childRequestId === null ||
+      cancellation.sourceHash === null ||
+      child.id !== cancellation.childId ||
+      child.requestId !== cancellation.childRequestId ||
+      child.sourceHash !== cancellation.sourceHash
+    )
+      return conflict(
+        "Cancelled child identity differs from its durable intent."
+      );
+    let message: string;
+    if (child.state === "succeeded") {
+      message =
+        "The child has completed. Root cancellation prevents any further child steps; its result is not included.";
+    } else if (child.state === "failed" || child.state === "expired") {
+      message = `The child is already ${child.state}. Root cancellation prevents any further child steps.`;
+    } else if (child.state === "cancelled") {
+      message =
+        "The child is cancelled. Root cancellation prevents any further child steps.";
+    } else if (child.state === "running" || child.state === "sending") {
+      message = `The child remains ${child.state}. Root cancellation prevents further child admission but does not stop already-dispatched CAD work.`;
+    } else if (child.state === "needs_reconciliation") {
+      message =
+        "The child outcome needs reconciliation. Root cancellation prevents further child admission; the child was not replayed.";
+    } else {
+      message = `The child remains ${child.state}. Root cancellation prevents further child admission; this does not claim that the child was cancelled.`;
+    }
+    return {
+      id: child.id,
+      requestId: record.requestId,
+      state: "cancelled",
+      sourceHash: cancellation.sourceHash,
+      error: { code: "CANCELLED", message },
+    };
+  };
+
+  const cancelledRootWithoutChild = (record: ObservedRootRecord): JobView => ({
+    id: record.requestId,
+    requestId: record.requestId,
+    state: "cancelled",
+    sourceHash: NO_CHILD_SOURCE_HASH,
+    error: {
+      code: "CANCELLED",
+      message:
+        "Root continuation was cancelled before a child was admitted; no CAD work was stopped.",
+    },
+  });
+
+  const cancellationViewFromBroker = async (
+    record: ObservedRootRecord,
+    cancellation: ObservedRootCancellationRecord,
+    action: "get" | "cancel"
+  ): Promise<JobView> => {
+    if (cancellation.childRequestId === null)
+      return cancelledRootWithoutChild(record);
+    options.assertOwner();
+    const child =
+      action === "cancel"
+        ? await options.broker.cancel(
+            record.clientId,
+            cancellation.childRequestId
+          )
+        : await options.broker.get(
+            record.clientId,
+            cancellation.childRequestId
+          );
+    options.assertOwner();
+    return cancelledRootView(record, cancellation, child);
+  };
+
+  /** Tombstone the root before best-effort child cancellation; this stops the workflow, not active SDK work. */
+  const persistCancellation = async (
+    record: ObservedRootRecord,
+    child?: JobView
+  ): Promise<ObservedRootCancellationRecord> => {
+    const cancellation: ObservedRootCancellationRecord = {
+      version: 1,
+      buildId: options.buildId,
+      clientId: record.clientId,
+      requestId: record.requestId,
+      childId: child?.id ?? null,
+      childRequestId: child?.requestId ?? null,
+      sourceHash: child?.sourceHash ?? null,
+    };
+    const key = cadObservedRootCancellationKey(toObservedRoot(record));
+    await options.journal.create(
+      key,
+      JSON.parse(JSON.stringify(cancellation)) as JsonValue
+    );
+    options.assertOwner();
+    const stored = await readCancellation(record);
+    if (!stored || !isDeepStrictEqual(stored, cancellation))
+      return conflict("Observed root cancellation could not be durably bound.");
+    return stored;
   };
 
   return Object.freeze({
@@ -374,56 +566,67 @@ export const createObservedCadAdmission = (options: {
       const method = methods.get(input.operation);
       if (!method?.createObservedPlanner)
         return options.fallback(clientId, input);
-      const record = await bindRoot(clientId, input);
-      return (await advance(record, method)).job;
+      const requestId = rootRequestId(clientId, input);
+      return withRootLock(clientId, requestId, async () => {
+        const record = await bindRoot(clientId, input);
+        const cancellation = await readCancellation(record);
+        if (cancellation)
+          return await cancellationViewFromBroker(record, cancellation, "get");
+        return (await advance(record, method)).job;
+      });
     },
     get: async (clientId: string, requestId: string): Promise<JobView> => {
-      options.assertOwner();
-      const record = await readRoot(clientId, requestId);
-      if (!record) {
-        if (isObservedChildRequestId(requestId))
-          return conflict("Raw observed child IDs are not public requests.");
-        const job = await options.broker.get(clientId, requestId);
+      return withRootLock(clientId, requestId, async () => {
         options.assertOwner();
-        return job;
-      }
-      return (await advance(record, methodFor(record))).job;
+        const record = await readRoot(clientId, requestId);
+        if (!record) {
+          if (isObservedChildRequestId(requestId))
+            return conflict("Raw observed child IDs are not public requests.");
+          const job = await options.broker.get(clientId, requestId);
+          options.assertOwner();
+          return job;
+        }
+        const cancellation = await readCancellation(record);
+        if (cancellation)
+          return await cancellationViewFromBroker(record, cancellation, "get");
+        return (await advance(record, methodFor(record))).job;
+      });
     },
     cancel: async (clientId: string, requestId: string): Promise<JobView> => {
-      options.assertOwner();
-      const record = await readRoot(clientId, requestId);
-      if (!record) {
-        if (isObservedChildRequestId(requestId))
-          return conflict("Raw observed child IDs are not public requests.");
-        const job = await options.broker.cancel(clientId, requestId);
+      return withRootLock(clientId, requestId, async () => {
         options.assertOwner();
-        return job;
-      }
-      const current = await resolveObservedCurrentChild(
-        options.journal,
-        {
-          get: async (owner, childId) => {
-            options.assertOwner();
-            const job = await options.broker.get(owner, childId);
-            options.assertOwner();
-            return job;
+        const record = await readRoot(clientId, requestId);
+        if (!record) {
+          if (isObservedChildRequestId(requestId))
+            return conflict("Raw observed child IDs are not public requests.");
+          const job = await options.broker.cancel(clientId, requestId);
+          options.assertOwner();
+          return job;
+        }
+        const cancellation = await readCancellation(record);
+        if (cancellation)
+          return await cancellationViewFromBroker(
+            record,
+            cancellation,
+            "cancel"
+          );
+        const current = await resolveObservedCurrentChild(
+          options.journal,
+          {
+            get: async (owner, childId) => {
+              options.assertOwner();
+              const job = await options.broker.get(owner, childId);
+              options.assertOwner();
+              return job;
+            },
           },
-        },
-        plannerFor(methodFor(record)),
-        toObservedRoot(record)
-      );
-      options.assertOwner();
-      if (!current)
-        return conflict("Observed root has no admitted child to cancel.");
-      const job = await options.broker.cancel(clientId, current.requestId);
-      options.assertOwner();
-      if (job.requestId !== current.requestId)
-        return conflict(
-          "Cancelled child identity differs from the public root."
+          plannerFor(methodFor(record)),
+          toObservedRoot(record)
         );
-      if (job.sourceHash !== current.job.sourceHash)
-        return conflict("Cancelled child source differs from the public root.");
-      return publicJob(job, record.requestId);
+        options.assertOwner();
+        const durable = await persistCancellation(record, current?.job);
+        return await cancellationViewFromBroker(record, durable, "cancel");
+      });
     },
   });
 };
