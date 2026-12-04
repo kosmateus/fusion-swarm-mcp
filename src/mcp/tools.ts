@@ -34,6 +34,20 @@ export const cadOperationTool = {
 
 export const tools = [
   {
+    name: "discover_open_documents",
+    description:
+      "Read the current Fusion application's open document identities through the shared broker queue. This fixed read-only command accepts no CAD source, document pin, or scope override.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["requestId"],
+      properties: {
+        requestId: { type: "string", minLength: 1, maxLength: 256 },
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "fmcad_cad_capabilities_probe",
     description:
       "Request one read-only Fusion SDK capability observation through the shared broker for a catalogued operation and exact document pin.",

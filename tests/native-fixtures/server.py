@@ -24,6 +24,7 @@ class Document:
         self.name = name
         self.creationId = name
         self.dataFile = DataFile("file-" + name)
+        self.isSaved = True
         self.isValid = True
 
     def activate(self):

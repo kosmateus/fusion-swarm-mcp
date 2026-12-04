@@ -1,5 +1,9 @@
 export * from "./contracts/types";
 export {
+  decodeApplicationDocumentsDiscoveryInput,
+  decodeApplicationDocumentsDiscoveryResult,
+} from "./contracts/application-documents-discovery";
+export {
   decodeCoordinatorJsonValue,
   decodeCoordinatorRequest,
 } from "./contracts/coordinator-request";
