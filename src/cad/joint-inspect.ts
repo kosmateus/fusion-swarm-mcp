@@ -589,6 +589,7 @@ const prepareStep = (
   const runtime = createCadRuntime({
     sourceRoot,
     methods: [method],
+    detachTypeCheckSources: true,
   });
   const prepared = runtime.prepare({
     operation,
@@ -602,6 +603,9 @@ const prepareStep = (
   return {
     request: prepared.request,
     sourceHash: prepared.sourceHash,
+    ...(prepared.typeCheckPrelude === undefined
+      ? {}
+      : { typeCheckPrelude: prepared.typeCheckPrelude }),
   };
 };
 
@@ -705,8 +709,8 @@ export const createCadObservedJointInspectPlanner = (
       const queryPlans = queryPlanSources(reference, prefix.snapshot);
       const definitions = baseDefinitions(basicPlan, queryPlans);
       const sources = baseSources(basicPlan, queryPlans);
-      const typingSources = observedTypingSources(basicPlan, queryPlans);
-      const typeCheckSources: readonly CadSourceReference[] = [];
+      const typingSources: readonly CadSourceReference[] = [];
+      const typeCheckSources = observedTypingSources(basicPlan, queryPlans);
       const commonRoots = [
         ...basicPlan.roots,
         ...queryPlans.plans.flatMap(({ roots }) => roots),
@@ -882,8 +886,8 @@ export const createCadObservedJointInspectPlanner = (
           finalRoots,
           finalDefinitions,
           finalSources,
-          finalTypingSources,
           [],
+          finalTypingSources,
           wrapper
         ),
       };

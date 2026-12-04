@@ -7,6 +7,7 @@ import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
 import test from "node:test";
 import {
+  decodeExecuteRequest,
   hostOperationRequestId,
   type BrokerPort,
   type BrokerSnapshot,
@@ -80,6 +81,35 @@ const attributeGetOperation: OperationRequest = {
 };
 
 const buildId = hash("observed-cad-admission-fixture-build");
+
+interface ActualJointInputCase {
+  readonly jointKey: string;
+  readonly actualInput: OperationRequest & {
+    readonly operation: "joint.inspect";
+    readonly data: {
+      readonly joint: {
+        readonly token: string;
+        readonly kind: string;
+      };
+    };
+  };
+}
+
+interface ActualJointInputFixture {
+  readonly cases: readonly ActualJointInputCase[];
+}
+
+const actualJointInputs = JSON.parse(
+  fs.readFileSync(
+    path.resolve("tests/fixtures/joint-inspect-actual-motion-shapes.json"),
+    "utf8"
+  )
+) as ActualJointInputFixture;
+
+type ObservedAdmission = ReturnType<typeof createObservedCadAdmission>;
+type ObservedAdmissionContext = Awaited<
+  ReturnType<ObservedAdmission["resolveAdmissionContext"]>
+>;
 
 const prepared = (
   root: CadObservedRoot,
@@ -289,6 +319,83 @@ test("public joint.inspect dispatches through the registered observed planner", 
   }
 });
 
+test("public MCP→IPC joint.inspect admits the actual raw-readback input with host-only typing", async () => {
+  const jointInspectMethod = loadPackagedCadMethodModules().find(
+    ({ operation: id }) => id === "joint.inspect"
+  );
+  assert.ok(jointInspectMethod?.createObservedPlanner);
+  const input = actualJointInputs.cases[0]!.actualInput;
+  const f = await fixture([jointInspectMethod]);
+  try {
+    const clientId = "joint-inspect-actual-public-client";
+    const rootId = rootRequestId(clientId, input);
+    const dispatch = createMcpDispatcher(
+      f.client,
+      clientId,
+      { execute: async () => assert.fail("Unexpected coordinator request") },
+      f.client
+    );
+    const submitted = await dispatch({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "execute_cad", arguments: input },
+    });
+
+    assert.ok(submitted && "result" in submitted);
+    assert.equal(f.broker.requests.length, 1);
+    assert.deepEqual(f.admissionOrder.slice(0, 2), [
+      "decodeExecuteRequest",
+      "resolveAdmissionContext",
+    ]);
+    const child = f.broker.requests[0]!.request;
+    assert.equal(
+      child.requestId,
+      cadObservedChildRequestId({ clientId, requestId: rootId }, 0)
+    );
+    assert.deepEqual(child.document, input.document);
+    assert.equal(child.resultMode, "none");
+    assert.equal(child.activateDocument, false);
+    assert.ok(child.code.includes(input.data.joint.token));
+    assert.match(child.code, /def _joint_inspect_observe_motion_type\(/);
+    assert.doesNotMatch(
+      child.code,
+      /Protocol|TYPE_CHECKING|class _CadJointInspect/
+    );
+    assert.equal(Object.hasOwn(child, "typeCheckPrelude"), false);
+
+    const typeCheckPrelude = f.privateTypeCheckPreludes[0];
+    assert.ok(typeCheckPrelude);
+    assert.match(typeCheckPrelude, /TYPE_CHECKING/);
+    const admissionContext = f.admissionContexts[0];
+    assert.ok(admissionContext?.typeCheckPrelude);
+    assert.equal(
+      admissionContext.inputHash,
+      hash(JSON.stringify(decodeExecuteRequest(child)))
+    );
+    assert.equal(admissionContext.sourceHash, hash(child.code));
+    assert.equal(admissionContext.contextHash, hash(typeCheckPrelude));
+    assert.equal(f.publicFrames.length, 1);
+    assert.match(f.publicFrames[0]!, /"method":"cad-submit"/);
+    assert.doesNotMatch(
+      f.publicFrames[0]!,
+      /Protocol|TYPE_CHECKING|typeCheckPrelude|_CadJointInspect/
+    );
+    assert.equal(f.nativeAdmissionStatuses[0], "passed");
+    const native = f.nativePayloads[0]!;
+    assert.equal(native.sourceHash, hash(child.code));
+    assert.equal(native.wireHash, hash(native.code));
+    assert.doesNotMatch(
+      native.code,
+      /Protocol|TYPE_CHECKING|_CadJointInspectContext|_CadJointInspectJoint/
+    );
+    assert.ok(native.code.includes(JSON.stringify(child.code)));
+    assert.ok(native.code.includes('"swarmSourceHash":'));
+  } finally {
+    await f.close();
+  }
+});
+
 class FakeBroker implements BrokerPort {
   readonly requests: {
     readonly clientId: string;
@@ -386,24 +493,44 @@ class FakeBroker implements BrokerPort {
 const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "observed-cad-"));
   const nativePayloads: ReturnType<typeof preparePinnedPython>[] = [];
+  const nativeAdmissionStatuses: string[] = [];
+  const privateTypeCheckPreludes: (string | undefined)[] = [];
+  const admissionContexts: ObservedAdmissionContext[] = [];
+  const admissionOrder: string[] = [];
   const admission = createPythonAdmission({
     typingRoot: path.join(process.cwd(), "runtime/python/typing"),
     pythonExecutable: process.env["FMCAD_PYTHON"] ?? "python3",
   });
+  let observed: ObservedAdmission;
   const broker = new FakeBroker(async (request) => {
+    admissionOrder.push("decodeExecuteRequest");
+    const decoded = decodeExecuteRequest(request);
+    admissionOrder.push("resolveAdmissionContext");
+    const context = await observed.resolveAdmissionContext({
+      jobId: "observed-cad-admission-native-test",
+      request: decoded,
+      hashes: {
+        inputHash: hash(JSON.stringify(decoded)),
+        sourceHash: hash(decoded.code),
+      },
+    });
+    admissionContexts.push(context);
     const wrapper = preparePinnedPython(
-      request.code,
-      request.document,
-      request.resultMode,
-      request.activateDocument,
-      request.documentBinding,
-      []
+      decoded.code,
+      decoded.document,
+      decoded.resultMode,
+      decoded.activateDocument,
+      decoded.documentBinding,
+      [],
+      context?.typeCheckPrelude
     );
     const certificate = await admission.check(
       admission.prepare(wrapper.admissionCode)
     );
     certificate.fence(wrapper.admissionCode);
     nativePayloads.push(wrapper);
+    nativeAdmissionStatuses.push(certificate.report.status);
+    privateTypeCheckPreludes.push(context?.typeCheckPrelude);
   });
   const createObserved = () =>
     createObservedCadAdmission({
@@ -415,7 +542,7 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
       fallback: async () => assert.fail("Unexpected alias-only fallback"),
       assertOwner: () => {},
     });
-  let observed = createObserved();
+  observed = createObserved();
   const endpoint = path.join(directory, "broker.sock");
   const server = await listenBrokerIpc(
     endpoint,
@@ -439,11 +566,19 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
     },
     { assertOwner: () => {} }
   );
+  const publicFrames: string[] = [];
   return {
     broker,
-    client: createBrokerIpcClient(endpoint),
+    client: createBrokerIpcClient(endpoint, {
+      captureRequestFrame: (frame) => publicFrames.push(frame.toString("utf8")),
+    }),
     directory,
+    publicFrames,
     nativePayloads,
+    nativeAdmissionStatuses,
+    privateTypeCheckPreludes,
+    admissionContexts,
+    admissionOrder,
     reopen: () => {
       observed = createObserved();
     },

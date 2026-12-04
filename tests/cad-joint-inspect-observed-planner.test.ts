@@ -29,7 +29,36 @@ interface JointFixture {
 }
 
 interface Oracle {
+  readonly status: string;
+  readonly provenance: string;
   readonly cases: readonly JointFixture[];
+}
+
+interface ActualMotionCase {
+  readonly jointKey: string;
+  readonly jointKind: string;
+  readonly motionType: string;
+  readonly actualInput: {
+    readonly requestId: string;
+    readonly operation: "joint.inspect";
+    readonly data: JsonValue;
+    readonly document: DocumentPin;
+  };
+  readonly observationShape: {
+    readonly provenance: string;
+    readonly motionType: string;
+    readonly axes: readonly Readonly<Record<string, boolean>>[];
+  };
+  readonly actualMotion: Readonly<
+    Record<
+      string,
+      { readonly valuePresent: boolean; readonly limitsPresent: boolean }
+    >
+  >;
+}
+
+interface ActualMotionOracle {
+  readonly cases: readonly ActualMotionCase[];
 }
 
 const oracle = JSON.parse(
@@ -38,6 +67,13 @@ const oracle = JSON.parse(
     "utf8"
   )
 ) as Oracle;
+
+const actualMotionOracle = JSON.parse(
+  readFileSync(
+    path.resolve("tests/fixtures/joint-inspect-actual-motion-shapes.json"),
+    "utf8"
+  )
+) as ActualMotionOracle;
 
 const fixtureRunner = path.resolve("tests/fixtures/joint-inspect-observed.py");
 const documentFor = (index: number, fixture: JointFixture): DocumentPin => ({
@@ -99,6 +135,17 @@ const runPrepared = (
 const admission = createPythonAdmission({
   typingRoot: path.resolve("runtime/python/typing"),
 });
+
+const checkPrepared = (
+  prepared: CadObservedStep["prepared"]
+): ReturnType<typeof admission.check> =>
+  admission.check(
+    admission.prepare(
+      prepared.typeCheckPrelude === undefined
+        ? prepared.request.code
+        : `${prepared.typeCheckPrelude}\n${prepared.request.code}`
+    )
+  );
 
 const assertPayloadMinimum = (
   code: string,
@@ -181,7 +228,9 @@ const assertPayloadMinimum = (
   }
 };
 
-test("joint.inspect uses accepted staged observations and executes actual prepared payloads", async () => {
+test("joint.inspect preserves staged behavior in the historical offline simulation", async () => {
+  assert.equal(oracle.status, "historical-offline-simulation-only");
+  assert.match(oracle.provenance, /not live SDK readbacks/);
   for (const [fixtureIndex, fixture] of oracle.cases.entries()) {
     const root = rootFor(fixtureIndex, fixture);
     const planner = createPlanner();
@@ -219,7 +268,7 @@ test("joint.inspect uses accepted staged observations and executes actual prepar
       assert.equal(/^\s{4}def ref\(/m.test(code), false);
       assert.match(code, /Pinned document target changed/);
       assert.match(code, /ctx\.assert_identity\(\)/);
-      await admission.check(admission.prepare(code));
+      await checkPrepared(step.prepared);
       observations.push(runPrepared(fixture, root, step, "observation"));
       step = planner.next(root, observations);
     }
@@ -253,9 +302,91 @@ test("joint.inspect uses accepted staged observations and executes actual prepar
       step.prepared.sourceHash,
       createHash("sha256").update(step.prepared.request.code).digest("hex")
     );
-    await admission.check(admission.prepare(step.prepared.request.code));
+    await checkPrepared(step.prepared);
     const actual = runPrepared(fixture, root, step, "execute");
     assert.deepEqual(actual, { result: fixture.expected }, fixture.name);
+  }
+});
+
+test("joint.inspect plans from the independently read actual joint inputs and derived motion shapes", () => {
+  for (const fixture of actualMotionOracle.cases) {
+    assert.equal(fixture.actualInput.operation, "joint.inspect");
+    assert.equal(
+      fixture.observationShape.provenance,
+      "derived from independently read raw SDK fields; not an observed joint.inspect response"
+    );
+    assert.equal(fixture.observationShape.motionType, fixture.motionType);
+    for (const axisShape of fixture.observationShape.axes) {
+      const dimension = Object.keys(axisShape)
+        .find((key) => key.endsWith("Value"))
+        ?.slice(0, -"Value".length);
+      assert.ok(dimension);
+      const actualAxis = fixture.actualMotion[dimension];
+      assert.ok(actualAxis, fixture.jointKey);
+      assert.equal(axisShape[`${dimension}Value`], actualAxis.valuePresent);
+      assert.equal(axisShape[`${dimension}Limits`], actualAxis.limitsPresent);
+    }
+
+    const root: CadObservedRoot = {
+      clientId: "joint-inspect-actual-readback-test",
+      requestId: fixture.actualInput.requestId,
+      buildId: "joint-inspect-build",
+      input: fixture.actualInput,
+    };
+    const planner = createPlanner();
+    const observations: JsonValue[] = [];
+    let step = planner.next(root, observations);
+    const observationValues: Readonly<Record<string, JsonValue>>[] = [
+      { motionType: fixture.motionType },
+      ...fixture.observationShape.axes,
+    ];
+
+    for (const [index, observation] of observationValues.entries()) {
+      assert.equal(step.kind, "observe");
+      assert.equal(
+        step.prepared.request.requestId,
+        cadObservedChildRequestId(root, index)
+      );
+      assert.deepEqual(step.prepared.request.document, root.input.document);
+      assert.equal(
+        step.prepared.sourceHash,
+        createHash("sha256").update(step.prepared.request.code).digest("hex")
+      );
+      assert.ok(step.prepared.typeCheckPrelude, fixture.jointKey);
+      assert.doesNotMatch(
+        step.prepared.request.code,
+        /Protocol|TYPE_CHECKING|class _CadJointInspect/
+      );
+      observations.push({
+        stdout: JSON.stringify({
+          document: root.input.document,
+          observation,
+        }),
+        stderr: "",
+        returnValue: null,
+      });
+      step = planner.next(root, observations);
+    }
+
+    assert.equal(step.kind, "execute");
+    assert.equal(
+      step.prepared.request.requestId,
+      cadObservedChildRequestId(root, observationValues.length)
+    );
+    assert.deepEqual(step.prepared.request.document, root.input.document);
+    assert.equal(
+      step.prepared.sourceHash,
+      createHash("sha256").update(step.prepared.request.code).digest("hex")
+    );
+    assertPayloadMinimum(
+      step.prepared.request.code,
+      "execute",
+      fixture.observationShape.axes.flatMap((axis) =>
+        Object.keys(axis)
+          .filter((key) => key.endsWith("Value"))
+          .map((key) => key.slice(0, -"Value".length))
+      )
+    );
   }
 });
 
@@ -324,7 +455,7 @@ test("joint.inspect resolves accepted aliases and nested query refs with raw-val
   assert.match(code, /def _joint_inspect_query_joint_0_resolve_for_plan\(/);
   assert.match(code, /_reference_query_filter_adjacency_reasons/);
   assert.equal(code.includes("_cad_joint_motion_read_slide"), false);
-  await admission.check(admission.prepare(code));
+  await checkPrepared(motionType.prepared);
 });
 
 test("joint.inspect prepares componentSelection query refs from canonical selector sources", async () => {
@@ -389,7 +520,7 @@ test("joint.inspect prepares componentSelection query refs from canonical select
       excluded
     );
   }
-  await admission.check(admission.prepare(step.prepared.request.code));
+  await checkPrepared(step.prepared);
 
   const actual = runPrepared(oracle.cases[0]!, root, step, "observation");
   assert.ok(actual && typeof actual === "object" && !Array.isArray(actual));
@@ -433,7 +564,7 @@ test("joint.inspect prepares componentSelection query refs from canonical select
     spatialStep.prepared.request.code,
     /def _component_bbox_filter\(/
   );
-  await admission.check(admission.prepare(spatialStep.prepared.request.code));
+  await checkPrepared(spatialStep.prepared);
 
   const surplusRoot: CadObservedRoot = {
     ...root,
