@@ -144,6 +144,8 @@ const buildWrapper = ({ data }: CadMethodBuildInput): string => {
   }
   lines.push(
     'thickness = length(data["thickness"])',
+    "if thickness <= 0:",
+    '    raise ValueError("thickness must be positive")',
     'segments_input = _sheet_recipe_cast("list[object]", data["segments"])',
     "segments: list[dict[str, object]] = ["
   );

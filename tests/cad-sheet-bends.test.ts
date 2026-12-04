@@ -36,19 +36,26 @@ const pythonHarness = String.raw`
 import json, re, sys, types
 
 request = json.load(sys.stdin)
+parameters = request.get("parameters", {})
 adsk = types.ModuleType("adsk")
 adsk.__path__ = []
 core = types.ModuleType("adsk.core")
 fusion = types.ModuleType("adsk.fusion")
 
 class UnitsManager:
+    def __init__(self, parameters):
+        self.parameters = parameters
     def isValidExpression(self, expression, units):
+        if expression in self.parameters:
+            return units == "cm"
         match = re.fullmatch(r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([A-Za-z]+)\s*", expression)
         if match is None:
             return False
         unit = match.group(2)
         return (units == "cm" and unit in ("mm", "cm", "m")) or (units == "rad" and unit in ("deg", "rad"))
     def evaluateExpression(self, expression, units):
+        if expression in self.parameters:
+            return self.parameters[expression]
         match = re.fullmatch(r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([A-Za-z]+)\s*", expression)
         if match is None:
             raise ValueError(expression)
@@ -63,8 +70,8 @@ class UnitsManager:
         return value
 
 class Design:
-    def __init__(self):
-        self.unitsManager = UnitsManager()
+    def __init__(self, parameters):
+        self.unitsManager = UnitsManager(parameters)
     @staticmethod
     def cast(value):
         return value if isinstance(value, Design) else None
@@ -86,7 +93,7 @@ class Documents:
     def item(self, index):
         return self.values[index]
 
-design = Design()
+design = Design(parameters)
 target = Document("Bend oracle fixture", "bend-oracle", design)
 app = types.SimpleNamespace(documents=Documents([target]), activeDocument=target)
 class Application:
@@ -121,13 +128,21 @@ const runPython = (code: string): Record<string, unknown> => {
   return JSON.parse(result.stdout) as Record<string, unknown>;
 };
 
-const runPythonFailure = (code: string, message: RegExp): void => {
+const runPythonFailure = (
+  code: string,
+  message: RegExp,
+  parameters: Readonly<Record<string, number>> = {}
+): void => {
   const result = spawnSync(
     process.env["REFERENCE_TEST_PYTHON"] ??
       process.env["FMCAD_PYTHON"] ??
       "python3",
     ["-I", "-S", "-B", "-c", pythonHarness],
-    { input: JSON.stringify({ code }), encoding: "utf8", timeout: 15_000 }
+    {
+      input: JSON.stringify({ code, parameters }),
+      encoding: "utf8",
+      timeout: 15_000,
+    }
   );
   assert.equal(result.error, undefined, result.error?.message);
   assert.notEqual(result.status, 0, result.stdout);
@@ -251,6 +266,57 @@ test("sheet.bends selects and executes only the concrete recipe closure", async 
     assert.match(native.code, /_swarm_assert_target\(\)/);
     assert.match(native.code, /"returnValue": None/);
     assert.doesNotMatch(native.code, /_swarm_scope(?:\.get|\["_mcp_result"\])/);
+  }
+});
+
+test("sheet.bends rejects nonpositive evaluated thickness before segment parsing", () => {
+  const cases: ReadonlyArray<{
+    readonly name: string;
+    readonly input: JsonValue;
+    readonly parameters?: Readonly<Record<string, number>>;
+  }> = [
+    {
+      name: "zero thickness in flat-only recipe",
+      input: {
+        thickness: "0 mm",
+        segments: [{ type: "flat", length: "1 mm" }],
+      },
+    },
+    {
+      name: "negative thickness in K-factor bend",
+      input: {
+        thickness: "-10 mm",
+        segments: [{ type: "bend", radius: "1 mm", angle: "90 deg", K: 0.5 }],
+      },
+    },
+    {
+      name: "negative document parameter",
+      input: {
+        thickness: "sheetThickness",
+        segments: [{ type: "flat", length: "1 mm" }],
+      },
+      parameters: { sheetThickness: -0.1 },
+    },
+    {
+      name: "thickness validation precedes segment dimensions",
+      input: {
+        thickness: "0 mm",
+        segments: [{ type: "flat", length: "not a length" }],
+      },
+    },
+  ];
+
+  for (const { name, input, parameters } of cases) {
+    const prepared = prepare(
+      input,
+      `sheet-bends-negative-thickness-${name}`
+    );
+    const caller = prepared.request.code;
+    const native = selectedNative(prepared);
+    assert.match(caller, /if thickness <= 0:/);
+    assert.match(native.code, /thickness <= 0/);
+    assert.ok(native.code.includes(JSON.stringify(caller)));
+    runPythonFailure(native.code, /thickness must be positive/, parameters);
   }
 });
 
