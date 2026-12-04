@@ -11,8 +11,11 @@ import type {
   JobView,
   OperationRequest,
 } from "../src/contracts";
-import { hostOperationRequestId } from "../src/contracts";
-import { cadObservedChildRequestId } from "../src/cad/observed-advance";
+import { decodeExecuteRequest, hostOperationRequestId } from "../src/contracts";
+import {
+  cadObservedAdmissionContextKey,
+  cadObservedChildRequestId,
+} from "../src/cad/observed-advance";
 import { createCadObservationJournal } from "../src/cad/observed-journal";
 import { loadPackagedCadMethodModules } from "../src/cad/compiler";
 import { createBrokerIpcClient } from "../src/ipc/client";
@@ -42,6 +45,7 @@ assert.ok(
 );
 
 class FakeBroker implements BrokerPort {
+  readonly preparationAttempts: ExecuteRequest[] = [];
   readonly requests: {
     readonly clientId: string;
     readonly request: ExecuteRequest;
@@ -56,7 +60,10 @@ class FakeBroker implements BrokerPort {
   private key = (clientId: string, requestId: string): string =>
     JSON.stringify([clientId, requestId]);
 
-  async submit(clientId: string, request: ExecuteRequest): Promise<JobView> {
+  async submit(clientId: string, supplied: ExecuteRequest): Promise<JobView> {
+    // The real broker decodes before resolving the private admission context.
+    const request = decodeExecuteRequest(supplied);
+    this.preparationAttempts.push(request);
     await this.admit(request);
     this.requests.push({ clientId, request });
     const job: JobView = {
@@ -206,12 +213,45 @@ const createFixture = async () => {
     admissionEvidence,
     observed: observedAdmission,
     reopenObserved: createObserved,
+    readAdmissionContext: (requestId: string) =>
+      createCadObservationJournal(path.join(directory, "journal")).read(
+        cadObservedAdmissionContextKey(requestId)
+      ),
     close: async () => {
       await server.close();
       fs.rmSync(directory, { recursive: true });
     },
   };
 };
+
+test("observed typing context hashes the broker-decoded request, not JSON insertion order", async () => {
+  const f = await createFixture();
+  try {
+    let submitError: unknown;
+    try {
+      await f.client.submitOperation("normalized-request-client", {
+        ...operation,
+        data: { kind: "component" },
+      });
+    } catch (error) {
+      submitError = error;
+    }
+    const request = f.broker.preparationAttempts[0];
+    assert.ok(request);
+    const stored = await f.readAdmissionContext(request.requestId);
+    assert.equal(typeof stored, "string");
+    assert.ok(typeof stored === "string");
+    const context: { readonly inputHash: string } = JSON.parse(stored);
+    assert.equal(
+      context.inputHash,
+      hash(JSON.stringify(decodeExecuteRequest(request))),
+      "private context must bind the exact normalized input consumed by admission"
+    );
+    assert.equal(submitError, undefined);
+  } finally {
+    await f.close();
+  }
+});
 
 test("public entity.list observes aliases and routes query scopes through strict admission", async () => {
   const f = await createFixture();
@@ -445,17 +485,26 @@ test("public entity.list keeps occurrence Protocol declarations in durable priva
       },
     });
     assert.equal(restartedContext?.typeCheckPrelude, checked.typeCheckPrelude);
-    const changedChild = { ...child, code: `${child.code}\n# changed` };
-    await assert.rejects(() =>
-      f.reopenObserved().resolveAdmissionContext({
-        jobId: "entity-list-admission-tamper-test",
-        request: changedChild,
-        hashes: {
-          inputHash: hash(JSON.stringify(changedChild)),
-          sourceHash: hash(changedChild.code),
-        },
-      })
-    );
+    for (const changedChild of [
+      { ...child, code: `${child.code}\n# changed` },
+      { ...child, resultMode: "capture" as const },
+      { ...child, timeoutMs: 1_000 },
+      { ...child, document: { ...child.document, name: "Another document" } },
+    ]) {
+      const request = decodeExecuteRequest(changedChild);
+      await assert.rejects(
+        () =>
+          f.reopenObserved().resolveAdmissionContext({
+            jobId: "entity-list-admission-tamper-test",
+            request,
+            hashes: {
+              inputHash: hash(JSON.stringify(request)),
+              sourceHash: hash(request.code),
+            },
+          }),
+        { code: "CAD_OBSERVATION_CONFLICT" }
+      );
+    }
   } finally {
     await f.close();
   }
