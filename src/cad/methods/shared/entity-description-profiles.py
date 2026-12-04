@@ -1,5 +1,7 @@
 """Input-qualified fragments of the canonical read-only entity context."""
+import adsk.core
 import adsk.fusion
+import math
 from collections.abc import Callable, Mapping
 
 
@@ -70,8 +72,6 @@ def _cad_entity_native_edge_snapshot(
             'isVisible', 'isSolid', 'isSuppressed', 'errorOrWarningMessage',
             'healthState', 'worldGeometry', 'area', 'volume')):
         raise ValueError('Edge description shape changed')
-    if getattr(edge, 'assemblyContext', None) is not None:
-        raise ValueError('Native edge assembly context changed')
     result = dict(reference)
     result['objectType'] = object_type
     result['isValid'] = valid
@@ -87,7 +87,114 @@ def _cad_entity_native_edge_snapshot(
         'units': 'cm',
     }
     description = describe_geometry(edge.geometry)
+    if getattr(edge, 'assemblyContext', None) is not None:
+        raise ValueError('Native edge assembly context changed')
     description['space'] = 'component local'
     result['geometry'] = description
     result['length'] = {'value': float(edge.length), 'units': 'cm'}
     return result
+
+
+def _cad_entity_arc_geometry_snapshot(geometry: object) -> 'dict[str, object]':
+    if not isinstance(geometry, adsk.core.Arc3D):
+        raise ValueError('Arc geometry shape changed')
+    if any(hasattr(geometry, key) for key in (
+            'origin', 'axis', 'direction', 'majorRadius', 'minorRadius', 'halfAngle')):
+        raise ValueError('Arc geometry shape changed')
+    return {
+        'type': _cad_type(geometry),
+        'lengthUnits': 'cm',
+        'angleUnits': 'rad',
+        'center': _cad_xyz(geometry.center),
+        'normal': _cad_xyz(geometry.normal),
+        'startPoint': _cad_xyz(geometry.startPoint),
+        'endPoint': _cad_xyz(geometry.endPoint),
+        'radius': float(geometry.radius),
+        'startAngle': float(geometry.startAngle),
+        'endAngle': float(geometry.endAngle),
+    }
+
+
+def _cad_entity_line_geometry_snapshot(geometry: object) -> 'dict[str, object]':
+    if not isinstance(geometry, adsk.core.Line3D):
+        raise ValueError('Line geometry shape changed')
+    if any(hasattr(geometry, key) for key in (
+            'origin', 'center', 'normal', 'axis', 'direction', 'radius',
+            'majorRadius', 'minorRadius', 'halfAngle', 'startAngle', 'endAngle')):
+        raise ValueError('Line geometry shape changed')
+    start = _cad_xyz(geometry.startPoint)
+    end = _cad_xyz(geometry.endPoint)
+    values = [b - a for a, b in zip(start, end)]
+    if any(not math.isfinite(value) for value in values):
+        raise ValueError('Direction must be three finite unitless numbers')
+    norm = math.hypot(*values)
+    if norm == 0 or not math.isfinite(norm):
+        raise ValueError('Direction cannot be zero or have non-finite magnitude')
+    return {
+        'type': _cad_type(geometry),
+        'lengthUnits': 'cm',
+        'angleUnits': 'rad',
+        'startPoint': start,
+        'endPoint': end,
+        'direction': [value / norm for value in values],
+    }
+
+
+def _cad_entity_circle_geometry_snapshot(geometry: object) -> 'dict[str, object]':
+    if not isinstance(geometry, adsk.core.Circle3D):
+        raise ValueError('Circle geometry shape changed')
+    if any(hasattr(geometry, key) for key in (
+            'origin', 'axis', 'direction', 'startPoint', 'endPoint',
+            'majorRadius', 'minorRadius', 'halfAngle', 'startAngle', 'endAngle')):
+        raise ValueError('Circle geometry shape changed')
+    return {
+        'type': _cad_type(geometry), 'lengthUnits': 'cm', 'angleUnits': 'rad',
+        'center': _cad_xyz(geometry.center),
+        'normal': _cad_xyz(geometry.normal),
+        'radius': float(geometry.radius),
+    }
+
+
+def _cad_entity_ellipse_geometry_snapshot(geometry: object) -> 'dict[str, object]':
+    if not isinstance(geometry, adsk.core.Ellipse3D):
+        raise ValueError('Ellipse geometry shape changed')
+    if any(hasattr(geometry, key) for key in (
+            'origin', 'axis', 'direction', 'startPoint', 'endPoint',
+            'radius', 'halfAngle', 'startAngle', 'endAngle')):
+        raise ValueError('Ellipse geometry shape changed')
+    return {
+        'type': _cad_type(geometry), 'lengthUnits': 'cm', 'angleUnits': 'rad',
+        'center': _cad_xyz(geometry.center),
+        'normal': _cad_xyz(geometry.normal),
+        'majorRadius': float(geometry.majorRadius),
+        'minorRadius': float(geometry.minorRadius),
+    }
+
+
+def _cad_entity_elliptical_arc_geometry_snapshot(geometry: object) -> 'dict[str, object]':
+    if not isinstance(geometry, adsk.core.EllipticalArc3D):
+        raise ValueError('Elliptical arc geometry shape changed')
+    if any(hasattr(geometry, key) for key in (
+            'origin', 'axis', 'direction', 'startPoint', 'endPoint', 'radius', 'halfAngle')):
+        raise ValueError('Elliptical arc geometry shape changed')
+    return {
+        'type': _cad_type(geometry), 'lengthUnits': 'cm', 'angleUnits': 'rad',
+        'center': _cad_xyz(geometry.center),
+        'normal': _cad_xyz(geometry.normal),
+        'majorRadius': float(geometry.majorRadius),
+        'minorRadius': float(geometry.minorRadius),
+        'startAngle': float(geometry.startAngle),
+        'endAngle': float(geometry.endAngle),
+    }
+
+
+def _cad_entity_nurbs_curve_geometry_snapshot(geometry: object) -> 'dict[str, object]':
+    if not isinstance(geometry, adsk.core.NurbsCurve3D):
+        raise ValueError('NURBS curve geometry shape changed')
+    if any(hasattr(geometry, key) for key in (
+            'origin', 'center', 'normal', 'axis', 'direction', 'startPoint', 'endPoint',
+            'radius', 'majorRadius', 'minorRadius', 'halfAngle', 'startAngle', 'endAngle')):
+        raise ValueError('NURBS curve geometry shape changed')
+    return {
+        'type': _cad_type(geometry), 'lengthUnits': 'cm', 'angleUnits': 'rad',
+    }
