@@ -305,7 +305,7 @@ const documentDesignTypingSymbols = new Set([
   "_CadProducts",
 ]);
 
-const typingSources = ({ data }: CadMethodBuildInput) => {
+const typeCheckSources = ({ data }: CadMethodBuildInput) => {
   const plan = readInput(data);
   return [
     ...cadDocumentPinTypingSources,
@@ -336,6 +336,6 @@ export const cadMethod: CadMethodModule = {
     ...sheetRecipeSources,
     ...sheetFlatSources,
   ],
-  typingSources,
+  typeCheckSources,
   buildWrapper,
 };
