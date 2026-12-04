@@ -85,12 +85,23 @@ const dimensionsByMotionType: Readonly<Record<string, readonly Axis[]>> = {
   RigidJointMotion: [],
 };
 
-const isUnscopedTokenReference = (reference: JsonValue): boolean =>
-  isRecord(reference) &&
-  typeof reference["token"] === "string" &&
-  !["path", "component", "occurrence", "query"].some((key) =>
-    Object.hasOwn(reference, key)
-  );
+const unscopedTokenReference = (
+  reference: JsonValue
+): { readonly token: string; readonly kind?: JsonValue } | undefined => {
+  if (
+    !isRecord(reference) ||
+    typeof reference["token"] !== "string" ||
+    ["path", "component", "occurrence", "query"].some((key) =>
+      Object.hasOwn(reference, key)
+    )
+  )
+    return undefined;
+  const kind = reference["kind"];
+  return {
+    token: reference["token"],
+    ...(kind === undefined ? {} : { kind }),
+  };
+};
 
 const decodeObservation = (
   result: JsonValue,
@@ -161,6 +172,19 @@ const methodDefinitions: readonly CadSourceDefinition[] = [
       { symbol: "_cad_unique" },
       { symbol: "_joint_inspect_reference_kind" },
     ],
+  },
+  {
+    symbol: "_joint_inspect_resolve_typed_joint_token",
+    sourceId: "joint.inspect.resolve-typed-joint-token",
+    dependencies: [
+      { symbol: "_cad_joint_motion_type_name" },
+      { symbol: "_cad_unique" },
+    ],
+  },
+  {
+    symbol: "_joint_inspect_document_design",
+    sourceId: "joint.inspect.document-design",
+    dependencies: [{ symbol: "_cad_joint_motion_cast" }, { symbol: "adsk" }],
   },
   {
     symbol: "_joint_inspect_reference_owner",
@@ -346,7 +370,25 @@ const contextConstructionLines = (
   basicPlan: CadBasicReferenceSourcePlan,
   includeReferenceSerializer: boolean
 ): readonly string[] => {
-  if (isUnscopedTokenReference(reference))
+  const tokenReference = unscopedTokenReference(reference);
+  if (tokenReference) {
+    const referenceKind = tokenReference.kind;
+    if (referenceKind && typeof referenceKind !== "string")
+      throw new Error("joint.inspect token reference kind must be a string.");
+    const resolveLines =
+      typeof referenceKind === "string" && referenceKind
+        ? [
+            "        return _joint_inspect_resolve_typed_joint_token(",
+            "            self, _cad_joint_motion_cast('str', reference),",
+            `            ${pythonString(referenceKind)},`,
+            "        )",
+          ]
+        : [
+            "        return _cad_unique(",
+            "            self.design.findEntityByToken(_cad_joint_motion_cast('str', reference)),",
+            "            'Entity token',",
+            "        )",
+          ];
     return [
       "class _JointInspectTokenContext:",
       "    def __init__(self, doc: 'adsk.core.Document', design: 'adsk.fusion.Design') -> None:",
@@ -364,7 +406,7 @@ const contextConstructionLines = (
       "            raise RuntimeError('Design no longer belongs to the pinned document')",
       "",
       "    def resolve(self, reference: object, /) -> 'CadEntity':",
-      "        return _joint_inspect_resolve_token(self, reference)",
+      ...resolveLines,
       ...(includeReferenceSerializer
         ? [
             "",
@@ -375,6 +417,7 @@ const contextConstructionLines = (
       "",
       "ctx = _JointInspectTokenContext(doc, design)",
     ];
+  }
   const contextSource = basicPlan.sources.find(
     ({ symbol }) => symbol === "CadContext"
   );
@@ -421,20 +464,28 @@ const selectedContext = (
     undefined,
     includeReferenceSerializer
   );
-  const unscopedToken = isUnscopedTokenReference(reference);
+  const tokenReference = unscopedTokenReference(reference);
   const contextRoot = plan.roots.find(
     (root) => root === "CadContext" || root === "_CadQueryContext"
   );
-  if (!unscopedToken && !contextRoot)
+  if (!tokenReference && !contextRoot)
     throw new Error("joint.inspect requires a projected CadContext.");
-  const roots = unscopedToken
-    ? ["_joint_inspect_resolve_token"]
+  const referenceKind = tokenReference?.kind;
+  const useKindFilter = Boolean(referenceKind);
+  if (referenceKind && typeof referenceKind !== "string")
+    throw new Error("joint.inspect token reference kind must be a string.");
+  const roots = tokenReference
+    ? [
+        useKindFilter
+          ? "_joint_inspect_resolve_typed_joint_token"
+          : "_cad_unique",
+      ]
     : plan.roots.filter((root) => root !== plan.referenceSerializerSymbol);
   if (includeReferenceSerializer) roots.push(jointInspectReferenceSerializer);
   return {
     ...plan,
     roots,
-    ...(unscopedToken
+    ...(tokenReference
       ? {
           resolverSource: "",
         }
@@ -468,6 +519,12 @@ const queryPlanSources = (
     })
     .join("\n");
   return { plans, queries, code };
+};
+
+const jointReferenceExpression = (reference: JsonValue): string => {
+  const tokenReference = unscopedTokenReference(reference);
+  if (tokenReference) return pythonString(tokenReference.token);
+  return `_cad_joint_motion_cast("object", json.loads(${pythonString(pythonValue(reference))}))`;
 };
 
 const canonicalQueryIdentity = (query: JsonValue): string => {
@@ -525,7 +582,6 @@ const observationWrapper = (
     readonly rotationLimits: boolean;
   }
 ): string => {
-  const json = pythonValue(reference);
   const doc = pythonValue(documentIdentity(root.input.document));
   const queryRoot = queryPlans.plans.length > 0;
   const resolverLines = queryRoot ? queryDispatchLines(queryPlans) : [];
@@ -547,8 +603,8 @@ const observationWrapper = (
       : `${method}(${callArguments})`;
   const queryCode = queryRoot ? queryPlans.code : "";
   return [
-    'doc = _cad_document_cast("adsk.core.Document", globals()["__swarm_document__"])',
-    "design = _cad_document_design(doc)",
+    'doc = _cad_joint_motion_cast("adsk.core.Document", globals()["__swarm_document__"])',
+    "design = _joint_inspect_document_design(doc)",
     `expected_document = ${doc}`,
     "if doc.name != expected_document['name'] or doc.creationId != expected_document['creationId']:",
     "    raise RuntimeError('Pinned document target changed')",
@@ -558,7 +614,7 @@ const observationWrapper = (
     ...resolverLines,
     "ctx.assert_identity()",
     ...cadAliasObservationGuardLines(snapshot),
-    `joint_ref: object = _cad_joint_motion_cast("object", json.loads(${pythonString(json)}))`,
+    `joint_ref: object = ${jointReferenceExpression(reference)}`,
     `observation = ${observationValue}`,
     "ctx.assert_identity()",
     "print(json.dumps({'document': {'name': doc.name, 'creationId': doc.creationId}, 'observation': observation}, allow_nan=False))",
@@ -620,8 +676,8 @@ const finalWrapper = (
   if (!serializer)
     throw new Error("joint.inspect requires reference serialization.");
   return [
-    'doc = _cad_document_cast("adsk.core.Document", globals()["__swarm_document__"])',
-    "design = _cad_document_design(doc)",
+    'doc = _cad_joint_motion_cast("adsk.core.Document", globals()["__swarm_document__"])',
+    "design = _joint_inspect_document_design(doc)",
     `expected_document = ${doc}`,
     "if doc.name != expected_document['name'] or doc.creationId != expected_document['creationId']:",
     "    raise RuntimeError('Pinned document target changed')",
@@ -631,7 +687,7 @@ const finalWrapper = (
     ...(queryPlans.plans.length ? queryDispatchLines(queryPlans) : []),
     "ctx.assert_identity()",
     ...cadAliasObservationGuardLines(snapshot),
-    `joint_ref: object = _cad_joint_motion_cast("object", json.loads(${pythonString(pythonValue(reference))}))`,
+    `joint_ref: object = ${jointReferenceExpression(reference)}`,
     `expected_motion_type = ${pythonString(observation.motionType)}`,
     "joint, motion, joint_inspect_result = _joint_inspect_base(ctx, joint_ref, expected_motion_type)",
     ...axisGuards,
@@ -817,8 +873,7 @@ export const createCadObservedJointInspectPlanner = (
         ...queryPlans.plans.flatMap(({ roots }) => roots),
         ...aliasGuardRoots(prefix.snapshot),
         ...(queryPlans.plans.length ? ["_joint_inspect_resolve_query"] : []),
-        "_cad_document_cast",
-        "_cad_document_design",
+        "_joint_inspect_document_design",
         "json",
       ];
       const childIndex = prefix.consumed;
@@ -940,8 +995,7 @@ export const createCadObservedJointInspectPlanner = (
         ...queryPlans.plans.flatMap(({ roots }) => roots),
         ...aliasGuardRoots(prefix.snapshot),
         ...(queryPlans.plans.length ? ["_joint_inspect_resolve_query"] : []),
-        "_cad_document_cast",
-        "_cad_document_design",
+        "_joint_inspect_document_design",
         "json",
         "_joint_inspect_base",
         "_joint_inspect_describe",

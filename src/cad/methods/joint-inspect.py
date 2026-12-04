@@ -80,6 +80,41 @@ def _joint_inspect_resolve_token(
     return _cad_unique(candidates, "Entity token")
 
 
+def _joint_inspect_resolve_typed_joint_token(
+    ctx: "_CadJointInspectTokenContext",
+    token: str,
+    reference_kind: str,
+) -> "CadEntity":
+    candidates = ctx.design.findEntityByToken(token)
+    return _cad_unique(
+        [
+            entity
+            for entity in candidates
+            if _cad_joint_motion_type_name(entity) == reference_kind
+        ],
+        "Joint token",
+    )
+
+
+def _joint_inspect_document_design(document: object) -> "adsk.fusion.Design":
+    products = _cad_joint_motion_cast(
+        "_CadProducts", getattr(document, "products")
+    )
+    design_cast = _cad_joint_motion_cast(
+        "Callable[[object], adsk.fusion.Design | None]",
+        getattr(adsk.fusion.Design, "cast"),
+    )
+    design = design_cast(products.itemByProductType("DesignProductType"))
+    if design is None:
+        document_name = _cad_joint_motion_cast(
+            "str", getattr(document, "name")
+        )
+        raise ValueError(
+            "Document has no Fusion Design product: " + document_name
+        )
+    return design
+
+
 def _joint_inspect_reference_owner(
     entity: "adsk.core.Base",
 ) -> "adsk.fusion.Component | None":

@@ -255,9 +255,13 @@ const assertTokenOnlyReferenceMinimum = (
     "_cad_basic_reference_resolver",
     "basic_reference_serializer",
     "_joint_inspect_validate",
+    /def _joint_inspect_resolve_token\(/,
     "_cad_basic_reference_scope",
     "_cad_basic_reference_input",
     "_cad_entity_proxy",
+    "_cad_document_cast",
+    "_cad_document_fusion",
+    "_cad_document_design",
     "_cad_require_result",
     "_cad_owner",
     "_CAD_KINDS",
@@ -272,13 +276,28 @@ const assertTokenOnlyReferenceMinimum = (
     "track_reference_scope",
     "required_kind",
     "Reference kind conflicts with required kind",
+    "isinstance(reference, dict)",
+    'reference_object.get("kind")',
+    "if reference_kind:",
+    "_cad_basic_reference_token",
   ])
-    assert.equal(code.includes(unnecessary), false, unnecessary);
+    if (typeof unnecessary === "string")
+      assert.equal(code.includes(unnecessary), false, unnecessary);
+    else assert.doesNotMatch(code, unnecessary);
   assert.match(code, /class _JointInspectTokenContext:/);
-  assert.match(code, /def _joint_inspect_resolve_token\(/);
+  assert.match(code, /def _joint_inspect_resolve_typed_joint_token\(/);
   assert.match(code, /findEntityByToken/);
+  assert.match(code, /_cad_joint_motion_type_name\(entity\) == reference_kind/);
   assert.match(code, /_cad_unique\(/);
   assert.match(code, /ctx\.assert_identity\(\)/);
+  assert.equal(
+    code.includes("def _joint_inspect_reference_kind("),
+    includeReferenceSerializer
+  );
+  assert.equal(
+    code.includes("def _joint_inspect_reference_owner("),
+    includeReferenceSerializer
+  );
   assert.equal(
     code.includes("def _joint_inspect_reference("),
     includeReferenceSerializer
@@ -287,6 +306,16 @@ const assertTokenOnlyReferenceMinimum = (
   assert.equal(
     code.includes("self.root = design.rootComponent"),
     includeReferenceSerializer
+  );
+  assert.equal(
+    code.match(/^from typing import cast(?:\s+as\s+\w+)?$/gm)?.length,
+    1,
+    "one typing.cast binding"
+  );
+  assert.equal(
+    code.match(/^import adsk\.fusion(?:\s+as\s+\w+)?$/gm)?.length,
+    1,
+    "one adsk.fusion binding"
   );
 };
 
