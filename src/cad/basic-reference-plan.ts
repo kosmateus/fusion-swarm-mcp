@@ -39,6 +39,14 @@ export interface CadBasicReferenceSourcePlan extends CadBasicReferenceContextPro
   readonly resolverSource: string;
 }
 
+interface CadBasicReferenceTokenVariant {
+  readonly typed: boolean;
+  readonly kind?: string;
+  readonly path: boolean;
+  readonly scope: boolean;
+  readonly proxy: boolean;
+}
+
 export type CadBasicReferenceContextProjector = (
   members: readonly string[],
   constructorBindings?: Readonly<Record<string, null>>
@@ -177,7 +185,6 @@ export const cadObservedBasicReferenceBranches = (
 const handlerSymbols: Readonly<
   Partial<Record<CadBasicReferenceBranch, string>>
 > = {
-  token: "_cad_basic_reference_token",
   profile: "_cad_basic_reference_profile",
   "profile-token-check": "_cad_basic_reference_profile_token_check",
   root: "_cad_basic_reference_root",
@@ -354,13 +361,85 @@ const pythonAliasSnapshot = (
   return entries.length ? `{${entries.join(", ")}}` : undefined;
 };
 
+const tokenVariantsFor = (
+  reference: JsonValue,
+  snapshot: CadAliasSnapshot,
+  expectedKind?: string
+): readonly CadBasicReferenceTokenVariant[] => {
+  const graph = discoverCadReferenceGraph(reference, snapshot, expectedKind);
+  const variants = new Map<string, CadBasicReferenceTokenVariant>();
+  const unreachable = new Set<number>();
+  for (const [index, observation] of graph.references.entries()) {
+    if (
+      observation.parentIndex !== undefined &&
+      unreachable.has(observation.parentIndex)
+    ) {
+      unreachable.add(index);
+      continue;
+    }
+    const data =
+      typeof observation.reference === "string"
+        ? { name: observation.reference }
+        : observation.reference;
+    if (
+      !record(data) ||
+      !pythonTruthy(data["token"]) ||
+      branchesFor(
+        observation.reference,
+        snapshot,
+        observation.expectedKind
+      ).includes("kind-conflict")
+    ) {
+      if (
+        record(data) &&
+        branchesFor(
+          observation.reference,
+          snapshot,
+          observation.expectedKind
+        ).includes("kind-conflict")
+      )
+        unreachable.add(index);
+      continue;
+    }
+    const kind = pythonTruthy(observation.expectedKind)
+      ? observation.expectedKind
+      : data["kind"];
+    const variant: CadBasicReferenceTokenVariant = {
+      typed: pythonTruthy(kind),
+      ...(typeof kind === "string" ? { kind } : {}),
+      path: data["path"] !== undefined && data["path"] !== null,
+      scope:
+        Object.hasOwn(data, "component") || Object.hasOwn(data, "occurrence"),
+      proxy: Object.hasOwn(data, "occurrence") && data["occurrence"] !== null,
+    };
+    variants.set(JSON.stringify(variant), variant);
+  }
+  return [...variants.values()];
+};
+
+const tokenVariantCondition = (
+  variant: CadBasicReferenceTokenVariant
+): string =>
+  [
+    "data.get('token')",
+    variant.typed ? "kind" : "not kind",
+    variant.path ? "data.get('path') is not None" : "data.get('path') is None",
+    variant.scope
+      ? "('component' in data or 'occurrence' in data)"
+      : "('component' not in data and 'occurrence' not in data)",
+    variant.proxy
+      ? "data.get('occurrence') is not None"
+      : "(data.get('occurrence') is None)",
+  ].join(" and ");
+
 const pythonBasicReferenceResolver = (
   branches: readonly CadBasicReferenceBranch[],
   snapshot: CadAliasSnapshot,
-  needsScope: boolean,
   nameCandidatePlansByName: Readonly<
     Record<string, CadBasicReferenceNameCandidatePlan>
-  >
+  >,
+  tokenVariants: readonly CadBasicReferenceTokenVariant[],
+  scopeRoot: boolean
 ): string => {
   const indent = (source: string, spaces: number) =>
     source
@@ -388,13 +467,59 @@ const pythonBasicReferenceResolver = (
       : `${source.symbol}(${name}, component, occurrence${source.property === undefined ? "" : `, ${JSON.stringify(source.property)}`})`;
   const callHandler = (
     branch: CadBasicReferenceBranch,
-    candidateMode?: NameCandidateMode
+    candidateMode?: NameCandidateMode,
+    tokenVariant?: CadBasicReferenceTokenVariant
   ): string => {
-    if (branch === "token")
-      return "entity = _cad_basic_reference_token(ctx, data, kind, component, occurrence)";
+    if (branch === "token") {
+      if (tokenVariant === undefined)
+        throw new Error("Token branch has no observed source variant");
+      const statements = [
+        ...(tokenVariant.scope
+          ? ["component, occurrence = _cad_basic_reference_scope(ctx, data)"]
+          : []),
+        "candidates = _cad_basic_reference_token_candidates(ctx, data)",
+        ...(tokenVariant.path
+          ? [
+              "candidates = _cad_basic_reference_token_path(ctx, data, candidates)",
+            ]
+          : []),
+        ...(tokenVariant.scope
+          ? [
+              tokenVariant.kind === "body"
+                ? "candidates = _cad_basic_reference_token_body_scope(candidates, component)"
+                : "candidates = _cad_basic_reference_token_scope(candidates, component)",
+            ]
+          : []),
+        ...(tokenVariant.typed
+          ? [
+              tokenVariant.kind === "body"
+                ? "candidates = [entity for entity in candidates if _cad_type(entity) == 'BRepBody']"
+                : "candidates = [entity for entity in candidates if _cad_kind(entity) == kind]",
+            ]
+          : []),
+        "entity = _cad_unique(candidates, 'Entity token')",
+        ...(tokenVariant.proxy
+          ? [
+              tokenVariant.kind === "body"
+                ? "entity = _cad_entity_proxy(entity, _cad_cast('adsk.fusion.Occurrence', occurrence))"
+                : "entity = _cad_basic_reference_token_proxy(entity, _cad_cast('adsk.fusion.Occurrence', occurrence))",
+            ]
+          : []),
+      ];
+      return statements.join("\n");
+    }
     if (branch === "profile")
       return "entity = _cad_basic_reference_profile(ctx, data, ctx.resolve)";
-    if (branch === "root") return "entity = _cad_basic_reference_root(ctx)";
+    if (branch === "root")
+      return [
+        ...(scopeRoot
+          ? [
+              "if data.get('component') is not None or data.get('occurrence') is not None:",
+              "    component, occurrence = _cad_basic_reference_scope(ctx, data)",
+            ]
+          : []),
+        "entity = _cad_basic_reference_root(ctx)",
+      ].join("\n");
     if (branch.startsWith("origin:")) {
       const symbol = handlerSymbolFor(branch, snapshot)!;
       return `entity = ${symbol}(component, occurrence)`;
@@ -446,22 +571,47 @@ const pythonBasicReferenceResolver = (
   const needsDispatch =
     callableBranches.length > 1 ||
     branches.includes("invalid") ||
-    needsNameDispatch;
+    needsNameDispatch ||
+    (callableBranches.includes("token") && tokenVariants.length > 1);
   const dispatch: string[] = [];
   if (callableBranches.length === 0 && branches.includes("invalid")) {
     dispatch.push(
       "    raise ValueError('Reference requires token, name, or a profile sketch')"
     );
   } else if (!needsDispatch && callableBranches.length === 1) {
-    dispatch.push(indent(callHandler(callableBranches[0]!), 4));
+    const branch = callableBranches[0]!;
+    const handler = callHandler(
+      branch,
+      undefined,
+      branch === "token" ? tokenVariants[0] : undefined
+    );
+    const needsBranchScope =
+      branch.startsWith("name:") || branch.startsWith("origin:");
+    dispatch.push(
+      indent(
+        needsBranchScope
+          ? [
+              "component, occurrence = _cad_basic_reference_scope(ctx, data)",
+              handler,
+            ].join("\n")
+          : handler,
+        4
+      )
+    );
   } else {
     const routed: {
       readonly branch: CadBasicReferenceBranch;
       readonly condition: string;
       readonly candidateMode?: NameCandidateMode;
+      readonly tokenVariant?: CadBasicReferenceTokenVariant;
     }[] = [];
     if (callableBranches.includes("token"))
-      routed.push({ branch: "token", condition: "data.get('token')" });
+      for (const tokenVariant of tokenVariants)
+        routed.push({
+          branch: "token",
+          condition: tokenVariantCondition(tokenVariant),
+          tokenVariant,
+        });
     if (callableBranches.includes("profile"))
       routed.push({
         branch: "profile",
@@ -500,12 +650,20 @@ const pythonBasicReferenceResolver = (
           candidateMode: { unsupported: true },
         });
     }
-    routed.forEach(({ branch, condition, candidateMode }, index) => {
-      dispatch.push(
-        `    ${index === 0 ? "if" : "elif"} ${condition}:`,
-        indent(callHandler(branch, candidateMode), 8)
-      );
-    });
+    routed.forEach(
+      ({ branch, condition, candidateMode, tokenVariant }, index) => {
+        const needsBranchScope =
+          branch.startsWith("name:") || branch.startsWith("origin:");
+        const handler = callHandler(branch, candidateMode, tokenVariant);
+        const body = needsBranchScope
+          ? [
+              "        component, occurrence = _cad_basic_reference_scope(ctx, data)",
+              ...indent(handler, 8).split("\n"),
+            ].join("\n")
+          : indent(handler, 8);
+        dispatch.push(`    ${index === 0 ? "if" : "elif"} ${condition}:`, body);
+      }
+    );
     if (routed.length === 0 && branches.includes("invalid")) {
       dispatch.push(
         "    raise ValueError('Reference requires token, name, or a profile sketch')"
@@ -541,9 +699,7 @@ const pythonBasicReferenceResolver = (
     : "";
   return [
     "def _cad_basic_reference_resolver(ctx: 'CadContext', ref: object, required_kind: str | None) -> 'CadEntity':",
-    needsScope
-      ? "    data, kind, component, occurrence = _cad_basic_reference_input(ctx, ref, required_kind)"
-      : "    data, kind = _cad_basic_reference_data(ref, required_kind)",
+    "    data, kind = _cad_basic_reference_data(ref, required_kind)",
     ...(needsMatchesType ? ["    matches: list[CadEntity]"] : []),
     ...(needsDispatch &&
     callableBranches.some(
@@ -566,6 +722,8 @@ const pythonBasicReferenceResolver = (
 /**
  * Combine a projected context with only the handlers proved by its references.
  * A top-level array plans the union for independent references resolved one by one.
+ * The expected kind is method-owned and may be supplied by a host observation;
+ * it is rechecked against the resolved entity before the selected serializer runs.
  */
 export const cadObservedBasicReferenceSourcePlan = (
   reference: JsonValue,
@@ -580,6 +738,7 @@ export const cadObservedBasicReferenceSourcePlan = (
     expectedKind
   );
   const graph = discoverCadReferenceGraph(reference, snapshot, expectedKind);
+  const tokenVariants = tokenVariantsFor(reference, snapshot, expectedKind);
   const hasExplicitScope = graph.references.some(
     ({ reference: ref, expectedKind: observedKind }) => {
       if (!record(ref)) return false;
@@ -593,9 +752,13 @@ export const cadObservedBasicReferenceSourcePlan = (
   );
   const needsScope =
     hasExplicitScope ||
+    tokenVariants.some((variant) => variant.scope) ||
     branches.some(
       (branch) =>
-        branch !== "root" && branch !== "invalid" && branch !== "kind-conflict"
+        branch !== "root" &&
+        branch !== "invalid" &&
+        branch !== "kind-conflict" &&
+        branch !== "token"
     );
   const nameCandidatePlan = nameCandidatePlansFor(
     reference,
@@ -605,11 +768,34 @@ export const cadObservedBasicReferenceSourcePlan = (
   const hasAliases = branches.some((branch) => branch.startsWith("name:"));
   const trackProfileSelections =
     branches.includes("profile") || branches.includes("profile-token-check");
-  const referenceSerializerSymbol = includeReferenceSerializer
-    ? branches.length === 1 && branches[0] === "root" && !hasExplicitScope
-      ? "_cad_basic_reference_ref_root"
-      : "_cad_basic_reference_ref_full"
-    : undefined;
+  const serializerKinds = (
+    Array.isArray(reference) ? reference : [reference]
+  ).map((item) => {
+    const data = record(item) ? item : undefined;
+    const kind = pythonTruthy(expectedKind) ? expectedKind : data?.["kind"];
+    return pythonTruthy(kind) ? kind : undefined;
+  });
+  const hasResolvableBranch = branches.some(
+    (branch) => branch !== "invalid" && branch !== "kind-conflict"
+  );
+  let referenceSerializerSymbol: string | undefined;
+  if (includeReferenceSerializer) {
+    if (branches.length === 1 && branches[0] === "root" && !hasExplicitScope)
+      referenceSerializerSymbol = "_cad_basic_reference_ref_root";
+    else if (
+      serializerKinds.length > 0 &&
+      serializerKinds.every((kind) => kind === "body")
+    )
+      referenceSerializerSymbol = "_cad_basic_reference_ref_body";
+    else if (
+      hasResolvableBranch &&
+      serializerKinds.some((kind) => kind === undefined)
+    )
+      throw new Error(
+        "Reference serializer requires a method-owned observed kind"
+      );
+    else referenceSerializerSymbol = "_cad_basic_reference_ref_full";
+  }
   const constructorBindings: Record<string, null> = {};
   if (!hasAliases) constructorBindings["basic_reference_aliases"] = null;
   if (!trackProfileSelections)
@@ -632,6 +818,7 @@ export const cadObservedBasicReferenceSourcePlan = (
     const symbol = handlerSymbolFor(branch, snapshot);
     return symbol === undefined ? [] : [symbol];
   });
+  if (needsScope) handlerRoots.push("_cad_basic_reference_scope");
   for (const branch of branches) {
     if (!branch.startsWith("name:")) continue;
     const plan = nameCandidatePlan[branch.slice("name:".length)];
@@ -641,13 +828,30 @@ export const cadObservedBasicReferenceSourcePlan = (
       for (const kind of untypedNameCandidateKinds)
         handlerRoots.push(nameCandidateSources[kind]!.symbol);
   }
+  if (tokenVariants.length) {
+    handlerRoots.push("_cad_basic_reference_token_candidates", "_cad_unique");
+    if (tokenVariants.some(({ path }) => path))
+      handlerRoots.push("_cad_basic_reference_token_path");
+    if (tokenVariants.some(({ scope }) => scope)) {
+      if (tokenVariants.some(({ scope, kind }) => scope && kind !== "body"))
+        handlerRoots.push("_cad_basic_reference_token_scope");
+      if (tokenVariants.some(({ scope, kind }) => scope && kind === "body"))
+        handlerRoots.push("_cad_basic_reference_token_body_scope");
+    }
+    if (tokenVariants.some(({ typed, kind }) => typed && kind === "body"))
+      handlerRoots.push("_cad_type");
+    if (tokenVariants.some(({ typed, kind }) => typed && kind !== "body"))
+      handlerRoots.push("_cad_kind");
+    if (tokenVariants.some(({ proxy, kind }) => proxy && kind !== "body"))
+      handlerRoots.push("_cad_basic_reference_token_proxy");
+    if (tokenVariants.some(({ proxy, kind }) => proxy && kind === "body"))
+      handlerRoots.push("_cad_entity_proxy");
+  }
   if (branches.includes("final-kind")) handlerRoots.push("_cad_kind");
   const roots = [...projection.roots, ...handlerRoots];
   if (referenceSerializerSymbol !== undefined)
     roots.push(referenceSerializerSymbol);
-  roots.push(
-    needsScope ? "_cad_basic_reference_input" : "_cad_basic_reference_data"
-  );
+  roots.push("_cad_basic_reference_data");
   planPayloadDependencies([...definitions.values()], roots, {});
   const aliasSnapshotExpression = pythonAliasSnapshot(branches, snapshot);
   return {
@@ -666,8 +870,9 @@ export const cadObservedBasicReferenceSourcePlan = (
     resolverSource: pythonBasicReferenceResolver(
       branches,
       snapshot,
-      needsScope,
-      nameCandidatePlan
+      nameCandidatePlan,
+      tokenVariants,
+      hasExplicitScope
     ),
   };
 };

@@ -206,6 +206,25 @@ const functionBranches = (
   return JSON.parse(result.stdout) as string[];
 };
 
+const functionSource = (code: string, functionName: string): string => {
+  const script = [
+    "import ast, sys",
+    "tree = ast.parse(sys.stdin.read())",
+    "fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == sys.argv[1])",
+    "print(ast.unparse(fn))",
+  ].join("\n");
+  const result = spawnSync(
+    "python3",
+    ["-I", "-S", "-B", "-c", script, functionName],
+    {
+      encoding: "utf8",
+      input: code,
+    }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+};
+
 test(
   "prepared root-reference payload contains only the selected basic handler closure",
   { timeout: 30_000 },
@@ -316,6 +335,49 @@ test(
 
     const native = preparePinnedPython(
       prepared.request.code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding,
+      [],
+      prepared.typeCheckPrelude
+    );
+    const admission = createPythonAdmission({
+      typingRoot: resolve("runtime/python/typing"),
+    });
+    const checked = await admission.check(
+      admission.prepare(native.admissionCode)
+    );
+    assert.equal(checked.report.status, "passed");
+    assert.deepEqual(checked.report.diagnostics, []);
+  }
+);
+
+test(
+  "prepared scoped root resolves its explicit owner before the root branch",
+  { timeout: 120_000 },
+  async () => {
+    const prepared = prepareFor(
+      { kind: "component", name: "root", component: "Owner" },
+      { Owner: null },
+      "component"
+    );
+    const code = prepared.request.code;
+    const resolver = functionSource(code, "_cad_basic_reference_resolver");
+
+    assert.match(
+      resolver,
+      /if data\.get\('component'\) is not None or data\.get\('occurrence'\) is not None/
+    );
+    assert.ok(
+      resolver.indexOf("_cad_basic_reference_scope(ctx, data)") <
+        resolver.indexOf("_cad_basic_reference_root(ctx)")
+    );
+    assert.match(code, /Component and occurrence contexts disagree/);
+    assert.match(code, /ctx\.assert_identity\(\)/);
+
+    const native = preparePinnedPython(
+      code,
       prepared.request.document,
       prepared.request.resultMode,
       prepared.request.activateDocument,
@@ -448,6 +510,336 @@ test(
 );
 
 test(
+  "prepared token-only references exclude scope, kind discovery, proxy, and other token branches",
+  { timeout: 120_000 },
+  async () => {
+    const cases = [
+      {
+        reference: { kind: "body", token: "body-token" },
+        expectedKind: "body",
+        typed: true,
+      },
+      {
+        reference: { token: "radius-target" },
+        expectedKind: undefined,
+        typed: false,
+      },
+    ] as const;
+    const admission = createPythonAdmission({
+      typingRoot: resolve("runtime/python/typing"),
+    });
+
+    for (const fixture of cases) {
+      const prepared = prepareFor(
+        [fixture.reference],
+        {},
+        fixture.expectedKind
+      );
+      const code = prepared.request.code;
+      const payloadSymbols = new Set(symbols(code));
+      const resolver = functionSource(code, "_cad_basic_reference_resolver");
+
+      assert.ok(payloadSymbols.has("_cad_basic_reference_token_candidates"));
+      for (const unnecessary of [
+        "_cad_basic_reference_token",
+        "_cad_basic_reference_input",
+        "_cad_basic_reference_scope",
+        "_cad_owner",
+        "_cad_kind",
+        "_CAD_KINDS",
+        "_cad_entity_proxy",
+        "_cad_basic_reference_name_candidates",
+        "_cad_basic_reference_profile",
+      ])
+        assert.equal(payloadSymbols.has(unnecessary), false, unnecessary);
+      assert.equal(payloadSymbols.has("_cad_type"), fixture.typed);
+      assert.match(
+        code,
+        /findEntityByToken\(_cad_cast\('str', data\['token'\]\)\)/
+      );
+      assert.match(code, /_cad_unique\(candidates, 'Entity token'\)/);
+      assert.doesNotMatch(
+        code,
+        /allOccurrences|createForAssemblyContext|data\.get\('path'\)|data\['component'\]|data\['occurrence'\]/
+      );
+      assert.match(code, /ctx\.assert_identity\(\)/);
+      assert.match(resolver, /_cad_basic_reference_token_candidates/);
+      assert.match(resolver, /_cad_unique\(candidates, 'Entity token'\)/);
+      assert.equal(resolver.includes("_cad_type"), fixture.typed);
+      assert.doesNotMatch(
+        resolver,
+        /_cad_basic_reference_token_path|_cad_basic_reference_token_scope|_cad_basic_reference_token_proxy|_cad_basic_reference_scope/
+      );
+
+      const native = preparePinnedPython(
+        code,
+        prepared.request.document,
+        prepared.request.resultMode,
+        prepared.request.activateDocument,
+        prepared.request.documentBinding,
+        [],
+        prepared.typeCheckPrelude
+      );
+      await admission.check(admission.prepare(native.admissionCode));
+    }
+  }
+);
+
+test(
+  "prepared token path, explicit owner, and occurrence proxy payloads select only required guards",
+  { timeout: 120_000 },
+  async () => {
+    const cases = [
+      {
+        reference: {
+          kind: "body",
+          token: "body-token",
+          path: "Assembly:1+Part:1",
+        },
+        snapshot: {},
+        required: [
+          "_cad_basic_reference_token_path",
+          "ctx.root.allOccurrences",
+          "entity.fullPathName",
+        ],
+        forbidden: [
+          "_cad_basic_reference_scope",
+          "_cad_basic_reference_token_scope",
+          "_cad_basic_reference_token_proxy",
+          "_cad_owner",
+          "_cad_entity_proxy",
+        ],
+        mutation:
+          "candidates = _cad_basic_reference_token_path(ctx, data, candidates)",
+      },
+      {
+        reference: {
+          kind: "body",
+          token: "body-token",
+          component: "Owner",
+        },
+        snapshot: { Owner: null },
+        required: [
+          "_cad_basic_reference_scope",
+          "_cad_basic_reference_token_body_scope",
+          "_cad_basic_reference_body_owner",
+          "Component and occurrence contexts disagree",
+        ],
+        forbidden: [
+          "_cad_basic_reference_token_path",
+          "_cad_basic_reference_token_scope",
+          "_cad_basic_reference_token_proxy",
+          "_cad_entity_proxy",
+          "_cad_owner",
+          "_cad_kind",
+          "_CAD_KINDS",
+          "allOccurrences",
+        ],
+        mutation:
+          "candidates = _cad_basic_reference_token_body_scope(candidates, component)",
+      },
+      {
+        reference: {
+          kind: "body",
+          token: "body-token",
+          occurrence: { kind: "occurrence", token: "occurrence-token" },
+        },
+        snapshot: {},
+        required: [
+          "_cad_basic_reference_scope",
+          "_cad_basic_reference_token_body_scope",
+          "_cad_entity_proxy",
+          "createForAssemblyContext",
+          "Entity cannot be represented in the requested occurrence context",
+          "Component and occurrence contexts disagree",
+        ],
+        forbidden: [
+          "_cad_basic_reference_token_path",
+          "_cad_basic_reference_token_proxy",
+          "_cad_basic_reference_profile",
+          "_cad_basic_reference_ref_full",
+        ],
+        mutation:
+          "entity = _cad_entity_proxy(entity, _cad_cast('adsk.fusion.Occurrence', occurrence))",
+      },
+    ] as const;
+    const admission = createPythonAdmission({
+      typingRoot: resolve("runtime/python/typing"),
+    });
+
+    for (const fixture of cases) {
+      const prepared = prepareFor(fixture.reference, fixture.snapshot, "body");
+      const code = prepared.request.code;
+      const resolver = functionSource(code, "_cad_basic_reference_resolver");
+      for (const fragment of fixture.required)
+        assert.ok(code.includes(fragment), fragment);
+      for (const fragment of fixture.forbidden)
+        assert.equal(code.includes(fragment), false, fragment);
+      assert.equal(resolver.includes(fixture.mutation), true);
+      const mutated = code.replace(fixture.mutation, "");
+      assert.throws(() => {
+        assert.ok(
+          mutated.includes(fixture.mutation),
+          `Missing required payload fragment: ${fixture.mutation}`
+        );
+      }, /Missing required payload fragment/);
+      assert.match(code, /ctx\.assert_identity\(\)/);
+
+      const native = preparePinnedPython(
+        code,
+        prepared.request.document,
+        prepared.request.resultMode,
+        prepared.request.activateDocument,
+        prepared.request.documentBinding,
+        [],
+        prepared.typeCheckPrelude
+      );
+      await admission.check(admission.prepare(native.admissionCode));
+    }
+  }
+);
+
+test(
+  "prepared body serializer preserves owner and occurrence identity without profile or sketch handling",
+  { timeout: 120_000 },
+  async () => {
+    const reference = { token: "body-token" };
+    const prepared = prepareFor(reference, {}, "body", true);
+    const code = prepared.request.code;
+    const payloadSymbols = new Set(symbols(code));
+    const serializer = functionSource(code, "_cad_basic_reference_ref_body");
+
+    assert.ok(payloadSymbols.has("_cad_basic_reference_ref_body"));
+    assert.equal(payloadSymbols.has("_cad_basic_reference_ref_full"), false);
+    for (const unnecessary of ["_cad_kind", "_CAD_KINDS", "_cad_owner"])
+      assert.equal(payloadSymbols.has(unnecessary), false, unnecessary);
+    assert.equal(payloadSymbols.has("_cad_basic_reference_profile"), false);
+    assert.equal(
+      payloadSymbols.has("_cad_basic_reference_profile_token_check"),
+      false
+    );
+    assert.deepEqual(classMethods(code), [
+      "__init__",
+      "assert_identity",
+      "resolve",
+      "_cad_resolve_basic_reference",
+      "ref",
+    ]);
+    assert.doesNotMatch(serializer, /profile|sketch/i);
+    for (const fragment of [
+      "if entity == ctx.root",
+      "_cad_type(entity) != 'BRepBody'",
+      "_cad_basic_reference_body_owner(entity)",
+      "component_reference(owner)",
+      "occurrence_reference(occurrence)",
+      "result['path']",
+    ])
+      assert.ok(serializer.includes(fragment), fragment);
+    assert.match(code, /ctx\.assert_identity\(\)/);
+    assert.match(code, /ctx\.ref\(ctx\.root\)/);
+
+    const mutation = "result['path'] = occurrence.fullPathName";
+    assert.ok(serializer.includes(mutation));
+    assert.throws(() => {
+      assert.ok(
+        serializer.replace(mutation, "").includes(mutation),
+        `Missing required payload fragment: ${mutation}`
+      );
+    }, /Missing required payload fragment/);
+
+    const native = preparePinnedPython(
+      code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding,
+      [],
+      prepared.typeCheckPrelude
+    );
+    const admission = createPythonAdmission({
+      typingRoot: resolve("runtime/python/typing"),
+    });
+    const checked = await admission.check(
+      admission.prepare(native.admissionCode)
+    );
+    assert.equal(checked.report.status, "passed");
+    assert.deepEqual(checked.report.diagnostics, []);
+  }
+);
+
+test("untyped serialization fails closed until a method supplies an observed kind capability", () => {
+  assert.throws(
+    () =>
+      cadObservedBasicReferenceSourcePlan(
+        { token: "radius-target" },
+        {},
+        cadEntityContextMethodProjection,
+        undefined,
+        true
+      ),
+    /requires a method-owned observed kind/
+  );
+});
+
+test(
+  "prepared alias graph retains scoped token resolution and exact alias guards",
+  { timeout: 120_000 },
+  async () => {
+    const snapshot = {
+      alias: JSON.stringify({
+        kind: "body",
+        token: "body-token",
+        component: "Owner",
+      }),
+      Owner: null,
+    };
+    const prepared = prepareFor("alias", snapshot, "body");
+    const code = prepared.request.code;
+    const payloadSymbols = new Set(symbols(code));
+
+    for (const required of [
+      "_cad_basic_reference_name_alias",
+      "_cad_basic_reference_name_present_snapshot",
+      "_cad_basic_reference_name_alias_target",
+      "_cad_basic_reference_token_candidates",
+      "_cad_basic_reference_token_body_scope",
+      "_cad_basic_reference_scope",
+      "_cad_owner",
+    ])
+      assert.ok(payloadSymbols.has(required), required);
+    for (const unnecessary of [
+      "_cad_basic_reference_token_path",
+      "_cad_basic_reference_token_proxy",
+      "_cad_basic_reference_profile",
+      "_cad_basic_reference_ref_full",
+    ])
+      assert.equal(payloadSymbols.has(unnecessary), false, unnecessary);
+    assert.match(code, /basic_reference_aliases/);
+    assert.match(code, /Entity alias changed after its reference snapshot/);
+    assert.match(code, /Component and occurrence contexts disagree/);
+    assert.match(code, /ctx\.assert_identity\(\)/);
+
+    const native = preparePinnedPython(
+      code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding,
+      [],
+      prepared.typeCheckPrelude
+    );
+    const admission = createPythonAdmission({
+      typingRoot: resolve("runtime/python/typing"),
+    });
+    const checked = await admission.check(
+      admission.prepare(native.admissionCode)
+    );
+    assert.equal(checked.report.status, "passed");
+    assert.deepEqual(checked.report.diagnostics, []);
+  }
+);
+
+test(
   "prepared token, origin, profile, and alias payloads keep their selected capabilities",
   { timeout: 120_000 },
   async () => {
@@ -457,7 +849,7 @@ test(
         reference: { kind: "body", token: "body-token" },
         snapshot: {},
         expectedKind: "body",
-        required: ["_cad_basic_reference_token"],
+        required: ["_cad_basic_reference_token_candidates"],
         candidate: null,
         excluded: [
           "_cad_basic_reference_profile",
