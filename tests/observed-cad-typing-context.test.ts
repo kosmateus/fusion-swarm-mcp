@@ -3,8 +3,9 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
+import { promisify } from "node:util";
 import {
   decodeExecuteRequest,
   hostOperationRequestId,
@@ -29,6 +30,28 @@ import { preparePinnedPython } from "../src/runtime/python";
 
 const hash = (value: string): string =>
   createHash("sha256").update(value).digest("hex");
+
+const curveInspectOracle = JSON.parse(
+  fs.readFileSync(
+    path.resolve("tests/fixtures/curve-inspect-oracle.json"),
+    "utf8"
+  )
+) as { readonly expected: unknown };
+const curveInspectPublicVectors = JSON.parse(
+  fs.readFileSync(
+    path.resolve("tests/fixtures/curve-inspect-public-vectors.json"),
+    "utf8"
+  )
+) as {
+  readonly candidateCommit: string;
+  readonly vectors: readonly {
+    readonly name: string;
+    readonly publicCallerSha256: string;
+    readonly publicNativeSha256: string;
+    readonly input: OperationRequest["data"];
+    readonly aliases: Readonly<Record<string, string | null>>;
+  }[];
+};
 
 const operation: OperationRequest = {
   requestId: "document-status-host-typing",
@@ -328,6 +351,7 @@ const createFixture = async (
     admission,
     broker,
     client: clientPort,
+    directory,
     publicFrames,
     observed: (): ObservedAdmission => {
       if (!observed) throw new Error("Observed admission is not initialized");
@@ -593,6 +617,18 @@ const curveAliasResult = (
   returnValue: null,
 });
 
+const parseJobStdout = (result: NonNullable<JobView["result"]>) => {
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    Array.isArray(result) ||
+    !("stdout" in result) ||
+    typeof result["stdout"] !== "string"
+  )
+    throw new Error("Expected JSON stdout from the observed child");
+  return JSON.parse(result["stdout"]) as unknown;
+};
+
 test("public MCP curve.inspect binds alias, kind, and execute children before Native admission", async () => {
   const fixture = await createFixture({ methods: [curveInspectMethod] });
   try {
@@ -697,6 +733,450 @@ test("public MCP curve.inspect binds alias, kind, and execute children before Na
         (frame) => !/typeCheckPrelude|CadContext\w*Protocol/.test(frame)
       )
     );
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("public CLI and MCP map four curve.inspect inputs to the frozen oracle and payload hashes", async () => {
+  assert.equal(
+    curveInspectPublicVectors.candidateCommit,
+    "b39e9004bba8be6274f06dafeb8dae45efcffdf3"
+  );
+  const fixture = await createFixture({ methods: [curveInspectMethod] });
+  const mcpClientId = "curve-inspect-public-mcp";
+  let mcpCallId = 0;
+  const dispatch = createMcpDispatcher(
+    fixture.client,
+    mcpClientId,
+    { execute: async () => assert.fail("Unexpected coordinator request") },
+    fixture.client
+  );
+  const callMcp = async (name: string, args: object): Promise<JobView> => {
+    const response = await dispatch({
+      jsonrpc: "2.0",
+      id: ++mcpCallId,
+      method: "tools/call",
+      params: { name, arguments: args },
+    });
+    const result = (
+      response as
+        | { readonly result?: { readonly structuredContent?: unknown } }
+        | undefined
+    )?.result?.structuredContent;
+    assert.ok(
+      result && typeof result === "object",
+      `${name}: ${JSON.stringify(response)}`
+    );
+    return result as JobView;
+  };
+  const runCli = async (...args: readonly string[]): Promise<JobView> => {
+    const result = await promisify(execFile)(
+      process.execPath,
+      [
+        path.resolve(__dirname, "../../dist/cli/index.js"),
+        ...args,
+        "--directory",
+        fixture.directory,
+      ],
+      { encoding: "utf8", timeout: 60_000 }
+    );
+    assert.equal(result.stderr, "");
+    return JSON.parse(result.stdout) as JobView;
+  };
+  const inspectPayload = (
+    source: string,
+    input: OperationRequest["data"],
+    aliases: Readonly<Record<string, string | null>>
+  ) => {
+    const result = spawnSync(
+      process.env["FMCAD_PYTHON"] ?? "python3",
+      [
+        "-I",
+        "-S",
+        "-B",
+        path.resolve("tests/fixtures/curve-inspect-payload-oracle.py"),
+      ],
+      {
+        input: JSON.stringify({
+          fixture: curveInspectOracle,
+          source,
+          input,
+          aliases,
+        }),
+        encoding: "utf8",
+        timeout: 5_000,
+      }
+    );
+    assert.equal(result.error, undefined, result.error?.message);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    return JSON.parse(result.stdout) as {
+      readonly status: string;
+      readonly strokeCalls: number;
+      readonly curvatureCalls: number;
+      readonly derivativeCalls: number;
+      readonly result: unknown;
+    };
+  };
+  const actualPayloadMap: {
+    readonly name: string;
+    readonly surface: "cli" | "mcp";
+    readonly callerSha256: string;
+    readonly nativeSha256: string;
+  }[] = [];
+  const preparedPayloads: {
+    readonly variant: string;
+    readonly stage: string;
+    readonly surface: "cli" | "mcp";
+    readonly request: ExecuteRequest;
+    readonly admissionStatus: string;
+    readonly diagnostics: readonly unknown[];
+    readonly inputHash: string;
+    readonly sourceHash: string;
+    readonly contextHash: string;
+    readonly typeCheckPrelude: string;
+    readonly nativeCode: string;
+    readonly admissionCode: string;
+    readonly wireHash: string;
+  }[] = [];
+  const captureNativeAdmission = (
+    index: number,
+    variant: string,
+    stage: string,
+    surface: "cli" | "mcp"
+  ): ExecuteRequest => {
+    const sent = fixture.broker.sent[index]!;
+    const evidence = fixture.broker.evidence[index]!;
+    assert.equal(
+      evidence.context.inputHash,
+      hash(JSON.stringify(sent.decoded))
+    );
+    assert.equal(evidence.context.sourceHash, hash(sent.decoded.code));
+    assert.equal(
+      evidence.context.contextHash,
+      hash(evidence.context.typeCheckPrelude)
+    );
+    assert.ok(evidence.context.typeCheckPrelude.trim());
+    assert.equal(evidence.status, "passed");
+    assert.deepEqual(evidence.diagnostics, []);
+    assert.equal(evidence.wireHash, hash(evidence.nativeCode));
+    assert.equal(sent.raw.code, sent.decoded.code);
+    assert.equal(Object.hasOwn(sent.raw, "typeCheckPrelude"), false);
+    assert.equal(Object.hasOwn(sent.decoded, "typeCheckPrelude"), false);
+    assert.equal(
+      evidence.nativeCode.includes(evidence.context.typeCheckPrelude),
+      false
+    );
+    preparedPayloads.push({
+      variant,
+      stage,
+      surface,
+      request: sent.decoded,
+      admissionStatus: evidence.status,
+      diagnostics: evidence.diagnostics,
+      inputHash: evidence.context.inputHash,
+      sourceHash: evidence.context.sourceHash,
+      contextHash: evidence.context.contextHash,
+      typeCheckPrelude: evidence.context.typeCheckPrelude,
+      nativeCode: evidence.nativeCode,
+      admissionCode: evidence.admissionCode,
+      wireHash: evidence.wireHash,
+    });
+    return sent.decoded;
+  };
+  const preparedVariants: {
+    readonly name: string;
+    readonly surface: "cli" | "mcp";
+    readonly clientId: string;
+    readonly rootRequestId: string;
+    readonly operationRequest: OperationRequest;
+    readonly aliasObservations: {
+      readonly childRequestId: string;
+      readonly alias: string;
+      readonly raw: string | null;
+    }[];
+    readonly kindObservation: {
+      readonly childRequestId: string;
+      readonly facts: unknown;
+    };
+    readonly result: unknown;
+  }[] = [];
+
+  try {
+    for (const [index, vector] of curveInspectPublicVectors.vectors.entries()) {
+      const surface = index === 0 ? "cli" : "mcp";
+      const clientId =
+        surface === "cli"
+          ? `fs-cli:${process.getuid?.() ?? "local"}`
+          : mcpClientId;
+      const input: OperationRequest = {
+        requestId: `curve-inspect-public-${vector.name}`,
+        operation: "curve.inspect",
+        data: vector.input,
+        document: {
+          name: "Curve inspect oracle",
+          creationId: "curve-inspect-oracle",
+        },
+      };
+      const firstSend = fixture.broker.sent.length;
+      let submitted: JobView;
+      if (surface === "cli") {
+        const operationPath = path.join(
+          fixture.directory,
+          `${vector.name}-operation.json`
+        );
+        fs.writeFileSync(operationPath, JSON.stringify(input));
+        submitted = await runCli("cad", operationPath);
+      } else {
+        submitted = await callMcp("execute_cad", input);
+      }
+      const rootRequestId = hostOperationRequestId(clientId, input.requestId);
+      assert.equal(submitted.requestId, rootRequestId);
+      const aliasNames = Object.keys(vector.aliases);
+      const kindChildIndex = firstSend + aliasNames.length;
+      const aliasObservations: {
+        readonly childRequestId: string;
+        readonly alias: string;
+        readonly raw: string | null;
+      }[] = [];
+
+      const getRoot = async (): Promise<JobView> =>
+        surface === "cli"
+          ? runCli("get", rootRequestId)
+          : callMcp("get_request", { requestId: rootRequestId });
+      for (const [aliasIndex, name] of aliasNames.entries()) {
+        const childIndex = firstSend + aliasIndex;
+        assert.equal(fixture.broker.sent.length, childIndex + 1);
+        const aliasChild = captureNativeAdmission(
+          childIndex,
+          vector.name,
+          `alias-observation-${aliasIndex}`,
+          surface
+        );
+        assert.ok(aliasChild.code.includes(JSON.stringify(name)), name);
+        const aliasValue = vector.aliases[name];
+        if (aliasValue === undefined)
+          throw new Error(`Missing alias observation for ${name}`);
+        const aliasResult = curveAliasResult(input, { [name]: aliasValue });
+        const aliasFacts = parseJobStdout(aliasResult) as {
+          readonly aliases: Readonly<Record<string, string | null>>;
+        };
+        const observedRaw = aliasFacts.aliases[name];
+        if (observedRaw === undefined)
+          throw new Error(`Alias observation did not return ${name}`);
+        aliasObservations.push({
+          childRequestId: aliasChild.requestId,
+          alias: name,
+          raw: observedRaw,
+        });
+        fixture.broker.setSucceeded(
+          clientId,
+          aliasChild.requestId,
+          aliasResult
+        );
+        await getRoot();
+      }
+
+      const kindChild = captureNativeAdmission(
+        kindChildIndex,
+        vector.name,
+        "kind-observation",
+        surface
+      );
+      assert.match(kindChild.code, /slots: list\[JsonRecord\]/);
+      const kindResult = runCurveKindObservation(
+        kindChild,
+        input,
+        vector.aliases
+      );
+      const kindFacts = parseJobStdout(kindResult);
+      fixture.broker.setSucceeded(clientId, kindChild.requestId, kindResult);
+      await getRoot();
+      const executeChildIndex = kindChildIndex + 1;
+      assert.equal(fixture.broker.sent.length, executeChildIndex + 1);
+
+      const executeChild = captureNativeAdmission(
+        executeChildIndex,
+        vector.name,
+        "execute",
+        surface
+      );
+      assert.match(
+        executeChild.code,
+        /result = curve_inspect\(ctx, data, expected_slots\)/
+      );
+      actualPayloadMap.push({
+        name: vector.name,
+        surface,
+        callerSha256: hash(executeChild.code),
+        nativeSha256: fixture.broker.evidence[executeChildIndex]!.wireHash,
+      });
+      const oracle = inspectPayload(
+        executeChild.code,
+        vector.input,
+        vector.aliases
+      );
+      assert.equal(oracle.status, "pass", vector.name);
+      assert.equal(oracle.strokeCalls, 1, vector.name);
+      assert.equal(oracle.curvatureCalls, 65, vector.name);
+      assert.equal(oracle.derivativeCalls, 65, vector.name);
+      assert.deepEqual(oracle.result, curveInspectOracle.expected, vector.name);
+      fixture.broker.setSucceeded(clientId, executeChild.requestId, {
+        stdout: JSON.stringify(oracle.result),
+        stderr: "",
+        returnValue: null,
+      });
+
+      const completed = await getRoot();
+      assert.equal(completed.state, "succeeded", vector.name);
+      const completedResult = completed.result as
+        { readonly stdout?: string } | undefined;
+      assert.deepEqual(
+        JSON.parse(completedResult?.stdout ?? "null"),
+        curveInspectOracle.expected,
+        vector.name
+      );
+      preparedVariants.push({
+        name: vector.name,
+        surface,
+        clientId,
+        rootRequestId,
+        operationRequest: input,
+        aliasObservations,
+        kindObservation: {
+          childRequestId: kindChild.requestId,
+          facts: kindFacts,
+        },
+        result: oracle.result,
+      });
+    }
+    assert.equal(fixture.broker.sent.length, 11);
+    assert.deepEqual(
+      actualPayloadMap,
+      curveInspectPublicVectors.vectors.map((vector, index) => ({
+        name: vector.name,
+        surface: index === 0 ? "cli" : "mcp",
+        callerSha256: vector.publicCallerSha256,
+        nativeSha256: vector.publicNativeSha256,
+      }))
+    );
+    assert.ok(
+      fixture.publicFrames.every(
+        (frame) => !/typeCheckPrelude|CadContext\w*Protocol/.test(frame)
+      )
+    );
+    const manifestDirectory =
+      process.env["FMCAD_CURVE_INSPECT_PREPARED_MANIFEST_DIR"];
+    if (manifestDirectory !== undefined) {
+      const outputDirectory = path.resolve(manifestDirectory);
+      fs.mkdirSync(outputDirectory, { recursive: true, mode: 0o700 });
+      assert.equal(fs.statSync(outputDirectory).mode & 0o077, 0);
+      assert.deepEqual(
+        fs.readdirSync(outputDirectory),
+        [],
+        "Prepared manifest output directory must be empty"
+      );
+      const sourceFiles = [
+        "src/cad/alias-observation-preparer.ts",
+        "src/cad/compiler.ts",
+        "src/cad/methods/curve-inspect.py",
+        "src/cad/methods/curve-inspect.ts",
+        "src/cad/observed-advance.ts",
+        "src/cad/source-registry.ts",
+        "src/runtime/observed-cad-admission.ts",
+        "tests/fixtures/curve-inspect-kind-observation-oracle.py",
+        "tests/fixtures/curve-inspect-oracle.json",
+        "tests/fixtures/curve-inspect-payload-oracle.py",
+        "tests/observed-cad-typing-context.test.ts",
+      ];
+      const manifestPayloads = preparedPayloads.map((payload) => {
+        const stem = `${payload.variant}.${payload.stage}`;
+        const files = {
+          caller: `${stem}.caller.py`,
+          native: `${stem}.native.py`,
+          admission: `${stem}.admission.py`,
+          typeCheckPrelude: `${stem}.type-check-prelude.py`,
+        };
+        for (const [kind, contents] of [
+          ["caller", payload.request.code],
+          ["native", payload.nativeCode],
+          ["admission", payload.admissionCode],
+          ["typeCheckPrelude", payload.typeCheckPrelude],
+        ] as const)
+          fs.writeFileSync(path.join(outputDirectory, files[kind]), contents, {
+            encoding: "utf8",
+            flag: "wx",
+            mode: 0o600,
+          });
+        return {
+          variant: payload.variant,
+          stage: payload.stage,
+          surface: payload.surface,
+          request: {
+            requestId: payload.request.requestId,
+            document: payload.request.document,
+            timeoutMs: payload.request.timeoutMs,
+            resultMode: payload.request.resultMode,
+            activateDocument: payload.request.activateDocument,
+            documentBinding: payload.request.documentBinding,
+          },
+          files,
+          callerUtf8Bytes: Buffer.byteLength(payload.request.code, "utf8"),
+          callerSha256: hash(payload.request.code),
+          nativeUtf8Bytes: Buffer.byteLength(payload.nativeCode, "utf8"),
+          nativeSha256: hash(payload.nativeCode),
+          nativeWireHash: payload.wireHash,
+          admissionUtf8Bytes: Buffer.byteLength(payload.admissionCode, "utf8"),
+          admissionSha256: hash(payload.admissionCode),
+          typeCheckPreludeUtf8Bytes: Buffer.byteLength(
+            payload.typeCheckPrelude,
+            "utf8"
+          ),
+          typeCheckPreludeSha256: hash(payload.typeCheckPrelude),
+          admissionStatus: payload.admissionStatus,
+          diagnostics: payload.diagnostics,
+          binding: {
+            inputHash: payload.inputHash,
+            sourceHash: payload.sourceHash,
+            contextHash: payload.contextHash,
+          },
+        };
+      });
+      const sourceSha256 = Object.fromEntries(
+        sourceFiles.map((sourceFile) => [
+          sourceFile,
+          hash(fs.readFileSync(path.resolve(sourceFile), "utf8")),
+        ])
+      );
+      const manifest = {
+        stage:
+          "Offline public CLI/MCP IPC prepared runtime evidence; not RPC, live Fusion, or physical validation",
+        payloadSourceCommit: curveInspectPublicVectors.candidateCommit,
+        verificationCommit: execFileSync("git", ["rev-parse", "HEAD"], {
+          encoding: "utf8",
+        }).trim(),
+        verificationBranch: execFileSync("git", ["branch", "--show-current"], {
+          encoding: "utf8",
+        }).trim(),
+        verificationWorktreeStatus: execFileSync(
+          "git",
+          ["status", "--porcelain"],
+          { encoding: "utf8" }
+        ).trim(),
+        nodeVersion: process.version,
+        pythonExecutable: process.env["FMCAD_PYTHON"] ?? "python3",
+        sourceSha256,
+        variants: preparedVariants,
+        preparedPayloads: manifestPayloads,
+        publicRpcCapture: null,
+        liveFusion: null,
+      };
+      fs.writeFileSync(
+        path.join(outputDirectory, "manifest.json"),
+        `${JSON.stringify(manifest, null, 2)}\n`,
+        { encoding: "utf8", flag: "wx", mode: 0o600 }
+      );
+    }
   } finally {
     await fixture.close();
   }

@@ -1,0 +1,124 @@
+{
+  "candidateCommit": "b39e9004bba8be6274f06dafeb8dae45efcffdf3",
+  "provenance": "Inputs and historical offline hashes are copied from the exact candidate's offline manifest. Public hashes below were captured by the offline public CLI/MCP IPC harness; the separate prepared-runtime manifest records exact bytes and observed facts. This does not establish parity with a live Fusion document or the read-only V4 anchor.",
+  "reconciliation": {
+    "historicalManifest": "offline-candidate-b39e900/manifest.json",
+    "classification": "public-boundary JSON normalization, not a production source/minimum mismatch",
+    "publicPath": "CLI/MCP -> IPC -> decodeExecuteRequest -> observed planner -> strict Native admission",
+    "historicalPath": "direct planner invocation using insertion-ordered fixture objects",
+    "sameConcreteValues": [
+      "All four operation data values",
+      "Document name and creationId",
+      "Observed slots",
+      "Alias names and raw values"
+    ],
+    "byteDifferences": {
+      "allVariants": [
+        "Serialized operation data uses public decoder key order",
+        "document_pin emits creationId before name on the public path"
+      ],
+      "directQuery": [
+        "Query object JSON key order follows public decoder normalization",
+        "_entity_input_keys optional tuple order follows that same key order"
+      ]
+    },
+    "equivalenceEvidence": {
+      "callerUtf8LengthsMatchHistorical": true,
+      "nativeUtf8LengthsMatchHistorical": true,
+      "typeCheckPreludeHashesMatchHistorical": true,
+      "callerAstMatchesAfterJSONAndDocumentKeyOrderNormalization": true,
+      "nativeAstMatchesAfterEmbeddedCallerAndSourceHashNormalization": true,
+      "importsFunctionsClassesAndBranchCountsMatchHistorical": true,
+      "productionSourceChangeRequired": false
+    },
+    "routeIdentity": "Public client/root/child/build IDs and request/context binding digests differ from the offline generator's synthetic IDs. Those are expected route-specific guards; exact document identity and observation values match, and request IDs are not embedded into Caller source."
+  },
+  "vectors": [
+    {
+      "name": "token",
+      "offlineCallerSha256": "e95ee55b804dfee69817d642391b861062bbea3575438b5a43715cc39772a8df",
+      "offlineNativeSha256": "391bb5a21d2ee2253528614eda05fed4f26273b53dfde79808f9c9f8ac885a4b",
+      "publicCallerSha256": "bc626ee06bd6074774b617b024fe6d3ad6077ba6865dd7b72f9fbb7ebf034a6e",
+      "publicNativeSha256": "a145c5a1053b7c1def5b2c9fab4fec3867f32908d002d418598d078026abe5ca",
+      "input": {
+        "schemaVersion": 1,
+        "sketch": {
+          "token": "sketch-token"
+        },
+        "frame": "sketch",
+        "entities": [
+          {
+            "token": "curve-token"
+          }
+        ]
+      },
+      "aliases": {}
+    },
+    {
+      "name": "directQuery",
+      "offlineCallerSha256": "5250df576a80d89cd2a40fd09a3cbc9debbd4665440853104ecf752b1b3899a4",
+      "offlineNativeSha256": "b9789d6295bd4b98e7e871c753e92359b2c45c014bdf1321577c2885981ac09e",
+      "publicCallerSha256": "ea6a65cdb91a0f7124870db474193863e522270e58a368be6edd012cc29087a4",
+      "publicNativeSha256": "a45f70b56e7915266972df2227b90cb6321a387221d6614de0f8d2bb4bb8cf31",
+      "input": {
+        "schemaVersion": 1,
+        "sketch": {
+          "query": {
+            "kind": "sketch",
+            "filters": {
+              "name": "Profile"
+            }
+          }
+        },
+        "frame": "sketch",
+        "entities": [
+          {
+            "token": "curve-token"
+          }
+        ]
+      },
+      "aliases": {}
+    },
+    {
+      "name": "directAliasQuery",
+      "offlineCallerSha256": "2c12427dfdc78559e79f0d97470f133e4cea908dcd1d31de0b1eb1f5dfd146b9",
+      "offlineNativeSha256": "cf2fc0542fe6d01b30b6ee3ba1e45ed6457c8f2cb124d01032a18c3a80ec9ad6",
+      "publicCallerSha256": "1a20ac54093f5f5ae6f50d38629a1f4925120f30c400542bd86f6d2bc85c81dc",
+      "publicNativeSha256": "c55a2b3fb08f79a47ceaa250ee6e86f4017bcf4cceece6a90789de87c9c6d20b",
+      "input": {
+        "schemaVersion": 1,
+        "sketch": "direct-alias",
+        "frame": "sketch",
+        "entities": [
+          {
+            "token": "curve-token"
+          }
+        ]
+      },
+      "aliases": {
+        "direct-alias": "{\"query\":{\"kind\":\"sketch\",\"filters\":{\"name\":\"Profile\"}}}"
+      }
+    },
+    {
+      "name": "aliasChainQuery",
+      "offlineCallerSha256": "fbdef6fc552e18d3149e8bebc6be0107b38cd4a287ce24d843641119f7051936",
+      "offlineNativeSha256": "362b4687468ec7fe50673e25d14e998e662239996dbb4ca3a2045f788780176b",
+      "publicCallerSha256": "835f72373b34797238ac99748028523859d6fa98d802dac4d9bdbd5a0ff2bedb",
+      "publicNativeSha256": "a8ad264c31952c8d6ce8b049b73ada04e0a1421a7e669eff4c7fd46e93a5bf0a",
+      "input": {
+        "schemaVersion": 1,
+        "sketch": "sketch-alias",
+        "frame": "sketch",
+        "entities": [
+          {
+            "token": "curve-token"
+          }
+        ]
+      },
+      "aliases": {
+        "sketch-alias": "{\"name\":\"nested-alias\"}",
+        "nested-alias": "{\"query\":{\"kind\":\"sketch\",\"filters\":{\"name\":\"Profile\"}}}"
+      }
+    }
+  ]
+}

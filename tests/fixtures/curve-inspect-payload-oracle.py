@@ -8,6 +8,8 @@ import types
 payload = json.load(sys.stdin)
 fixture = payload["fixture"]
 drift = payload.get("drift", {})
+input_data = payload.get("input", fixture["input"])
+aliases = payload.get("aliases", {})
 
 
 class Collection:
@@ -60,28 +62,55 @@ component = types.SimpleNamespace(
     name="root",
     objectType="adsk::fusion::Component",
 )
+component_attributes = types.SimpleNamespace(
+    itemByName=lambda group, name: (
+        types.SimpleNamespace(value=aliases[name])
+        if group == "fmcad.aliases" and name in aliases
+        else None
+    )
+)
+component.attributes = component_attributes
 
 
 class Sketch:
     def __init__(self):
+        sketch_reference = input_data["sketch"]
         self.entityToken = drift.get(
-            "sketchToken", fixture["input"]["sketch"]["token"]
-        )
+            "sketchToken",
+            sketch_reference.get("token")
+            if isinstance(sketch_reference, dict)
+            else None,
+        ) or fixture["expected"]["frame"]["sketch"]["token"]
         self.name = drift.get("sketchName", "Profile")
         self.objectType = drift.get("sketchObjectType", "adsk::fusion::Sketch")
         self.parentComponent = component
         self.assemblyContext = None
+        self.sketchPoints = Collection([])
 
 
 sketch = Sketch()
 evaluator = Evaluator(fixture["evaluator"])
+curve_reference = input_data["entities"][0]
 curve = types.SimpleNamespace(
-    entityToken=drift.get("curveToken", fixture["input"]["entities"][0]["token"]),
+    entityToken=drift.get(
+        "curveToken",
+        curve_reference.get("token")
+        if isinstance(curve_reference, dict)
+        else None,
+    ),
     name=drift.get("curveName", "Line"),
     objectType=drift.get("curveObjectType", "adsk::fusion::SketchLine"),
     parentSketch=sketch,
+    assemblyContext=None,
     geometry=types.SimpleNamespace(evaluator=evaluator),
 )
+component.sketches = Collection([sketch])
+component.bRepBodies = Collection([])
+component.features = Collection([])
+component.constructionPlanes = Collection([])
+component.constructionAxes = Collection([])
+component.constructionPoints = Collection([])
+component.allOccurrences = Collection([])
 
 
 class UnitsManager:
@@ -98,6 +127,7 @@ class Design:
         self.rootComponent = component
         self.unitsManager = UnitsManager()
         self.entities = {sketch.entityToken: sketch, curve.entityToken: curve}
+        self.allComponents = Collection([component])
         self.parentDocument = None
 
     @staticmethod
@@ -163,6 +193,7 @@ print(
             "curvatureCalls": evaluator.curvature_calls,
             "derivativeCalls": evaluator.derivative_calls,
             "identityReads": document.identity_reads,
+            "result": result,
         }
     )
 )
