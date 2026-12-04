@@ -410,6 +410,13 @@ class FakeBroker implements BrokerPort {
   readonly getRequests: string[] = [];
   readonly cancelRequests: string[] = [];
   loseNextSubmitReply = false;
+  private getBarrier:
+    | {
+        readonly requestId: string;
+        readonly enter: () => void;
+        readonly wait: Promise<void>;
+      }
+    | undefined;
 
   constructor(
     private readonly admit: (
@@ -457,6 +464,12 @@ class FakeBroker implements BrokerPort {
 
   async get(clientId: string, requestId: string): Promise<JobView> {
     this.getRequests.push(requestId);
+    const barrier = this.getBarrier;
+    if (barrier?.requestId === requestId) {
+      this.getBarrier = undefined;
+      barrier.enter();
+      await barrier.wait;
+    }
     const found = this.jobs.get(this.key(clientId, requestId));
     if (!found)
       throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
@@ -466,6 +479,7 @@ class FakeBroker implements BrokerPort {
   async cancel(clientId: string, requestId: string): Promise<JobView> {
     this.cancelRequests.push(requestId);
     const job = await this.get(clientId, requestId);
+    if (job.state !== "preparing" && job.state !== "queued") return job;
     const cancelled = { ...job, state: "cancelled" as const };
     this.jobs.set(this.key(clientId, requestId), {
       clientId,
@@ -509,10 +523,34 @@ class FakeBroker implements BrokerPort {
       job: { ...found.job, state: "succeeded", result },
     });
   }
+
+  setState(clientId: string, requestId: string, state: JobView["state"]): void {
+    const key = this.key(clientId, requestId);
+    const current = this.jobs.get(key);
+    assert.ok(current);
+    this.jobs.set(key, { ...current, job: { ...current.job, state } });
+  }
+
+  pauseNextGet(requestId: string): {
+    readonly entered: Promise<void>;
+    readonly release: () => void;
+  } {
+    let enter!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      enter = resolve;
+    });
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.getBarrier = { requestId, enter, wait };
+    return { entered, release };
+  }
 }
 
 const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "observed-cad-"));
+  const journal = createCadObservationJournal(path.join(directory, "journal"));
   const nativePayloads: ReturnType<typeof preparePinnedPython>[] = [];
   const nativeAdmissionStatuses: string[] = [];
   const privateTypeCheckPreludes: (string | undefined)[] = [];
@@ -570,7 +608,7 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
       sourceRoot: process.cwd(),
       buildId,
       methods,
-      journal: createCadObservationJournal(path.join(directory, "journal")),
+      journal,
       broker,
       fallback: async () => assert.fail("Unexpected alias-only fallback"),
       assertOwner: () => {},
@@ -624,6 +662,22 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
     admissionContexts,
     admissionContextByRequestId,
     admissionOrder,
+    journal,
+    seedPublicRoot: async (clientId: string, input = operation) => {
+      const requestId = rootRequestId(clientId, input);
+      await journal.create(
+        `public/${JSON.stringify([clientId, requestId])}`,
+        JSON.parse(
+          JSON.stringify({
+            version: 1,
+            buildId,
+            clientId,
+            requestId,
+            input,
+          })
+        )
+      );
+    },
     reopen: () => {
       observed = createObserved();
     },
@@ -1404,7 +1458,7 @@ test("lost child submit reply remains UNKNOWN and never resubmits; root ownershi
   }
 });
 
-test("cancel after an observation succeeds and the adapter restarts never advances", async () => {
+test("root cancellation stays durable after a succeeded observation without exposing its result", async () => {
   const f = await fixture();
   try {
     const clientId = "cancel-observed-client";
@@ -1422,7 +1476,27 @@ test("cancel after an observation succeeds and the adapter restarts never advanc
 
     assert.equal(cancelled.requestId, rootId);
     assert.equal(cancelled.state, "cancelled");
+    assert.equal(cancelled.result, undefined);
+    assert.match(cancelled.error?.message ?? "", /child has completed/i);
+    assert.ok(!JSON.stringify(cancelled).includes("do-not-project"));
     assert.deepEqual(f.broker.cancelRequests, [observation.requestId]);
+    assert.equal(f.broker.requests.length, 1);
+    assert.equal(
+      f.broker.jobs.get(JSON.stringify([clientId, observation.requestId]))?.job
+        .state,
+      "succeeded"
+    );
+
+    f.reopen();
+    const afterRestart = await f.client.get(clientId, rootId);
+    const repeatedSubmit = await f.client.submitOperation(clientId, operation);
+    const repeatedCancel = await f.client.cancel(clientId, rootId);
+    for (const result of [afterRestart, repeatedSubmit, repeatedCancel]) {
+      assert.equal(result.requestId, rootId);
+      assert.equal(result.state, "cancelled");
+      assert.equal(result.result, undefined);
+      assert.ok(!JSON.stringify(result).includes("do-not-project"));
+    }
     assert.equal(f.broker.requests.length, 1);
     assert.equal(
       f.broker.jobs.has(
@@ -1435,6 +1509,156 @@ test("cancel after an observation succeeds and the adapter restarts never advanc
     );
   } finally {
     await f.close();
+  }
+});
+
+test("root cancellation tombstone wins over concurrent get and repeated submit", async () => {
+  const f = await fixture();
+  try {
+    const clientId = "cancel-race-client";
+    const rootId = rootRequestId(clientId);
+    await f.client.submitOperation(clientId, operation);
+    const observation = f.broker.requests[0]!.request;
+    f.broker.setSucceeded(clientId, observation.requestId, {
+      stdout: JSON.stringify({ privateAlias: "race-secret" }),
+      stderr: "",
+      returnValue: null,
+    });
+    const gate = f.broker.pauseNextGet(observation.requestId);
+    const cancelling = f.client.cancel(clientId, rootId);
+    await gate.entered;
+    const getting = f.client.get(clientId, rootId);
+    const submitting = f.client.submitOperation(clientId, operation);
+    gate.release();
+
+    const cancelled = await cancelling;
+    const [got, submitted] = await Promise.all([getting, submitting]);
+    for (const result of [cancelled, got, submitted]) {
+      assert.equal(result.requestId, rootId);
+      assert.equal(result.state, "cancelled");
+      assert.equal(result.result, undefined);
+      assert.ok(!JSON.stringify(result).includes("race-secret"));
+    }
+    assert.equal(f.broker.requests.length, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("root cancellation before the first child is durably terminal", async () => {
+  const f = await fixture();
+  try {
+    const clientId = "cancel-before-child-client";
+    const rootId = rootRequestId(clientId);
+    await f.seedPublicRoot(clientId);
+
+    const cancelled = await f.client.cancel(clientId, rootId);
+
+    assert.equal(cancelled.requestId, rootId);
+    assert.equal(cancelled.state, "cancelled");
+    assert.match(cancelled.sourceHash, /^[a-f0-9]{64}$/);
+    assert.match(
+      cancelled.error?.message ?? "",
+      /before a child was admitted/i
+    );
+    assert.equal(f.broker.requests.length, 0);
+
+    f.reopen();
+    const [got, submitted, repeatedCancel] = await Promise.all([
+      f.client.get(clientId, rootId),
+      f.client.submitOperation(clientId, operation),
+      f.client.cancel(clientId, rootId),
+    ]);
+    for (const result of [got, submitted, repeatedCancel]) {
+      assert.equal(result.requestId, rootId);
+      assert.equal(result.state, "cancelled");
+      assert.equal(result.result, undefined);
+    }
+    assert.equal(f.broker.requests.length, 0);
+  } finally {
+    await f.close();
+  }
+});
+
+test("root cancellation after an accepted observation but before the next child stays terminal", async () => {
+  const f = await fixture();
+  try {
+    const clientId = "cancel-between-observation-and-child-client";
+    const rootId = rootRequestId(clientId);
+    await f.client.submitOperation(clientId, operation);
+    const observation = f.broker.requests[0]!.request;
+    f.broker.setSucceeded(clientId, observation.requestId);
+    const acceptedObservation = f.broker.jobs.get(
+      JSON.stringify([clientId, observation.requestId])
+    )!.job.result;
+    assert.ok(acceptedObservation);
+    await f.journal.create(
+      `${JSON.stringify([clientId, rootId])}/0/observation`,
+      acceptedObservation
+    );
+    f.reopen();
+
+    const cancelled = await f.client.cancel(clientId, rootId);
+
+    assert.equal(cancelled.requestId, rootId);
+    assert.equal(cancelled.state, "cancelled");
+    assert.equal(
+      cancelled.error?.message.includes("child has completed"),
+      true
+    );
+    assert.equal(f.broker.requests.length, 1);
+    f.reopen();
+    assert.equal((await f.client.get(clientId, rootId)).state, "cancelled");
+    assert.equal(f.broker.requests.length, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("cancelling a running observation blocks continuation without claiming the child stopped", async () => {
+  const f = await fixture();
+  try {
+    const clientId = "cancel-running-client";
+    const rootId = rootRequestId(clientId);
+    await f.client.submitOperation(clientId, operation);
+    const observation = f.broker.requests[0]!.request;
+    f.broker.setState(clientId, observation.requestId, "running");
+
+    const cancelled = await f.client.cancel(clientId, rootId);
+
+    assert.equal(cancelled.state, "cancelled");
+    assert.equal(
+      f.broker.jobs.get(JSON.stringify([clientId, observation.requestId]))?.job
+        .state,
+      "running"
+    );
+    assert.match(cancelled.error?.message ?? "", /remains running/i);
+    assert.match(
+      cancelled.error?.message ?? "",
+      /does not stop already-dispatched CAD work/i
+    );
+    assert.equal((await f.client.get(clientId, rootId)).state, "cancelled");
+    assert.equal(f.broker.requests.length, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("the admission fake preserves succeeded, failed, and expired child states", async () => {
+  for (const state of ["succeeded", "failed", "expired"] as const) {
+    const f = await fixture();
+    try {
+      const clientId = `terminal-${state}-client`;
+      await f.client.submitOperation(clientId, operation);
+      const child = f.broker.requests[0]!.request;
+      f.broker.setState(clientId, child.requestId, state);
+
+      const cancelled = await f.broker.cancel(clientId, child.requestId);
+
+      assert.equal(cancelled.state, state);
+    } finally {
+      await f.close();
+    }
   }
 });
 
