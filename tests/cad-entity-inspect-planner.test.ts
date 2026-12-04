@@ -98,6 +98,24 @@ const componentShapeResult = (
   returnValue: null,
 });
 
+const edgeShapeResult = (
+  geometryObjectType: string,
+  token = "edge-token",
+  identity = document
+): JsonValue => ({
+  stdout: JSON.stringify({
+    version: 1,
+    document: identity,
+    shape: {
+      token,
+      edgeObjectType: "adsk::fusion::BRepEdge",
+      geometryObjectType,
+    },
+  }),
+  stderr: "",
+  returnValue: null,
+});
+
 const functionNames = (code: string): readonly string[] => {
   const result = spawnSync(
     python,
@@ -831,6 +849,87 @@ __swarm_document__ = doc
   });
 });
 
+test("token-pinned native edges select one qualified curve serializer from guarded observations", async () => {
+  const planner = plannerFor();
+  const root = rootFor({ ref: { kind: "edge", token: "edge-token" } });
+  assert.throws(
+    () => planner.next(rootFor({ ref: { kind: "edge", name: "Rim" } }), []),
+    /edge reference with a token/
+  );
+
+  const shapeStep = planner.next(root, []);
+  assert.equal(shapeStep.kind, "observe");
+  assert.match(shapeStep.prepared.request.code, /_cad_entities_edge/);
+  assert.match(
+    shapeStep.prepared.request.code,
+    /edge\.body\.parentComponent != design\.rootComponent/
+  );
+  assert.doesNotMatch(
+    shapeStep.prepared.request.code,
+    /_cad_entity_native_edge_snapshot|_cad_geometry|_cad_entities_face|_cad_entities_vertex/
+  );
+  await qualifyPayload(planner, shapeStep);
+
+  const variants = [
+    ["Arc3D", "_cad_entity_arc_geometry_snapshot"],
+    ["Line3D", "_cad_entity_line_geometry_snapshot"],
+    ["Circle3D", "_cad_entity_circle_geometry_snapshot"],
+    ["Ellipse3D", "_cad_entity_ellipse_geometry_snapshot"],
+    ["EllipticalArc3D", "_cad_entity_elliptical_arc_geometry_snapshot"],
+    ["NurbsCurve3D", "_cad_entity_nurbs_curve_geometry_snapshot"],
+  ] as const;
+  for (const [curveType, serializer] of variants) {
+    const execution = planner.next(root, [
+      edgeShapeResult(`adsk::core::${curveType}`),
+    ]);
+    assert.equal(execution.kind, "execute");
+    const { code, native } = await qualifyPayload(planner, execution);
+    assert.match(code, new RegExp(`def ${serializer}\\(`));
+    assert.match(code, /_cad_entity_native_edge_snapshot/);
+    for (const [, other] of variants)
+      if (other !== serializer)
+        assert.doesNotMatch(code, new RegExp(`def ${other}\\(`));
+    assert.doesNotMatch(
+      code,
+      /_cad_geometry|_CadQueryContext|_cad_kind|_cad_entity_native_body_snapshot|_cad_entities_face|_cad_entities_vertex/
+    );
+    if (curveType !== "Line3D") assert.doesNotMatch(code, /import math|math\./);
+    if (curveType === "NurbsCurve3D")
+      assert.doesNotMatch(code, /_cad_xyz|Point3D|Vector3D/);
+    assert.match(native.code, new RegExp(`def ${serializer}\\(`));
+  }
+
+  assert.throws(
+    () => planner.next(root, [edgeShapeResult("adsk::core::Plane")]),
+    /outside the qualified profiles/
+  );
+  assert.throws(
+    () =>
+      planner.next(root, [
+        edgeShapeResult("adsk::core::Arc3D", "edge-token", {
+          name: document.name,
+          creationId: "foreign-document",
+        }),
+      ]),
+    /edge shape observation/
+  );
+  assert.throws(
+    () =>
+      planner.next(root, [
+        edgeShapeResult("adsk::core::Arc3D", "foreign-token"),
+      ]),
+    /token differs/
+  );
+  assert.throws(
+    () =>
+      planner.next(root, [
+        edgeShapeResult("adsk::core::Arc3D"),
+        aliasResult({ unused: null }),
+      ]),
+    /unexpected observed suffix/
+  );
+});
+
 test("unsupported inputs, query aliases, stale shapes, and extra suffixes fail closed", () => {
   const planner = plannerFor();
   for (const data of [
@@ -1009,7 +1108,7 @@ test("public observed children pass strict admission without client typing conte
   }
 });
 
-test("public cad-submit advances scoped body and parameter through exact admitted children", async (t) => {
+test("public cad-submit advances body, parameter, and edge profiles through exact admitted children", async (t) => {
   const methods = loadPackagedCadMethodModules();
   const journal = new Map<string, JsonValue>();
   const requests: ExecuteRequest[] = [];
@@ -1131,6 +1230,15 @@ test("public cad-submit advances scoped body and parameter through exact admitte
         },
         frame: "root",
       },
+    }),
+    /Broker operation failed/
+  );
+  assert.equal(requests.length, 0);
+  await assert.rejects(
+    publicClient.submitOperation(clientId, {
+      ...input,
+      requestId: "entity-inspect-unsupported-edge-name",
+      data: { ref: { kind: "edge", name: "Rim" } },
     }),
     /Broker operation failed/
   );
@@ -1334,4 +1442,158 @@ __swarm_document__ = doc
   assert.equal(parameterFinished.requestId, parameterPublicId);
   assert.equal(parameterFinished.state, "succeeded");
   assert.equal(requests.length, 4);
+
+  const edgeInput: OperationRequest = {
+    requestId: "entity-inspect-edge-request",
+    operation: "entity.inspect",
+    data: { ref: { kind: "edge", token: "edge-token" } },
+    document,
+  };
+  const edgePublicId = hostOperationRequestId(clientId, edgeInput.requestId);
+  const edgeObservation = await publicClient.submitOperation(
+    clientId,
+    edgeInput
+  );
+  assert.equal(edgeObservation.requestId, edgePublicId);
+  assert.equal(edgeObservation.state, "queued");
+  assert.equal(requests.length, 5);
+  const edgeFixture = `
+import sys, types
+adsk = types.ModuleType("adsk")
+core = types.ModuleType("adsk.core")
+fusion = types.ModuleType("adsk.fusion")
+class Design:
+    @staticmethod
+    def cast(value):
+        return value
+fusion.Design = Design
+class Arc3D:
+    objectType = "adsk::core::Arc3D"
+    center = types.SimpleNamespace(x=0.0, y=0.0, z=0.0)
+    normal = types.SimpleNamespace(x=0.0, y=0.0, z=1.0)
+    startPoint = types.SimpleNamespace(x=1.0, y=0.0, z=0.0)
+    endPoint = types.SimpleNamespace(x=0.0, y=1.0, z=0.0)
+    radius = 1.0
+    startAngle = 0.0
+    endAngle = 1.5707963267948966
+core.Arc3D = Arc3D
+adsk.core = core
+adsk.fusion = fusion
+sys.modules["adsk"] = adsk
+sys.modules["adsk.core"] = core
+sys.modules["adsk.fusion"] = fusion
+class Collection:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+    def item(self, index):
+        return self.values[index]
+class Attributes:
+    def itemByName(self, _group, _name):
+        return None
+class ProductCollection:
+    def __init__(self, design):
+        self.design = design
+    def itemByProductType(self, _product_type):
+        return self.design
+class Document:
+    name = "Offline entity.inspect fixture"
+    creationId = "entity-inspect-planner-fixture"
+    isValid = True
+root = types.SimpleNamespace(attributes=Attributes())
+body = types.SimpleNamespace(parentComponent=root)
+edge = types.SimpleNamespace(
+    objectType="adsk::fusion::BRepEdge",
+    entityToken="edge-token",
+    isValid=True,
+    assemblyContext=None,
+    length=1.5,
+    geometry=Arc3D(),
+    boundingBox=types.SimpleNamespace(
+        objectType="adsk::core::BoundingBox3D",
+        minPoint=types.SimpleNamespace(x=0.0, y=0.0, z=0.0),
+        maxPoint=types.SimpleNamespace(x=1.0, y=1.0, z=0.0),
+    ),
+)
+edge.body = body
+body.edges = Collection([edge])
+root.bRepBodies = Collection([body])
+design = types.SimpleNamespace(rootComponent=root, parentDocument=None)
+doc = Document()
+doc.products = ProductCollection(design)
+design.parentDocument = doc
+__swarm_document__ = doc
+`;
+  const observedShape = executePayload(
+    requests[4]!.code,
+    edgeFixture
+  ) as Record<string, unknown>;
+  jobs.set(key(clientId, requests[4]!.requestId), {
+    ...jobs.get(key(clientId, requests[4]!.requestId))!,
+    state: "succeeded",
+    result: {
+      stdout: JSON.stringify(observedShape),
+      stderr: "",
+      returnValue: null,
+    },
+  });
+  const edgeSubmitted = await publicClient.get(clientId, edgePublicId);
+  assert.equal(edgeSubmitted.requestId, edgePublicId);
+  assert.equal(edgeSubmitted.state, "queued");
+  assert.equal(requests.length, 6);
+  const edgeExecution = requests[5]!;
+  const edgeNative = preparePinnedPython(
+    edgeExecution.code,
+    edgeExecution.document,
+    edgeExecution.resultMode,
+    edgeExecution.activateDocument,
+    edgeExecution.documentBinding,
+    []
+  );
+  assert.match(edgeExecution.code, /_cad_entity_arc_geometry_snapshot/);
+  assert.doesNotMatch(
+    edgeExecution.code,
+    /_cad_entity_line_geometry_snapshot|_cad_entity_circle_geometry_snapshot|_cad_entity_ellipse_geometry_snapshot|_cad_entity_elliptical_arc_geometry_snapshot|_cad_entity_nurbs_curve_geometry_snapshot|_cad_geometry|_CadQueryContext/
+  );
+  assert.match(
+    edgeExecution.code,
+    /edge\.body\.parentComponent != design\.rootComponent/
+  );
+  assert.match(edgeNative.code, /_cad_entity_native_edge_snapshot/);
+  assert.deepEqual(executePayload(edgeExecution.code, edgeFixture), {
+    token: "edge-token",
+    kind: "edge",
+    name: null,
+    component: { kind: "component", name: "root" },
+    objectType: "adsk::fusion::BRepEdge",
+    isValid: true,
+    boundingBox: {
+      min: [0, 0, 0],
+      max: [1, 1, 0],
+      units: "cm",
+    },
+    geometry: {
+      type: "Arc3D",
+      lengthUnits: "cm",
+      angleUnits: "rad",
+      center: [0, 0, 0],
+      normal: [0, 0, 1],
+      startPoint: [1, 0, 0],
+      endPoint: [0, 1, 0],
+      radius: 1,
+      startAngle: 0,
+      endAngle: 1.5707963267948966,
+      space: "component local",
+    },
+    length: { value: 1.5, units: "cm" },
+  });
+  jobs.set(key(clientId, edgeExecution.requestId), {
+    ...jobs.get(key(clientId, edgeExecution.requestId))!,
+    state: "succeeded",
+    result: { stdout: "complete", stderr: "", returnValue: null },
+  });
+  const edgeFinished = await publicClient.get(clientId, edgePublicId);
+  assert.equal(edgeFinished.requestId, edgePublicId);
+  assert.equal(edgeFinished.state, "succeeded");
+  assert.equal(requests.length, 6);
 });

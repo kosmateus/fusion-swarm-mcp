@@ -28,11 +28,19 @@ import {
   cadEntityRootBodySnapshotPlan,
 } from "./methods/shared/entity-context";
 import {
+  cadEntityArcGeometryDescriptionPlan,
+  cadEntityCircleGeometryDescriptionPlan,
   cadEntityComponentBoxDescriptionPlan,
   cadEntityComponentEnumerationPlan,
+  cadEntityNativeEdgeDescriptionPlan,
+  cadEntityEllipticalArcGeometryDescriptionPlan,
+  cadEntityEllipseGeometryDescriptionPlan,
+  cadEntityLineGeometryDescriptionPlan,
+  cadEntityNurbsCurveGeometryDescriptionPlan,
   cadEntityParameterEnumerationPlan,
 } from "./methods/shared/entity-description-profiles";
 import { cadEntityParameterDescriptionPlan } from "./methods/shared/entity-parameter-description";
+import { cadEntityEdgeEnumerationPlan } from "./methods/shared/entity-kind-enumeration";
 import type {
   CadMethodBuildInput,
   CadMethodModule,
@@ -74,10 +82,47 @@ export interface CadEntityInspectComponentShape {
   readonly absentOptionalMembers: readonly string[];
 }
 
+interface CadEntityInspectEdgeShape {
+  readonly token: string;
+  readonly edgeObjectType: "adsk::fusion::BRepEdge";
+  readonly geometryObjectType: string;
+}
+
 interface EntityInspectProfile {
-  readonly kind: "body" | "component" | "parameter";
+  readonly kind: "body" | "component" | "parameter" | "edge";
   readonly reference: JsonValue;
 }
+
+type EdgeGeometryPlan =
+  | typeof cadEntityArcGeometryDescriptionPlan
+  | typeof cadEntityLineGeometryDescriptionPlan
+  | typeof cadEntityCircleGeometryDescriptionPlan
+  | typeof cadEntityEllipseGeometryDescriptionPlan
+  | typeof cadEntityEllipticalArcGeometryDescriptionPlan
+  | typeof cadEntityNurbsCurveGeometryDescriptionPlan;
+
+const edgeGeometryProfiles: readonly (readonly [string, EdgeGeometryPlan])[] = [
+  ["adsk::core::Arc3D", cadEntityArcGeometryDescriptionPlan],
+  ["adsk::core::Line3D", cadEntityLineGeometryDescriptionPlan],
+  ["adsk::core::Circle3D", cadEntityCircleGeometryDescriptionPlan],
+  ["adsk::core::Ellipse3D", cadEntityEllipseGeometryDescriptionPlan],
+  [
+    "adsk::core::EllipticalArc3D",
+    cadEntityEllipticalArcGeometryDescriptionPlan,
+  ],
+  ["adsk::core::NurbsCurve3D", cadEntityNurbsCurveGeometryDescriptionPlan],
+];
+
+const edgeGeometryPlan = (objectType: string): EdgeGeometryPlan => {
+  const profile = edgeGeometryProfiles.find(
+    ([candidate]) => candidate === objectType
+  );
+  if (profile === undefined)
+    throw new Error(
+      `entity.inspect edge geometry is outside the qualified profiles: ${objectType}`
+    );
+  return profile[1];
+};
 
 type EntityInspectStage =
   | {
@@ -106,6 +151,15 @@ type EntityInspectStage =
       readonly kind: "execute-parameter";
       readonly name: string;
       readonly aliases: CadAliasSnapshot;
+    }
+  | {
+      readonly kind: "edge-shape";
+      readonly token: string;
+    }
+  | {
+      readonly kind: "execute-edge";
+      readonly token: string;
+      readonly shape: CadEntityInspectEdgeShape;
     };
 
 interface EntityInspectStagePlan {
@@ -152,6 +206,17 @@ const entityInspectProfile = (data: JsonValue): EntityInspectProfile => {
     )
       throw new Error(
         "entity.inspect only qualifies a named parameter reference."
+      );
+    return { kind, reference };
+  }
+  if (kind === "edge") {
+    if (
+      !exactlyKeys(reference, ["kind", "token"]) ||
+      typeof reference["token"] !== "string" ||
+      !reference["token"]
+    )
+      throw new Error(
+        "entity.inspect only qualifies an edge reference with a token."
       );
     return { kind, reference };
   }
@@ -361,6 +426,60 @@ const decodeParameterName = (
   return name;
 };
 
+const decodeEdgeToken = (reference: JsonValue): string | undefined => {
+  if (
+    !isRecord(reference) ||
+    !exactlyKeys(reference, ["kind", "token"]) ||
+    reference["kind"] !== "edge" ||
+    typeof reference["token"] !== "string" ||
+    !reference["token"]
+  )
+    return undefined;
+  return reference["token"];
+};
+
+const decodeEdgeShape = (
+  result: JsonValue,
+  document: DocumentPin
+): CadEntityInspectEdgeShape => {
+  const envelope = objectResult(result);
+  if (
+    Object.keys(envelope).sort().join(",") !== "returnValue,stderr,stdout" ||
+    typeof envelope["stdout"] !== "string" ||
+    envelope["stderr"] !== "" ||
+    envelope["returnValue"] !== null
+  )
+    throw new Error("Invalid entity.inspect edge observation result.");
+  const decoded: unknown = JSON.parse(envelope["stdout"]);
+  if (
+    !isRecord(decoded) ||
+    !exactlyKeys(decoded, ["document", "shape", "version"])
+  )
+    throw new Error("Invalid entity.inspect edge observation.");
+  const observedDocument = decoded["document"];
+  const shape = decoded["shape"];
+  if (
+    decoded["version"] !== 1 ||
+    !isRecord(observedDocument) ||
+    !exactlyKeys(observedDocument, ["creationId", "name"]) ||
+    observedDocument["name"] !== document.name ||
+    observedDocument["creationId"] !== document.creationId ||
+    !isRecord(shape) ||
+    !exactlyKeys(shape, ["edgeObjectType", "geometryObjectType", "token"]) ||
+    shape["edgeObjectType"] !== "adsk::fusion::BRepEdge" ||
+    typeof shape["geometryObjectType"] !== "string" ||
+    typeof shape["token"] !== "string" ||
+    !shape["token"]
+  )
+    throw new Error("Invalid entity.inspect edge shape observation.");
+  edgeGeometryPlan(shape["geometryObjectType"]);
+  return {
+    token: shape["token"],
+    edgeObjectType: "adsk::fusion::BRepEdge",
+    geometryObjectType: shape["geometryObjectType"],
+  };
+};
+
 const uniqueDefinitions = (
   ...groups: readonly (readonly CadSourceDefinition[])[]
 ): readonly CadSourceDefinition[] => {
@@ -520,6 +639,16 @@ const typedParameterUniqueSource: CadSourceReference = {
     },
   ],
 };
+const typedEdgeUniqueSource: CadSourceReference = {
+  ...bodyUniqueSource,
+  annotationBindings: [
+    {
+      symbol: "_CadItem",
+      replacement: "adsk.fusion.BRepEdge",
+      kind: "concrete",
+    },
+  ],
+};
 
 const aliasExecutionPlan = (snapshot: CadAliasSnapshot) => {
   const plans = Object.values(snapshot).map((value) =>
@@ -643,6 +772,65 @@ const parameterWrapper = (name: string, aliases: CadAliasSnapshot): string => {
     `    parameter = _cad_unique([candidate for candidate in parameters if candidate.name == ${parameterName}], ${JSON.stringify(`Reference ${name}`)})`,
     "    reference = {'token': parameter.entityToken, 'kind': 'parameter', 'name': parameter.name}",
     "    result = _cad_entity_parameter_description(parameter, reference)",
+    "    ctx.assert_identity()",
+    "    print(json.dumps(result, allow_nan=False))",
+    "_entity_inspect_entrypoint()",
+    "",
+  ].join("\n");
+};
+
+const edgeShapeWrapper = (token: string): string => {
+  const expectedToken = JSON.stringify(token);
+  return [
+    "def _entity_inspect_observe_edge_shape() -> None:",
+    "    doc = __swarm_document__",
+    "    design = _cad_document_design(doc)",
+    "    ctx = _CadDocumentContext(doc, design)",
+    "    ctx.assert_identity()",
+    "    edges = _cad_entities_edge(design.rootComponent)",
+    `    edge = _cad_unique([candidate for candidate in edges if candidate.entityToken == ${expectedToken}], ${JSON.stringify(`Reference ${token}`)})`,
+    "    if edge.objectType != 'adsk::fusion::BRepEdge' or edge.isValid is not True:",
+    "        raise ValueError('Edge shape changed')",
+    "    if edge.body.parentComponent != design.rootComponent or getattr(edge, 'assemblyContext', None) is not None:",
+    "        raise RuntimeError('Edge owner changed during scoped entity resolution')",
+    "    token = edge.entityToken",
+    "    if not token:",
+    "        raise ValueError('Edge identity changed')",
+    "    geometry_object_type = edge.geometry.objectType",
+    "    if not geometry_object_type:",
+    "        raise ValueError('Edge geometry shape changed')",
+    "    result = {'version': 1, 'document': {'name': doc.name, 'creationId': doc.creationId}, 'shape': {'token': token, 'edgeObjectType': edge.objectType, 'geometryObjectType': geometry_object_type}}",
+    "    ctx.assert_identity()",
+    "    print(json.dumps(result, allow_nan=False))",
+    "_entity_inspect_observe_edge_shape()",
+    "",
+  ].join("\n");
+};
+
+const edgeWrapper = (
+  token: string,
+  shape: CadEntityInspectEdgeShape,
+  geometryDescription: string
+): string => {
+  const requestedToken = JSON.stringify(token);
+  const expectedToken = JSON.stringify(shape.token);
+  const expectedGeometryType = JSON.stringify(shape.geometryObjectType);
+  return [
+    "def _entity_inspect_entrypoint() -> None:",
+    "    doc = __swarm_document__",
+    "    design = _cad_document_design(doc)",
+    "    ctx = _CadDocumentContext(doc, design)",
+    "    ctx.assert_identity()",
+    "    edges = _cad_entities_edge(design.rootComponent)",
+    `    edge = _cad_unique([candidate for candidate in edges if candidate.entityToken == ${requestedToken}], ${JSON.stringify(`Reference ${token}`)})`,
+    `    if edge.entityToken != ${expectedToken} or edge.objectType != 'adsk::fusion::BRepEdge' or edge.isValid is not True:`,
+    "        raise RuntimeError('Edge identity changed after shape observation')",
+    "    if edge.body.parentComponent != design.rootComponent or getattr(edge, 'assemblyContext', None) is not None:",
+    "        raise RuntimeError('Edge owner changed during scoped entity resolution')",
+    `    if edge.geometry.objectType != ${expectedGeometryType}:`,
+    "        raise RuntimeError('Edge geometry changed after shape observation')",
+    "    reference = {'token': edge.entityToken, 'kind': 'edge', 'name': None, 'component': {'kind': 'component', 'name': 'root'}}",
+    `    result = _cad_entity_native_edge_snapshot(edge, reference, ${geometryDescription})`,
     "    ctx.assert_identity()",
     "    print(json.dumps(result, allow_nan=False))",
     "_entity_inspect_entrypoint()",
@@ -820,6 +1008,80 @@ const moduleForStage = (stage: EntityInspectStage): CadMethodModule => {
       };
     }
 
+    if (stage.kind === "edge-shape") {
+      return {
+        roots: [
+          "_CadDocumentContext",
+          "_cad_document_design",
+          "json",
+          ...cadEntityEdgeEnumerationPlan.roots,
+          "_cad_unique",
+        ],
+        definitions: uniqueDefinitions(
+          cadDocumentDefinitions,
+          documentContextDefinitions,
+          cadEntityEdgeEnumerationPlan.definitions,
+          [jsonDefinition],
+          [bodyUniqueDefinition]
+        ),
+        sources: uniqueSources(
+          cadDocumentSources,
+          documentContextSources,
+          cadEntityEdgeEnumerationPlan.sources,
+          [jsonSource],
+          [typedEdgeUniqueSource]
+        ),
+        typeCheckSources: uniqueSources(
+          documentTypeCheckSources,
+          cadDocumentTypingSources,
+          cadEntityContextTypingSources,
+          cadEntityEdgeEnumerationPlan.typeCheckSources
+        ),
+        wrapper: edgeShapeWrapper(stage.token),
+      };
+    }
+
+    if (stage.kind === "execute-edge") {
+      const geometryPlan = edgeGeometryPlan(stage.shape.geometryObjectType);
+      return {
+        roots: [
+          "_CadDocumentContext",
+          "_cad_document_design",
+          "json",
+          ...cadEntityEdgeEnumerationPlan.roots,
+          ...cadEntityNativeEdgeDescriptionPlan.roots,
+          ...geometryPlan.roots,
+          "_cad_unique",
+        ],
+        definitions: uniqueDefinitions(
+          cadDocumentDefinitions,
+          documentContextDefinitions,
+          cadEntityEdgeEnumerationPlan.definitions,
+          cadEntityNativeEdgeDescriptionPlan.definitions,
+          geometryPlan.definitions,
+          [jsonDefinition],
+          [bodyUniqueDefinition]
+        ),
+        sources: uniqueSources(
+          cadDocumentSources,
+          documentContextSources,
+          cadEntityEdgeEnumerationPlan.sources,
+          cadEntityNativeEdgeDescriptionPlan.sources,
+          geometryPlan.sources,
+          [jsonSource],
+          [typedEdgeUniqueSource]
+        ),
+        typeCheckSources: uniqueSources(
+          documentTypeCheckSources,
+          cadDocumentTypingSources,
+          cadEntityContextTypingSources,
+          cadEntityEdgeEnumerationPlan.typeCheckSources,
+          cadEntityNativeEdgeDescriptionPlan.typeCheckSources
+        ),
+        wrapper: edgeWrapper(stage.token, stage.shape, geometryPlan.roots[0]!),
+      };
+    }
+
     const aliasPlan = aliasExecutionPlan(stage.aliases);
     const definitions = uniqueDefinitions(
       cadDocumentDefinitions,
@@ -889,9 +1151,9 @@ export interface CadEntityInspectObservedPlannerOptions {
 }
 
 /**
- * Method-owned staged preparation for exact root-component and body profiles.
- * Frame/schemaVersion, query refs, and other kinds fail closed until their
- * exact per-input source profiles exist.
+ * Method-owned staged preparation for root-component, body, named-parameter,
+ * and token-pinned edge profiles. Frame/schemaVersion, query refs, and other
+ * kinds fail closed until their exact per-input source profiles exist.
  */
 export const createEntityInspectObservedPlanner = ({
   sourceRoot,
@@ -1048,6 +1310,49 @@ export const createEntityInspectObservedPlanner = ({
               kind: "execute-parameter",
               name,
               aliases: prefix.snapshot,
+            })
+          ),
+        };
+      }
+      if (profile.kind === "edge") {
+        const token = decodeEdgeToken(profile.reference);
+        if (token === undefined)
+          throw new Error(
+            "entity.inspect edge reference is outside the qualified token profile."
+          );
+        if (observations.length === prefix.consumed)
+          return {
+            kind: "observe",
+            prepared: compile(
+              root,
+              observations.length,
+              moduleForStage({
+                kind: "edge-shape",
+                token,
+              })
+            ),
+          };
+        if (observations.length !== prefix.consumed + 1)
+          throw new Error(
+            "entity.inspect edge profile received an unexpected observed suffix."
+          );
+        const shape = decodeEdgeShape(
+          observations[prefix.consumed]!,
+          root.input.document
+        );
+        if (shape.token !== token)
+          throw new Error(
+            "entity.inspect edge shape token differs from its reference."
+          );
+        return {
+          kind: "execute",
+          prepared: compile(
+            root,
+            observations.length,
+            moduleForStage({
+              kind: "execute-edge",
+              token,
+              shape,
             })
           ),
         };
