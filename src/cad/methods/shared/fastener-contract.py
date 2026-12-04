@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Protocol
+from typing import Protocol
 
 import adsk.core
 
@@ -10,8 +10,7 @@ class _FastenerContractContext(Protocol):
     @property
     def root(self) -> 'adsk.core.Base': ...
 
-    if TYPE_CHECKING:
-        def ref(self, entity: 'adsk.core.Base') -> 'JsonRecord': ...
+    def ref(self, entity: 'adsk.core.Base') -> 'JsonRecord': ...
 
 
 def _fastener_contract(

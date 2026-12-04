@@ -36,9 +36,6 @@ export const cadFastenerContractTypingSources: readonly CadSourceReference[] = [
     filename,
     symbol: "_FastenerContractContext",
     typeOnly: true,
-    members: ["doc", "root"],
-    typingMembers: ["ref"],
-    typeOnlyClassName: "_FastenerContractContext",
-    typeOnlyProtocol: true,
+    members: ["doc", "root", "ref"],
   },
 ];

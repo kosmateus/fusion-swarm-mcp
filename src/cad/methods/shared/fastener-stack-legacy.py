@@ -1,5 +1,13 @@
 def _fastener_stack(ctx: '_FastenerStackContext', data: 'JsonObject') -> 'JsonObject':
-    result, length, total, status, warnings = _fastener_stack_core(ctx, data)
+    stack = data.get('stack')
+    part_optional_fields = (
+        tuple(('id', 'material') for _ in stack)
+        if isinstance(stack, list) else ())
+    result, length, total, status, warnings = _fastener_stack_core(
+        ctx, data,
+        ('receptacle', 'torque', 'tool', 'chamfer', 'gap', 'material', 'process'),
+        ('majorDiameter', 'pitch', 'headDiameter', 'driver', 'material'),
+        part_optional_fields)
     receptacle = data.get('receptacle')
     if receptacle is not None:
         if not isinstance(receptacle, dict):
@@ -17,9 +25,9 @@ def _fastener_stack(ctx: '_FastenerStackContext', data: 'JsonObject') -> 'JsonOb
         if not isinstance(tool, dict):
             raise ValueError('tool must be an object')
         result['toolAccess'] = (
-            _fastener_stack_tool_recess(ctx, tool)
+            _fastener_stack_tool_recess(ctx, tool, ('length',))
             if 'recess' in tool
-            else _fastener_stack_tool_plain(ctx, tool)
+            else _fastener_stack_tool_plain(ctx, tool, ('length',))
         )
     return _fastener_contract(
         ctx, 'fastener.stack', result, status=status, warnings=warnings,

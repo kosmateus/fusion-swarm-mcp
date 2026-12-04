@@ -197,10 +197,7 @@ export const cadFastenerStackTypingSources: readonly CadSourceReference[] = [
     filename,
     symbol: "_FastenerStackContext",
     typeOnly: true,
-    members: [],
-    typingMembers: ["length"],
-    typeOnlyClassName: "_FastenerStackContext",
-    typeOnlyProtocol: true,
+    members: ["length"],
   },
 ];
 

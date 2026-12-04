@@ -1,10 +1,9 @@
-from typing import TYPE_CHECKING, Protocol
+from typing import Protocol
 from typing import cast as _fastener_cast
 
 
 class _FastenerStackContext(_FastenerContractContext, Protocol):
-    if TYPE_CHECKING:
-        def length(self, expression: object) -> float: ...
+    def length(self, expression: object) -> float: ...
 
 
 def _fastener_mm(ctx: '_FastenerStackContext', expression: object) -> float:
@@ -24,11 +23,14 @@ def _fastener_fields(data: object, required: tuple[str, ...],
 
 
 def _fastener_stack_core(
-        ctx: '_FastenerStackContext', data: 'JsonObject'
+        ctx: '_FastenerStackContext', data: 'JsonObject',
+        top_level_optional_fields: 'tuple[str, ...]',
+        screw_optional_fields: 'tuple[str, ...]',
+        part_optional_fields: 'tuple[tuple[str, ...], ...]'
         ) -> 'tuple[JsonObject, float, float, str, list[JsonValue]]':
     _fastener_fields(
         data, ('schemaVersion', 'frame', 'screw', 'stack'),
-        ('receptacle', 'torque', 'tool', 'chamfer', 'gap', 'material', 'process'))
+        top_level_optional_fields)
     if data.get('schemaVersion') != 1 or data.get('frame') != 'component':
         raise ValueError('fastener.stack requires schemaVersion:1 and frame:component')
     screw = data['screw']
@@ -36,7 +38,7 @@ def _fastener_stack_core(
         raise ValueError('screw must be an object')
     _fastener_fields(
         screw, ('length', 'threadLength'),
-        ('majorDiameter', 'pitch', 'headDiameter', 'driver', 'material'))
+        screw_optional_fields)
     length = _fastener_mm(ctx, screw['length'])
     thread_length = _fastener_mm(ctx, screw['threadLength'])
     if length <= 0 or thread_length <= 0 or thread_length > length:
@@ -44,12 +46,14 @@ def _fastener_stack_core(
     stack = data['stack']
     if not isinstance(stack, list) or not stack:
         raise ValueError('stack must be a nonempty array of clamped parts')
+    if len(part_optional_fields) != len(stack):
+        raise ValueError('part field selection must match the stack')
     total = 0.0
     parts: list['JsonObject'] = []
-    for part in stack:
+    for index, part in enumerate(stack):
         if not isinstance(part, dict) or 'thickness' not in part:
             raise ValueError('each stack part requires a thickness')
-        _fastener_fields(part, ('thickness',), ('id', 'material'))
+        _fastener_fields(part, ('thickness',), part_optional_fields[index])
         thickness = _fastener_mm(ctx, part['thickness'])
         if thickness < 0:
             raise ValueError('part thickness must be nonnegative')
@@ -99,21 +103,23 @@ def _fastener_stack_bottoming(
 
 
 def _fastener_stack_tool_plain(
-        ctx: '_FastenerStackContext', value: object) -> 'JsonObject':
+        ctx: '_FastenerStackContext', value: object,
+        optional_fields: 'tuple[str, ...]') -> 'JsonObject':
     if not isinstance(value, dict):
         raise ValueError('tool must be an object')
     tool = _fastener_cast('JsonObject', value)
-    _fastener_fields(tool, ('diameter',), ('length',))
+    _fastener_fields(tool, ('diameter',), optional_fields)
     diameter = _fastener_mm(ctx, tool['diameter'])
     return {'diameter': {'value': diameter, 'units': 'mm'}}
 
 
 def _fastener_stack_tool_recess(
-        ctx: '_FastenerStackContext', value: object) -> 'JsonObject':
+        ctx: '_FastenerStackContext', value: object,
+        optional_fields: 'tuple[str, ...]') -> 'JsonObject':
     if not isinstance(value, dict):
         raise ValueError('tool must be an object')
     tool = _fastener_cast('JsonObject', value)
-    _fastener_fields(tool, ('diameter', 'recess'), ('length',))
+    _fastener_fields(tool, ('diameter', 'recess'), optional_fields)
     diameter = _fastener_mm(ctx, tool['diameter'])
     recess = _fastener_mm(ctx, tool['recess'])
     return {
