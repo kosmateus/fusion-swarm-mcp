@@ -16,6 +16,7 @@ import {
   createCadRuntime,
   loadPackagedCadMethodModules,
 } from "../cad/compiler";
+import { prepareApplicationDocumentsDiscovery } from "../cad/application-documents-discovery";
 import { createCadObservationJournal } from "../cad/observed-journal";
 import { claimBrokerLifetime } from "../lifecycle";
 import { listenBrokerIpc, resolveBrokerIpcEndpoint } from "../ipc";
@@ -172,6 +173,8 @@ export const startBrokerRuntime = async (options: {
       runtime,
       admission,
       assertOwner,
+      brokerNonce: physicalOwner.owner.nonce,
+      prepareApplicationDocumentsDiscovery,
       resolveAdmissionContext: cadAdmission.resolve,
     });
     const broker = await createBroker({
@@ -187,6 +190,9 @@ export const startBrokerRuntime = async (options: {
       },
       evidenceStore,
       executor,
+      applicationDocumentsDiscovery: {
+        execute: executor.discoverOpenDocuments,
+      },
       prepareConcurrency: options.prepareConcurrency ?? 10,
       startPaused: options.startPaused ?? false,
     });
@@ -208,6 +214,11 @@ export const startBrokerRuntime = async (options: {
             assertRawCadAdmissionRequest(request);
             return broker.submit(message.clientId, request);
           }
+          case "discover-open-documents":
+            return broker.discoverOpenDocuments(
+              message.clientId,
+              message.input.requestId
+            );
           case "get":
             return broker.get(message.clientId, message.input.requestId);
           case "cancel":

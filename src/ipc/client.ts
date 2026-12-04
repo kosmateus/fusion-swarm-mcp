@@ -1,12 +1,15 @@
 import type {
-  BrokerSnapshot,
   BrokerPort,
+  BrokerSnapshot,
+  ApplicationDocumentsDiscoveryPort,
   JobState,
   JobView,
   JsonValue,
   OperationPort,
 } from "../contracts";
 import {
+  decodeApplicationDocumentsDiscoveryInput,
+  decodeApplicationDocumentsDiscoveryResult,
   decodeExecuteRequest,
   decodeOperationRequest,
   hostOperationRequestId,
@@ -40,10 +43,13 @@ const JOB_STATES: readonly JobState[] = [
 
 export interface BrokerIpcClientOptions {
   rpcTimeoutMs?: number;
+  captureRequestFrame?: (frame: Buffer) => void;
 }
 
 /** Typed client-side transport; it exposes no shell, path, or arbitrary RPC call. */
-export type BrokerIpcClient = BrokerPort & OperationPort;
+export type BrokerIpcClient = BrokerPort &
+  OperationPort &
+  ApplicationDocumentsDiscoveryPort;
 
 const fail = (code: string, message: string): WireError =>
   Object.assign(new Error(message), { code });
@@ -260,6 +266,17 @@ export const createBrokerIpcClient = (
         )
       );
       socket.once("connect", () => {
+        try {
+          options.captureRequestFrame?.(Buffer.from(frame));
+        } catch {
+          finish(
+            fail(
+              "IPC_FRAME_CAPTURE_FAILED",
+              "Broker request capture failed before send; request was not sent"
+            )
+          );
+          return;
+        }
         sent = true;
         socket.end(frame);
       });
@@ -323,6 +340,12 @@ export const createBrokerIpcClient = (
       const decoded = decodeExecuteRequest(request);
       return call(clientId, "submit", decoded, (value) =>
         decodeJobView(value, decoded.requestId)
+      );
+    },
+    discoverOpenDocuments: (clientId, requestId) => {
+      const input = decodeApplicationDocumentsDiscoveryInput({ requestId });
+      return call(clientId, "discover-open-documents", input, (value) =>
+        decodeApplicationDocumentsDiscoveryResult(value, input.requestId)
       );
     },
     get: (clientId, requestId) => {
