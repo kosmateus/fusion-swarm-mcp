@@ -170,6 +170,39 @@ export const startBrokerRuntime = async (options: {
         },
       },
     });
+    const observedCad = createObservedCadAdmission({
+      sourceRoot: root,
+      buildId: source.hash,
+      methods: methodModules,
+      journal: createCadObservationJournal(
+        path.join(directory, "cad-observed-continuation")
+      ),
+      broker: {
+        submit: async (clientId, request) => {
+          assertOwner();
+          if (!createdBroker) throw new Error("CAD broker is not ready");
+          const job = await createdBroker.submit(clientId, request);
+          assertOwner();
+          return job;
+        },
+        get: async (clientId, requestId) => {
+          assertOwner();
+          if (!createdBroker) throw new Error("CAD broker is not ready");
+          const job = await createdBroker.get(clientId, requestId);
+          assertOwner();
+          return job;
+        },
+        cancel: async (clientId, requestId) => {
+          assertOwner();
+          if (!createdBroker) throw new Error("CAD broker is not ready");
+          const job = await createdBroker.cancel(clientId, requestId);
+          assertOwner();
+          return job;
+        },
+      },
+      fallback: cadAdmission.submit,
+      assertOwner,
+    });
     const executor = createNativeExecutor({
       directory,
       runtime,
@@ -177,7 +210,9 @@ export const startBrokerRuntime = async (options: {
       assertOwner,
       brokerNonce: physicalOwner.owner.nonce,
       prepareApplicationDocumentsDiscovery,
-      resolveAdmissionContext: cadAdmission.resolve,
+      resolveAdmissionContext: async (input) =>
+        (await cadAdmission.resolve(input)) ??
+        observedCad.resolveAdmissionContext(input),
     });
     const broker = await createBroker({
       snapshotStore: {
@@ -199,36 +234,6 @@ export const startBrokerRuntime = async (options: {
       startPaused: options.startPaused ?? false,
     });
     createdBroker = broker;
-    const observedCad = createObservedCadAdmission({
-      sourceRoot: root,
-      buildId: source.hash,
-      methods: methodModules,
-      journal: createCadObservationJournal(
-        path.join(directory, "cad-observed-continuation")
-      ),
-      broker: {
-        submit: async (clientId, request) => {
-          assertOwner();
-          const job = await broker.submit(clientId, request);
-          assertOwner();
-          return job;
-        },
-        get: async (clientId, requestId) => {
-          assertOwner();
-          const job = await broker.get(clientId, requestId);
-          assertOwner();
-          return job;
-        },
-        cancel: async (clientId, requestId) => {
-          assertOwner();
-          const job = await broker.cancel(clientId, requestId);
-          assertOwner();
-          return job;
-        },
-      },
-      fallback: cadAdmission.submit,
-      assertOwner,
-    });
     monitor = monitorPhysicalTurn({
       pending: executor.needsPhysicalRefresh,
       refresh: () => broker.internal.refreshPhysicalTurn(),

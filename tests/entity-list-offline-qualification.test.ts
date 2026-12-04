@@ -26,6 +26,7 @@ interface TemplateManifest {
   readonly templates: readonly {
     readonly id: string;
     readonly purpose: string;
+    readonly pin?: "profiles-v3" | "default-v4";
     readonly request: unknown;
   }[];
   readonly qualificationRules: readonly string[];
@@ -75,8 +76,56 @@ interface OwnedFixtureObservation {
   readonly modified: boolean;
 }
 
+interface DefaultFixtureVerification {
+  readonly document: DocumentPin;
+  readonly owner: string;
+  readonly independentReadbackMatchesSetupTokens: boolean;
+  readonly positiveRootFamilyCounts: Readonly<Record<string, number>>;
+  readonly readbackRequestId: string;
+  readonly readbackReceiptSha256: string;
+  readonly publicMethodQualified: boolean;
+  readonly cleanup: string;
+}
+
+interface DefaultFixtureObservation {
+  readonly document: DocumentPin;
+  readonly owner: string;
+  readonly body: readonly {
+    readonly name: string;
+    readonly token: string;
+    readonly valid: boolean;
+  }[];
+  readonly sketch: readonly {
+    readonly name: string;
+    readonly token: string;
+    readonly valid: boolean;
+  }[];
+  readonly feature: readonly {
+    readonly name: string;
+    readonly token: string;
+    readonly valid: boolean;
+  }[];
+  readonly plane: readonly {
+    readonly name: string;
+    readonly token: string;
+    readonly valid: boolean;
+  }[];
+  readonly axis: readonly {
+    readonly name: string;
+    readonly token: string;
+    readonly valid: boolean;
+  }[];
+  readonly point: readonly {
+    readonly name: string;
+    readonly token: string;
+    readonly valid: boolean;
+  }[];
+  readonly publicMethodQualified: boolean;
+}
+
 interface FixtureTerminal {
   readonly id: string;
+  readonly requestId: string;
   readonly state: string;
   readonly result: { readonly returnValue: string };
 }
@@ -97,70 +146,166 @@ const hash = (value: string): string =>
   createHash("sha256").update(value, "utf8").digest("hex");
 const syntheticPin = manifest.document;
 const actualPinPath = process.env["ENTITY_LIST_QUALIFICATION_PIN_FILE"];
+const profilePinPath =
+  process.env["ENTITY_LIST_QUALIFICATION_PROFILE_PIN_FILE"];
 const actualPinSource = actualPinPath
   ? fs.readFileSync(path.resolve(actualPinPath), "utf8")
   : null;
 const actualPin = actualPinSource
   ? (JSON.parse(actualPinSource) as DocumentPin)
   : null;
-const qualificationPin = actualPin ?? syntheticPin;
-const usesActualPin = actualPin !== null;
+const profilePinSource = profilePinPath
+  ? fs.readFileSync(path.resolve(profilePinPath), "utf8")
+  : null;
+const profilePin = profilePinSource
+  ? (JSON.parse(profilePinSource) as DocumentPin)
+  : null;
+const usesActualPins = actualPin !== null && profilePin !== null;
 const actualFixtureRoot = actualPinPath
   ? path.dirname(path.resolve(actualPinPath))
   : null;
-const actualVerificationPath = actualFixtureRoot
+const profileFixtureRoot = profilePinPath
+  ? path.dirname(path.resolve(profilePinPath))
+  : null;
+const profileVerificationPath = profileFixtureRoot
   ? path.join(
-      actualFixtureRoot,
+      profileFixtureRoot,
       "owned-description-profiles-v3-verification.json"
     )
   : null;
-const actualSetupTerminalPath = actualFixtureRoot
+const profileSetupTerminalPath = profileFixtureRoot
   ? path.join(
-      actualFixtureRoot,
+      profileFixtureRoot,
       "setup-owned-description-profiles-v3-offline-r2",
       "terminal.json"
     )
   : null;
-const actualReadbackTerminalPath = actualFixtureRoot
+const profileReadbackTerminalPath = profileFixtureRoot
   ? path.join(
-      actualFixtureRoot,
+      profileFixtureRoot,
       "readback-owned-description-profiles-v3-bound",
       "terminal.json"
     )
   : null;
-const actualObservationPath = actualFixtureRoot
+const profileObservationPath = profileFixtureRoot
   ? path.join(
-      actualFixtureRoot,
+      profileFixtureRoot,
       "readback-owned-description-profiles-v3-bound",
       "observation.json"
     )
   : null;
-const actualVerificationSource = actualVerificationPath
-  ? fs.readFileSync(actualVerificationPath, "utf8")
+const occurrencePathReadbackPath = profileFixtureRoot
+  ? path.join(
+      profileFixtureRoot,
+      "readback-v3-occurrence-full-path",
+      "observation.json"
+    )
   : null;
-const actualSetupTerminalSource = actualSetupTerminalPath
-  ? fs.readFileSync(actualSetupTerminalPath, "utf8")
+const defaultVerificationPath = actualFixtureRoot
+  ? path.join(actualFixtureRoot, "owned-list-default-v4-verification.json")
   : null;
-const actualReadbackTerminalSource = actualReadbackTerminalPath
-  ? fs.readFileSync(actualReadbackTerminalPath, "utf8")
+const defaultSetupTerminalPath = actualFixtureRoot
+  ? path.join(
+      actualFixtureRoot,
+      "setup-owned-list-default-v4",
+      "live",
+      "terminal.json"
+    )
   : null;
-const actualObservationSource = actualObservationPath
-  ? fs.readFileSync(actualObservationPath, "utf8")
+const defaultReadbackTerminalPath = actualFixtureRoot
+  ? path.join(
+      actualFixtureRoot,
+      "readback-owned-list-default-v4",
+      "live",
+      "terminal.json"
+    )
   : null;
-const actualVerification = actualVerificationSource
-  ? (JSON.parse(actualVerificationSource) as OwnedFixtureVerification)
+const defaultObservationPath = actualFixtureRoot
+  ? path.join(
+      actualFixtureRoot,
+      "readback-owned-list-default-v4",
+      "observation.json"
+    )
   : null;
-const actualSetupTerminal = actualSetupTerminalSource
-  ? (JSON.parse(actualSetupTerminalSource) as FixtureTerminal)
+const profileVerificationSource = profileVerificationPath
+  ? fs.readFileSync(profileVerificationPath, "utf8")
   : null;
-const actualReadbackTerminal = actualReadbackTerminalSource
-  ? (JSON.parse(actualReadbackTerminalSource) as FixtureTerminal)
+const profileSetupTerminalSource = profileSetupTerminalPath
+  ? fs.readFileSync(profileSetupTerminalPath, "utf8")
   : null;
-const actualObservation = actualObservationSource
-  ? (JSON.parse(actualObservationSource) as OwnedFixtureObservation)
+const profileReadbackTerminalSource = profileReadbackTerminalPath
+  ? fs.readFileSync(profileReadbackTerminalPath, "utf8")
   : null;
-const qualificationPinStatus = usesActualPin
-  ? "FIXTURE_V3_READBACK_VERIFIED_PUBLIC_METHOD_PENDING"
+const profileObservationSource = profileObservationPath
+  ? fs.readFileSync(profileObservationPath, "utf8")
+  : null;
+const occurrencePathReadbackSource = occurrencePathReadbackPath
+  ? fs.readFileSync(occurrencePathReadbackPath, "utf8")
+  : null;
+const defaultVerificationSource = defaultVerificationPath
+  ? fs.readFileSync(defaultVerificationPath, "utf8")
+  : null;
+const defaultSetupTerminalSource = defaultSetupTerminalPath
+  ? fs.readFileSync(defaultSetupTerminalPath, "utf8")
+  : null;
+const defaultReadbackTerminalSource = defaultReadbackTerminalPath
+  ? fs.readFileSync(defaultReadbackTerminalPath, "utf8")
+  : null;
+const defaultObservationSource = defaultObservationPath
+  ? fs.readFileSync(defaultObservationPath, "utf8")
+  : null;
+const profileVerification = profileVerificationSource
+  ? (JSON.parse(profileVerificationSource) as OwnedFixtureVerification)
+  : null;
+const profileSetupTerminal = profileSetupTerminalSource
+  ? (JSON.parse(profileSetupTerminalSource) as FixtureTerminal)
+  : null;
+const profileReadbackTerminal = profileReadbackTerminalSource
+  ? (JSON.parse(profileReadbackTerminalSource) as FixtureTerminal)
+  : null;
+const profileObservation = profileObservationSource
+  ? (JSON.parse(profileObservationSource) as OwnedFixtureObservation)
+  : null;
+const occurrencePathReadback = occurrencePathReadbackSource
+  ? (JSON.parse(occurrencePathReadbackSource) as {
+      readonly document: DocumentPin;
+      readonly owner: string;
+      readonly occurrence: {
+        readonly name: string;
+        readonly token: string;
+        readonly fullPathName: string;
+        readonly componentToken: string;
+        readonly isValid: boolean;
+      };
+      readonly publicMethodQualified: boolean;
+    })
+  : null;
+const defaultVerification = defaultVerificationSource
+  ? (JSON.parse(defaultVerificationSource) as DefaultFixtureVerification)
+  : null;
+const defaultSetupTerminal = defaultSetupTerminalSource
+  ? (JSON.parse(defaultSetupTerminalSource) as FixtureTerminal)
+  : null;
+const defaultReadbackTerminal = defaultReadbackTerminalSource
+  ? (JSON.parse(defaultReadbackTerminalSource) as FixtureTerminal)
+  : null;
+const defaultObservation = defaultObservationSource
+  ? (JSON.parse(defaultObservationSource) as DefaultFixtureObservation)
+  : null;
+const qualificationPin = profilePin ?? actualPin ?? syntheticPin;
+const usesActualPin = usesActualPins;
+const actualVerificationPath = profileVerificationPath;
+const actualSetupTerminalPath = profileSetupTerminalPath;
+const actualReadbackTerminalPath = profileReadbackTerminalPath;
+const actualObservationPath = profileObservationPath;
+const actualVerificationSource = profileVerificationSource;
+const actualSetupTerminalSource = profileSetupTerminalSource;
+const actualReadbackTerminalSource = profileReadbackTerminalSource;
+const actualObservationSource = profileObservationSource;
+const actualVerification = profileVerification;
+const actualObservation = profileObservation;
+const qualificationPinStatus = usesActualPins
+  ? "FIXTURE_V3_PROFILE_AND_V4_DEFAULT_READBACK_VERIFIED_PUBLIC_METHOD_PENDING"
   : manifest.pinStatus;
 const sourceCommitAtStart = execFileSync("git", ["rev-parse", "HEAD"], {
   cwd: repo,
@@ -209,7 +354,8 @@ const python =
 
 const runComponentOracle = (
   code: string,
-  fixture: Readonly<Record<string, unknown>>
+  fixture: Readonly<Record<string, unknown>>,
+  document: DocumentPin
 ): { readonly stdout?: string | null; readonly error?: string } => {
   const execution = spawnSync(
     python,
@@ -224,8 +370,8 @@ const runComponentOracle = (
       encoding: "utf8",
       input: JSON.stringify({
         ...fixture,
-        actualDocumentName: qualificationPin.name,
-        actualDocumentCreationId: qualificationPin.creationId,
+        actualDocumentName: document.name,
+        actualDocumentCreationId: document.creationId,
       }),
     }
   );
@@ -376,9 +522,22 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
   );
   assert.equal(manifest.transportStatus, "RPC_PENDING");
   assert.equal(manifest.liveStatus, "NOT_RUN");
-  if (usesActualPin) {
+  if (actualPinPath !== undefined || profilePinPath !== undefined) {
+    assert.ok(usesActualPins, "both ROOT-owned fixture pins are required");
     assert.equal(
       path.resolve(actualPinPath!),
+      path.join(
+        os.homedir(),
+        ".local",
+        "share",
+        "fusion-swarm-mcp",
+        "evidence",
+        "entity-description-public-qualification-20261204",
+        "owned-fixture-pin-v4.json"
+      )
+    );
+    assert.equal(
+      path.resolve(profilePinPath!),
       path.join(
         os.homedir(),
         ".local",
@@ -390,61 +549,148 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
       )
     );
     assert.deepEqual(Object.keys(actualPin!).sort(), ["creationId", "name"]);
+    assert.deepEqual(Object.keys(profilePin!).sort(), ["creationId", "name"]);
     assert.ok(actualPin!.name.trim());
+    assert.ok(profilePin!.name.trim());
     assert.match(
       actualPin!.creationId,
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
     );
     assert.doesNotMatch(actualPin!.name, /OFFLINE-PLACEHOLDER/i);
-    assert.ok(actualVerification);
-    assert.ok(actualSetupTerminal);
-    assert.ok(actualReadbackTerminal);
-    assert.ok(actualObservation);
-    assert.deepEqual(actualVerification.document, qualificationPin);
-    assert.deepEqual(actualObservation.document, qualificationPin);
+    assert.doesNotMatch(profilePin!.name, /OFFLINE-PLACEHOLDER/i);
+    assert.deepEqual(defaultVerification?.document, actualPin);
+    assert.deepEqual(profileVerification?.document, profilePin);
+    assert.deepEqual(defaultObservation?.document, actualPin);
+    assert.deepEqual(profileObservation?.document, profilePin);
+    assert.ok(defaultVerification);
+    assert.ok(defaultSetupTerminal);
+    assert.ok(defaultReadbackTerminal);
+    assert.ok(defaultObservation);
+    assert.ok(profileVerification);
+    assert.ok(profileSetupTerminal);
+    assert.ok(profileReadbackTerminal);
+    assert.ok(profileObservation);
+    assert.ok(occurrencePathReadback);
+    assert.deepEqual(occurrencePathReadback.document, profilePin);
     assert.equal(
-      actualVerification.expectedOwnedFixtureStateMatchesIndependentSDKReadback,
+      occurrencePathReadback.owner,
+      "entity-description-qualification-20261204-profiles-v3"
+    );
+    assert.equal(occurrencePathReadback.publicMethodQualified, false);
+    assert.equal(
+      defaultVerification.owner,
+      "entity-list-default-families-20261204-v4"
+    );
+    assert.equal(
+      defaultVerification.independentReadbackMatchesSetupTokens,
       true
     );
-    assert.equal(actualVerification.publicMethodQualification, false);
-    assert.equal(actualVerification.cleanup, "prepared, not dispatched");
-    assert.equal(actualSetupTerminal.state, "succeeded");
-    assert.equal(actualReadbackTerminal.state, "succeeded");
-    assert.equal(actualSetupTerminal.id, actualVerification.setupJob);
-    assert.equal(actualReadbackTerminal.id, actualVerification.readbackJob);
+    assert.equal(defaultVerification.publicMethodQualified, false);
     assert.equal(
-      hash(actualSetupTerminalSource!),
-      actualVerification.setupTerminalSha256
+      defaultVerification.cleanup,
+      "prepared, strict-admitted, NOT submitted; retained for entity.list qualification"
     );
+    assert.match(defaultVerification.readbackReceiptSha256, /^[a-f0-9]{64}$/);
     assert.equal(
-      hash(actualReadbackTerminalSource!),
-      actualVerification.readbackTerminalSha256
+      defaultVerification.readbackReceiptSha256,
+      hash(defaultReadbackTerminalSource!)
+    );
+    assert.deepEqual(defaultVerification.positiveRootFamilyCounts, {
+      body: 1,
+      sketch: 1,
+      feature: 1,
+      plane: 1,
+      axis: 1,
+      point: 1,
+    });
+    const defaultFamilies = {
+      body: defaultObservation.body,
+      sketch: defaultObservation.sketch,
+      feature: defaultObservation.feature,
+      plane: defaultObservation.plane,
+      axis: defaultObservation.axis,
+      point: defaultObservation.point,
+    };
+    const setupDefault = JSON.parse(
+      defaultSetupTerminal.result.returnValue
+    ) as {
+      readonly document: DocumentPin;
+      readonly owner: string;
+      readonly counts: Record<string, number>;
+      readonly tokens: Record<string, string>;
+    };
+    assert.equal(defaultSetupTerminal.state, "succeeded");
+    assert.equal(defaultReadbackTerminal.state, "succeeded");
+    assert.equal(
+      defaultReadbackTerminal.requestId,
+      defaultVerification.readbackRequestId
+    );
+    assert.deepEqual(setupDefault.document, actualPin);
+    assert.equal(setupDefault.owner, defaultVerification.owner);
+    assert.deepEqual(
+      setupDefault.counts,
+      defaultVerification.positiveRootFamilyCounts
     );
     assert.deepEqual(
-      JSON.parse(actualSetupTerminal.result.returnValue).document,
-      qualificationPin
+      JSON.parse(defaultReadbackTerminal.result.returnValue),
+      defaultObservation
+    );
+    assert.equal(defaultObservation.publicMethodQualified, false);
+    for (const kind of defaultKinds) {
+      const family = defaultFamilies[kind as keyof typeof defaultFamilies];
+      assert.equal(family.length, 1, `${kind} readback count`);
+      assert.equal(family[0]?.valid, true, `${kind} must be valid`);
+      assert.equal(typeof family[0]?.name, "string", `${kind} name`);
+      assert.equal(typeof family[0]?.token, "string", `${kind} token`);
+      assert.equal(
+        family[0]?.token,
+        setupDefault.tokens[kind],
+        `${kind} setup/readback identity`
+      );
+    }
+    assert.deepEqual(
+      profileVerification.expectedOwnedFixtureStateMatchesIndependentSDKReadback,
+      true
+    );
+    assert.equal(profileVerification.publicMethodQualification, false);
+    assert.equal(profileVerification.cleanup, "prepared, not dispatched");
+    assert.equal(profileSetupTerminal.state, "succeeded");
+    assert.equal(profileReadbackTerminal.state, "succeeded");
+    assert.equal(profileSetupTerminal.id, profileVerification.setupJob);
+    assert.equal(profileReadbackTerminal.id, profileVerification.readbackJob);
+    assert.equal(
+      hash(profileSetupTerminalSource!),
+      profileVerification.setupTerminalSha256
+    );
+    assert.equal(
+      hash(profileReadbackTerminalSource!),
+      profileVerification.readbackTerminalSha256
     );
     assert.deepEqual(
-      JSON.parse(actualReadbackTerminal.result.returnValue),
-      actualObservation
+      JSON.parse(profileSetupTerminal.result.returnValue).document,
+      profilePin
     );
-    assert.equal(actualObservation.saved, false);
-    assert.equal(actualObservation.components.length, 2);
-    assert.equal(actualObservation.parameters.length, 2);
-    for (const component of actualObservation.components) {
+    assert.deepEqual(
+      JSON.parse(profileReadbackTerminal.result.returnValue),
+      profileObservation
+    );
+    assert.equal(profileObservation.saved, false);
+    assert.equal(profileObservation.components.length, 2);
+    assert.equal(profileObservation.parameters.length, 2);
+    for (const component of profileObservation.components) {
       assert.equal(component["objectType"], "adsk::fusion::Component");
       assert.equal(component["isValid"], true);
       assert.ok(component["name"]);
       assert.ok(component["token"]);
       observationBoundingBox(component);
     }
-    const occurrence = actualObservation.occurrence;
+    const occurrence = profileObservation.occurrence;
     assert.equal(occurrence["objectType"], "adsk::fusion::Occurrence");
     assert.equal(occurrence["isValid"], true);
     assert.equal(occurrence["isVisible"], true);
     assert.equal(
       occurrence["componentToken"],
-      actualObservation.components[1]?.["token"]
+      profileObservation.components[1]?.["token"]
     );
     observationBoundingBox(occurrence);
     const transform = occurrence["transform"];
@@ -457,10 +703,10 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
       ),
       true
     );
-    const numericParameter = actualObservation.parameters.find(
+    const numericParameter = profileObservation.parameters.find(
       (parameter) => (parameter["unit"] as string).toLowerCase() !== "text"
     );
-    const textParameter = actualObservation.parameters.find(
+    const textParameter = profileObservation.parameters.find(
       (parameter) => (parameter["unit"] as string).toLowerCase() === "text"
     );
     assert.ok(numericParameter);
@@ -483,7 +729,7 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
     assert.equal(textParameter["metadataRaw"], null);
     assert.equal(
       qualificationPinStatus,
-      "FIXTURE_V3_READBACK_VERIFIED_PUBLIC_METHOD_PENDING"
+      "FIXTURE_V3_PROFILE_AND_V4_DEFAULT_READBACK_VERIFIED_PUBLIC_METHOD_PENDING"
     );
   } else {
     assert.match(syntheticPin.name, /^OFFLINE-PLACEHOLDER-/);
@@ -531,6 +777,10 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
       ["data", "document", "operation", "requestId"],
     ]
   );
+  assert.deepEqual(
+    manifest.templates.map(({ pin }) => pin),
+    ["profiles-v3", "default-v4", "profiles-v3", "profiles-v3"]
+  );
   assert.equal(manifest.qualificationRules.length, 6);
 
   const method = loadPackagedCadMethodModules().find(
@@ -560,7 +810,9 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
     : destinationRoot;
   const templateHomePath = path.join(
     destination,
-    usesActualPin ? "operation-requests-v3.json" : "operation-requests.json"
+    usesActualPin
+      ? "operation-requests-profiles-v3-default-v4.json"
+      : "operation-requests.json"
   );
   const payloadHomeDirectory = path.join(destination, "prepared-payloads");
   const readbackHomePath = usesActualPin
@@ -574,15 +826,18 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
       ...template,
       request: {
         ...(template.request as Record<string, unknown>),
-        document: qualificationPin,
+        document:
+          template.pin === "default-v4"
+            ? (actualPin ?? syntheticPin)
+            : (profilePin ?? syntheticPin),
       },
     })),
     qualificationRules: usesActualPin
       ? [
-          "This DTO uses the ROOT-owned v3 fixture pin and existing successful setup/readback receipts.",
+          "Component, occurrence, and parameter DTOs use the ROOT-owned v3 fixture pin; default enumeration uses the ROOT-owned v4 fixture pin.",
           "The independent readback qualifies the fixture only; public entity.list execution and qualification remain pending.",
-          "Component, occurrence, and parameter inputs are compared only against fields actually captured by the independent readback.",
-          "The current readback does not contain default body/sketch/feature/plane/axis/point enumeration results.",
+          "Each input is compared only against fields actually captured by its independent fixture readback.",
+          "The v4 default readback contains one valid root body, sketch, feature, plane, axis, and point; this does not establish public method behavior.",
           "No fixture setup, readback, cleanup, host, queue, RPC, or SDK operation is performed by this offline run.",
           "Cleanup remains owned by ROOT and is prepared but not dispatched.",
         ]
@@ -604,6 +859,13 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
       readonly fixtureReadbackVerified: boolean;
       readonly publicMethodReadbackRequired: true;
       readonly v2ObservationUsed: false;
+      readonly defaultV4: {
+        readonly sourcePath: string | null;
+        readonly sourceSha256: string | null;
+        readonly name: string;
+        readonly creationId: string;
+        readonly fixtureReadbackVerified: boolean;
+      };
     };
     readonly templates: {
       readonly artifactPath: string;
@@ -611,6 +873,19 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
     };
     readonly readback: {
       readonly fixtureEvidence: {
+        readonly verificationPath: string | null;
+        readonly verificationSha256: string | null;
+        readonly setupTerminalPath: string | null;
+        readonly setupTerminalSha256: string | null;
+        readonly readbackTerminalPath: string | null;
+        readonly readbackTerminalSha256: string | null;
+        readonly observationPath: string | null;
+        readonly observationSha256: string | null;
+        readonly fixtureMatchesIndependentReadback: boolean;
+        readonly publicMethodQualification: false;
+        readonly cleanup: string | null;
+      };
+      readonly defaultFixtureEvidence: {
         readonly verificationPath: string | null;
         readonly verificationSha256: string | null;
         readonly setupTerminalPath: string | null;
@@ -659,13 +934,20 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
     rpcStatus: "PENDING",
     qualificationStatus: "NOT_QUALIFIED",
     pin: {
-      sourcePath: actualPinPath ? path.resolve(actualPinPath) : null,
-      sourceSha256: actualPinSource ? hash(actualPinSource) : null,
+      sourcePath: profilePinPath ? path.resolve(profilePinPath) : null,
+      sourceSha256: profilePinSource ? hash(profilePinSource) : null,
       name: qualificationPin.name,
       creationId: qualificationPin.creationId,
       fixtureReadbackVerified: usesActualPin,
       publicMethodReadbackRequired: true,
       v2ObservationUsed: false,
+      defaultV4: {
+        sourcePath: actualPinPath ? path.resolve(actualPinPath) : null,
+        sourceSha256: actualPinSource ? hash(actualPinSource) : null,
+        name: (actualPin ?? syntheticPin).name,
+        creationId: (actualPin ?? syntheticPin).creationId,
+        fixtureReadbackVerified: usesActualPin,
+      },
     },
     templates: {
       artifactPath: templateHomePath,
@@ -694,6 +976,28 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
           false,
         publicMethodQualification: false,
         cleanup: actualVerification?.cleanup ?? null,
+      },
+      defaultFixtureEvidence: {
+        verificationPath: defaultVerificationPath,
+        verificationSha256: defaultVerificationSource
+          ? hash(defaultVerificationSource)
+          : null,
+        setupTerminalPath: defaultSetupTerminalPath,
+        setupTerminalSha256: defaultSetupTerminalSource
+          ? hash(defaultSetupTerminalSource)
+          : null,
+        readbackTerminalPath: defaultReadbackTerminalPath,
+        readbackTerminalSha256: defaultReadbackTerminalSource
+          ? hash(defaultReadbackTerminalSource)
+          : null,
+        observationPath: defaultObservationPath,
+        observationSha256: defaultObservationSource
+          ? hash(defaultObservationSource)
+          : null,
+        fixtureMatchesIndependentReadback:
+          defaultVerification?.independentReadbackMatchesSetupTokens ?? false,
+        publicMethodQualification: false,
+        cleanup: defaultVerification?.cleanup ?? null,
       },
       inputComparisons: [],
       publicMethodReadbackExecuted: false,
@@ -738,12 +1042,16 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
   };
 
   for (const template of manifest.templates) {
+    const requestPin =
+      template.pin === "default-v4"
+        ? (actualPin ?? syntheticPin)
+        : (profilePin ?? syntheticPin);
     const request = decodeOperationRequest({
       ...(template.request as Record<string, unknown>),
-      document: qualificationPin,
+      document: requestPin,
     });
     assert.equal(request.operation, "entity.list");
-    assert.deepEqual(request.document, qualificationPin);
+    assert.deepEqual(request.document, requestPin);
     assert.equal(Object.hasOwn(request.document, "fileId"), false);
     assert.equal(Object.hasOwn(request.document, "projectId"), false);
     assert.equal(Object.hasOwn(request.document, "version"), false);
@@ -761,7 +1069,7 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
     const prepared = step.prepared;
     assert.equal(prepared.request.activateDocument, false);
     assert.equal(prepared.request.resultMode, "none");
-    assert.deepEqual(prepared.request.document, qualificationPin);
+    assert.deepEqual(prepared.request.document, requestPin);
     const callerHash = hash(prepared.request.code);
     assert.equal(prepared.sourceHash, callerHash);
 
@@ -771,7 +1079,8 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
       prepared.request.resultMode,
       prepared.request.activateDocument,
       prepared.request.documentBinding,
-      []
+      [],
+      prepared.typeCheckPrelude
     );
     assert.equal(native.sourceHash, callerHash);
     assert.equal(native.wireHash, hash(native.code));
@@ -812,7 +1121,8 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
         const observation = actualObservation!;
         const result = runComponentOracle(
           prepared.request.code,
-          actualComponentFixture(observation)
+          actualComponentFixture(observation),
+          requestPin
         );
         assert.equal(result.error, undefined, template.id);
         assert.deepEqual(
@@ -839,7 +1149,8 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
         for (const oracleCase of componentOracle.cases) {
           const result = runComponentOracle(
             prepared.request.code,
-            oracleCase.fixture
+            oracleCase.fixture,
+            requestPin
           );
           assert.equal(result.error, undefined, oracleCase.name);
           assert.deepEqual(
@@ -862,10 +1173,18 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
         );
       for (const payload of [prepared.request.code, native.code]) {
         assert.doesNotMatch(payload, /_cad_occurrence_value_is_none/);
+        assert.doesNotMatch(
+          payload,
+          /class _CadOccurrenceDescriptionInput|from typing import Protocol/
+        );
       }
       assert.match(
-        prepared.request.code,
+        prepared.typeCheckPrelude ?? "",
         /class _CadOccurrenceDescriptionInput/
+      );
+      assert.match(
+        prepared.typeCheckPrelude ?? "",
+        /from typing import Protocol/
       );
       assert.doesNotMatch(
         prepared.request.code,
@@ -918,12 +1237,40 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
             transform: { type: "Matrix3D", matrix: transform },
           },
         };
-        fixtureReadbackStatus = "FIXTURE_FIELDS_MAPPED_WITH_PATH_UNVERIFIED";
+        assert.ok(occurrencePathReadback);
+        assert.deepEqual(occurrencePathReadback.document, requestPin);
+        assert.equal(occurrencePathReadback.publicMethodQualified, false);
+        assert.equal(
+          occurrencePathReadback.occurrence.token,
+          occurrence["token"]
+        );
+        assert.equal(
+          occurrencePathReadback.occurrence.name,
+          occurrence["name"]
+        );
+        assert.equal(
+          occurrencePathReadback.occurrence.componentToken,
+          child["token"]
+        );
+        assert.equal(occurrencePathReadback.occurrence.isValid, true);
+        assert.equal(
+          typeof occurrencePathReadback.occurrence.fullPathName,
+          "string"
+        );
+        assert.equal(
+          occurrencePathReadback.occurrence.fullPathName,
+          occurrencePathReadback.occurrence.name
+        );
+        fixtureReadbackStatus = "FIXTURE_FIELDS_AND_FULL_PATH_READBACK_MATCHED";
         evidence.readback.inputComparisons.push({
           templateId: template.id,
           status: fixtureReadbackStatus,
           observedContractFields: occurrenceContract,
-          unverifiedFields: ["path (fullPathName is absent from the readback)"],
+          occurrenceFullPathReadback: {
+            sourcePath: occurrencePathReadbackPath,
+            name: occurrencePathReadback.occurrence.name,
+            fullPathName: occurrencePathReadback.occurrence.fullPathName,
+          },
         });
       }
     } else if (data["kind"] === "parameter") {
@@ -1029,11 +1376,20 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
       );
       if (usesActualPin) {
         fixtureReadbackStatus =
-          "DEFAULT_ENUMERATION_FIELDS_NOT_PRESENT_IN_FIXTURE_READBACK";
+          "DEFAULT_FIXTURE_READBACK_MATCHED_ALL_SIX_FAMILIES";
         evidence.readback.inputComparisons.push({
           templateId: template.id,
           status: fixtureReadbackStatus,
-          requiredFreshReadbackFamilies: defaultKinds,
+          observedFamilies: defaultKinds.map((kind) => ({
+            kind,
+            ...(defaultObservation?.[
+              kind as keyof Omit<
+                DefaultFixtureObservation,
+                "document" | "owner" | "publicMethodQualified"
+              >
+            ][0] ?? {}),
+          })),
+          independentReadbackPath: defaultObservationPath,
         });
       }
     } else {
@@ -1112,13 +1468,13 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
         evidence.readback.inputComparisons.find(
           (input) => input["templateId"] === "readonly-default-root-enumeration"
         )?.["status"],
-        "DEFAULT_ENUMERATION_FIELDS_NOT_PRESENT_IN_FIXTURE_READBACK"
+        "DEFAULT_FIXTURE_READBACK_MATCHED_ALL_SIX_FAMILIES"
       );
       assert.match(
         evidence.readback.inputComparisons.find(
           (input) => input["templateId"] === "readonly-kind-occurrence-root"
         )?.["status"] as string,
-        /FIELDS_MAPPED_WITH_PATH_UNVERIFIED/
+        /FIELDS_AND_FULL_PATH_READBACK_MATCHED/
       );
       fs.mkdirSync(payloadHomeDirectory, { recursive: true });
       for (const artifact of payloadArtifactsToWrite) {

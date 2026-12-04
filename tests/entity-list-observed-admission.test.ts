@@ -119,42 +119,74 @@ const createFixture = async () => {
     typingRoot: path.join(process.cwd(), "runtime/python/typing"),
     pythonExecutable: process.env["FMCAD_PYTHON"] ?? "python3",
   });
+  const admissionEvidence: {
+    readonly typeCheckPrelude?: string;
+    readonly nativeCode: string;
+    readonly admissionCode: string;
+  }[] = [];
   const broker = new FakeBroker(async (request) => {
+    const context = await observedAdmission.resolveAdmissionContext({
+      jobId: "entity-list-admission-test",
+      request,
+      hashes: {
+        inputHash: hash(JSON.stringify(request)),
+        sourceHash: hash(request.code),
+      },
+    });
     const native = preparePinnedPython(
       request.code,
       request.document,
       request.resultMode,
       request.activateDocument,
       request.documentBinding,
-      []
+      [],
+      context?.typeCheckPrelude
     );
     const checked = await admission.check(
       admission.prepare(native.admissionCode)
     );
     assert.equal(checked.report.status, "passed");
     assert.deepEqual(checked.report.diagnostics, []);
+    admissionEvidence.push({
+      ...(context?.typeCheckPrelude === undefined
+        ? {}
+        : { typeCheckPrelude: context.typeCheckPrelude }),
+      nativeCode: native.code,
+      admissionCode: native.admissionCode,
+    });
   });
-  const observed = createObservedCadAdmission({
-    sourceRoot: process.cwd(),
-    buildId: hash("entity-list-public-build"),
-    methods: [entityListMethod],
-    journal: createCadObservationJournal(path.join(directory, "journal")),
-    broker,
-    fallback: async () =>
-      assert.fail("entity.list must use observed admission"),
-    assertOwner: () => {},
-  });
+  const createObserved = () =>
+    createObservedCadAdmission({
+      sourceRoot: process.cwd(),
+      buildId: hash("entity-list-public-build"),
+      methods: [entityListMethod],
+      journal: createCadObservationJournal(path.join(directory, "journal")),
+      broker,
+      fallback: async () =>
+        assert.fail("entity.list must use observed admission"),
+      assertOwner: () => {},
+    });
+  const observedAdmission = createObserved();
   const endpoint = path.join(directory, "broker.sock");
   const server = await listenBrokerIpc(
     endpoint,
     async (message) => {
       switch (message.method) {
         case "cad-submit":
-          return observed.submitOperation(message.clientId, message.input);
+          return observedAdmission.submitOperation(
+            message.clientId,
+            message.input
+          );
         case "get":
-          return observed.get(message.clientId, message.input.requestId);
+          return observedAdmission.get(
+            message.clientId,
+            message.input.requestId
+          );
         case "cancel":
-          return observed.cancel(message.clientId, message.input.requestId);
+          return observedAdmission.cancel(
+            message.clientId,
+            message.input.requestId
+          );
         case "submit":
           return assert.fail("Source-free client attempted raw submit");
         case "status":
@@ -171,6 +203,9 @@ const createFixture = async () => {
   return {
     broker,
     client,
+    admissionEvidence,
+    observed: observedAdmission,
+    reopenObserved: createObserved,
     close: async () => {
       await server.close();
       fs.rmSync(directory, { recursive: true });
@@ -359,6 +394,67 @@ test("public entity.list observes aliases and routes query scopes through strict
     assert.equal(
       (await client.get(clientId, queryAliasRootId)).state,
       "succeeded"
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("public entity.list keeps occurrence Protocol declarations in durable private admission context", async () => {
+  const f = await createFixture();
+  try {
+    const clientId = "entity-list-occurrence-client";
+    const occurrenceOperation: OperationRequest = {
+      ...operation,
+      requestId: "entity-list-occurrence-public-root",
+      data: { kind: "occurrence" },
+    };
+    const rootId = hostOperationRequestId(
+      clientId,
+      occurrenceOperation.requestId
+    );
+    const submitted = await f.client.submitOperation(
+      clientId,
+      occurrenceOperation
+    );
+    assert.equal(submitted.requestId, rootId);
+    assert.equal(f.broker.requests.length, 1);
+    const child = f.broker.requests[0]!.request;
+    const checked = f.admissionEvidence[0];
+    assert.ok(checked?.typeCheckPrelude);
+    assert.match(
+      checked.typeCheckPrelude,
+      /class _CadOccurrenceDescriptionInput/
+    );
+    assert.match(checked.typeCheckPrelude, /from typing import Protocol/);
+    assert.match(checked.admissionCode, /class _CadOccurrenceDescriptionInput/);
+    for (const payload of [child.code, checked.nativeCode]) {
+      assert.doesNotMatch(
+        payload,
+        /class _CadOccurrenceDescriptionInput|from typing import Protocol/
+      );
+    }
+    assert.equal(Object.hasOwn(child, "typeCheckPrelude"), false);
+
+    const restartedContext = await f.reopenObserved().resolveAdmissionContext({
+      jobId: "entity-list-admission-restart-test",
+      request: child,
+      hashes: {
+        inputHash: hash(JSON.stringify(child)),
+        sourceHash: hash(child.code),
+      },
+    });
+    assert.equal(restartedContext?.typeCheckPrelude, checked.typeCheckPrelude);
+    const changedChild = { ...child, code: `${child.code}\n# changed` };
+    await assert.rejects(() =>
+      f.reopenObserved().resolveAdmissionContext({
+        jobId: "entity-list-admission-tamper-test",
+        request: changedChild,
+        hashes: {
+          inputHash: hash(JSON.stringify(changedChild)),
+          sourceHash: hash(changedChild.code),
+        },
+      })
     );
   } finally {
     await f.close();

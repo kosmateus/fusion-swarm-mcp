@@ -13,6 +13,7 @@
     {
       "id": "readonly-kind-component-root",
       "purpose": "List component definitions, including the root, without a component or occurrence selector.",
+      "pin": "profiles-v3",
       "request": {
         "requestId": "entity-list-offline-component-root",
         "operation": "entity.list",
@@ -28,6 +29,7 @@
     {
       "id": "readonly-default-root-enumeration",
       "purpose": "Use the legal omitted-kind input for the default enumeration in the root component.",
+      "pin": "default-v4",
       "request": {
         "requestId": "entity-list-offline-default-root",
         "operation": "entity.list",
@@ -41,6 +43,7 @@
     {
       "id": "readonly-kind-occurrence-root",
       "purpose": "List native occurrences from the root component.",
+      "pin": "profiles-v3",
       "request": {
         "requestId": "entity-list-offline-occurrence-root",
         "operation": "entity.list",
@@ -56,6 +59,7 @@
     {
       "id": "readonly-kind-parameter-root",
       "purpose": "List design parameters, including numeric and text user parameters.",
+      "pin": "profiles-v3",
       "request": {
         "requestId": "entity-list-offline-parameter-root",
         "operation": "entity.list",
