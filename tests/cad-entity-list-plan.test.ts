@@ -97,8 +97,7 @@ const scopeMethod: CadMethodModule = {
       "    return {}",
       'doc = _cad_cast("adsk.core.Document", globals()["__swarm_document__"])',
       'design = _cad_cast("adsk.fusion.Design", None)',
-      "ctx = CadContext(doc, design, _cad_basic_reference_resolver, _fixture_reference_unavailable, " +
-        `${plan.basic.aliasSnapshotExpression ?? "{}"})`,
+      `ctx = CadContext(doc, design, _cad_basic_reference_resolver, _fixture_reference_unavailable, ${plan.basic.aliasSnapshotExpression ?? "{}"})`,
       `component = _cad_basic_reference_resolver(ctx, ${JSON.stringify(scope.reference)}, "component")`,
       "print(None)",
       "",

@@ -28,13 +28,17 @@ const helperSource = (
 const observedSourcePlan = (
   reference: Parameters<typeof buildCadObservedBasicReferenceSourcePlan>[0],
   snapshot: Parameters<typeof buildCadObservedBasicReferenceSourcePlan>[1],
-  expectedKind?: string
+  expectedKind?: string,
+  useRootCandidateSources = false
 ) =>
   buildCadObservedBasicReferenceSourcePlan(
     reference,
     snapshot,
     cadEntityContextMethodProjection,
-    expectedKind
+    expectedKind,
+    false,
+    undefined,
+    { useRootCandidateSources }
   );
 
 test("selects only the token branch for a token reference", () => {
@@ -306,20 +310,51 @@ test("one source plan unions only the branches required by reference arrays", ()
       { kind: "body", name: "Body" },
       { kind: "face", name: "Face" },
     ],
-    { Body: null, Face: null }
+    { Body: null, Face: null },
+    undefined,
+    true
   );
   const symbols = planPayloadDependencies(plan.definitions, plan.roots, {});
 
   assert.deepEqual(plan.branches, ["name:Body", "name:Face"]);
   assert.equal(plan.aliasSnapshotExpression, '{"Body": None, "Face": None}');
-  assert.ok(symbols.includes("_cad_basic_reference_name_candidates_bodies"));
   assert.ok(
-    symbols.includes("_cad_basic_reference_name_candidates_body_subentities")
+    symbols.includes("_cad_basic_reference_name_candidates_bodies_root")
   );
+  assert.ok(
+    symbols.includes(
+      "_cad_basic_reference_name_candidates_body_subentities_root"
+    )
+  );
+  assert.ok(!symbols.includes("_cad_basic_reference_scope"));
+  assert.ok(!symbols.includes("_cad_entity_candidate_bodies"));
+  assert.ok(!symbols.includes("_cad_items"));
   assert.ok(!symbols.includes("_cad_basic_reference_name_candidates"));
   assert.match(plan.resolverSource, /name == "Body" and kind == "body"/);
   assert.match(plan.resolverSource, /name == "Face" and kind == "face"/);
   assert.doesNotMatch(plan.resolverSource, /ctx\.entities/);
+});
+
+test("root candidate sources are opt-in and omit scoped collection helpers", () => {
+  const plan = observedSourcePlan(
+    { kind: "sketch", name: "Sketch" },
+    { Sketch: null },
+    undefined,
+    true
+  );
+  const symbols = planPayloadDependencies(plan.definitions, plan.roots, {});
+
+  assert.ok(
+    symbols.includes("_cad_basic_reference_name_candidates_collection_root")
+  );
+  assert.ok(
+    !symbols.includes("_cad_basic_reference_name_candidates_collection")
+  );
+  assert.ok(!symbols.includes("_cad_basic_reference_scope"));
+  assert.match(
+    plan.resolverSource,
+    /_cad_basic_reference_name_candidates_collection_root/
+  );
 });
 
 test("the same observed name dispatches only through its required kind", () => {
