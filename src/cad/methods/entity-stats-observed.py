@@ -76,7 +76,7 @@ def _entity_stats_assert_observed_edges(
         ) -> None:
     if candidate_count != observed_candidate_count or len(matches) != len(observed):
         raise RuntimeError('Edge selection changed after geometry observation')
-    resolved_by_observation: list[list[adsk.core.Base]] = []
+    resolved_by_observation: list[adsk.core.Base] = []
     for item in observed:
         token = item.get('token')
         if not isinstance(token, str) or not token:
@@ -84,18 +84,12 @@ def _entity_stats_assert_observed_edges(
         resolved = list(ctx.design.findEntityByToken(token))
         if len(resolved) != 1:
             raise RuntimeError('Observed edge token no longer resolves')
-        resolved_by_observation.append(resolved)
-    used: set[int] = set()
-    for edge in matches:
-        matches_for_edge = [
-            index for index, resolved in enumerate(resolved_by_observation)
-            if resolved[0] == edge
-        ]
-        if len(matches_for_edge) != 1 or matches_for_edge[0] in used:
-            raise RuntimeError('Observed edge identity changed')
-        index = matches_for_edge[0]
-        used.add(index)
-        expected = observed[index]
+        resolved_by_observation.append(resolved[0])
+    seen_edges: list[adsk.core.Base] = []
+    for edge, resolved, expected in zip(matches, resolved_by_observation, observed):
+        if resolved != edge or any(previous == edge for previous in seen_edges):
+            raise RuntimeError('Observed edge identity, uniqueness, or order changed')
+        seen_edges.append(edge)
         if (
                 expected.get('entityType') != edge.objectType or
                 expected.get('occurrencePath') is not None or
@@ -106,7 +100,7 @@ def _entity_stats_assert_observed_edges(
                 geometry is None or
                 _cad_type(_cad_cast('adsk.core.Base', geometry)) != expected.get('geometryType')):
             raise RuntimeError('Observed edge geometry shape changed')
-    if len(used) != len(observed):
+    if len(matches) != len(observed):
         raise RuntimeError('Observed edge selection contains a stale entity')
 
 
@@ -155,7 +149,7 @@ def _entity_stats_build_observed_edge_result(
         observed_candidate_count: int,
         frame: str,
         validate_selection: "Callable[[CadContext, Sequence[adsk.core.Base], Sequence[JsonRecord], int, int], None]",
-        describe_edge: "Callable[[adsk.core.Base], JsonRecord] | None"
+        rows: "Sequence[JsonRecord]"
         ) -> "JsonRecord":
     candidate_count = _cad_cast('int', query['candidateCount'])
     validate_selection(
@@ -163,12 +157,9 @@ def _entity_stats_build_observed_edge_result(
     group_by = _reference_query_validate_group_by(data.get('groupBy', []))
     if any(key not in ('body', 'geometry') for key in group_by):
         raise ValueError('Observed edge grouping supports body and geometry')
-    if matches and describe_edge is None:
-        raise RuntimeError('Matched edges have no selected description profile')
-    rows = [
-        describe_edge(edge)
-        for edge in matches
-    ] if describe_edge is not None else []
+    if len(rows) != len(matches):
+        raise RuntimeError('Observed edge descriptions do not match selection')
+    rows = list(rows)
     groups: dict[str, tuple[JsonRecord, list[JsonRecord]]] = {}
     for row in rows:
         keys: JsonRecord = {}

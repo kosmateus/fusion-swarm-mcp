@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
 import test from "node:test";
 import {
@@ -18,6 +18,7 @@ import { cadObservedChildRequestId } from "../src/cad/observed-advance";
 import { createCadObservationJournal } from "../src/cad/observed-journal";
 import type { CadObservedRoot } from "../src/cad/observed-advance";
 import { createCadObservedAliasPlanner } from "../src/cad/observed-alias-planner";
+import { cadMethod as entityStatsMethod } from "../src/cad/methods/entity-stats";
 import type { CadMethodModule } from "../src/cad/types";
 import { createBrokerIpcClient } from "../src/ipc/client";
 import { listenBrokerIpc } from "../src/ipc/server";
@@ -28,6 +29,23 @@ import { preparePinnedPython } from "../src/runtime/python";
 
 const hash = (value: string): string =>
   createHash("sha256").update(value).digest("hex");
+const python =
+  process.env["FMCAD_PYTHON"] ??
+  "/tmp/opencode/reference-python-20261203/bin/python";
+const entityStatsFixture = path.resolve(
+  "tests/fixtures/cad-entity-stats-observed-fake-sdk.py"
+);
+const executeEntityStatsFixture = (
+  code: string
+): NonNullable<JobView["result"]> => {
+  const result = spawnSync(python, ["-I", "-S", "-B", entityStatsFixture], {
+    encoding: "utf8",
+    input: `{}\n${code}`,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  return { stdout: result.stdout.trim(), stderr: "", returnValue: null };
+};
 
 const operation: OperationRequest = {
   requestId: "section-view-create",
@@ -376,6 +394,187 @@ test("host composition forwards method-owned observation suffixes to generic pla
     assert.equal(finished.requestId, rootId);
     assert.equal(finished.state, "succeeded");
     assert.equal(f.broker.requests.length, 2);
+  } finally {
+    await f.close();
+  }
+});
+
+test("public entity.stats submit/get/cancel advances only its registered CAD method plan", async () => {
+  const f = await fixture([entityStatsMethod]);
+  try {
+    const clientId = "entity-stats-public-client";
+    const coordinators = {
+      execute: async () => assert.fail("Unexpected coordinator request"),
+    };
+    const dispatch = createMcpDispatcher(
+      f.client,
+      clientId,
+      coordinators,
+      f.client
+    );
+    const input: OperationRequest = {
+      requestId: "entity-stats-public",
+      operation: "entity.stats",
+      data: {
+        kind: "edge",
+        filters: { length: { max: "1 mm" } },
+        expect: { min: 0 },
+        groupBy: ["body", "geometry"],
+      },
+      document: {
+        name: "Observed entity stats",
+        creationId: "fake-edge-document",
+      },
+    };
+    const rootId = rootRequestId(clientId, input);
+    const submitted = await dispatch({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "execute_cad", arguments: input },
+    });
+    assert.ok(submitted && "result" in submitted);
+    assert.equal(f.broker.requests.length, 1);
+    const queryRequest = f.broker.requests[0]!.request;
+    assert.equal(
+      queryRequest.requestId,
+      cadObservedChildRequestId({ clientId, requestId: rootId }, 0)
+    );
+    assert.deepEqual(queryRequest.document, input.document);
+    assert.match(queryRequest.code, /_reference_query_query_for_plan/);
+    assert.doesNotMatch(queryRequest.code, /def _entity_query\(/);
+    assert.equal(
+      f.broker.jobs.get(JSON.stringify([clientId, queryRequest.requestId]))?.job
+        .sourceHash,
+      hash(queryRequest.code)
+    );
+    f.broker.setSucceeded(
+      clientId,
+      queryRequest.requestId,
+      executeEntityStatsFixture(queryRequest.code)
+    );
+
+    const continued = await dispatch({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "get_request", arguments: { requestId: rootId } },
+    });
+    assert.ok(continued && "result" in continued);
+    assert.equal(f.broker.requests.length, 2);
+    const geometryRequest = f.broker.requests[1]!.request;
+    assert.equal(
+      geometryRequest.requestId,
+      cadObservedChildRequestId({ clientId, requestId: rootId }, 1)
+    );
+    assert.match(
+      geometryRequest.code,
+      /def _cad_entity_arc_geometry_snapshot\(/
+    );
+    assert.doesNotMatch(
+      geometryRequest.code,
+      /def _cad_entity_line_geometry_snapshot\(/
+    );
+    assert.doesNotMatch(geometryRequest.code, /def _entity_statistics\(/);
+    f.broker.setSucceeded(
+      clientId,
+      geometryRequest.requestId,
+      executeEntityStatsFixture(geometryRequest.code)
+    );
+
+    const finalQueued = await dispatch({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "get_request", arguments: { requestId: rootId } },
+    });
+    assert.ok(finalQueued && "result" in finalQueued);
+    assert.equal(f.broker.requests.length, 3);
+    const finalRequest = f.broker.requests[2]!.request;
+    assert.equal(
+      finalRequest.requestId,
+      cadObservedChildRequestId({ clientId, requestId: rootId }, 2)
+    );
+    assert.match(finalRequest.code, /_entity_stats_build_observed_edge_result/);
+    assert.doesNotMatch(finalRequest.code, /def _entity_query\(/);
+    f.broker.setSucceeded(
+      clientId,
+      finalRequest.requestId,
+      executeEntityStatsFixture(finalRequest.code)
+    );
+    const finished = await dispatch({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "get_request", arguments: { requestId: rootId } },
+    });
+    assert.ok(finished && "result" in finished);
+    assert.equal(f.broker.requests.length, 3);
+    assert.equal((await f.client.get(clientId, rootId)).state, "succeeded");
+
+    const cancelInput = { ...input, requestId: "entity-stats-cancel" };
+    const cancelRootId = rootRequestId(clientId, cancelInput);
+    const cancelSubmitted = await f.client.submitOperation(
+      clientId,
+      cancelInput
+    );
+    assert.equal(cancelSubmitted.requestId, cancelRootId);
+    assert.equal(f.broker.requests.length, 4);
+    const cancelChild = f.broker.requests[3]!.request;
+    const cancelled = await dispatch({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: {
+        name: "cancel_request",
+        arguments: { requestId: cancelRootId },
+      },
+    });
+    assert.ok(cancelled && "result" in cancelled);
+    assert.equal(f.broker.requests.length, 4);
+    assert.equal(
+      f.broker.jobs.get(JSON.stringify([clientId, cancelChild.requestId]))?.job
+        .state,
+      "cancelled"
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("public entity.stats UNKNOWN submit and changed root identity never replay", async () => {
+  const f = await fixture([entityStatsMethod]);
+  try {
+    const clientId = "entity-stats-unknown-client";
+    const input: OperationRequest = {
+      requestId: "entity-stats-unknown",
+      operation: "entity.stats",
+      data: { kind: "edge", expect: { min: 0 } },
+      document: {
+        name: "Observed entity stats",
+        creationId: "fake-edge-document",
+      },
+    };
+    const rootId = rootRequestId(clientId, input);
+    f.broker.loseNextSubmitReply = true;
+    const first = await f.client.submitOperation(clientId, input);
+    assert.equal(first.requestId, rootId);
+    assert.equal(first.state, "needs_reconciliation");
+    assert.equal(f.broker.requests.length, 1);
+    const repeated = await f.client.submitOperation(clientId, input);
+    assert.equal(repeated.state, "needs_reconciliation");
+    assert.equal(f.broker.requests.length, 1);
+    await assert.rejects(f.client.get("another-client", rootId), {
+      code: "NOT_FOUND",
+    });
+    await assert.rejects(
+      f.client.submitOperation(clientId, {
+        ...input,
+        document: { ...input.document, creationId: "changed-document" },
+      }),
+      { code: "CAD_OBSERVATION_CONFLICT" }
+    );
+    assert.equal(f.broker.requests.length, 1);
   } finally {
     await f.close();
   }

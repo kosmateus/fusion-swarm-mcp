@@ -46,7 +46,7 @@ class Arc3D(Base):
         self.normal = Point(0.0, 0.0, 1.0)
         self.startPoint = Point(1.0, 0.0, 0.0)
         self.endPoint = Point(0.0, 1.0, 0.0)
-        self.radius = 0.5
+        self.radius = 0.75 if request.get("arcRadiusDrift") else 0.5
         self.startAngle = 0.0
         self.endAngle = 1.5707963267948966
 
@@ -57,6 +57,41 @@ class Line3D(Base):
     def __init__(self):
         self.startPoint = Point(0.0, 0.0, 0.0)
         self.endPoint = Point(1.0, 0.0, 0.0)
+
+
+class Circle3D(Base):
+    objectType = "adsk::core::Circle3D"
+
+    def __init__(self):
+        self.center = Point(0.5, 0.0, 0.0)
+        self.normal = Point(0.0, 0.0, 1.0)
+        self.radius = 0.5
+
+
+class Ellipse3D(Base):
+    objectType = "adsk::core::Ellipse3D"
+
+    def __init__(self):
+        self.center = Point(0.5, 0.0, 0.0)
+        self.normal = Point(0.0, 0.0, 1.0)
+        self.majorRadius = 0.5
+        self.minorRadius = 0.25
+
+
+class EllipticalArc3D(Base):
+    objectType = "adsk::core::EllipticalArc3D"
+
+    def __init__(self):
+        self.center = Point(0.5, 0.0, 0.0)
+        self.normal = Point(0.0, 0.0, 1.0)
+        self.majorRadius = 0.5
+        self.minorRadius = 0.25
+        self.startAngle = 0.0
+        self.endAngle = 1.5707963267948966
+
+
+class NurbsCurve3D(Base):
+    objectType = "adsk::core::NurbsCurve3D"
 
 
 class OtherGeometry(Base):
@@ -97,6 +132,17 @@ class Edge(Base):
         self.boundingBox = BoundingBox()
 
 
+def geometry_for(name):
+    return {
+        "Arc3D": Arc3D,
+        "Line3D": Line3D,
+        "Circle3D": Circle3D,
+        "Ellipse3D": Ellipse3D,
+        "EllipticalArc3D": EllipticalArc3D,
+        "NurbsCurve3D": NurbsCurve3D,
+    }.get(name, lambda: OtherGeometry(name))()
+
+
 class UnitsManager:
     def isValidExpression(self, expression, units):
         return expression in ("1 mm", "0.1 mm") and units == "cm"
@@ -124,17 +170,20 @@ class Design(Base):
         first_geometry = (
             None
             if request.get("missingGeometry")
-            else Arc3D()
-            if request.get("geometryType", "Arc3D") == "Arc3D"
-            else Line3D()
-            if request.get("geometryType") == "Line3D"
-            else OtherGeometry(request.get("geometryType", "Line3D"))
+            else geometry_for(request.get("geometryType", "Arc3D"))
         )
         first = Edge(body, "edge-1", 0.05, first_geometry)
         second = Edge(body, "edge-2", 0.2, Arc3D())
-        body.edges = Collection(
-            [first] if request.get("candidateDrift") else [first, second]
+        edges = (
+            [first]
+            if request.get("candidateDrift")
+            else [first, first, second]
+            if request.get("duplicateEdge")
+            else [first, second]
         )
+        if request.get("reverseEdges"):
+            edges.reverse()
+        body.edges = Collection(edges)
         self.unitsManager = UnitsManager()
         self.entities_by_token = {
             "edge-1": first,
@@ -191,6 +240,10 @@ core = types.ModuleType("adsk.core")
 core.Base = Base
 core.Arc3D = Arc3D
 core.Line3D = Line3D
+core.Circle3D = Circle3D
+core.Ellipse3D = Ellipse3D
+core.EllipticalArc3D = EllipticalArc3D
+core.NurbsCurve3D = NurbsCurve3D
 core.Application = Application
 fusion = types.ModuleType("adsk.fusion")
 fusion.Design = Design

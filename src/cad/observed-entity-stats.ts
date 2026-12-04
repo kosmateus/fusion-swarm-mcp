@@ -37,7 +37,11 @@ import {
 } from "./methods/shared/document";
 import {
   cadEntityArcGeometryDescriptionPlan,
+  cadEntityCircleGeometryDescriptionPlan,
+  cadEntityEllipseGeometryDescriptionPlan,
+  cadEntityEllipticalArcGeometryDescriptionPlan,
   cadEntityLineGeometryDescriptionPlan,
+  cadEntityNurbsCurveGeometryDescriptionPlan,
   cadEntityNativeEdgeDescriptionPlan,
 } from "./methods/shared/entity-description-profiles";
 import type {
@@ -50,7 +54,41 @@ import { cadObservedChildRequestId } from "./observed-advance";
 type JsonRecord = { readonly [key: string]: JsonValue };
 type PreparedStep = CadObservedStep["prepared"];
 type DocumentIdentity = { readonly name: string; readonly creationId: string };
-type Stage = "observe" | "execute";
+type Stage = "query-observation" | "geometry-observation" | "execute";
+type ObservedQuery = Readonly<{
+  candidateCount: number;
+  matches: readonly JsonRecord[];
+  query: JsonRecord;
+  rejected: readonly JsonRecord[];
+}>;
+
+const geometryProfiles = {
+  Arc3D: {
+    symbol: "_cad_entity_arc_geometry_snapshot",
+    plan: cadEntityArcGeometryDescriptionPlan,
+  },
+  Line3D: {
+    symbol: "_cad_entity_line_geometry_snapshot",
+    plan: cadEntityLineGeometryDescriptionPlan,
+  },
+  Circle3D: {
+    symbol: "_cad_entity_circle_geometry_snapshot",
+    plan: cadEntityCircleGeometryDescriptionPlan,
+  },
+  Ellipse3D: {
+    symbol: "_cad_entity_ellipse_geometry_snapshot",
+    plan: cadEntityEllipseGeometryDescriptionPlan,
+  },
+  EllipticalArc3D: {
+    symbol: "_cad_entity_elliptical_arc_geometry_snapshot",
+    plan: cadEntityEllipticalArcGeometryDescriptionPlan,
+  },
+  NurbsCurve3D: {
+    symbol: "_cad_entity_nurbs_curve_geometry_snapshot",
+    plan: cadEntityNurbsCurveGeometryDescriptionPlan,
+  },
+} as const;
+type GeometryType = keyof typeof geometryProfiles;
 
 const operation = "entity.stats";
 const filename = "src/cad/methods/entity-stats-observed.py";
@@ -103,12 +141,12 @@ const queryInputFor = (root: CadObservedRoot): JsonRecord => {
   for (const key of ["component", "occurrence", "scope"]) {
     if (Object.hasOwn(data, key))
       throw new Error(
-        "Observed edge fixture does not accept component, occurrence, or scope references."
+        "Observed entity.stats edge planner does not accept component, occurrence, or scope references."
       );
   }
   if (data["instances"] === true)
     throw new Error(
-      "Observed native edge fixture does not accept instances=true."
+      "Observed entity.stats native edge planner does not accept instances=true."
     );
   const frame = data["frame"];
   if (
@@ -118,14 +156,14 @@ const queryInputFor = (root: CadObservedRoot): JsonRecord => {
     frame !== "root"
   )
     throw new Error(
-      "Observed native edge fixture requires a named rigid frame."
+      "Observed entity.stats edge planner requires a named rigid frame."
     );
   const filters = data["filters"];
   if (isRecord(filters)) {
     const adjacency = filters["adjacency"];
     if (isRecord(adjacency) && Object.hasOwn(adjacency, "refs"))
       throw new Error(
-        "Observed edge fixture does not accept adjacency reference slots."
+        "Observed entity.stats edge planner does not accept adjacency reference slots."
       );
   }
   const groupBy = data["groupBy"];
@@ -136,7 +174,7 @@ const queryInputFor = (root: CadObservedRoot): JsonRecord => {
       new Set(groupBy).size !== groupBy.length)
   )
     throw new Error(
-      "Observed edge fixture currently groups by distinct body/geometry fields."
+      "Observed entity.stats edge planner currently groups by distinct body/geometry fields."
     );
   const query: Record<string, JsonValue> = { ...data };
   if (!Object.hasOwn(query, "expect") && query["unique"] !== true)
@@ -259,7 +297,7 @@ const queryCodeFor = (
 ): string => {
   if (plan.requiresReferenceResolution)
     throw new Error(
-      "Observed edge fixture would require an unselected reference resolver."
+      "Observed entity.stats edge planner would require an unselected reference resolver."
     );
   const source = cadReferenceQueryResolverSource(plan);
   const resolver = "\ndef _reference_query_resolve_for_plan(";
@@ -327,10 +365,8 @@ const buildWrapper = (args: {
   readonly plan: ReturnType<typeof cadReferenceQueryPlan>;
   readonly projection: ReturnType<typeof contextPlanFor>;
   readonly stage: Stage;
-  readonly observed?: Readonly<{
-    readonly candidateCount: number;
-    readonly matches: readonly JsonRecord[];
-  }>;
+  readonly observedQuery?: ObservedQuery;
+  readonly observedRows?: readonly JsonRecord[];
   readonly geometryTypes?: readonly string[];
 }): string => {
   const identity = documentIdentity(args.root);
@@ -355,63 +391,100 @@ const buildWrapper = (args: {
     "design = _cad_document_design(doc)",
     ...constants,
     "def _entity_stats_unavailable_reference(ctx: 'CadContext', ref: object, required_kind: str | None) -> 'CadEntity':",
-    "    raise ValueError('Observed edge fixture does not resolve reference values')",
+    "    raise ValueError('Observed entity.stats edge planner does not resolve reference values')",
     queryCode,
     ...contextLines(args.projection),
     "setattr(ctx, '_proxy', _entity_stats_native_proxy)",
     "ctx.assert_identity()",
     `data = _cad_document_cast("JsonObject", json.loads(${JSON.stringify(serializedQuery)}))`,
   ];
-  if (args.stage === "observe") {
+  if (args.stage === "query-observation") {
     return [
       ...common,
+      ...queryRunnerCapture(args.plan),
       "matches, query_result = _reference_query_query_for_plan(ctx, data)",
       "observed = _entity_stats_observe_edge_matches(ctx, matches)",
       "ctx.assert_identity()",
-      "print(json.dumps({'stage': 'edge-geometry-observation', 'version': 1, 'buildId': expected_build, 'binding': expected_binding, 'document': expected_document, 'candidateCount': query_result['candidateCount'], 'matches': observed}, allow_nan=False))",
+      "print(json.dumps({'stage': 'edge-query-observation', 'version': 1, 'buildId': expected_build, 'binding': expected_binding, 'document': expected_document, 'candidateCount': query_result['candidateCount'], 'matches': observed, 'query': query_result, 'rejected': rejected}, allow_nan=False))",
       "",
     ].join("\n");
   }
-  if (!args.observed) throw new Error("Final edge plan requires observations.");
+  if (!args.observedQuery)
+    throw new Error("Observed edge plan requires its query observation.");
   const frame = frameFor(args.data);
   const hasDescriptions = Boolean(args.geometryTypes?.length);
-  const selectionValidator = hasDescriptions
+  const expectedQuery = JSON.stringify(
+    JSON.stringify(args.observedQuery.query)
+  );
+  const expectedRejected = JSON.stringify(
+    JSON.stringify(args.observedQuery.rejected)
+  );
+  const selectionValidator = args.observedQuery.matches.length
     ? "_entity_stats_assert_observed_edges"
     : "_entity_stats_assert_empty_edges";
+  const queryGuard = [
+    `expected_query_result = _cad_cast("JsonRecord", json.loads(${expectedQuery}))`,
+    `expected_rejected = _cad_cast("list[JsonRecord]", json.loads(${expectedRejected}))`,
+    "if query_result != expected_query_result or rejected != expected_rejected:",
+    "    raise RuntimeError('Observed edge query facts or rejection order changed')",
+    "observed_matches = _cad_cast('list[JsonRecord]', json.loads(" +
+      JSON.stringify(JSON.stringify(args.observedQuery.matches)) +
+      "))",
+    "expected_candidate_count = _cad_cast(int, expected_query_result['candidateCount'])",
+    "observed_candidate_count = _cad_cast(int, query_result['candidateCount'])",
+    `selection_validator = ${selectionValidator}`,
+    "selection_validator(ctx, matches, observed_matches, expected_candidate_count, observed_candidate_count)",
+  ];
+  const describeLines = hasDescriptions
+    ? [
+        'def describe_edge(edge: "adsk.core.Base") -> "JsonRecord":',
+        ...(args.geometryTypes ?? []).flatMap((geometryType) => {
+          const descriptor =
+            geometryProfiles[geometryType as GeometryType]?.symbol;
+          if (!descriptor)
+            throw new Error(
+              `No minimal edge description serializer is available for ${geometryType}.`
+            );
+          return [
+            `    if _cad_type(_cad_cast("adsk.core.Base", getattr(edge, "geometry"))) == ${JSON.stringify(geometryType)}:`,
+            `        return _entity_stats_describe_native_edge(ctx, edge, frame, ${descriptor})`,
+          ];
+        }),
+        "    raise ValueError('Observed edge geometry profile changed')",
+        "rows = [describe_edge(edge) for edge in matches]",
+      ]
+    : ["rows = []"];
+  if (args.stage === "geometry-observation") {
+    return [
+      ...common,
+      ...queryRunnerCapture(args.plan),
+      ...queryGuard,
+      `frame = ${JSON.stringify(frame)}`,
+      ...describeLines,
+      "ctx.assert_identity()",
+      "print(json.dumps({'stage': 'edge-geometry-observation', 'version': 1, 'buildId': expected_build, 'binding': expected_binding, 'document': expected_document, 'candidateCount': query_result['candidateCount'], 'matches': observed_matches, 'query': query_result, 'rejected': rejected, 'rows': rows}, allow_nan=False))",
+      "",
+    ].join("\n");
+  }
+  if (!args.observedRows)
+    throw new Error("Final edge plan requires a geometry observation.");
   const resultBuilder = hasDescriptions
     ? "_entity_stats_build_observed_edge_result"
     : "_entity_stats_build_empty_edge_result";
   return [
     ...common,
     ...queryRunnerCapture(args.plan),
+    ...queryGuard,
     `input_data = _cad_document_cast("JsonObject", json.loads(${JSON.stringify(serializedData)}))`,
-    `observed_matches = _cad_document_cast("list[JsonRecord]", json.loads(${JSON.stringify(JSON.stringify(args.observed.matches))}))`,
-    `observed_candidate_count = ${args.observed.candidateCount}`,
+    `observed_rows = _cad_cast("list[JsonRecord]", json.loads(${JSON.stringify(JSON.stringify(args.observedRows))}))`,
     `frame = ${JSON.stringify(frame)}`,
-    `selection_validator = ${selectionValidator}`,
-    ...(hasDescriptions
-      ? [
-          'def describe_edge(edge: "adsk.core.Base") -> "JsonRecord":',
-          ...(args.geometryTypes ?? []).flatMap((geometryType) => {
-            const descriptor =
-              geometryType === "Arc3D"
-                ? "_cad_entity_arc_geometry_snapshot"
-                : "_cad_entity_line_geometry_snapshot";
-            return [
-              `    if _cad_type(_cad_cast("adsk.core.Base", getattr(edge, "geometry"))) == ${JSON.stringify(geometryType)}:`,
-              `        return _entity_stats_describe_native_edge(ctx, edge, frame, ${descriptor})`,
-            ];
-          }),
-          "    raise ValueError('Observed edge geometry profile changed')",
-        ]
-      : []),
+    ...describeLines,
+    "if rows != observed_rows:",
+    "    raise RuntimeError('Observed edge geometry facts or order changed')",
     `result = ${resultBuilder}(`,
     "    ctx, input_data, matches, query_result, _cad_cast('Sequence[JsonRecord]', rejected), observed_matches,",
-    ...(hasDescriptions
-      ? [
-          "    observed_candidate_count, frame, selection_validator, describe_edge,",
-        ]
-      : ["    observed_candidate_count, frame, selection_validator,"]),
+    "    expected_candidate_count, frame, selection_validator,",
+    ...(hasDescriptions ? ["    rows,"] : []),
     ")",
     "ctx.assert_identity()",
     "print(json.dumps(result, allow_nan=False))",
@@ -435,35 +508,42 @@ const sourcePlan = (args: {
   typeCheckSources: readonly CadSourceReference[];
 }> => {
   const pinPlan = documentPlan(args.root);
-  const descriptionPlans = [
-    ...(args.geometryTypes.includes("Arc3D")
-      ? [cadEntityArcGeometryDescriptionPlan]
-      : []),
-    ...(args.geometryTypes.includes("Line3D")
-      ? [cadEntityLineGeometryDescriptionPlan]
-      : []),
-  ];
+  const descriptionPlans = args.geometryTypes.map((geometryType) => {
+    const profile = geometryProfiles[geometryType as GeometryType];
+    if (!profile)
+      throw new Error(
+        `No minimal edge description serializer is available for ${geometryType}.`
+      );
+    return profile.plan;
+  });
+  const observingQuery = args.stage === "query-observation";
+  const executing = args.stage === "execute";
+  const hasDescriptions = args.geometryTypes.length > 0;
   const roots = [
     ...pinPlan.roots,
     "_cad_document_cast",
     "_cad_document_design",
     ...args.projection.roots,
     "_entity_stats_native_proxy",
-    ...(args.stage === "execute" ? ["_entity_stats_edge_reference"] : []),
+    "_entity_stats_edge_reference",
     ...args.plan.roots.filter(
       (symbol) => symbol !== "_entity_resolve_reference_impl"
     ),
-    ...(args.stage === "observe"
+    ...(observingQuery
       ? ["_cad_type", "_entity_stats_observe_edge_matches"]
       : [
-          "_entity_statistics",
-          args.geometryTypes.length
+          hasDescriptions
             ? "_entity_stats_assert_observed_edges"
             : "_entity_stats_assert_empty_edges",
-          args.geometryTypes.length
-            ? "_entity_stats_build_observed_edge_result"
-            : "_entity_stats_build_empty_edge_result",
-          ...(args.geometryTypes.length
+          ...(executing
+            ? [
+                "_entity_statistics",
+                hasDescriptions
+                  ? "_entity_stats_build_observed_edge_result"
+                  : "_entity_stats_build_empty_edge_result",
+              ]
+            : []),
+          ...(hasDescriptions
             ? [
                 "_entity_stats_describe_native_edge",
                 ...cadEntityNativeEdgeDescriptionPlan.roots,
@@ -479,10 +559,10 @@ const sourcePlan = (args: {
     documentDefinitions,
     args.projection.definitions,
     cadEntityContextDefinitions,
-    cadEntityStatisticsDefinitionsForKind("edge"),
+    ...(executing ? [cadEntityStatisticsDefinitionsForKind("edge")] : []),
     args.plan.definitions,
     observedDefinitions,
-    ...(args.stage === "execute" && args.geometryTypes.length
+    ...(!observingQuery && hasDescriptions
       ? [
           cadEntityNativeEdgeDescriptionPlan.definitions,
           ...descriptionPlans.map(
@@ -498,9 +578,9 @@ const sourcePlan = (args: {
     cadEntityContextSources,
     args.plan.sources,
     cadEntityQuerySources,
-    cadEntityStatisticsSources,
     observedSources,
-    ...(args.stage === "execute" && args.geometryTypes.length
+    ...(executing ? [cadEntityStatisticsSources] : []),
+    ...(!observingQuery && hasDescriptions
       ? [
           cadEntityNativeEdgeDescriptionPlan.sources,
           ...descriptionPlans.map(
@@ -517,11 +597,11 @@ const sourcePlan = (args: {
     cadEntityContextTypingSources,
     args.plan.typingSources,
     cadEntityQueryTypingSources,
-    ...(args.stage === "execute" ? [cadEntityStatisticsTypingSources] : []),
+    ...(executing ? [cadEntityStatisticsTypingSources] : []),
   ]);
   const typeCheckCandidates = sourceMap([
     args.projection.typeCheckSources,
-    ...(args.stage === "execute" && args.geometryTypes.length
+    ...(!observingQuery && hasDescriptions
       ? [cadEntityNativeEdgeDescriptionPlan.typeCheckSources]
       : []),
   ]);
@@ -566,8 +646,21 @@ const prepareStep = (
     documentBinding: "__swarm_document__",
     roots: selected.roots,
     conditions: documentPlan(root).conditions,
-    definitions: selected.definitions,
-    sources: selected.sources,
+    definitions: [],
+    sources: [],
+    selectSourcePlan: (input) => {
+      if (
+        canonical(input.data) !== canonical(root.input.data) ||
+        canonical(input.document) !== canonical(root.input.document)
+      )
+        throw new Error(
+          "Observed entity.stats source plan differs from its bound request."
+        );
+      return {
+        definitions: selected.definitions,
+        sources: selected.sources,
+      };
+    },
     typingSources: selected.typingSources,
     typeCheckSources: selected.typeCheckSources,
     buildWrapper: () => wrapper,
@@ -585,14 +678,7 @@ const prepareStep = (
   return { request: prepared.request, sourceHash: prepared.sourceHash };
 };
 
-const decodeObservation = (
-  result: JsonValue,
-  root: CadObservedRoot,
-  binding: string
-): Readonly<{
-  candidateCount: number;
-  matches: readonly JsonRecord[];
-}> => {
+const decodeResult = (result: JsonValue): JsonValue => {
   if (
     !isRecord(result) ||
     typeof result["stdout"] !== "string" ||
@@ -600,13 +686,22 @@ const decodeObservation = (
     result["returnValue"] !== null
   )
     throw new Error("Invalid entity.stats edge observation result.");
-  const decoded: JsonValue = JSON.parse(result["stdout"]) as JsonValue;
+  return JSON.parse(result["stdout"]) as JsonValue;
+};
+
+const decodeObservationEnvelope = (
+  result: JsonValue,
+  root: CadObservedRoot,
+  binding: string,
+  stage: "edge-query-observation" | "edge-geometry-observation",
+  keys: string
+): JsonRecord => {
+  const decoded = decodeResult(result);
   const identity = documentIdentity(root);
   if (
     !isRecord(decoded) ||
-    Object.keys(decoded).sort().join(",") !==
-      "binding,buildId,candidateCount,document,matches,stage,version" ||
-    decoded["stage"] !== "edge-geometry-observation" ||
+    Object.keys(decoded).sort().join(",") !== keys ||
+    decoded["stage"] !== stage ||
     decoded["version"] !== 1 ||
     decoded["buildId"] !== root.buildId ||
     decoded["binding"] !== binding ||
@@ -614,12 +709,39 @@ const decodeObservation = (
     decoded["document"]["name"] !== identity.name ||
     decoded["document"]["creationId"] !== identity.creationId ||
     !Number.isInteger(decoded["candidateCount"]) ||
-    (decoded["candidateCount"] as number) < 0 ||
-    !Array.isArray(decoded["matches"])
+    (decoded["candidateCount"] as number) < 0
   )
     throw new Error(
       "Entity.stats observation has a foreign binding or schema."
     );
+  return decoded;
+};
+
+const decodeQueryObservation = (
+  result: JsonValue,
+  root: CadObservedRoot,
+  binding: string
+): ObservedQuery => {
+  const decoded = decodeObservationEnvelope(
+    result,
+    root,
+    binding,
+    "edge-query-observation",
+    "binding,buildId,candidateCount,document,matches,query,rejected,stage,version"
+  );
+  if (
+    !Array.isArray(decoded["matches"]) ||
+    !isRecord(decoded["query"]) ||
+    Object.keys(decoded["query"]).sort().join(",") !==
+      "candidateCount,count,expect,status,success" ||
+    decoded["query"]["candidateCount"] !== decoded["candidateCount"] ||
+    !Number.isInteger(decoded["query"]["count"]) ||
+    decoded["query"]["count"] !== decoded["matches"].length ||
+    typeof decoded["query"]["success"] !== "boolean" ||
+    !["pass", "fail"].includes(String(decoded["query"]["status"])) ||
+    !Array.isArray(decoded["rejected"])
+  )
+    throw new Error("Entity.stats query observation has an invalid shape.");
   const matches = decoded["matches"];
   for (const match of matches) {
     if (
@@ -633,15 +755,68 @@ const decodeObservation = (
       match["occurrencePath"] !== null
     )
       throw new Error("Entity.stats observation has an invalid edge shape.");
-    if (!["Arc3D", "Line3D"].includes(String(match["geometryType"])))
+    if (!Object.hasOwn(geometryProfiles, String(match["geometryType"])))
       throw new Error(
         `No minimal edge description serializer is available for ${String(match["geometryType"])}.`
+      );
+  }
+  const rejected = decoded["rejected"];
+  for (const item of rejected) {
+    if (
+      !isRecord(item) ||
+      Object.keys(item).sort().join(",") !== "reasons,ref" ||
+      !isRecord(item["ref"]) ||
+      !Array.isArray(item["reasons"]) ||
+      item["reasons"].some((reason) => typeof reason !== "string")
+    )
+      throw new Error(
+        "Entity.stats rejection observation has an invalid shape."
       );
   }
   return {
     candidateCount: decoded["candidateCount"] as number,
     matches,
+    query: decoded["query"],
+    rejected,
   };
+};
+
+const decodeGeometryObservation = (
+  result: JsonValue,
+  root: CadObservedRoot,
+  binding: string,
+  expected: ObservedQuery
+): readonly JsonRecord[] => {
+  const decoded = decodeObservationEnvelope(
+    result,
+    root,
+    binding,
+    "edge-geometry-observation",
+    "binding,buildId,candidateCount,document,matches,query,rejected,rows,stage,version"
+  );
+  if (
+    decoded["candidateCount"] !== expected.candidateCount ||
+    canonical(decoded["matches"]) !== canonical(expected.matches) ||
+    canonical(decoded["query"]) !== canonical(expected.query) ||
+    canonical(decoded["rejected"]) !== canonical(expected.rejected) ||
+    !Array.isArray(decoded["rows"]) ||
+    decoded["rows"].length !== expected.matches.length
+  )
+    throw new Error(
+      "Entity.stats geometry observation differs from its guarded query."
+    );
+  const rows = decoded["rows"];
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index];
+    const match = expected.matches[index];
+    if (
+      !isRecord(row) ||
+      !isRecord(row["geometry"]) ||
+      row["geometry"]["type"] !== match?.["geometryType"]
+    )
+      throw new Error("Entity.stats geometry observation has an invalid row.");
+  }
+  return rows;
 };
 
 export interface CadEntityStatsObservedPlannerOptions {
@@ -649,10 +824,7 @@ export interface CadEntityStatsObservedPlannerOptions {
   readonly build: CadObservedBuildFence;
 }
 
-/**
- * Internal offline continuation for the catalog edge fixture. It is not
- * attached to the public method module until the remaining kinds are ready.
- */
+/** Public method-owned observed continuation for the supported edge subset. */
 export const createCadObservedEntityStatsPlanner = (
   options: CadEntityStatsObservedPlannerOptions
 ): CadObservedPlanner => ({
@@ -681,7 +853,7 @@ export const createCadObservedEntityStatsPlanner = (
         binding,
         plan,
         projection,
-        stage: "observe",
+        stage: "query-observation",
       });
       return {
         kind: "observe",
@@ -692,21 +864,65 @@ export const createCadObservedEntityStatsPlanner = (
           wrapper,
           plan,
           projection,
-          "observe",
+          "query-observation",
           originalData,
           query,
           []
         ),
       };
     }
-    if (observations.length !== 1)
-      throw new Error("Unexpected additional entity.stats observation.");
-    const observed = decodeObservation(observations[0]!, root, binding);
+    const observedQuery = decodeQueryObservation(
+      observations[0]!,
+      root,
+      binding
+    );
     const geometryTypes = [
       ...new Set(
-        observed.matches.map(({ geometryType }) => String(geometryType))
+        observedQuery.matches.map(({ geometryType }) => String(geometryType))
       ),
     ].sort();
+    if (observedQuery.matches.length > 0 && observations.length === 1) {
+      const wrapper = buildWrapper({
+        root,
+        data: originalData,
+        query,
+        binding,
+        plan,
+        projection,
+        stage: "geometry-observation",
+        observedQuery,
+        geometryTypes,
+      });
+      return {
+        kind: "observe",
+        prepared: prepareStep(
+          options.sourceRoot,
+          root,
+          1,
+          wrapper,
+          plan,
+          projection,
+          "geometry-observation",
+          originalData,
+          query,
+          geometryTypes
+        ),
+      };
+    }
+    if (
+      observations.length !== 1 &&
+      !(observedQuery.matches.length > 0 && observations.length === 2)
+    )
+      throw new Error("Unexpected additional entity.stats observation.");
+    const observedRows =
+      observedQuery.matches.length === 0
+        ? []
+        : decodeGeometryObservation(
+            observations[1]!,
+            root,
+            binding,
+            observedQuery
+          );
     const wrapper = buildWrapper({
       root,
       data: originalData,
@@ -715,7 +931,8 @@ export const createCadObservedEntityStatsPlanner = (
       plan,
       projection,
       stage: "execute",
-      observed,
+      observedQuery,
+      observedRows,
       geometryTypes,
     });
     return {
@@ -723,7 +940,7 @@ export const createCadObservedEntityStatsPlanner = (
       prepared: prepareStep(
         options.sourceRoot,
         root,
-        1,
+        observedQuery.matches.length === 0 ? 1 : 2,
         wrapper,
         plan,
         projection,

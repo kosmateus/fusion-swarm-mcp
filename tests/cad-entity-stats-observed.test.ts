@@ -10,6 +10,8 @@ import {
 } from "../src/cad/observed-advance";
 import { createCadObservedBuildFence } from "../src/cad/observed-build";
 import { createCadObservedEntityStatsPlanner } from "../src/cad/observed-entity-stats";
+import { cadMethod } from "../src/cad/methods/entity-stats";
+import { capabilityInventory } from "../src/catalog/inventory";
 import { createPythonAdmission } from "../src/python";
 
 const python =
@@ -113,6 +115,27 @@ const observationFor = (root: CadObservedRoot): JsonValue => {
   return jsonResult(runFake(step.prepared.request.code));
 };
 
+test("the public entity.stats cadMethod registers its source-free planner", () => {
+  assert.equal(cadMethod.operation, "entity.stats");
+  assert.ok(
+    capabilityInventory.some(({ item }) => item.id === cadMethod.operation)
+  );
+  assert.equal(typeof cadMethod.createObservedPlanner, "function");
+  const root = rootFor();
+  const planner = cadMethod.createObservedPlanner!({
+    sourceRoot: process.cwd(),
+    build: createCadObservedBuildFence(root.buildId),
+  });
+  const first = planner.next(root, []);
+  assert.equal(first.kind, "observe");
+  assert.match(first.prepared.request.code, /_reference_query_query_for_plan/);
+  assert.doesNotMatch(first.prepared.request.code, /def _entity_query\(/);
+  assert.equal(
+    first.prepared.sourceHash,
+    createHash("sha256").update(first.prepared.request.code).digest("hex")
+  );
+});
+
 test("observed edge stages select count/filter/geometry sources for concrete inputs", () => {
   const root = rootFor();
   const planner = createPlanner(root);
@@ -132,7 +155,7 @@ test("observed edge stages select count/filter/geometry sources for concrete inp
   assert.doesNotMatch(observeCode, /def _cad_entity_arc_geometry_snapshot\(/);
   assert.doesNotMatch(observeCode, /def _cad_entity_line_geometry_snapshot\(/);
   assert.doesNotMatch(observeCode, /def _entity_statistics\(/);
-  assert.doesNotMatch(observeCode, /def _entity_stats_edge_reference\(/);
+  assert.match(observeCode, /def _entity_stats_edge_reference\(/);
   assert.doesNotMatch(observeCode, /def _reference_query_validate_group_by\(/);
   assert.doesNotMatch(observeCode, /def _entity_stat_area\(/);
   assert.doesNotMatch(observeCode, /def _entity_query\(/);
@@ -163,11 +186,22 @@ test("observed edge stages select count/filter/geometry sources for concrete inp
   });
 
   const accepted = observationFor(root);
-  const final = planner.next(root, [accepted]);
+  const geometry = planner.next(root, [accepted]);
+  assert.equal(geometry.kind, "observe");
+  assert.equal(
+    geometry.prepared.request.requestId,
+    cadObservedChildRequestId(root, 1)
+  );
+  const geometryCode = geometry.prepared.request.code;
+  assert.match(geometryCode, /def _cad_entity_arc_geometry_snapshot\(/);
+  assert.doesNotMatch(geometryCode, /def _entity_statistics\(/);
+  assert.doesNotMatch(geometryCode, /def _entity_stat_area\(/);
+  const geometryObservation = jsonResult(runFake(geometryCode));
+  const final = planner.next(root, [accepted, geometryObservation]);
   assert.equal(final.kind, "execute");
   assert.equal(
     final.prepared.request.requestId,
-    cadObservedChildRequestId(root, 1)
+    cadObservedChildRequestId(root, 2)
   );
   const finalCode = final.prepared.request.code;
   assert.match(finalCode, /def _entity_stats_assert_observed_edges\(/);
@@ -187,7 +221,12 @@ test("fake-SDK edge oracle preserves matching, rejection, statistics, grouping a
   const planner = createPlanner(root);
   const observed = planner.next(root, []);
   const observation = jsonResult(runFake(observed.prepared.request.code));
-  const final = planner.next(root, [observation]);
+  const geometry = planner.next(root, [observation]);
+  assert.equal(geometry.kind, "observe");
+  const geometryObservation = jsonResult(
+    runFake(geometry.prepared.request.code)
+  );
+  const final = planner.next(root, [observation, geometryObservation]);
   assert.equal(final.kind, "execute");
 
   const admission = createPythonAdmission({
@@ -195,6 +234,7 @@ test("fake-SDK edge oracle preserves matching, rejection, statistics, grouping a
     typingRoot: path.resolve("runtime/python/typing"),
   });
   await admission.check(admission.prepare(observed.prepared.request.code));
+  await admission.check(admission.prepare(geometry.prepared.request.code));
   await admission.check(admission.prepare(final.prepared.request.code));
 
   const result = JSON.parse(runFake(final.prepared.request.code)) as {
@@ -283,28 +323,61 @@ test("no matched edges omit description serializers and return empty statistics"
   assert.equal(result.statistics["length"]?.missing, 0);
 });
 
-test("observed line edges select only the Line3D descriptor", () => {
-  const root = rootFor();
-  const planner = createPlanner(root);
-  const observe = planner.next(root, []);
-  const observation = jsonResult(
-    runFake(observe.prepared.request.code, { geometryType: "Line3D" })
-  );
-  const final = planner.next(root, [observation]);
-  assert.equal(final.kind, "execute");
-  assert.match(
-    final.prepared.request.code,
-    /def _cad_entity_line_geometry_snapshot\(/
-  );
-  assert.doesNotMatch(
-    final.prepared.request.code,
-    /def _cad_entity_arc_geometry_snapshot\(/
-  );
-  const result = JSON.parse(
-    runFake(final.prepared.request.code, { geometryType: "Line3D" })
-  ) as { entities: Array<{ geometry: { type: string; direction: number[] } }> };
-  assert.equal(result.entities[0]?.geometry.type, "Line3D");
-  assert.deepEqual(result.entities[0]?.geometry.direction, [1, 0, 0]);
+test("each observed curve selects only its qualified description profile", async () => {
+  const cases = [
+    ["Arc3D", "_cad_entity_arc_geometry_snapshot"],
+    ["Line3D", "_cad_entity_line_geometry_snapshot"],
+    ["Circle3D", "_cad_entity_circle_geometry_snapshot"],
+    ["Ellipse3D", "_cad_entity_ellipse_geometry_snapshot"],
+    ["EllipticalArc3D", "_cad_entity_elliptical_arc_geometry_snapshot"],
+    ["NurbsCurve3D", "_cad_entity_nurbs_curve_geometry_snapshot"],
+  ] as const;
+  const admission = createPythonAdmission({
+    pythonExecutable: python,
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  for (const [geometryType, profileSymbol] of cases) {
+    const root = rootFor();
+    const planner = createPlanner(root);
+    const queryStep = planner.next(root, []);
+    const queryObservation = jsonResult(
+      runFake(queryStep.prepared.request.code, { geometryType })
+    );
+    const geometryStep = planner.next(root, [queryObservation]);
+    assert.equal(geometryStep.kind, "observe");
+    const geometryCode = geometryStep.prepared.request.code;
+    assert.match(geometryCode, new RegExp(`def ${profileSymbol}\\(`));
+    for (const [, otherSymbol] of cases) {
+      if (otherSymbol !== profileSymbol)
+        assert.doesNotMatch(geometryCode, new RegExp(`def ${otherSymbol}\\(`));
+    }
+    const geometryObservation = jsonResult(
+      runFake(geometryCode, { geometryType })
+    );
+    const final = planner.next(root, [queryObservation, geometryObservation]);
+    assert.equal(final.kind, "execute");
+    assert.match(
+      final.prepared.request.code,
+      new RegExp(`def ${profileSymbol}\\(`)
+    );
+    for (const [, otherSymbol] of cases) {
+      if (otherSymbol !== profileSymbol)
+        assert.doesNotMatch(
+          final.prepared.request.code,
+          new RegExp(`def ${otherSymbol}\\(`)
+        );
+    }
+    await admission.check(admission.prepare(geometryCode));
+    await admission.check(admission.prepare(final.prepared.request.code));
+    const result = JSON.parse(
+      runFake(final.prepared.request.code, { geometryType })
+    ) as {
+      entities: Array<{ geometry: { type: string; direction?: number[] } }>;
+    };
+    assert.equal(result.entities[0]?.geometry.type, geometryType);
+    if (geometryType === "Line3D")
+      assert.deepEqual(result.entities[0]?.geometry.direction, [1, 0, 0]);
+  }
 });
 
 test("unsupported kinds, scopes, groupings, geometry and filter fields fail closed", () => {
@@ -349,17 +422,27 @@ test("unsupported kinds, scopes, groupings, geometry and filter fields fail clos
   );
 });
 
-test("final stage rejects entity-token, geometry, and candidate-count drift", () => {
-  const root = rootFor();
+test("final stage rejects entity-token, geometry-fact, order, and candidate-count drift", () => {
+  const root = rootFor({
+    kind: "edge",
+    expect: { min: 0 },
+    groupBy: ["body", "geometry"],
+  });
   const planner = createPlanner(root);
   const observe = planner.next(root, []);
   const observation = jsonResult(runFake(observe.prepared.request.code));
-  const final = planner.next(root, [observation]);
+  const geometry = planner.next(root, [observation]);
+  const geometryObservation = jsonResult(
+    runFake(geometry.prepared.request.code)
+  );
+  const final = planner.next(root, [observation, geometryObservation]);
 
   for (const drift of [
     { tokenDrift: true },
     { duplicateToken: true },
     { geometryType: "Line3D" },
+    { arcRadiusDrift: true },
+    { reverseEdges: true },
     { candidateDrift: true },
   ]) {
     const result = spawnSync(python, ["-I", "-S", "-B", fixture], {
@@ -369,6 +452,22 @@ test("final stage rejects entity-token, geometry, and candidate-count drift", ()
     assert.notEqual(result.status, 0);
     assert.match(result.stdout, /Observed edge|Edge selection/);
   }
+});
+
+test("geometry continuation rejects duplicate resolved edge identities", () => {
+  const root = rootFor();
+  const planner = createPlanner(root);
+  const query = planner.next(root, []);
+  const observation = jsonResult(
+    runFake(query.prepared.request.code, { duplicateEdge: true })
+  );
+  const geometry = planner.next(root, [observation]);
+  const result = spawnSync(python, ["-I", "-S", "-B", fixture], {
+    encoding: "utf8",
+    input: `${JSON.stringify({ duplicateEdge: true })}\n${geometry.prepared.request.code}`,
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /identity, uniqueness, or order/);
 });
 
 test("observations cannot be reused after input or document-pin drift", () => {

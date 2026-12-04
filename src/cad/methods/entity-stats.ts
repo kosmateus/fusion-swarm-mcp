@@ -23,6 +23,7 @@ import {
   cadEntityQueryTypingSources,
 } from "./shared/entity-query";
 import { cadEntityStatisticsDependencies } from "./shared/query-statistics";
+import { createCadObservedEntityStatsPlanner } from "../observed-entity-stats";
 
 const filename = "src/cad/methods/entity-stats.py";
 const supportedKinds = new Set([
@@ -188,6 +189,7 @@ const buildWrapper = (input: CadMethodBuildInput): string => {
 
 export const cadMethod: CadMethodModule = {
   operation: "entity.stats",
+  createObservedPlanner: createCadObservedEntityStatsPlanner,
   resultMode: "none",
   roots: (input) => [
     ...documentRoots(input),
