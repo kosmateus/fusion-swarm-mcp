@@ -210,7 +210,10 @@ test(
   "prepared root-reference payload contains only the selected basic handler closure",
   { timeout: 30_000 },
   async () => {
-    const prepared = prepare({ kind: "component", name: "root" });
+    const prepared = prepareUnqualified({
+      kind: "component",
+      name: "root",
+    });
     const payloadSymbols = symbols(prepared.request.code);
 
     assert.deepEqual(classMethods(prepared.request.code), [
@@ -239,6 +242,7 @@ test(
       /_cad_basic_reference_scope|_cad_basic_reference_input|self\.component|self\.occurrence/
     );
     assert.ok(payloadSymbols.includes("_cad_basic_reference_root"));
+    assert.ok(!payloadSymbols.includes("_cad_basic_reference_data"));
     for (const unnecessary of [
       "_cad_basic_reference_token",
       "_cad_basic_reference_profile",
@@ -252,7 +256,7 @@ test(
       assert.ok(!payloadSymbols.includes(unnecessary), unnecessary);
     }
     assert.match(prepared.request.code, /ctx\.assert_identity\(\)/);
-    assert.match(prepared.request.code, /ctx\.resolve\(data, "component"\)/);
+    assert.match(prepared.request.code, /ctx\.resolve\(data, None\)/);
     assert.ok(prepared.typeCheckPrelude);
 
     const native = preparePinnedPython(
@@ -264,6 +268,7 @@ test(
       [],
       prepared.typeCheckPrelude
     );
+    assert.doesNotMatch(native.code, /\b_cad_basic_reference_data\b/);
     const admission = createPythonAdmission({
       typingRoot: resolve("runtime/python/typing"),
     });
