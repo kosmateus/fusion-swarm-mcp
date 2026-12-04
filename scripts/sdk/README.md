@@ -15,12 +15,17 @@ npm test
 
 `npm ci` installs `basedpyright@1.40.2`. The public bootstrap command verifies
 that version, fetches only the locked upstream commit, checks the allowlisted
-Git blobs, source license and manifest hash, atomically updates
+Git blobs, source license, overlay evidence and manifest hash, atomically updates
 `runtime/python/typing/current.json`, then verifies the finished cache.
 Generated SDK files are intentionally not checked in. Admission tests require
 the checker and cache; absence or download failure is a test/job failure, never
 a skip. `node --experimental-strip-types scripts/sdk/cli.mjs --verify
 <cache-directory>` checks a previously generated cache without network access.
+
+The versioned overlay records separate upstream source and correction hashes.
+Its joint, document-type, and design-type contracts are supported by the pinned
+Autodesk definitions and the linked API documentation; the materializer does
+not run or probe Fusion.
 
 The pinned Autodesk repository includes upstream licensing terms whose
 redistribution rights are unresolved. Retain the generated `LICENSE.upstream`,

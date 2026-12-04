@@ -120,6 +120,13 @@ export const prepareBrokerPhysicalGeneration = (options: {
         >["bindPhysicalTurn"]
       >[0]
     ) => current().bindPhysicalTurn(request),
+    bindApplicationDiscoveryTurn: (
+      request: Parameters<
+        ReturnType<
+          typeof createPhysicalGenerationAuthorization
+        >["bindApplicationDiscoveryTurn"]
+      >[0]
+    ) => current().bindApplicationDiscoveryTurn(request),
     withPhysicalTurn: <T>(
       binding: PhysicalTurnBinding,
       send: () => Promise<T>
