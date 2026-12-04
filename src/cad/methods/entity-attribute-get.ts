@@ -543,9 +543,6 @@ const rootBodyNamedTypeCheckSources: readonly CadSourceReference[] = [
     ["_CAD_PROTOCOL", "Callable", "_CadProducts"].includes(symbol)
   ),
   ...cadEntityRootBodyContextPlan.typingSources,
-  ...cadEntityContextTypingSources.filter(
-    ({ symbol }) => symbol === "Protocol"
-  ),
   namedAttributeCollectionTypingSource,
 ];
 
