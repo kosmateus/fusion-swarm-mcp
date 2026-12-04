@@ -523,9 +523,9 @@ test("joint.inspect prepares componentSelection query refs from canonical select
   assert.match(step.prepared.request.code, /_joint_inspect_query_joint_0/);
   for (const required of [
     "def _component_global_candidates(",
-    "def _component_filter_fields(",
-    "def _component_filter_values(",
     "def _component_query_identity(",
+    "def _joint_inspect_query_joint_0_query_for_plan(",
+    "def _joint_inspect_query_joint_0_resolve_for_plan(",
     "def _entity_resolve_reference_impl(",
     "def _entity_name_filter(",
   ]) {
@@ -616,7 +616,7 @@ test("joint.inspect prepares componentSelection query refs from canonical select
   assert.equal(surplusStep.kind, "observe");
   assert.match(
     surplusStep.prepared.request.code,
-    /_component_filter_fields\(data\.get\('filters', \{\}\), \("name",\)\)/
+    /unsupported = set\(filters\) - set\(\("name",\)\)/
   );
   const rejected = spawnSync(
     process.env["FMCAD_PYTHON"] ??
