@@ -51,7 +51,7 @@ class FixtureContext:
 
 
 def load_handler():
-    namespace = {}
+    namespace = {"CadContext": object}
     source = SOURCE.read_text()
     exec(compile(source, str(SOURCE), "exec"), namespace)
     return namespace["entity_list"]

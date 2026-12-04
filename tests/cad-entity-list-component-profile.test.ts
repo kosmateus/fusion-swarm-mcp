@@ -216,7 +216,6 @@ test("private entity.list component profile matches the pinned canonical oracle"
   for (const data of [
     { kind: "component", component: "Part" },
     { kind: "component", occurrence: "Assembly:1+Part:1" },
-    {},
   ]) {
     assert.throws(
       () =>
@@ -228,6 +227,17 @@ test("private entity.list component profile matches the pinned canonical oracle"
       /qualified entity\.list profile/
     );
   }
+
+  const defaultPrepared = runtime.prepare({
+    operation: oracle.operation,
+    data: {},
+    document,
+  });
+  assert.match(defaultPrepared.request.code, /_cad_entity_list_default_points/);
+  assert.doesNotMatch(
+    defaultPrepared.request.code,
+    /entity_list_component_root|_cad_entities_component/
+  );
 
   const native = preparePinnedPython(
     code,
