@@ -46,7 +46,6 @@ class RootExpressionTests(unittest.TestCase):
         )
         self.context = namespace['_CadQueryContext'](
             self.document, self.design,
-            namespace['_cad_basic_reference_resolver'],
             namespace['_cad_basic_reference_ref_root'])
 
     def invoke(self, length_expression='2 mm', angle_expression='90 deg'):
