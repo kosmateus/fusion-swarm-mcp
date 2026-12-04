@@ -30,6 +30,23 @@ if _CAD_TYPE_CHECKING:
 
         def point(self, coordinates: object) -> 'adsk.core.Point3D': ...
 
+    class CadQueryLengthContext(Protocol):
+        def length(self, expression: object) -> float: ...
+
+    class CadQueryAngleContext(Protocol):
+        def angle(self, expression: object) -> float: ...
+
+    class CadQueryPointContext(Protocol):
+        def point(self, coordinates: object) -> 'adsk.core.Point3D': ...
+
+    class CadQueryToleranceContext(Protocol):
+        def length(self, expression: object) -> float: ...
+
+        def angle(self, expression: object) -> float: ...
+
+    class CadQueryAdjacencyContext(CadQueryToleranceContext, Protocol):
+        def resolve(self, ref: object, kind: 'str | None' = None) -> 'CadEntity': ...
+
 
 _COMPONENT_GROUP_FIELDS = (
     'kind', 'geometry', 'component', 'occurrence', 'body',
@@ -176,21 +193,21 @@ def _component_filter_values(filters: "Mapping[str, object]", validators: "Seque
     return {key: validate(filters[key]) for key, validate in validators}
 
 
-def _component_linear_tolerance(ctx: "CadContext", filters: "JsonObject") -> float:
+def _component_linear_tolerance(ctx: "CadQueryLengthContext", filters: "JsonObject") -> float:
     tolerance = ctx.length(filters.get('tolerance', '0.001 mm'))
     if tolerance < 0:
         raise ValueError('Tolerances must be nonnegative; angleTolerance must be at most 90 deg')
     return tolerance
 
 
-def _component_angular_tolerance(ctx: "CadContext", filters: "JsonObject") -> float:
+def _component_angular_tolerance(ctx: "CadQueryAngleContext", filters: "JsonObject") -> float:
     angle_tolerance = ctx.angle(filters.get('angleTolerance', '0.01 deg'))
     if not 0 <= angle_tolerance <= 1.5707963267948966:
         raise ValueError('Tolerances must be nonnegative; angleTolerance must be at most 90 deg')
     return angle_tolerance
 
 
-def _component_tolerance_values(ctx: "CadContext", filters: "JsonObject") -> tuple[float, float]:
+def _component_tolerance_values(ctx: "CadQueryToleranceContext", filters: "JsonObject") -> tuple[float, float]:
     tolerance = ctx.length(filters.get('tolerance', '0.001 mm'))
     angle_tolerance = ctx.angle(filters.get('angleTolerance', '0.01 deg'))
     if tolerance < 0 or not 0 <= angle_tolerance <= 1.5707963267948966:
@@ -198,7 +215,7 @@ def _component_tolerance_values(ctx: "CadContext", filters: "JsonObject") -> tup
     return tolerance, angle_tolerance
 
 
-def _component_nonnegative_interval(ctx: "CadContext", value: object, label: str) -> tuple[int | float | None, int | float | None]:
+def _component_nonnegative_interval(ctx: "CadQueryLengthContext", value: object, label: str) -> tuple[int | float | None, int | float | None]:
     def scalar(item: object) -> float:
         number = ctx.length(item)
         if number < 0:
@@ -207,15 +224,15 @@ def _component_nonnegative_interval(ctx: "CadContext", value: object, label: str
     return _entity_interval_limits(value, label, scalar)
 
 
-def _component_signed_interval(ctx: "CadContext", value: object, label: str) -> tuple[int | float | None, int | float | None]:
+def _component_signed_interval(ctx: "CadQueryLengthContext", value: object, label: str) -> tuple[int | float | None, int | float | None]:
     return _entity_interval_limits(value, label, ctx.length)
 
 
-def _component_position_filter(ctx: "CadContext", value: object) -> list[float]:
+def _component_position_filter(ctx: "CadQueryPointContext", value: object) -> list[float]:
     return _cad_xyz(ctx.point(value))
 
 
-def _component_bbox_filter(ctx: "CadContext", value: object) -> dict[str, object]:
+def _component_bbox_filter(ctx: "CadQueryPointContext", value: object) -> dict[str, object]:
     box = _entity_json_object(_cad_cast("JsonValue", value), 'bbox')
     _entity_fields(box, ('min', 'max'), ('mode',))
     mode = box.get('mode', 'inside')
@@ -231,7 +248,7 @@ def _component_bbox_filter(ctx: "CadContext", value: object) -> dict[str, object
     return result
 
 
-def _component_level_filter(ctx: "CadContext", value: object) -> dict[str, object]:
+def _component_level_filter(ctx: "CadQueryLengthContext", value: object) -> dict[str, object]:
     level = _entity_json_object(_cad_cast("JsonValue", value), 'level')
     _entity_fields(level, ('axis', 'value'), ('at',))
     axis = level['axis']
@@ -263,7 +280,7 @@ def _component_reason(_entity: "adsk.core.Base", reason: str) -> list[str]:
     return [reason]
 
 
-def _component_adjacency_filter(ctx: "CadContext", value: object, pre_validators: "Sequence[tuple[str, Callable[[object], object]]]", post_validators: "Sequence[tuple[str, Callable[[object], object]]]", count_interval: "Callable[[object, str], tuple[int | None, int | None]]") -> dict[str, object]:
+def _component_adjacency_filter(ctx: "CadQueryAdjacencyContext", value: object, pre_validators: "Sequence[tuple[str, Callable[[object], object]]]", post_validators: "Sequence[tuple[str, Callable[[object], object]]]", count_interval: "Callable[[object, str], tuple[int | None, int | None]]") -> dict[str, object]:
     adjacency = _entity_json_object(_cad_cast("JsonValue", value), 'adjacency')
     _entity_fields(adjacency, ('kind',), ('filters', 'expect', 'refs'))
     kind = adjacency['kind']
@@ -287,7 +304,7 @@ def _component_adjacency_filter(ctx: "CadContext", value: object, pre_validators
     return {'kind': kind, 'filters': normalized_filters, 'expect': expected}
 
 
-def _component_adjacency_filter_without_refs(ctx: "CadContext", value: object, pre_validators: "Sequence[tuple[str, Callable[[object], object]]]", post_validators: "Sequence[tuple[str, Callable[[object], object]]]", count_interval: "Callable[[object, str], tuple[int | None, int | None]]") -> dict[str, object]:
+def _component_adjacency_filter_without_refs(ctx: "CadQueryToleranceContext", value: object, pre_validators: "Sequence[tuple[str, Callable[[object], object]]]", post_validators: "Sequence[tuple[str, Callable[[object], object]]]", count_interval: "Callable[[object, str], tuple[int | None, int | None]]") -> dict[str, object]:
     adjacency = _entity_json_object(_cad_cast("JsonValue", value), 'adjacency')
     _entity_fields(adjacency, ('kind',), ('filters', 'expect'))
     kind = adjacency['kind']

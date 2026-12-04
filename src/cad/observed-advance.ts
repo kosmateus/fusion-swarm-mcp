@@ -26,6 +26,8 @@ export interface CadObservedStep {
   readonly prepared: {
     readonly request: ExecuteRequest;
     readonly sourceHash: string;
+    /** Host-only typing context; never added to the public wire request. */
+    readonly typeCheckPrelude?: string;
   };
 }
 
@@ -92,6 +94,9 @@ export const cadObservedChildRequestId = (
   `cad-observed:${createHash("sha256")
     .update(canonical([root.clientId, root.requestId, index]))
     .digest("hex")}`;
+
+export const cadObservedAdmissionContextKey = (requestId: string): string =>
+  `admission-context/${requestId}`;
 
 const checkJob = (
   job: JobView,
@@ -166,6 +171,9 @@ export const advanceObservedCad = async (
           prepared: {
             request: planned.prepared.request,
             sourceHash: planned.prepared.sourceHash,
+            ...(planned.prepared.typeCheckPrelude === undefined
+              ? {}
+              : { typeCheckPrelude: planned.prepared.typeCheckPrelude }),
           },
         })
       ) as CadObservedStep
@@ -178,20 +186,58 @@ export const advanceObservedCad = async (
       prepared.request.requestId !== childId ||
       !same(prepared.request.document, root.input.document) ||
       createHash("sha256").update(prepared.request.code).digest("hex") !==
-        prepared.sourceHash
+        prepared.sourceHash ||
+      (prepared.typeCheckPrelude !== undefined &&
+        (typeof prepared.typeCheckPrelude !== "string" ||
+          !prepared.typeCheckPrelude.trim()))
     )
       conflict(
-        "Planner changed the child request identity, exact target or source hash."
+        "Planner changed the child identity, target, source hash or typing context."
       );
     const intent: JsonValue = canonical({
       kind: step.kind,
       request: prepared.request,
       sourceHash: prepared.sourceHash,
+      ...(prepared.typeCheckPrelude === undefined
+        ? {}
+        : { typeCheckPrelude: prepared.typeCheckPrelude }),
     });
     const key = `${prefix}/${index}`;
     const stored = await journal.read(`${key}/intent`);
     if (stored !== undefined && stored !== intent)
       conflict("The bound planner emitted a different child.");
+    if (prepared.typeCheckPrelude !== undefined) {
+      const admissionContext: JsonValue = canonical({
+        version: 1,
+        buildId: root.buildId,
+        clientId: root.clientId,
+        rootRequestId: root.requestId,
+        index,
+        requestId: childId,
+        kind: step.kind,
+        inputHash: createHash("sha256")
+          .update(JSON.stringify(prepared.request))
+          .digest("hex"),
+        sourceHash: prepared.sourceHash,
+        contextHash: createHash("sha256")
+          .update(prepared.typeCheckPrelude)
+          .digest("hex"),
+        typeCheckPrelude: prepared.typeCheckPrelude,
+      });
+      const contextKey = cadObservedAdmissionContextKey(childId);
+      const existingContext = await journal.read(contextKey);
+      if (existingContext === undefined) {
+        if (
+          !(await journal.create(contextKey, admissionContext)) &&
+          (await journal.read(contextKey)) !== admissionContext
+        )
+          conflict(
+            "Observed child typing context already has another binding."
+          );
+      } else if (existingContext !== admissionContext) {
+        conflict("Observed child typing context already has another binding.");
+      }
+    }
     if (
       stored === undefined &&
       (await journal.create(`${key}/intent`, intent))
