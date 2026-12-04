@@ -45,6 +45,10 @@ test("boundary checker rejects forbidden imports and re-exports", () => {
   assert.doesNotMatch(output, /Madge could not resolve/);
   assert.match(output, /contracts\/ports\.ts \(contracts\) reaches native/);
   assert.match(output, /contracts\/type-port\.ts \(contracts\) reaches native/);
+  assert.match(
+    output,
+    /broker\/contracts\/executor\.ts \(contracts\) reaches native\/adapter\.ts \(adapter:native\)/
+  );
   assert.match(output, /broker\/engine\.ts \(core\) reaches persistence/);
   assert.match(output, /broker\/engine\.ts \(core\) reaches native/);
   assert.match(output, /mcp\/dispatcher\.ts \(adapter\) reaches broker/);

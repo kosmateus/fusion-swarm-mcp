@@ -58,6 +58,21 @@ export interface RecoveryRequest {
   readonly hashes: BrokerHashes;
 }
 
+/** Fixed internal dispatch; it carries no source, target or caller-selected scope. */
+export interface ApplicationDocumentsDiscoveryInvocation {
+  readonly jobId: string;
+  readonly clientId: string;
+  readonly requestId: string;
+  readonly brokerInstanceId: string;
+  readonly attemptId: string;
+}
+
+export interface ApplicationDocumentsDiscoveryExecutor {
+  execute(
+    input: ApplicationDocumentsDiscoveryInvocation
+  ): Promise<ExecutionOutcome>;
+}
+
 export type Reconciliation =
   | {
       readonly kind: "verified-not-dispatched";

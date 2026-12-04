@@ -1,5 +1,13 @@
-import { decodeExecuteRequest, decodeOperationRequest } from "../contracts";
-import type { ExecuteRequest, OperationRequest } from "../contracts";
+import {
+  decodeApplicationDocumentsDiscoveryInput,
+  decodeExecuteRequest,
+  decodeOperationRequest,
+} from "../contracts";
+import type {
+  ApplicationDocumentsDiscoveryInput,
+  ExecuteRequest,
+  OperationRequest,
+} from "../contracts";
 
 export type BrokerIpcRequest =
   | {
@@ -13,6 +21,12 @@ export type BrokerIpcRequest =
       readonly method: "submit";
       readonly clientId: string;
       readonly input: ExecuteRequest;
+    }
+  | {
+      readonly version: 1;
+      readonly method: "discover-open-documents";
+      readonly clientId: string;
+      readonly input: ApplicationDocumentsDiscoveryInput;
     }
   | {
       readonly version: 1;
@@ -84,6 +98,18 @@ export const decodeBrokerIpcRequest = (input: unknown): BrokerIpcRequest => {
           method: "submit",
           clientId: value["clientId"],
           input: decodeExecuteRequest(value["input"]),
+        });
+      } catch {
+        return fail();
+      }
+    case "discover-open-documents":
+      if (!text(value["clientId"]) || !("input" in value)) return fail();
+      try {
+        return Object.freeze({
+          version: 1,
+          method: "discover-open-documents",
+          clientId: value["clientId"],
+          input: decodeApplicationDocumentsDiscoveryInput(value["input"]),
         });
       } catch {
         return fail();

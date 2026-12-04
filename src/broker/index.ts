@@ -2,6 +2,8 @@ export { createBroker } from "./engine";
 export type { BrokerEngine, BrokerInternalPort, BrokerOptions } from "./engine";
 export type { BrokerEvidenceStore, SnapshotStorePort } from "./persistence";
 export type {
+  ApplicationDocumentsDiscoveryExecutor,
+  ApplicationDocumentsDiscoveryInvocation,
   BrokerHashes,
   DispatchRequest,
   ExecutionOutcome,

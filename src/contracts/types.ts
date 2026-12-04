@@ -51,6 +51,30 @@ export interface CoordinatorPort {
   execute(request: CoordinatorRequest): Promise<JsonValue>;
 }
 
+export interface ApplicationDocumentsDiscoveryInput {
+  readonly requestId: string;
+}
+
+export interface DiscoveredApplicationDocument {
+  readonly name: string;
+  readonly creationId: string;
+  readonly fileId?: string;
+  readonly version?: number;
+}
+
+export interface ApplicationDocumentsDiscoveryResult {
+  readonly requestId: string;
+  readonly documents: readonly DiscoveredApplicationDocument[];
+}
+
+/** Fixed, host-mediated read-only command; callers cannot supply CAD source or scope. */
+export interface ApplicationDocumentsDiscoveryPort {
+  discoverOpenDocuments(
+    clientId: string,
+    requestId: string
+  ): Promise<ApplicationDocumentsDiscoveryResult>;
+}
+
 export type JobState =
   | "preparing"
   | "queued"
