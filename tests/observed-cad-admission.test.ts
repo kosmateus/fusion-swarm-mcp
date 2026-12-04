@@ -36,8 +36,10 @@ import { preparePinnedPython } from "../src/runtime/python";
 const hash = (value: string): string =>
   createHash("sha256").update(value).digest("hex");
 const python =
+  process.env["REFERENCE_TEST_PYTHON"] ??
+  process.env["FMCAD_REFERENCE_PYTHON"] ??
   process.env["FMCAD_PYTHON"] ??
-  "/tmp/opencode/reference-python-20261203/bin/python";
+  "python3";
 const entityStatsFixture = path.resolve(
   "tests/fixtures/cad-entity-stats-observed-fake-sdk.py"
 );
@@ -405,17 +407,34 @@ class FakeBroker implements BrokerPort {
     string,
     { readonly clientId: string; readonly job: JobView }
   >();
+  readonly admissionContexts = new Map<string, string | undefined>();
+  readonly admissionErrors: string[] = [];
   loseNextSubmitReply = false;
 
   constructor(
-    private readonly admit: (request: ExecuteRequest) => Promise<void>
+    private readonly admit: (
+      request: ExecuteRequest
+    ) => Promise<string | undefined>
   ) {}
 
   private key = (clientId: string, requestId: string): string =>
     JSON.stringify([clientId, requestId]);
 
   async submit(clientId: string, request: ExecuteRequest): Promise<JobView> {
-    await this.admit(request);
+    try {
+      this.admissionContexts.set(request.requestId, await this.admit(request));
+    } catch (error) {
+      this.admissionErrors.push(
+        error instanceof Error
+          ? JSON.stringify({
+              message: error.message,
+              pythonCheck: (error as Error & { pythonCheck?: unknown })
+                .pythonCheck,
+            })
+          : String(error)
+      );
+      throw error;
+    }
     this.requests.push({ clientId, request });
     const key = this.key(clientId, request.requestId);
     if (this.jobs.has(key))
@@ -501,12 +520,17 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
     typingRoot: path.join(process.cwd(), "runtime/python/typing"),
     pythonExecutable: process.env["FMCAD_PYTHON"] ?? "python3",
   });
-  let observed: ObservedAdmission;
+  const nativeCodeByRequestId = new Map<string, string>();
+  let observed: ObservedAdmission | undefined;
+  const currentObserved = (): ObservedAdmission => {
+    if (!observed) throw new Error("Observed admission is not initialized");
+    return observed;
+  };
   const broker = new FakeBroker(async (request) => {
     admissionOrder.push("decodeExecuteRequest");
     const decoded = decodeExecuteRequest(request);
     admissionOrder.push("resolveAdmissionContext");
-    const context = await observed.resolveAdmissionContext({
+    const context = await currentObserved().resolveAdmissionContext({
       jobId: "observed-cad-admission-native-test",
       request: decoded,
       hashes: {
@@ -524,6 +548,7 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
       [],
       context?.typeCheckPrelude
     );
+    nativeCodeByRequestId.set(decoded.requestId, wrapper.code);
     const certificate = await admission.check(
       admission.prepare(wrapper.admissionCode)
     );
@@ -531,6 +556,7 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
     nativePayloads.push(wrapper);
     nativeAdmissionStatuses.push(certificate.report.status);
     privateTypeCheckPreludes.push(context?.typeCheckPrelude);
+    return context?.typeCheckPrelude;
   });
   const createObserved = () =>
     createObservedCadAdmission({
@@ -547,13 +573,23 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
   const server = await listenBrokerIpc(
     endpoint,
     async (message) => {
+      if (!observed) throw new Error("Observed admission is not initialized");
       switch (message.method) {
         case "cad-submit":
-          return observed.submitOperation(message.clientId, message.input);
+          return currentObserved().submitOperation(
+            message.clientId,
+            message.input
+          );
         case "get":
-          return observed.get(message.clientId, message.input.requestId);
+          return currentObserved().get(
+            message.clientId,
+            message.input.requestId
+          );
         case "cancel":
-          return observed.cancel(message.clientId, message.input.requestId);
+          return currentObserved().cancel(
+            message.clientId,
+            message.input.requestId
+          );
         case "submit":
           return assert.fail("Source-free client attempted raw submit");
         case "discover-open-documents":
@@ -573,6 +609,7 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
       captureRequestFrame: (frame) => publicFrames.push(frame.toString("utf8")),
     }),
     directory,
+    nativeCodeByRequestId,
     publicFrames,
     nativePayloads,
     nativeAdmissionStatuses,
@@ -591,6 +628,16 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
 
 const rootRequestId = (clientId: string, input = operation): string =>
   hostOperationRequestId(clientId, input.requestId);
+
+const hostOnlyTyping =
+  /\b(?:TYPE_CHECKING|Protocol|TypeAlias|TypeVar|Generic|TypedDict)\b|^[ \t]*class (?:_CadPinDocument(?:References)?|_CadPinFileDataFile|_CadPinVersionDataFile|_CadPinDocumentT|_CadPinApplicationT|_CadPinDocuments|_CadPinApplication|_CadPinFileIdDocument|_CadPinVersionDocument|_CadDataFile|_CadProducts|_CadDocument|_CadDocuments|_CadApplication|_CadItem(?:Co|Collection)?|_EntityQuantity|CadContext(?:Scope|Root|Design|Proxy|Entities|ProfileSelection|PhysicalName|ProxyName|Name|Token|Profile|Runtime)Interface)\b/m;
+
+const assertNoShippedHostTyping = (
+  source: string,
+  layer: "Caller" | "Native" | "public IPC frame"
+): void => {
+  assert.doesNotMatch(source, hostOnlyTyping, `${layer} code`);
+};
 
 test("typed IPC advances host-owned observations and reuses the durable public root", async () => {
   const f = await fixture();
@@ -715,7 +762,23 @@ test("public entity.stats submit/get/cancel advances only its registered CAD met
     });
     assert.ok(submitted && "result" in submitted);
     assert.equal(f.broker.requests.length, 1);
+    assert.equal(f.publicFrames.length, 1);
+    assert.doesNotMatch(
+      f.publicFrames[0]!,
+      /typeCheckPrelude|CadContextInterface|Protocol/
+    );
     const queryRequest = f.broker.requests[0]!.request;
+    const assertNoLeakedPrivatePrelude = (
+      request: ExecuteRequest
+    ): string | undefined => {
+      assert.equal(f.broker.admissionContexts.has(request.requestId), true);
+      const prelude = f.broker.admissionContexts.get(request.requestId);
+      if (prelude !== undefined)
+        assert.equal(request.code.includes(prelude), false);
+      assert.equal(Object.hasOwn(request, "typeCheckPrelude"), false);
+      return prelude;
+    };
+    assertNoLeakedPrivatePrelude(queryRequest);
     assert.equal(
       queryRequest.requestId,
       cadObservedChildRequestId({ clientId, requestId: rootId }, 0)
@@ -740,9 +803,16 @@ test("public entity.stats submit/get/cancel advances only its registered CAD met
       method: "tools/call",
       params: { name: "get_request", arguments: { requestId: rootId } },
     });
-    assert.ok(continued && "result" in continued);
+    assert.ok(
+      continued && "result" in continued,
+      JSON.stringify({
+        continued,
+        admissionErrors: f.broker.admissionErrors,
+      })
+    );
     assert.equal(f.broker.requests.length, 2);
     const geometryRequest = f.broker.requests[1]!.request;
+    assertNoLeakedPrivatePrelude(geometryRequest);
     assert.equal(
       geometryRequest.requestId,
       cadObservedChildRequestId({ clientId, requestId: rootId }, 1)
@@ -768,9 +838,17 @@ test("public entity.stats submit/get/cancel advances only its registered CAD met
       method: "tools/call",
       params: { name: "get_request", arguments: { requestId: rootId } },
     });
-    assert.ok(finalQueued && "result" in finalQueued);
+    assert.ok(
+      finalQueued && "result" in finalQueued,
+      JSON.stringify({
+        finalQueued,
+        admissionErrors: f.broker.admissionErrors,
+        requestIds: f.broker.requests.map(({ request }) => request.requestId),
+      })
+    );
     assert.equal(f.broker.requests.length, 3);
     const finalRequest = f.broker.requests[2]!.request;
+    assert.ok(assertNoLeakedPrivatePrelude(finalRequest));
     assert.equal(
       finalRequest.requestId,
       cadObservedChildRequestId({ clientId, requestId: rootId }, 2)
@@ -791,6 +869,14 @@ test("public entity.stats submit/get/cancel advances only its registered CAD met
     assert.ok(finished && "result" in finished);
     assert.equal(f.broker.requests.length, 3);
     assert.equal((await f.client.get(clientId, rootId)).state, "succeeded");
+    for (const { request } of f.broker.requests.slice(0, 3)) {
+      assertNoShippedHostTyping(request.code, "Caller");
+      const nativeCode = f.nativeCodeByRequestId.get(request.requestId);
+      assert.ok(nativeCode);
+      assertNoShippedHostTyping(nativeCode, "Native");
+    }
+    for (const frame of f.publicFrames)
+      assertNoShippedHostTyping(frame, "public IPC frame");
 
     const cancelInput = { ...input, requestId: "entity-stats-cancel" };
     const cancelRootId = rootRequestId(clientId, cancelInput);
