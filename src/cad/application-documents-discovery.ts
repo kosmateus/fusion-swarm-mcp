@@ -89,8 +89,10 @@ export const prepareApplicationDocumentsDiscovery = (
 ) => {
   const sourceHash = digest(template);
   const code = template
-    .replace(JSON.stringify(requestMarker), JSON.stringify(input.requestId))
-    .replace(JSON.stringify(sourceMarker), JSON.stringify(sourceHash));
+    .replace(JSON.stringify(sourceMarker), JSON.stringify(sourceHash))
+    .replace(JSON.stringify(requestMarker), () =>
+      JSON.stringify(input.requestId)
+    );
   return Object.freeze({
     code,
     sourceHash,

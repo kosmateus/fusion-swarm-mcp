@@ -7,6 +7,69 @@ import {
 import { prepareApplicationDocumentsDiscovery } from "../src/cad/application-documents-discovery";
 import { createHash } from "node:crypto";
 import { decodeNativeApplicationDocuments } from "../src/runtime/execution-result";
+import { spawnSync } from "node:child_process";
+
+for (const requestId of [
+  "__FMCAD_DISCOVERY_REQUEST_ID__",
+  "__FMCAD_DISCOVERY_SOURCE_HASH__",
+  "$$",
+  "$&",
+  "$`",
+  "$'",
+  'quoted "name" and \\path',
+  "line\nbreak\ttab",
+  "Zażółć 😀",
+]) {
+  test(`application discovery preserves literal request ID ${JSON.stringify(requestId)}`, () => {
+    const prepared = prepareApplicationDocumentsDiscovery(
+      decodeApplicationDocumentsDiscoveryInput({ requestId })
+    );
+    // Parse the actual generated Python; do not execute imports or SDK calls.
+    const parsed = spawnSync(
+      "python3",
+      [
+        "-I",
+        "-S",
+        "-B",
+        "-c",
+        [
+          "import ast, json, sys",
+          "tree = ast.parse(sys.stdin.read())",
+          "values = {node.targets[0].id: ast.literal_eval(node.value)",
+          "          for node in tree.body if isinstance(node, ast.Assign)",
+          "          and isinstance(node.targets[0], ast.Name)",
+          "          and node.targets[0].id in ('_discovery_request_id', '_discovery_source_hash')}",
+          "print(json.dumps(values))",
+        ].join("\n"),
+      ],
+      { input: prepared.code, encoding: "utf8" }
+    );
+    assert.equal(parsed.status, 0, parsed.stderr);
+    assert.deepEqual(JSON.parse(parsed.stdout), {
+      _discovery_request_id: requestId,
+      _discovery_source_hash: prepared.sourceHash,
+    });
+    assert.equal(
+      prepared.wireHash,
+      createHash("sha256").update(prepared.code, "utf8").digest("hex")
+    );
+  });
+}
+
+test("literal-renderer changes preserve ordinary discovery wire bytes", () => {
+  // Frozen baseline from ce20c3d/44d8046 and the original actual RPC capture.
+  const prepared = prepareApplicationDocumentsDiscovery({
+    requestId: "application-documents-live-capture-20261203",
+  });
+  assert.equal(
+    prepared.sourceHash,
+    "f9bf0ff4df847e13261e2d75768f81333df011c4503e62b03a10b124231198cb"
+  );
+  assert.equal(
+    prepared.wireHash,
+    "1ff28c0caf49ba2758b4e120740acd3531acfd2b7a2b997936226ed98c556821"
+  );
+});
 
 test("application document discovery accepts only a fixed request ID", () => {
   const request = decodeApplicationDocumentsDiscoveryInput({
