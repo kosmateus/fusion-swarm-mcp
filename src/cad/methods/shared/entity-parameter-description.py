@@ -45,7 +45,6 @@ def _cad_entity_parameter_description(
     value_type = snapshot['valueType']
     value_units = snapshot['valueUnits']
     comment = snapshot['comment']
-    metadata = snapshot['metadata']
     if not isinstance(snapshot_name, str) or snapshot_name != name:
         raise ValueError('Parameter description identity changed')
     if not isinstance(expression, str) or not isinstance(unit, str) or not isinstance(comment, str):
