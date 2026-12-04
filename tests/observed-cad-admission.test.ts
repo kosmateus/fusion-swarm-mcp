@@ -405,17 +405,34 @@ class FakeBroker implements BrokerPort {
     string,
     { readonly clientId: string; readonly job: JobView }
   >();
+  readonly admissionContexts = new Map<string, string | undefined>();
+  readonly admissionErrors: string[] = [];
   loseNextSubmitReply = false;
 
   constructor(
-    private readonly admit: (request: ExecuteRequest) => Promise<void>
+    private readonly admit: (
+      request: ExecuteRequest
+    ) => Promise<string | undefined>
   ) {}
 
   private key = (clientId: string, requestId: string): string =>
     JSON.stringify([clientId, requestId]);
 
   async submit(clientId: string, request: ExecuteRequest): Promise<JobView> {
-    await this.admit(request);
+    try {
+      this.admissionContexts.set(request.requestId, await this.admit(request));
+    } catch (error) {
+      this.admissionErrors.push(
+        error instanceof Error
+          ? JSON.stringify({
+              message: error.message,
+              pythonCheck: (error as Error & { pythonCheck?: unknown })
+                .pythonCheck,
+            })
+          : String(error)
+      );
+      throw error;
+    }
     this.requests.push({ clientId, request });
     const key = this.key(clientId, request.requestId);
     if (this.jobs.has(key))
@@ -540,6 +557,7 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
     nativePayloads.push(wrapper);
     nativeAdmissionStatuses.push(certificate.report.status);
     privateTypeCheckPreludes.push(context?.typeCheckPrelude);
+    return context?.typeCheckPrelude;
   });
   const createObserved = () =>
     createObservedCadAdmission({
@@ -556,6 +574,7 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
   const server = await listenBrokerIpc(
     endpoint,
     async (message) => {
+      if (!observed) throw new Error("Observed admission is not initialized");
       switch (message.method) {
         case "cad-submit":
           return currentObserved().submitOperation(
@@ -734,7 +753,23 @@ test("public entity.stats submit/get/cancel advances only its registered CAD met
     });
     assert.ok(submitted && "result" in submitted);
     assert.equal(f.broker.requests.length, 1);
+    assert.equal(f.publicFrames.length, 1);
+    assert.doesNotMatch(
+      f.publicFrames[0]!,
+      /typeCheckPrelude|CadContextInterface|Protocol/
+    );
     const queryRequest = f.broker.requests[0]!.request;
+    const assertNoLeakedPrivatePrelude = (
+      request: ExecuteRequest
+    ): string | undefined => {
+      assert.equal(f.broker.admissionContexts.has(request.requestId), true);
+      const prelude = f.broker.admissionContexts.get(request.requestId);
+      if (prelude !== undefined)
+        assert.equal(request.code.includes(prelude), false);
+      assert.equal(Object.hasOwn(request, "typeCheckPrelude"), false);
+      return prelude;
+    };
+    assertNoLeakedPrivatePrelude(queryRequest);
     assert.equal(
       queryRequest.requestId,
       cadObservedChildRequestId({ clientId, requestId: rootId }, 0)
@@ -759,9 +794,16 @@ test("public entity.stats submit/get/cancel advances only its registered CAD met
       method: "tools/call",
       params: { name: "get_request", arguments: { requestId: rootId } },
     });
-    assert.ok(continued && "result" in continued);
+    assert.ok(
+      continued && "result" in continued,
+      JSON.stringify({
+        continued,
+        admissionErrors: f.broker.admissionErrors,
+      })
+    );
     assert.equal(f.broker.requests.length, 2);
     const geometryRequest = f.broker.requests[1]!.request;
+    assertNoLeakedPrivatePrelude(geometryRequest);
     assert.equal(
       geometryRequest.requestId,
       cadObservedChildRequestId({ clientId, requestId: rootId }, 1)
@@ -790,6 +832,7 @@ test("public entity.stats submit/get/cancel advances only its registered CAD met
     assert.ok(finalQueued && "result" in finalQueued);
     assert.equal(f.broker.requests.length, 3);
     const finalRequest = f.broker.requests[2]!.request;
+    assert.ok(assertNoLeakedPrivatePrelude(finalRequest));
     assert.equal(
       finalRequest.requestId,
       cadObservedChildRequestId({ clientId, requestId: rootId }, 2)
