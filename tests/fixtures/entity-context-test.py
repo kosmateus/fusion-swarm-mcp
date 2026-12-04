@@ -83,6 +83,89 @@ class ReferenceTests(unittest.TestCase):
         self.assertIs(self.ctx.resolve('root'), self.root)
         self.assertEqual(self.ctx.ref(self.root), {'kind': 'component', 'name': 'root'})
 
+    def test_body_serializer_preserves_owner_and_occurrence_identity(self):
+        body = self.body('Scoped', self.child, token='body-token')
+        occurrence = Entity(
+            'Occurrence', 'Part', token='occurrence-token')
+        occurrence.component = self.child
+        occurrence.fullPathName = 'Assembly:1+Part:1'
+        body.assemblyContext = occurrence
+
+        body_reference = namespace['_cad_basic_reference_ref_body'](
+            self.ctx, body)
+        self.assertEqual(
+            body_reference,
+            {
+                'token': 'body-token',
+                'kind': 'body',
+                'name': 'Scoped',
+                'component': {
+                    'token': 'Part',
+                    'kind': 'component',
+                    'name': 'Part',
+                },
+                'occurrence': {
+                    'token': 'occurrence-token',
+                    'kind': 'occurrence',
+                    'name': 'Part',
+                    'component': {
+                        'token': 'Part',
+                        'kind': 'component',
+                        'name': 'Part',
+                    },
+                    'path': 'Assembly:1+Part:1',
+                },
+            })
+        self.assertEqual(body_reference, self.ctx.ref(body))
+        self.assertEqual(
+            namespace['_cad_basic_reference_ref_body'](self.ctx, self.root),
+            {'kind': 'component', 'name': 'root'})
+
+    def test_body_token_helpers_preserve_scope_path_and_proxy_identity(self):
+        root_body = self.body('Shared', self.root, token='shared-token')
+        child_body = self.body('Shared', self.child, token='shared-token')
+        scoped = namespace['_cad_basic_reference_token_body_scope'](
+            [root_body, child_body], self.child)
+        self.assertEqual(scoped, [child_body])
+        self.assertIs(
+            namespace['_cad_unique'](scoped, 'Entity token'), child_body)
+        self.assertIs(
+            namespace['_cad_basic_reference_body_owner'](child_body),
+            self.child)
+        duplicate = self.body(
+            'Other Shared', self.child, token='shared-token')
+        self.assertEqual(
+            namespace['_cad_basic_reference_token_body_scope'](
+                [root_body, child_body, duplicate], self.child),
+            [child_body, duplicate])
+        with self.assertRaisesRegex(ValueError, 'found 2'):
+            namespace['_cad_unique'](
+                [child_body, duplicate], 'Entity token')
+
+        occurrence = Entity('Occurrence', 'Part', token='occurrence-token')
+        occurrence.fullPathName = 'Assembly:1+Part:1'
+        occurrence.nativeObject = child_body
+        self.root.allOccurrences = Collection([occurrence])
+        self.assertEqual(
+            namespace['_cad_basic_reference_token_path'](
+                self.ctx, {'path': occurrence.fullPathName},
+                [root_body, child_body]),
+            [occurrence])
+        self.assertEqual(
+            namespace['_cad_basic_reference_token_path'](
+                self.ctx, {'path': 'Assembly:1+Other:1'},
+                [root_body, child_body]),
+            [])
+
+        requested = Entity('Occurrence', 'Requested', token='requested-token')
+        native_proxy = Entity('BRepBody', 'Shared', self.child, token='shared-token')
+        child_body.createForAssemblyContext = lambda context: native_proxy
+        proxy = namespace['_cad_entity_proxy'](child_body, requested)
+        proxy.assemblyContext = requested
+        self.assertIs(proxy, native_proxy)
+        self.assertIs(
+            namespace['_cad_entity_proxy'](proxy, requested), proxy)
+
     def test_selected_basic_reference_handlers_fail_closed(self):
         def selected_resolver(context, ref, kind):
             if ref == 'root':
