@@ -345,6 +345,16 @@ test("private typing context remains bound when cancelling the persisted child a
       );
       assert.equal(cancelled.requestId, submitted.requestId);
       assert.equal(cancelled.state, "cancelled");
+      assert.equal(cancelled.result, undefined);
+      fixture.reopen();
+      assert.equal(
+        (await fixture.client.get(clientId, submitted.requestId)).state,
+        "cancelled"
+      );
+      assert.equal(
+        (await fixture.client.submitOperation(clientId, operation)).state,
+        "cancelled"
+      );
       assert.equal(fixture.broker.submitAttempts, 1);
       assert.equal(fixture.broker.sdkDispatches, 1);
       assert.equal(
