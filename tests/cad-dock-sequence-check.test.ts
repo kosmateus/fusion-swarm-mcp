@@ -277,7 +277,9 @@ test(
         "ref",
       ]);
       assert.deepEqual(classMethods(caller, "_CadQueryContext"), [
-        "_expression",
+        "_expression_text",
+        "_expression_require_explicit_units",
+        "_expression_dimensional",
         "length",
       ]);
       assert.doesNotMatch(
