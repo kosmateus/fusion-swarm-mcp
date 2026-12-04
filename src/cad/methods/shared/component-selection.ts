@@ -343,9 +343,9 @@ const componentTypingSources: readonly CadSourceReference[] = [
   },
   ...cadEntityContextTypingSources,
   {
-    id: `${sourceId("typing")}.CadContext`,
+    id: `${sourceId("typing")}._CadComponentSelectionContext`,
     filename,
-    symbol: "CadContext",
+    symbol: "_CadComponentSelectionContext",
     guard: "_CAD_TYPE_CHECKING",
     members: [
       "root",
@@ -694,7 +694,7 @@ const typingSourcesFor = (
         !queryContextTypeSymbols.has(symbol) || queryContextSymbols.has(symbol)
     )
     .map((reference) =>
-      reference.symbol === "CadContext"
+      reference.symbol === "_CadComponentSelectionContext"
         ? { ...reference, members: [...members] }
         : reference
     );

@@ -9,6 +9,8 @@ import {
   createCadObservedBuildFence,
   createCadObservedJointInspectPlanner,
 } from "../src/cad";
+import { cadComponentSelectionPlan } from "../src/cad/methods/shared/component-selection";
+import { cadReferenceQueryPlan } from "../src/cad/methods/shared/reference-query-plan";
 import {
   cadObservedChildRequestId,
   type CadObservedRoot,
@@ -323,4 +325,157 @@ test("joint.inspect resolves accepted aliases and nested query refs with raw-val
   assert.match(code, /_reference_query_filter_adjacency_reasons/);
   assert.equal(code.includes("_cad_joint_motion_read_slide"), false);
   await admission.check(admission.prepare(code));
+});
+
+test("joint.inspect prepares componentSelection query refs from canonical selector sources", async () => {
+  const componentQuery = {
+    kind: "component",
+    filters: { name: "Base" },
+    expect: 1,
+  };
+  const referencePlan = cadReferenceQueryPlan(componentQuery);
+  assert.deepEqual(
+    referencePlan.componentSelection,
+    cadComponentSelectionPlan(componentQuery)
+  );
+  const document: DocumentPin = {
+    name: "joint.inspect observed component query",
+    creationId: "joint-inspect-observed-component-query",
+  };
+  const root: CadObservedRoot = {
+    clientId: "joint-inspect-observed-test",
+    requestId: "component-query",
+    buildId: "joint-inspect-build",
+    input: {
+      operation: "joint.inspect",
+      document,
+      data: {
+        joint: {
+          token: "joint-revolute",
+          kind: "Joint",
+          component: { query: componentQuery },
+        },
+      },
+    },
+  };
+  const planner = createPlanner();
+
+  const step = planner.next(root, []);
+  assert.equal(step.kind, "observe");
+  assert.match(step.prepared.request.code, /_joint_inspect_query_joint_0/);
+  for (const required of [
+    "def _component_global_candidates(",
+    "def _component_filter_fields(",
+    "def _component_filter_values(",
+    "def _component_query_identity(",
+    "def _entity_resolve_reference_impl(",
+    "def _entity_name_filter(",
+  ]) {
+    assert.ok(step.prepared.request.code.includes(required), required);
+  }
+  for (const excluded of [
+    "def _entity_query(",
+    "def _entity_filters(",
+    "def _entity_candidates(",
+    "def _entity_reasons(",
+    "def _component_instance_candidates(",
+    "def _component_target_single_candidate(",
+    "def _component_matches(",
+    "def _entity_name_reasons(",
+  ]) {
+    assert.equal(
+      step.prepared.request.code.includes(excluded),
+      false,
+      excluded
+    );
+  }
+  await admission.check(admission.prepare(step.prepared.request.code));
+
+  const actual = runPrepared(oracle.cases[0]!, root, step, "observation");
+  assert.ok(actual && typeof actual === "object" && !Array.isArray(actual));
+  const stdout = (actual as Readonly<Record<string, JsonValue>>)["stdout"];
+  assert.equal(typeof stdout, "string");
+  assert.deepEqual(JSON.parse(stdout as string), {
+    document,
+    observation: { motionType: "RevoluteJointMotion" },
+  });
+
+  const spatialQuery = {
+    kind: "component",
+    filters: { position: ["0 cm", "0 cm", "0 cm"] },
+    expect: 1,
+  };
+  const spatialRoot: CadObservedRoot = {
+    ...root,
+    requestId: "component-query-position",
+    input: {
+      ...root.input,
+      data: {
+        joint: {
+          token: "joint-revolute",
+          kind: "Joint",
+          component: { query: spatialQuery },
+        },
+      },
+    },
+  };
+  const spatialStep = planner.next(spatialRoot, []);
+  assert.equal(spatialStep.kind, "observe");
+  assert.match(
+    spatialStep.prepared.request.code,
+    /def _component_position_filter\(/
+  );
+  assert.match(
+    spatialStep.prepared.request.code,
+    /def _component_position_reasons\(/
+  );
+  assert.doesNotMatch(
+    spatialStep.prepared.request.code,
+    /def _component_bbox_filter\(/
+  );
+  await admission.check(admission.prepare(spatialStep.prepared.request.code));
+
+  const surplusRoot: CadObservedRoot = {
+    ...root,
+    requestId: "component-query-surplus",
+    input: {
+      ...root.input,
+      data: {
+        joint: {
+          token: "joint-revolute",
+          kind: "Joint",
+          component: {
+            query: {
+              ...componentQuery,
+              filters: { name: "Base", surplus: true },
+            },
+          },
+        },
+      },
+    },
+  };
+  const surplusStep = planner.next(surplusRoot, []);
+  assert.equal(surplusStep.kind, "observe");
+  assert.match(
+    surplusStep.prepared.request.code,
+    /_component_filter_fields\(data\.get\('filters', \{\}\), \("name",\)\)/
+  );
+  const rejected = spawnSync(
+    process.env["FMCAD_PYTHON"] ??
+      process.env["REFERENCE_TEST_PYTHON"] ??
+      process.env["PYTHON"] ??
+      "python3",
+    ["-I", "-S", "-B", fixtureRunner],
+    {
+      encoding: "utf8",
+      input: JSON.stringify({
+        case: oracle.cases[0],
+        document,
+        code: surplusStep.prepared.request.code,
+        mode: "observation",
+      }),
+    }
+  );
+  assert.notEqual(rejected.status, 0);
+  assert.match(rejected.stderr, /Unsupported geometry filters: surplus/);
 });

@@ -105,6 +105,9 @@ class Design:
         self.parentDocument = document
         self.rootComponent = root
         self.entities = entities
+        self.allComponents = Collection(
+            [root, *(entity for entity in entities if isinstance(entity, Component))]
+        )
 
     def findEntityByToken(self, token):
         return [entity for entity in self.entities if entity.entityToken == token]

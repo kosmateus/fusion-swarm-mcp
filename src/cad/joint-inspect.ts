@@ -366,10 +366,6 @@ const queryPlanSources = (
     throw new Error("Joint.inspect query source plan is incomplete.");
   const code = plans
     .map((plan, index) => {
-      if (plan.componentSelection)
-        throw new Error(
-          "joint.inspect nested component queries are not yet source-qualified."
-        );
       const suffix = `joint_${index}`;
       const source = cadReferenceQueryResolverSource(plan);
       return source.replace(
@@ -411,11 +407,11 @@ const queryDispatchLines = (
     )
     .join(",\n");
   return [
-    "query_resolvers: dict[str, _CadJointInspectQueryResolver] = {",
+    'query_resolvers: dict[str, "_CadJointInspectQueryResolver"] = {',
     resolverByQuery,
     "}",
     "basic_resolve = ctx.resolve",
-    "def resolve_joint_reference(reference: object, kind: str | None = None) -> CadEntity:",
+    'def resolve_joint_reference(reference: object, kind: str | None = None) -> "CadEntity":',
     "    return _joint_inspect_resolve_query(",
     "        ctx, reference, kind, query_resolvers, basic_resolve,",
     "    )",

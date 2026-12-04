@@ -985,14 +985,248 @@ export const cadReferenceQueryFilterCallbacksSource = (
   return output.join("\n") + "\n";
 };
 
+const componentFilterValidator = (
+  step: CadComponentFilterStep
+): string | undefined => {
+  if (!step.validatorSymbol) return undefined;
+  switch (step.key) {
+    case "attributes":
+      return "lambda value: _entity_attribute_filters(_cad_cast('JsonValue', value))";
+    case "name":
+      return "_entity_name_filter";
+    case "geometry":
+      return `lambda value: _entity_geometry_filter(value, ${pythonTuple(step.geometryAllowed ?? [])})`;
+    case "radius":
+    case "length":
+      return `lambda value: _component_nonnegative_interval(ctx, value, ${pythonLiteral(step.key)})`;
+    case "axis":
+      return "_cad_direction";
+    case "position":
+      return "lambda value: _component_position_filter(ctx, value)";
+    case "bbox":
+      return "lambda value: _component_bbox_filter(ctx, value)";
+    case "level":
+      return "lambda value: _component_level_filter(ctx, value)";
+    case "adjacency": {
+      const nested = step.nested ?? [];
+      const pre = nested.filter(({ key }) =>
+        ["attributes", "name", "geometry"].includes(key)
+      );
+      const post = nested.filter(
+        ({ key }) =>
+          ![
+            "attributes",
+            "name",
+            "geometry",
+            "tolerance",
+            "angleTolerance",
+          ].includes(key)
+      );
+      if (!step.expectSymbol)
+        throw new Error(
+          "Component adjacency plan is missing its count helper."
+        );
+      return `lambda value: ${step.validatorSymbol}(ctx, value, ${componentValidatorList(pre)}, ${componentValidatorList(post)}, ${step.expectSymbol})`;
+    }
+    case "tolerance":
+    case "angleTolerance":
+      return undefined;
+  }
+  return undefined;
+};
+
+const componentValidatorList = (
+  steps: readonly CadComponentFilterStep[]
+): string => {
+  const validators = steps.flatMap((step) => {
+    const validator = componentFilterValidator(step);
+    return validator ? [`(${pythonLiteral(step.key)}, ${validator})`] : [];
+  });
+  return `[${validators.join(", ")}]`;
+};
+
+const componentFilterValuesSource = (
+  selection: CadComponentSelectionPlan
+): string => {
+  const pre = componentValidatorList(selection.preFilterSteps);
+  const post = componentValidatorList(selection.postFilterSteps);
+  const lines = [
+    'def _reference_query_filter_values_for_plan(ctx: "_CadComponentSelectionContext", data: "JsonObject") -> "JsonObject":',
+    `    filters = _component_filter_fields(data.get('filters', {}), ${pythonTuple(selection.filterKeys)})`,
+    "    normalized: dict[str, object] = {}",
+  ];
+  if (pre !== "[]")
+    lines.push(
+      `    normalized.update(_component_filter_values(filters, ${pre}))`
+    );
+  switch (selection.toleranceMode) {
+    case "linear":
+      lines.push(
+        "    normalized['tolerance'] = _component_linear_tolerance(ctx, filters)"
+      );
+      break;
+    case "angular":
+      lines.push(
+        "    normalized['angleTolerance'] = _component_angular_tolerance(ctx, filters)"
+      );
+      break;
+    case "both":
+      lines.push(
+        "    tolerance, angle_tolerance = _component_tolerance_values(ctx, filters)",
+        "    normalized['tolerance'] = tolerance",
+        "    normalized['angleTolerance'] = angle_tolerance"
+      );
+      break;
+  }
+  if (post !== "[]")
+    lines.push(
+      `    normalized.update(_component_filter_values(filters, ${post}))`
+    );
+  if (selection.roots.includes("_component_attribute_context_validate"))
+    lines.push("    _component_attribute_context_validate(normalized)");
+  lines.push("    return _cad_cast('JsonObject', normalized)");
+  return lines.join("\n") + "\n";
+};
+
+const componentFilterReason = (
+  step: CadComponentFilterStep
+): string | undefined => {
+  if (!step.predicateSymbol) return undefined;
+  const filter = `filters[${pythonLiteral(step.key)}]`;
+  switch (step.key) {
+    case "attributes":
+      return `_component_attribute_reasons(entity, _cad_cast("Sequence[_EntityAttributePredicate]", ${filter}))`;
+    case "name":
+      return `_entity_name_reasons(getattr(entity, 'name', None), _cad_cast("str", ${filter}))`;
+    case "geometry":
+    case "radius":
+    case "length":
+    case "axis":
+      return `_component_reason(entity, ${pythonLiteral(step.key)})`;
+    case "position":
+      return `_component_position_reasons(_cad_cast("Sequence[int | float]", ${filter}), bounds, _cad_cast(float, filters['tolerance']))`;
+    case "bbox":
+      return `_component_bbox_reasons(_cad_cast("Mapping[str, object]", ${filter}), bounds, _cad_cast(float, filters['tolerance']))`;
+    case "level":
+      return `_component_level_reasons(_cad_cast("Mapping[str, object]", ${filter}), bounds, _cad_cast(float, filters['tolerance']))`;
+    case "adjacency":
+      return `_component_adjacency_reasons(entity, _cad_cast("Mapping[str, object]", ${filter}))`;
+    case "tolerance":
+    case "angleTolerance":
+      return undefined;
+  }
+  return undefined;
+};
+
+const componentReferenceQuerySource = (
+  plan: CadReferenceQueryPlan,
+  selection: CadComponentSelectionPlan
+): string => {
+  const lines = [
+    cadReferenceQueryCandidateResolverSource(plan).trimEnd(),
+    componentFilterValuesSource(selection).trimEnd(),
+  ];
+  const predicates = selection.filterSteps
+    .map(componentFilterReason)
+    .filter((reason): reason is string => reason !== undefined);
+  const needsContext = [
+    "_component_bounds_in_root_frame",
+    "_component_bounds_in_target_frame",
+  ].includes(selection.boundsSymbol ?? "");
+  const needsFrameTarget =
+    selection.boundsSymbol === "_component_bounds_in_target_frame";
+  const reasonArguments = [
+    ...(needsContext ? ["ctx"] : []),
+    "entity",
+    "filters",
+    ...(needsFrameTarget ? ["frame_target"] : []),
+  ].join(", ");
+  if (predicates.length) {
+    const reasonParameters = [
+      ...(needsContext ? ['ctx: "_CadComponentSelectionContext"'] : []),
+      'entity: "adsk.core.Base"',
+      'filters: "JsonObject"',
+      ...(needsFrameTarget
+        ? [
+            'frame_target: "tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None, list[int | float]]"',
+          ]
+        : []),
+    ];
+    lines.push(
+      "",
+      `def _reference_query_reasons_for_plan(${reasonParameters.join(", ")}) -> list[str]:`,
+      "    reasons: list[str] = []"
+    );
+    if (selection.boundsSymbol) {
+      const boundsCall =
+        selection.boundsSymbol === "_component_bounds"
+          ? "_component_bounds(entity)"
+          : selection.boundsSymbol === "_component_bounds_in_root_frame"
+            ? "_component_bounds_in_root_frame(ctx, entity)"
+            : "_component_bounds_in_target_frame(ctx, entity, frame_target)";
+      lines.push(`    bounds = ${boundsCall}`);
+    }
+    for (const predicate of predicates)
+      lines.push(`    reasons.extend(${predicate})`);
+    lines.push("    return reasons");
+  }
+
+  lines.push(
+    "",
+    'def _reference_query_query_for_plan(ctx: "_CadComponentSelectionContext", data: "JsonObject") -> "tuple[list[adsk.core.Base], JsonRecord]":',
+    `    expected = _component_query_fields(data, ${selection.expectSymbol}, ${pythonLiteral(selection.defaultExpect)})`,
+    "    _component_query_identity(ctx)",
+    "    filters = _reference_query_filter_values_for_plan(ctx, data)"
+  );
+  if (plan.queryFields.includes("groupBy"))
+    lines.push("    _component_group_by_validate(data['groupBy'])");
+  if (selection.frameSymbol) {
+    lines.push("    frame = _component_query_frame(data)");
+    if (selection.frameTargetSymbol)
+      lines.push(
+        `    frame_target = ${selection.frameTargetSymbol}(ctx, frame)`
+      );
+  }
+  lines.push(
+    "    candidates = _reference_query_candidates_for_plan(ctx, data)"
+  );
+  if (selection.directNameMatch) {
+    lines.push(
+      "    matches = [entity for entity in candidates if getattr(entity, 'name', None) == filters['name']]"
+    );
+  } else if (predicates.length) {
+    lines.push(
+      "    matches = _component_matches(candidates, [",
+      `        lambda entity: _reference_query_reasons_for_plan(${reasonArguments})`,
+      "    ])"
+    );
+  } else {
+    lines.push("    matches = candidates");
+  }
+  lines.push(
+    `    passed = ${selection.expectSymbol === "_entity_count_interval_exact" ? "len(matches) == expected[0]" : "_entity_in(len(matches), expected)"}`,
+    "    _component_query_identity(ctx)",
+    "    result: JsonRecord = {",
+    "        'success': passed,",
+    "        'status': 'pass' if passed else 'fail',",
+    "        'count': len(matches),",
+    "        'candidateCount': len(candidates),",
+    "        'expect': {'min': expected[0], 'max': expected[1], 'passed': passed},",
+    "    }",
+    "    return matches, result",
+    "",
+    'def _reference_query_resolve_for_plan(ctx: object, ref: "JsonObject", kind: "str | None" = None) -> "adsk.core.Base":',
+    "    return _entity_resolve_reference_impl(ctx, ref, kind, _reference_query_query_for_plan)"
+  );
+  return lines.join("\n") + "\n";
+};
+
 export const cadReferenceQueryResolverSource = (
   plan: CadReferenceQueryPlan,
   includeReferenceResolver = true
 ): string => {
   if (plan.componentSelection)
-    throw new Error(
-      "Component query resolution is composed from cadComponentSelectionPlan."
-    );
+    return componentReferenceQuerySource(plan, plan.componentSelection);
   const lines = [
     cadReferenceQueryCandidateResolverSource(plan).trimEnd(),
     cadReferenceQueryFilterCallbacksSource(plan).trimEnd(),
@@ -1125,7 +1359,7 @@ export const cadReferenceQueryCandidateResolverSource = (
   plan: CadReferenceQueryPlan
 ): string => {
   const lines = [
-    `def _reference_query_candidates_for_plan(${plan.scopeSymbol === "_reference_query_scope_root" ? "ctx: object" : 'ctx: object, data: "JsonObject"'}) -> "list[adsk.core.Base]":`,
+    `def _reference_query_candidates_for_plan(${plan.componentSelection ? 'ctx: "_CadComponentSelectionContext"' : "ctx: object"}${plan.scopeSymbol === "_reference_query_scope_root" ? "" : ', data: "JsonObject"'}) -> "list[adsk.core.Base]":`,
   ];
   if (plan.componentSelection) {
     const selection = plan.componentSelection;
