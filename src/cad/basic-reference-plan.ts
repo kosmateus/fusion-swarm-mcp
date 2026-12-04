@@ -600,7 +600,10 @@ export const cadObservedBasicReferenceSourcePlan = (
     hasExplicitScope ||
     branches.some(
       (branch) =>
-        branch !== "root" && branch !== "invalid" && branch !== "kind-conflict"
+        branch !== "root" &&
+        branch !== "invalid" &&
+        branch !== "kind-conflict" &&
+        branch !== "final-kind"
     );
   const rootOnly =
     expectedKind === undefined &&

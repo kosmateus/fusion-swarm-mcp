@@ -126,6 +126,19 @@ const prepareUnqualified = (
   snapshot: CadAliasSnapshot = {}
 ) => prepareFor(reference, snapshot, undefined);
 
+test("typed root final-kind payload excludes unrelated scope parsing", () => {
+  const reference = { kind: "plane", name: "root" };
+  assert.deepEqual(planFor(reference, {}).branches, ["root", "final-kind"]);
+  const code = prepareUnqualified(reference).request.code;
+  assert.match(code, /def _cad_basic_reference_root\(/);
+  assert.match(code, /def _cad_basic_reference_data\(/);
+  assert.match(code, /Expected %s, got %s/);
+  assert.doesNotMatch(code, /def _cad_basic_reference_input\(/);
+  assert.doesNotMatch(code, /def _cad_basic_reference_scope\(/);
+  assert.doesNotMatch(code, /self\.component\s*=/);
+  assert.doesNotMatch(code, /self\.occurrence\s*=/);
+});
+
 const symbols = (code: string): readonly string[] => {
   const script = [
     "import ast, json, sys",
