@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
   decodeCoordinatorRequest,
+  decodeApplicationDocumentsDiscoveryInput,
   decodeExecuteRequest,
   decodeOperationRequest,
   hostOperationRequestId,
   type BrokerPort,
+  type ApplicationDocumentsDiscoveryPort,
   type CoordinatorPort,
   type ExecuteRequest,
   type JobView,
@@ -69,7 +71,7 @@ const terminalFailure = (job: JobView): boolean =>
  * it is never read from JSON-RPC or tool arguments.
  */
 export const createMcpDispatcher = (
-  broker: BrokerPort,
+  broker: BrokerPort & Partial<ApplicationDocumentsDiscoveryPort>,
   clientId: string,
   coordinators: CoordinatorPort,
   operations?: OperationPort,
@@ -146,6 +148,34 @@ export const createMcpDispatcher = (
           let isError = false;
 
           switch (params["name"]) {
+            case "discover_open_documents": {
+              const input = exactObject(
+                args,
+                ["requestId"],
+                "discover_open_documents arguments"
+              );
+              let discoveryInput;
+              try {
+                discoveryInput =
+                  decodeApplicationDocumentsDiscoveryInput(input);
+              } catch (error) {
+                return invalid(
+                  error instanceof Error
+                    ? error.message
+                    : "Invalid document discovery request"
+                );
+              }
+              requestIdForFailure = discoveryInput.requestId;
+              if (!broker.discoverOpenDocuments)
+                throw new Error(
+                  "Application document discovery is unavailable"
+                );
+              value = await broker.discoverOpenDocuments(
+                clientId,
+                discoveryInput.requestId
+              );
+              break;
+            }
             case "execute_cad": {
               if (!operations) return invalid("Unknown tool: execute_cad");
               let operation: OperationRequest;

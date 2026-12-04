@@ -54,6 +54,35 @@ const sendFrame = (endpoint: string, frame: Buffer): Promise<Buffer> => {
   });
 };
 
+const listenForFrame = async (endpoint: string, reply: string) => {
+  let resolveFrame!: (frame: Buffer) => void;
+  const frame = new Promise<Buffer>((resolve) => {
+    resolveFrame = resolve;
+  });
+  const server = net.createServer({ allowHalfOpen: true }, (socket) => {
+    let output = Buffer.alloc(0);
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolveFrame(output);
+    };
+    socket.on("data", (chunk: Buffer) => {
+      output = Buffer.concat([output, chunk]);
+    });
+    socket.once("end", () => {
+      finish();
+      socket.end(reply);
+    });
+    socket.once("close", finish);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(endpoint, resolve);
+  });
+  return { frame, server };
+};
+
 const receiveCommand = (
   child: ChildProcess,
   command: string
@@ -65,6 +94,90 @@ const receiveCommand = (
   child.send({ command });
   return result;
 };
+
+test("the IPC frame observer sees exact bytes and cannot mutate the send", async (t) => {
+  const dir = directory(t);
+  const endpoint = path.join(dir, "broker.sock");
+  const requestId = "capture-π";
+  const expected = Buffer.from(
+    `{"version":1,"method":"discover-open-documents","clientId":"capture-client","input":{"requestId":"${requestId}"}}\n`,
+    "utf8"
+  );
+  const listener = await listenForFrame(
+    endpoint,
+    `${JSON.stringify({ ok: true, result: { requestId, documents: [] } })}\n`
+  );
+  t.after(() => listener.server.close());
+  let observed: Buffer | undefined;
+  const result = await createBrokerIpcClient(endpoint, {
+    captureRequestFrame: (frame) => {
+      observed = Buffer.from(frame);
+      frame.fill(0);
+    },
+  }).discoverOpenDocuments("capture-client", requestId);
+  assert.deepEqual(observed, expected);
+  assert.deepEqual(await listener.frame, expected);
+  assert.deepEqual(result, { requestId, documents: [] });
+});
+
+test("a failing IPC frame observer refuses the request without sending or retrying", async (t) => {
+  const dir = directory(t);
+  const endpoint = path.join(dir, "broker.sock");
+  const server = net.createServer((socket) => socket.on("error", () => {}));
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(endpoint, resolve);
+  });
+  t.after(() => server.close());
+  let connections = 0;
+  let bytes = Buffer.alloc(0);
+  server.on("connection", (socket) => {
+    connections++;
+    socket.on("data", (chunk: Buffer) => {
+      bytes = Buffer.concat([bytes, chunk]);
+    });
+  });
+  let observations = 0;
+  await assert.rejects(
+    createBrokerIpcClient(endpoint, {
+      captureRequestFrame: () => {
+        observations++;
+        throw new Error("capture disk full");
+      },
+    }).submitOperation("capture-client", {
+      requestId: "capture-fails",
+      operation: "document.status",
+      data: {},
+      document: { name: "Open design", creationId: "creation-1" },
+    }),
+    { code: "IPC_FRAME_CAPTURE_FAILED" }
+  );
+  assert.equal(observations, 1);
+  assert.equal(connections, 1);
+  assert.deepEqual(bytes, Buffer.alloc(0));
+});
+
+test("the default IPC client sends the unchanged status frame", async (t) => {
+  const dir = directory(t);
+  const endpoint = path.join(dir, "broker.sock");
+  const snapshot = {
+    instanceId: "capture-default",
+    generation: 1,
+    paused: false,
+    active: null,
+    unresolved: 0,
+  };
+  const listener = await listenForFrame(
+    endpoint,
+    `${JSON.stringify({ ok: true, result: snapshot })}\n`
+  );
+  t.after(() => listener.server.close());
+  assert.deepEqual(await createBrokerIpcClient(endpoint).status(), snapshot);
+  assert.deepEqual(
+    await listener.frame,
+    Buffer.from('{"version":1,"method":"status"}\n', "utf8")
+  );
+});
 
 test(
   "lifetime elects one process, fences lock replacement, and reclaims only a dead PID+birth",
@@ -832,6 +945,7 @@ test(
     assert.deepEqual(Object.keys(client).sort(), [
       "cancel",
       "control",
+      "discoverOpenDocuments",
       "get",
       "status",
       "submit",
@@ -855,6 +969,33 @@ test(
       code: "IPC_OUTCOME_UNKNOWN",
     });
     assert.equal(received.length, 3);
+    response = {
+      requestId: "discovery-1",
+      documents: [
+        {
+          name: "Open design",
+          creationId: "creation-1",
+          fileId: "file-1",
+          version: 3,
+        },
+      ],
+    };
+    assert.deepEqual(
+      await client.discoverOpenDocuments("trusted-host-client", "discovery-1"),
+      response
+    );
+    assert.deepEqual(received[3], {
+      version: 1,
+      method: "discover-open-documents",
+      clientId: "trusted-host-client",
+      input: { requestId: "discovery-1" },
+    });
+    response = { requestId: "foreign-request", documents: [] };
+    await assert.rejects(
+      client.discoverOpenDocuments("trusted-host-client", "discovery-1"),
+      { code: "IPC_OUTCOME_UNKNOWN" }
+    );
+    assert.equal(received.length, 5);
 
     const twoCalls = await sendFrame(
       endpoint,
@@ -868,7 +1009,7 @@ test(
     );
     assert.equal(
       received.length,
-      4,
+      6,
       "the second frame on one socket is never dispatched"
     );
   }
@@ -941,6 +1082,20 @@ test(
     };
     assert.equal(submitReply.ok, false);
     assert.equal(submitReply.error?.code, "INVALID_REQUEST");
+    assert.equal(handled, 1);
+
+    const invalidDiscovery = await sendFrame(
+      endpoint,
+      Buffer.from(
+        '{"version":1,"method":"discover-open-documents","clientId":"client-1","input":{"requestId":"x","code":"pass","scope":"application"}}\n'
+      )
+    );
+    const discoveryReply = JSON.parse(invalidDiscovery.toString("utf8")) as {
+      ok: boolean;
+      error?: { code?: string };
+    };
+    assert.equal(discoveryReply.ok, false);
+    assert.equal(discoveryReply.error?.code, "INVALID_REQUEST");
     assert.equal(handled, 1);
 
     const incomplete = net.createConnection(endpoint);

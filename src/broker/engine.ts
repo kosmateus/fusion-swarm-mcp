@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
+  decodeApplicationDocumentsDiscoveryInput,
+  decodeApplicationDocumentsDiscoveryResult,
   decodeExecuteRequest,
+  type ApplicationDocumentsDiscoveryPort,
+  type ApplicationDocumentsDiscoveryResult,
   type BrokerPort,
   type BrokerSnapshot,
   type DocumentPin,
@@ -19,6 +23,8 @@ import { createBrokerExecution } from "./execution";
 import { createBrokerScheduler } from "./scheduler";
 import { matchAdmittedRequest } from "./request-identity";
 import type {
+  ApplicationDocumentsDiscoveryExecutor,
+  ApplicationDocumentsDiscoveryInvocation,
   BrokerHashes,
   ExecutionOutcome,
   ExecutorPort,
@@ -42,6 +48,7 @@ import {
   validateReconciliation,
   validateResponseEvidence,
   validateTerminal,
+  validateOutcome,
 } from "./state";
 import type {
   BrokerEvidenceStore,
@@ -54,7 +61,29 @@ import type {
 type Grant = BrokerGrant<JobContext>;
 type Hold = BrokerHold<JobContext>;
 
+interface ApplicationDiscoveryTask {
+  readonly id: string;
+  readonly clientId: string;
+  readonly requestId: string;
+  readonly queueOrder: number;
+  readonly attemptId: string;
+  readonly resolve: (value: ApplicationDocumentsDiscoveryResult) => void;
+  readonly reject: (reason: unknown) => void;
+}
+
+type ScheduledTurn =
+  | { readonly kind: "job"; readonly job: StoredJob }
+  | {
+      readonly kind: "application-discovery";
+      readonly task: ApplicationDiscoveryTask;
+    };
+
 export interface BrokerInternalPort {
+  /** Fixed read-only host command; the request contains no source or scope. */
+  discoverOpenDocuments(
+    clientId: string,
+    requestId: string
+  ): Promise<ApplicationDocumentsDiscoveryResult>;
   /** Reconciliation is host-only; the executor supplies the evidence. */
   reconcile(jobId: string): Promise<JobView>;
   /** Re-checks the host's real runtime evidence before releasing a hold. */
@@ -63,7 +92,8 @@ export interface BrokerInternalPort {
   shutdown(): Promise<void>;
 }
 
-export interface BrokerEngine extends BrokerPort {
+export interface BrokerEngine
+  extends BrokerPort, ApplicationDocumentsDiscoveryPort {
   readonly internal: BrokerInternalPort;
 }
 
@@ -71,6 +101,7 @@ export interface BrokerOptions {
   readonly snapshotStore: SnapshotStorePort;
   readonly evidenceStore: BrokerEvidenceStore;
   readonly executor: ExecutorPort;
+  readonly applicationDocumentsDiscovery?: ApplicationDocumentsDiscoveryExecutor;
   readonly prepareConcurrency?: number;
   /** Hold dispatch and restored-job admission until an explicit resume. */
   readonly startPaused?: boolean;
@@ -111,6 +142,11 @@ export const createBroker = async (
   if (options.startPaused) state = { ...state, paused: true };
   const requests = new Map<string, ExecuteRequest>();
   const prepared = new Map<string, PreparedJob>();
+  const applicationDiscoveryTasks: ApplicationDiscoveryTask[] = [];
+  const applicationDiscoveryReplies = new Map<
+    string,
+    Promise<ApplicationDocumentsDiscoveryResult>
+  >();
   const quarantined = new Map<
     string,
     {
@@ -151,6 +187,14 @@ export const createBroker = async (
     if (shutdownPromise) return shutdownPromise;
     shuttingDown = true;
     shutdownPromise = (async () => {
+      for (const task of applicationDiscoveryTasks.splice(0)) {
+        task.reject(
+          Object.assign(
+            new Error("The broker is shutting down before discovery started"),
+            { code: "BROKER_SHUTTING_DOWN" }
+          )
+        );
+      }
       while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
     })();
     return shutdownPromise;
@@ -720,7 +764,125 @@ export const createBroker = async (
     }
   };
 
-  const scheduler = createBrokerScheduler<StoredJob>({
+  const executeApplicationDiscovery = async (
+    task: ApplicationDiscoveryTask
+  ): Promise<void> => {
+    const port = options.applicationDocumentsDiscovery;
+    if (!port) {
+      task.reject(
+        Object.assign(
+          new Error("Application document discovery is unavailable"),
+          { code: "APPLICATION_DISCOVERY_UNAVAILABLE" }
+        )
+      );
+      return;
+    }
+    let grant: Grant;
+    try {
+      grant = session.acquire(
+        { job: { id: task.id } },
+        createTurnIdentity(task.id)
+      );
+    } catch (error) {
+      task.reject(error);
+      return;
+    }
+    const settledState = (): BrokerState => ({
+      ...state,
+      generation: state.generation + 1,
+    });
+    const rejectUnknown = () =>
+      task.reject(
+        Object.assign(
+          new Error(
+            "Application document discovery outcome is unknown; no retry was attempted"
+          ),
+          { code: "APPLICATION_DISCOVERY_UNKNOWN" }
+        )
+      );
+    try {
+      const invocation: ApplicationDocumentsDiscoveryInvocation = {
+        jobId: task.id,
+        clientId: task.clientId,
+        requestId: task.requestId,
+        brokerInstanceId: state.instanceId,
+        attemptId: task.attemptId,
+      };
+      const outcome = validateOutcome(await port.execute(invocation));
+      if (outcome.turn.kind !== "released") {
+        holdPhysical(
+          grant,
+          outcome.turn.reason ??
+            "Application discovery physical-turn release is unverified",
+          settledState()
+        );
+        rejectUnknown();
+        return;
+      }
+      releasePhysical(grant, settledState());
+      if (outcome.kind === "unknown") {
+        rejectUnknown();
+        return;
+      }
+      if (outcome.kind === "failed") {
+        task.reject(
+          Object.assign(new Error(outcome.error.message), {
+            code: outcome.error.code,
+          })
+        );
+        return;
+      }
+      try {
+        task.resolve(
+          decodeApplicationDocumentsDiscoveryResult(
+            outcome.result,
+            task.requestId
+          )
+        );
+      } catch {
+        task.reject(
+          Object.assign(
+            new Error("Application document discovery receipt is invalid"),
+            { code: "APPLICATION_DISCOVERY_RECEIPT_INVALID" }
+          )
+        );
+      }
+    } catch (error) {
+      if (
+        error &&
+        typeof error === "object" &&
+        "notStarted" in error &&
+        error.notStarted === true
+      ) {
+        try {
+          releasePhysical(grant, settledState());
+        } catch {
+          rejectUnknown();
+          return;
+        }
+        task.reject(
+          Object.assign(
+            new Error("Application document discovery was not started"),
+            { code: "APPLICATION_DISCOVERY_NOT_STARTED" }
+          )
+        );
+        return;
+      }
+      try {
+        if (session.snapshot().active?.jobId === task.id)
+          holdPhysical(
+            grant,
+            "Application discovery did not prove the physical turn outcome",
+            settledState()
+          );
+      } catch {
+        // A failed state commit leaves the broker closed rather than unguarded.
+      }
+      rejectUnknown();
+    }
+  };
+
+  const scheduler = createBrokerScheduler<ScheduledTurn>({
     maintain,
     canSelect: () =>
       !fatalStorage &&
@@ -729,11 +891,25 @@ export const createBroker = async (
       !reconciling &&
       session.snapshot().active === null &&
       session.snapshot().held === null,
-    select: () =>
-      Object.values(state.jobs)
+    select: () => {
+      const job = Object.values(state.jobs)
         .filter((job) => job.state === "queued")
-        .sort((left, right) => left.queueOrder - right.queueOrder)[0] ?? null,
-    start: (job) => trackOperation(() => execution.execute(job.id)),
+        .sort((left, right) => left.queueOrder - right.queueOrder)[0];
+      const task = applicationDiscoveryTasks
+        .slice()
+        .sort((left, right) => left.queueOrder - right.queueOrder)[0];
+      if (task && (!job || task.queueOrder < job.queueOrder))
+        return { kind: "application-discovery", task };
+      return job ? { kind: "job", job } : null;
+    },
+    start: (selection) => {
+      if (selection.kind === "job")
+        return trackOperation(() => execution.execute(selection.job.id));
+      const index = applicationDiscoveryTasks.indexOf(selection.task);
+      if (index < 0) return Promise.resolve();
+      applicationDiscoveryTasks.splice(index, 1);
+      return trackOperation(() => executeApplicationDiscovery(selection.task));
+    },
     defer: (wake) => {
       setImmediate(wake);
     },
@@ -890,7 +1066,62 @@ export const createBroker = async (
     }
   };
 
+  const discoverOpenDocuments = async (
+    clientId: string,
+    requestId: string
+  ): Promise<ApplicationDocumentsDiscoveryResult> => {
+    assertOpen();
+    if (fatalStorage)
+      fail("STORAGE_UNAVAILABLE", "Broker storage is unavailable");
+    if (
+      typeof clientId !== "string" ||
+      !clientId.trim() ||
+      clientId.length > 256
+    )
+      fail(
+        "INVALID_CLIENT",
+        "Client identity must be a bounded nonempty string"
+      );
+    const input = decodeApplicationDocumentsDiscoveryInput({ requestId });
+    if (!options.applicationDocumentsDiscovery)
+      fail(
+        "APPLICATION_DISCOVERY_UNAVAILABLE",
+        "Application document discovery is unavailable"
+      );
+    const key = JSON.stringify([clientId, input.requestId]);
+    const prior = applicationDiscoveryReplies.get(key);
+    if (prior) return await prior;
+    let resolve!: (value: ApplicationDocumentsDiscoveryResult) => void;
+    let reject!: (reason: unknown) => void;
+    const reply = new Promise<ApplicationDocumentsDiscoveryResult>(
+      (resolveReply, rejectReply) => {
+        resolve = resolveReply;
+        reject = rejectReply;
+      }
+    );
+    const queueOrder = state.nextQueueOrder;
+    commit({
+      ...state,
+      generation: state.generation + 1,
+      nextQueueOrder: queueOrder + 1,
+    });
+    const task: ApplicationDiscoveryTask = {
+      id: `system:application-documents:${hash(key)}`,
+      clientId,
+      requestId: input.requestId,
+      queueOrder,
+      attemptId: randomUUID(),
+      resolve,
+      reject,
+    };
+    applicationDiscoveryReplies.set(key, reply);
+    applicationDiscoveryTasks.push(task);
+    wakeScheduler();
+    return await reply;
+  };
+
   const internal: BrokerInternalPort = Object.freeze({
+    discoverOpenDocuments,
     reconcile: async (jobId: string) => {
       assertOpen();
       return await trackOperation(() => reconcile(jobId));
@@ -942,6 +1173,7 @@ export const createBroker = async (
       scheduler.wakeup();
       return view(getJob(job.id));
     },
+    discoverOpenDocuments,
     get: async (clientId: string, requestId: string): Promise<JobView> => {
       const job = findOwned(clientId, requestId);
       return view(job);
