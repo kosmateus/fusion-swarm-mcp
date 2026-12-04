@@ -12,6 +12,7 @@ import {
   type JobView,
   type OperationRequest,
 } from "../src/contracts";
+import { assertRawCadAdmissionRequest } from "../src/cad/admission-context";
 import { cadObservedChildRequestId } from "../src/cad/observed-advance";
 import { createCadObservationJournal } from "../src/cad/observed-journal";
 import type { CadObservedRoot } from "../src/cad/observed-advance";
@@ -169,6 +170,8 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
         case "cancel":
           return admission.cancel(message.clientId, message.input.requestId);
         case "submit":
+          assertRawCadAdmissionRequest(message.input);
+          return broker.submit(message.clientId, message.input);
         case "discover-open-documents":
           throw new Error(`Unexpected ${message.method} request`);
         case "status":
@@ -302,6 +305,29 @@ test("a lost child submit reply is reconciled by source identity and never repla
     await assert.rejects(f.client.get("other-client", rootId), {
       code: "NOT_FOUND",
     });
+  } finally {
+    await f.close();
+  }
+});
+
+test("raw IPC cannot replay an observed child request after adapter restart", async () => {
+  const f = await fixture();
+  try {
+    const clientId = "observed-child-owner";
+    await f.client.submitOperation(clientId, operation);
+    assert.equal(f.broker.requests.length, 1);
+    const acceptedChild = f.broker.requests[0]!;
+    assert.match(acceptedChild.requestId, /^cad-observed:/);
+    f.reopen();
+
+    await assert.rejects(f.client.submit("different-client", acceptedChild), {
+      code: "CAD_ADMISSION_CONFLICT",
+    });
+    assert.equal(f.broker.requests.length, 1);
+    await assert.rejects(f.client.submit(clientId, acceptedChild), {
+      code: "CAD_ADMISSION_CONFLICT",
+    });
+    assert.equal(f.broker.requests.length, 1);
   } finally {
     await f.close();
   }
