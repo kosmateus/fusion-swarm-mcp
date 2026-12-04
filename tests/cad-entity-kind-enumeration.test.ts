@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { createCadRuntime } from "../src/cad";
-import { cadMethod as documentStatus } from "../src/cad/methods/document-status";
 import {
   cadEntityAxisEnumerationPlan,
   cadEntityEdgeEnumerationPlan,
@@ -17,6 +17,7 @@ import {
   cadEntityVertexEnumerationPlan,
 } from "../src/cad/methods/shared/entity-kind-enumeration";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const plans = [
   {
@@ -262,53 +263,51 @@ print("9 canonical entity kinds: collection order and SDK error propagation pass
 test("each prepared native enumerator is minimal for its qualified kind and admitted", async () => {
   const runtime = createCadRuntime({
     sourceRoot: process.cwd(),
+    detachTypeCheckSources: true,
     methods: plans.map(({ kind, plan }) => ({
-      ...documentStatus,
       operation: `fixture.entity-kind-enumeration.${kind}`,
-      roots: (input) => [
-        ...(typeof documentStatus.roots === "function"
-          ? documentStatus.roots(input)
-          : documentStatus.roots
-        ).filter((symbol) => symbol !== "_document_status"),
-        ...plan.roots,
-      ],
-      definitions: [...documentStatus.definitions, ...plan.definitions],
-      sources: [...documentStatus.sources, ...plan.sources],
-      typingSources: (input) => [
-        ...(typeof documentStatus.typingSources === "function"
-          ? documentStatus.typingSources(input)
-          : (documentStatus.typingSources ?? [])),
-        ...plan.typingSources,
-      ],
-      buildWrapper: (input) =>
-        documentStatus
-          .buildWrapper(input)
-          .replace(
-            "print(json.dumps(_document_status(doc)))",
-            [
-              "import adsk.fusion",
-              "design = doc.products.itemByProductType('DesignProductType')",
-              "if not isinstance(design, adsk.fusion.Design):",
-              "    raise RuntimeError('No Fusion Design product in pinned document')",
-              `print(len(${plan.roots[0]}(design.rootComponent)))`,
-            ].join("\n")
-          ),
+      resultMode: "none",
+      roots: plan.roots,
+      conditions: {},
+      definitions: plan.definitions,
+      sources: plan.sources,
+      typeCheckSources: plan.typeCheckSources,
+      buildWrapper: () =>
+        [
+          "import adsk.core",
+          "import adsk.fusion",
+          "doc = adsk.core.Application.get().activeDocument",
+          "design = doc.products.itemByProductType('DesignProductType')",
+          "if not isinstance(design, adsk.fusion.Design):",
+          "    raise RuntimeError('No Fusion Design product in pinned document')",
+          `${plan.roots[0]}(design.rootComponent)`,
+        ].join("\n"),
     })),
   });
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
   });
 
+  const document = {
+    name: "Offline native entity enumeration fixture",
+    creationId: "native-entity-enumeration-fixture",
+  };
   for (const { kind, plan, members, returnType } of plans) {
     const prepared = runtime.prepare({
       operation: `fixture.entity-kind-enumeration.${kind}`,
       data: {},
-      document: {
-        name: "Offline native entity enumeration fixture",
-        creationId: "native-entity-enumeration-fixture",
-      },
+      document,
     });
     const code = prepared.request.code;
+    const native = preparePinnedPython(
+      code,
+      document,
+      "none",
+      true,
+      undefined,
+      [],
+      prepared.typeCheckPrelude
+    );
     const functionName = plan.roots[0];
     assert.match(code, new RegExp(`def ${functionName}\\(`));
     assert.ok(code.includes(returnType), `${kind} payload return type`);
@@ -349,9 +348,29 @@ test("each prepared native enumerator is minimal for its qualified kind and admi
       code,
       /CadContext|def _entities\(|_CAD_KINDS|_proxy|_cad_items|adjacency|boundingBox|areaProperties|allParameters|allOccurrences|allComponents/
     );
-    assert.match(code, /^import adsk\.fusion$/m);
+    assert.equal(
+      (code.match(/^import adsk\.fusion$/gm) ?? []).length,
+      1,
+      `${kind} payload keeps only the wrapper's runtime Fusion import`
+    );
+    assert.doesNotMatch(code, /TYPE_CHECKING/);
+    assert.match(
+      prepared.typeCheckPrelude ?? "",
+      /^from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n\s{4}import adsk\.fusion$/m
+    );
+    assert.doesNotMatch(native.code, /TYPE_CHECKING/);
+    assert.equal(native.sourceHash, prepared.sourceHash);
+    assert.equal(
+      native.wireHash,
+      createHash("sha256").update(native.code, "utf8").digest("hex")
+    );
+    assert.equal(
+      native.code.includes("from adsk import fusion"),
+      false,
+      `${kind} Native payload does not ship a type-only Fusion import`
+    );
     const checked = await admission
-      .check(admission.prepare(code))
+      .check(admission.prepare(native.admissionCode))
       .catch((error: unknown) => {
         throw new Error(JSON.stringify(error, null, 2), { cause: error });
       });
@@ -378,7 +397,7 @@ test("enumeration plans select exactly one source and only Fusion's kind annotat
         symbol,
       },
     ]);
-    assert.deepEqual(plan.typingSources, [
+    assert.deepEqual(plan.typeCheckSources, [
       {
         id: "shared.entity-kind-enumeration.typing.adsk.fusion",
         filename: "src/cad/methods/shared/entity-kind-enumeration.py",

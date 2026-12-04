@@ -16,7 +16,7 @@ const enumerationPlan = (symbol: string) => {
     sources: [
       { id: sourceId, filename, symbol },
     ] satisfies readonly CadSourceReference[],
-    typingSources: [
+    typeCheckSources: [
       {
         id: "shared.entity-kind-enumeration.typing.adsk.fusion",
         filename,
