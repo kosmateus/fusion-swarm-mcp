@@ -154,12 +154,14 @@ def _entity_stats_native_proxy(
     return entity
 
 
+def _cad_items(collection: '_CadItemCollection[_CadItem]') -> 'list[_CadItem]':
+    return [collection.item(index) for index in range(collection.count)]
+
+
 def _entity_stats_edge_reference(
         ctx: "CadContext",
         entity: "adsk.core.Base"
         ) -> "JsonRecord":
-    if entity == ctx.root:
-        return {'kind': 'component', 'name': 'root'}
     object_type = entity.objectType
     if object_type == 'adsk::fusion::BRepEdge':
         kind = 'edge'
@@ -206,7 +208,6 @@ def _entity_stats_observe_edge_matches(
             'token': token,
             'entityType': edge.objectType,
             'geometryType': geometry_type,
-            'occurrencePath': None,
         })
     return observed
 
@@ -236,7 +237,6 @@ def _entity_stats_assert_observed_edges(
         seen_edges.append(edge)
         if (
                 expected.get('entityType') != edge.objectType or
-                expected.get('occurrencePath') is not None or
                 getattr(edge, 'assemblyContext', None) is not None):
             raise RuntimeError('Observed edge shape or occurrence context changed')
         geometry = getattr(edge, 'geometry', None)
@@ -713,8 +713,23 @@ def _entity_stats_parameter_reference(
     return {'token': token, 'kind': 'parameter', 'name': name}
 
 
+class _EntityStatsParameterContext:
+    def __init__(
+            self, doc: "adsk.core.Document", design: "adsk.fusion.Design"
+            ) -> None:
+        self.doc = doc
+        self.design = design
+        self._document_creation_id = doc.creationId
+
+    def assert_identity(self) -> None:
+        if not self.doc.isValid or self.doc.creationId != self._document_creation_id:
+            raise RuntimeError('Pinned document identity changed during parameter resolution')
+        if self.design.parentDocument != self.doc:
+            raise RuntimeError('Design no longer belongs to the pinned document')
+
+
 def _entity_stats_observe_parameters(
-        ctx: "CadContext",
+        ctx: "_EntityStatsParameterContext",
         matches: "Sequence[adsk.core.Base]"
         ) -> "list[JsonRecord]":
     observed: list[JsonRecord] = []
@@ -857,7 +872,7 @@ def _entity_stats_text_parameter_description(
 
 
 def _entity_stats_query_parameter(
-        ctx: "CadContext",
+        ctx: "_EntityStatsParameterContext",
         data: "JsonObject",
         count_interval: "Callable[[object, str], tuple[int | None, int | None]]"
         ) -> tuple[list["adsk.core.Base"], "JsonRecord", list["JsonRecord"]]:
@@ -899,7 +914,7 @@ def _entity_stats_query_parameter(
 
 
 def _entity_stats_build_named_profile_result(
-        ctx: "CadContext",
+        document: "adsk.core.Document",
         data: "JsonObject",
         matches: "Sequence[adsk.core.Base]",
         query: "JsonRecord",
@@ -911,8 +926,23 @@ def _entity_stats_build_named_profile_result(
         ) -> "JsonRecord":
     if len(matches) != len(references) or len(matches) != len(rows):
         raise RuntimeError('Observed entity descriptions do not match selection')
-    document = ctx.doc
     data_file = getattr(document, 'dataFile', None)
+    kind = data.get('kind')
+    if kind == 'parameter':
+        method = 'current native parameter expression, value and metadata'
+        limitations = [
+            'Re-run after parameter changes; no native selection rule is stored.',
+        ]
+    elif kind == 'occurrence':
+        method = 'current native occurrence identity, transform and bounding box'
+        limitations = [
+            'Re-run after occurrence, pose, or topology changes; no native selection rule is stored.',
+        ]
+    else:
+        method = 'current native component identity and bounding box'
+        limitations = [
+            'Re-run after component or topology changes; no native selection rule is stored.',
+        ]
     return {
         'schemaVersion': 1,
         'operation': 'entity.stats',
@@ -938,11 +968,7 @@ def _entity_stats_build_named_profile_result(
         'associativity': 'snapshot',
         'affected': [],
         'warnings': [],
-        'method': 'current native topology, analytic filters and conservative transformed AABB',
-        'limitations': [
-            'Re-run after topology, pose, or parameter changes; no native selection rule is stored.',
-            'Bounding boxes are conservative transformed native boxes, not exact containment.',
-            'Grouping uses exact values; axis grouping canonicalizes unoriented directions to 12 decimals.',
-        ],
+        'method': method,
+        'limitations': limitations,
         'provenance': {'query': data},
     }

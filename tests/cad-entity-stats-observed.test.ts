@@ -78,6 +78,13 @@ const expectedNamedProfilePayload = {
   typeAliases: [],
   typeVariables: [],
 };
+const expectedParameterProfilePayload = {
+  classes: {
+    _EntityStatsParameterContext: ["__init__", "assert_identity"],
+  },
+  typeAliases: [],
+  typeVariables: [],
+};
 const rootFor = (data: JsonValue = input): CadObservedRoot => ({
   clientId: "offline-entity-stats",
   requestId: "edge-fixture",
@@ -165,6 +172,30 @@ const inspectPreparedTopLevelFunctions = (code: string): string[] => {
   return JSON.parse(result.stdout) as string[];
 };
 
+const inspectPreparedTopLevelFunctionBody = (
+  code: string,
+  functionName: string
+): string => {
+  const result = spawnSync(
+    python,
+    [
+      "-I",
+      "-S",
+      "-c",
+      [
+        "import ast, json, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        `function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == ${JSON.stringify(functionName)})`,
+        "print(ast.unparse(function))",
+      ].join("\n"),
+    ],
+    { encoding: "utf8", input: code }
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  return result.stdout.trim();
+};
+
 const expectedNamedProfileFunctions = (
   kind: "component" | "occurrence" | "parameter",
   final: boolean,
@@ -221,7 +252,8 @@ type ContextConstructorSummary = {
 };
 
 const inspectPreparedContextPayload = (
-  request: ExecuteRequest
+  request: ExecuteRequest,
+  contextClassName = "CadContext"
 ): {
   caller: ContextConstructorSummary;
   nativeCaller: ContextConstructorSummary;
@@ -255,14 +287,14 @@ const inspectPreparedContextPayload = (
         "native_caller = ast.literal_eval(compile_call.args[0])",
         "def inspect(source):",
         "    tree = ast.parse(source)",
-        "    context = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'CadContext')",
+        `    context = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == ${JSON.stringify(contextClassName)})`,
         "    init = next(node for node in context.body if isinstance(node, ast.FunctionDef) and node.name == '__init__')",
         "    args = [argument.arg for argument in init.args.posonlyargs + init.args.args if argument.arg != 'self']",
         "    targets = sorted(ast.unparse(target) for node in ast.walk(init) if isinstance(node, ast.Assign) for target in node.targets)",
         "    targets += sorted(ast.unparse(node.target) for node in ast.walk(init) if isinstance(node, ast.AnnAssign))",
         "    branches = sorted(ast.unparse(node.test) for node in ast.walk(init) if isinstance(node, ast.If))",
         "    lambdas = sorted(ast.unparse(node) for node in ast.walk(tree) if isinstance(node, ast.Lambda))",
-        "    calls = sorted(ast.unparse(node) for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ('CadContext', '_CadQueryContext'))",
+        "    calls = sorted(ast.unparse(node) for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ('CadContext', '_CadQueryContext', '_EntityStatsParameterContext'))",
         "    functions = sorted(node.name for node in tree.body if isinstance(node, ast.FunctionDef))",
         "    return {'args': args, 'targets': sorted(targets), 'branches': branches, 'lambdas': lambdas, 'calls': calls, 'functions': functions}",
         "print(json.dumps({'callerMatchesNative': native_caller == wire['caller'], 'caller': inspect(wire['caller']), 'nativeCaller': inspect(native_caller)}))",
@@ -358,6 +390,52 @@ const assertContextCallbacksOmitted = (request: ExecuteRequest): void => {
     assert.doesNotMatch(request.code, /track_reference_scope/);
     assert.doesNotMatch(request.code, /self\.(?:component|occurrence)\s*=/);
   }
+};
+
+const assertParameterContextMinimal = (request: ExecuteRequest): void => {
+  const inspected = inspectPreparedContextPayload(
+    request,
+    "_EntityStatsParameterContext"
+  );
+  const contextCall = request.code.match(
+    /_EntityStatsParameterContext\(doc, design\)/
+  )?.[0];
+  assert.ok(contextCall);
+  for (const { args, targets, branches, lambdas, calls, functions } of [
+    inspected.caller,
+    inspected.nativeCaller,
+  ]) {
+    assert.deepEqual(
+      {
+        args,
+        targets,
+        branches,
+        lambdas,
+        calls,
+        hasUnavailableResolver: functions.includes(
+          "_entity_stats_unavailable_reference"
+        ),
+      },
+      {
+        args: ["doc", "design"],
+        targets: ["self._document_creation_id", "self.design", "self.doc"],
+        branches: [],
+        lambdas: [],
+        calls: [contextCall],
+        hasUnavailableResolver: false,
+      }
+    );
+  }
+  assert.deepEqual(
+    inspectPreparedPayload(request.code),
+    expectedParameterProfilePayload
+  );
+  assert.doesNotMatch(request.code, /self\.root|design\.rootComponent/);
+  assert.doesNotMatch(request.code, /^import adsk\.fusion\s*$/m);
+  assert.doesNotMatch(
+    request.code,
+    /basic_reference_(?:resolver|serializer|aliases)/
+  );
 };
 
 const assertDetachedPrelude = (prepared: CadObservedStep["prepared"]): void => {
@@ -592,6 +670,8 @@ test("component stats preserve the named query result with only its prepared pro
     success: boolean;
     status: string;
     provenance: { query: Record<string, unknown> };
+    method: string;
+    limitations: string[];
   };
   assert.equal(result.success, true);
   assert.equal(result.status, "pass");
@@ -629,6 +709,13 @@ test("component stats preserve the named query result with only its prepared pro
   assert.equal(result.statistics["length"]?.["missing"], 1);
   assert.equal(result.statistics["area"]?.["missing"], 1);
   assert.equal(result.statistics["volume"]?.["missing"], 1);
+  assert.equal(
+    result.method,
+    "current native component identity and bounding box"
+  );
+  assert.deepEqual(result.limitations, [
+    "Re-run after component or topology changes; no native selection rule is stored.",
+  ]);
   assert.deepEqual(result.provenance.query, descriptionProfileInputs[0]!.data);
 });
 
@@ -674,6 +761,10 @@ test("occurrence and numeric/text parameter stats emit only their guarded descri
           matrix: [1, 0, 0, 0.5, 0, 1, 0, -0.25, 0, 0, 1, 1, 0, 0, 0, 1],
         },
       },
+      method: "current native occurrence identity, transform and bounding box",
+      limitations: [
+        "Re-run after occurrence, pose, or topology changes; no native selection rule is stored.",
+      ],
     },
     {
       input: descriptionProfileInputs[2]!.data,
@@ -702,6 +793,10 @@ test("occurrence and numeric/text parameter stats emit only their guarded descri
         comment: "Owned numeric profile fixture",
         metadata: { fixture: "description-profiles-v3", number: 7 },
       },
+      method: "current native parameter expression, value and metadata",
+      limitations: [
+        "Re-run after parameter changes; no native selection rule is stored.",
+      ],
     },
     {
       input: descriptionProfileInputs[3]!.data,
@@ -730,9 +825,13 @@ test("occurrence and numeric/text parameter stats emit only their guarded descri
         comment: "Owned text profile fixture",
         metadata: {},
       },
+      method: "current native parameter expression, value and metadata",
+      limitations: [
+        "Re-run after parameter changes; no native selection rule is stored.",
+      ],
     },
   ] as const;
-  for (const profile of cases) {
+  for (const profile of [...cases.slice(1), cases[0]]) {
     const root = rootFor(profile.input);
     const planner = createPlanner(root);
     const query = planner.next(root, []);
@@ -740,10 +839,14 @@ test("occurrence and numeric/text parameter stats emit only their guarded descri
     const queryCode = query.prepared.request.code;
     assertDetachedPrelude(query.prepared);
     assertNoShippedHostTyping(query.prepared);
-    assertContextCallbacksOmitted(query.prepared.request);
+    if (profile.entity.kind === "parameter")
+      assertParameterContextMinimal(query.prepared.request);
+    else assertContextCallbacksOmitted(query.prepared.request);
     assert.deepEqual(
       inspectPreparedPayload(queryCode),
-      expectedNamedProfilePayload
+      profile.entity.kind === "parameter"
+        ? expectedParameterProfilePayload
+        : expectedNamedProfilePayload
     );
     assert.deepEqual(
       inspectPreparedTopLevelFunctions(queryCode),
@@ -773,7 +876,9 @@ test("occurrence and numeric/text parameter stats emit only their guarded descri
     const finalCode = final.prepared.request.code;
     assert.deepEqual(
       inspectPreparedPayload(finalCode),
-      expectedNamedProfilePayload
+      profile.entity.kind === "parameter"
+        ? expectedParameterProfilePayload
+        : expectedNamedProfilePayload
     );
     assert.deepEqual(
       inspectPreparedTopLevelFunctions(finalCode),
@@ -812,7 +917,9 @@ test("occurrence and numeric/text parameter stats emit only their guarded descri
       assert.doesNotMatch(finalCode, /Fusion internal units/);
       assert.doesNotMatch(finalCode, /_cad_parameter_snapshot/);
     }
-    assertContextCallbacksOmitted(final.prepared.request);
+    if (profile.entity.kind === "parameter")
+      assertParameterContextMinimal(final.prepared.request);
+    else assertContextCallbacksOmitted(final.prepared.request);
     for (const absent of profile.forbidden)
       assert.doesNotMatch(finalCode, new RegExp(absent));
     await strictAdmit(admission, final.prepared);
@@ -826,6 +933,8 @@ test("occurrence and numeric/text parameter stats emit only their guarded descri
       success: boolean;
       status: string;
       provenance: { query: Record<string, unknown> };
+      method: string;
+      limitations: string[];
     };
     assert.equal(result.success, true);
     assert.equal(result.status, "pass");
@@ -834,6 +943,8 @@ test("occurrence and numeric/text parameter stats emit only their guarded descri
     assert.deepEqual(result.entities, [profile.entity]);
     assert.equal(result.refs[0]?.["token"], profile.entity.token);
     assert.equal(result.refs[0]?.["kind"], profile.entity.kind);
+    assert.equal(result.method, profile.method);
+    assert.deepEqual(result.limitations, profile.limitations);
     assert.equal(
       result.candidateCount,
       profile.entity.kind === "occurrence" ? 1 : 2
@@ -1101,6 +1212,27 @@ test("observed edge stages select count/filter/geometry sources for concrete inp
   assert.doesNotMatch(observeCode, /def _cad_entity_line_geometry_snapshot\(/);
   assert.doesNotMatch(observeCode, /def _entity_statistics\(/);
   assert.match(observeCode, /def _entity_stats_edge_reference\(/);
+  const edgeReference = inspectPreparedTopLevelFunctionBody(
+    observeCode,
+    "_entity_stats_edge_reference"
+  );
+  assert.doesNotMatch(edgeReference, /entity == ctx\.root/);
+  assert.match(edgeReference, /owner != ctx\.root/);
+  const edgeItems = inspectPreparedTopLevelFunctionBody(
+    observeCode,
+    "_cad_items"
+  );
+  assert.match(edgeItems, /collection\.item\(index\)/);
+  assert.match(edgeItems, /collection\.count/);
+  assert.doesNotMatch(
+    edgeItems,
+    /isinstance|tuple\[_CadItem|return list\(collection\)/
+  );
+  const edgeObserver = inspectPreparedTopLevelFunctionBody(
+    observeCode,
+    "_entity_stats_observe_edge_matches"
+  );
+  assert.doesNotMatch(edgeObserver, /occurrencePath/);
   assert.doesNotMatch(observeCode, /def _reference_query_validate_group_by\(/);
   assert.doesNotMatch(observeCode, /def _entity_stat_area\(/);
   assert.doesNotMatch(observeCode, /def _entity_query\(/);
@@ -1144,6 +1276,16 @@ test("observed edge stages select count/filter/geometry sources for concrete inp
   assertNoShippedHostTyping(final.prepared);
   assertContextCallbacksOmitted(final.prepared.request);
   assert.match(finalCode, /def _entity_stats_assert_observed_edges\(/);
+  const edgeAssertion = inspectPreparedTopLevelFunctionBody(
+    finalCode,
+    "_entity_stats_assert_observed_edges"
+  );
+  assert.doesNotMatch(edgeAssertion, /occurrencePath/);
+  assert.match(edgeAssertion, /assemblyContext/);
+  assert.match(finalCode, /row\['occurrencePath'\]\s*=\s*None/);
+  assert.doesNotMatch(finalCode, /'occurrencePath': None/);
+  assert.doesNotMatch(finalCode, /if entity == ctx\.root/);
+  assert.match(finalCode, /def _cad_items\(/);
   assert.match(finalCode, /def _cad_entity_arc_geometry_snapshot\(/);
   assert.doesNotMatch(finalCode, /def _cad_entity_line_geometry_snapshot\(/);
   assert.doesNotMatch(finalCode, /def _entity_stat_area\(/);
@@ -1160,7 +1302,16 @@ test("fake-SDK edge oracle preserves matching, rejection, statistics, grouping a
   const planner = createPlanner(root);
   const observed = planner.next(root, []);
   assertNoShippedHostTyping(observed.prepared);
-  const observation = jsonResult(runFake(observed.prepared.request.code));
+  const queryOutput = runFake(observed.prepared.request.code);
+  const queryResult = JSON.parse(queryOutput) as {
+    matches: Array<Record<string, unknown>>;
+  };
+  assert.deepEqual(Object.keys(queryResult.matches[0] ?? {}).sort(), [
+    "entityType",
+    "geometryType",
+    "token",
+  ]);
+  const observation = jsonResult(queryOutput);
   const geometry = planner.next(root, [observation]);
   assert.equal(geometry.kind, "observe");
   assertNoShippedHostTyping(geometry.prepared);
@@ -1186,6 +1337,7 @@ test("fake-SDK edge oracle preserves matching, rejection, statistics, grouping a
     entities: Array<{
       geometry: { type: string; radius?: number };
       length: { value: number; units: string };
+      occurrencePath: null;
     }>;
     rejected: Array<{ reasons: string[] }>;
     statistics: Record<string, { count: number; missing: number }>;
@@ -1201,6 +1353,7 @@ test("fake-SDK edge oracle preserves matching, rejection, statistics, grouping a
   assert.equal(result.entities[0]?.geometry.type, "Arc3D");
   assert.equal(result.entities[0]?.geometry.radius, 0.5);
   assert.deepEqual(result.entities[0]?.length, { value: 0.05, units: "cm" });
+  assert.equal(result.entities[0]?.occurrencePath, null);
   assert.equal(result.rejected.length, 1);
   assert.ok(result.rejected[0]?.reasons.includes("length"));
   assert.equal(result.statistics["length"]?.count, 1);
@@ -1237,6 +1390,10 @@ test("no matched edges omit description serializers and return empty statistics"
   assert.doesNotMatch(
     final.prepared.request.code,
     /def _entity_stats_assert_observed_edges\(/
+  );
+  assert.doesNotMatch(
+    final.prepared.request.code,
+    /def _entity_stat_radius_known\(/
   );
   assert.doesNotMatch(
     final.prepared.request.code,
@@ -1316,25 +1473,47 @@ test("each observed curve selects only its qualified description profile", async
     assertDetachedPrelude(final.prepared);
     assertNoShippedHostTyping(final.prepared);
     assertContextCallbacksOmitted(final.prepared.request);
-    assert.match(
-      final.prepared.request.code,
-      new RegExp(`def ${profileSymbol}\\(`)
-    );
+    const finalCode = final.prepared.request.code;
+    assert.match(finalCode, new RegExp(`def ${profileSymbol}\\(`));
     for (const [, otherSymbol] of cases) {
       if (otherSymbol !== profileSymbol)
-        assert.doesNotMatch(
-          final.prepared.request.code,
-          new RegExp(`def ${otherSymbol}\\(`)
-        );
+        assert.doesNotMatch(finalCode, new RegExp(`def ${otherSymbol}\\(`));
+    }
+    const preparedContext = inspectPreparedContextPayload(
+      final.prepared.request
+    );
+    for (const functions of [
+      preparedContext.caller.functions,
+      preparedContext.nativeCaller.functions,
+    ]) {
+      if (geometryType === "Arc3D" || geometryType === "Circle3D")
+        assert.ok(functions.includes("_entity_stat_radius_known"));
+      else assert.ok(!functions.includes("_entity_stat_radius_known"));
+      if (geometryType === "NurbsCurve3D")
+        assert.ok(!functions.includes("_cad_xyz"));
+    }
+    if (geometryType === "NurbsCurve3D") {
+      assert.doesNotMatch(finalCode, /def _cad_xyz\(/);
+      assert.doesNotMatch(finalCode, /_cad_xyz\(/);
     }
     await strictAdmit(admission, geometryStep.prepared);
     await strictAdmit(admission, final.prepared);
-    const result = JSON.parse(
-      runFake(final.prepared.request.code, { geometryType })
-    ) as {
-      entities: Array<{ geometry: { type: string; direction?: number[] } }>;
+    const result = JSON.parse(runFake(finalCode, { geometryType })) as {
+      entities: Array<{
+        geometry: { type: string; direction?: number[] };
+      }>;
+      statistics: Record<string, { count: number; missing: number }>;
     };
     assert.equal(result.entities[0]?.geometry.type, geometryType);
+    if (
+      geometryType === "Line3D" ||
+      geometryType === "Ellipse3D" ||
+      geometryType === "EllipticalArc3D" ||
+      geometryType === "NurbsCurve3D"
+    ) {
+      assert.equal(result.statistics["radius"]?.count, 0);
+      assert.equal(result.statistics["radius"]?.missing, 1);
+    }
     if (geometryType === "Line3D")
       assert.deepEqual(result.entities[0]?.geometry.direction, [1, 0, 0]);
   }
