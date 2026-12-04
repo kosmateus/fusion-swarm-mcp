@@ -127,7 +127,9 @@ export const createCadAliasObservationPreparer =
             ...cadEntityAliasSources,
             ...identitySources,
           ],
-          typingSources: typeCheckSources,
+          ...(options.detachTypeCheckSources
+            ? { typeCheckSources }
+            : { typingSources: typeCheckSources }),
           buildWrapper: () => wrapper,
         },
       ],
