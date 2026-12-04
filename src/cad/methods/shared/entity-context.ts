@@ -524,6 +524,13 @@ export const cadEntityContextMethodProjection = (
     members.has("ref")
   )
     throw new Error("Basic reference serializer is required by ref");
+  if (
+    Object.hasOwn(constructorBindings, "track_profile_selections") &&
+    members.has("record_profile_selection")
+  )
+    throw new Error(
+      "Profile selection tracking is required by record_profile_selection"
+    );
 
   const selectedMembers = [...members];
   const selectedSourceSymbols = [...sourceSymbols];
