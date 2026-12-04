@@ -116,13 +116,15 @@ component = types.SimpleNamespace()
 body = types.SimpleNamespace(objectType="adsk::fusion::BRepBody", parentComponent=component)
 raw = '{"kind":"body","name":"Target"}'
 component.attributes = types.SimpleNamespace(itemByName=lambda group, name: types.SimpleNamespace(value=raw))
-ctx = types.SimpleNamespace(root=component, _entities=lambda *args: [], _proxy=lambda entity, occurrence: entity)
+ctx = types.SimpleNamespace(root=component, component=component, occurrence=None, entities=lambda *args: [], proxy=lambda entity, occurrence: entity)
+ctx.basic_reference_aliases = None
+ctx.resolve = lambda reference, kind: target(reference, kind)
+ctx._scope = lambda data: (component, None)
 received = []
 def target(reference, kind):
     received.append({"reference": reference, "kind": kind})
     return body
-result = canonical["CadContext"]._cad_resolve_basic_reference(
-    ctx, "alias", "body", target, lambda data: (component, None))
+result = canonical["_cad_resolve_basic_reference_full"](ctx, "alias", "body")
 assert result is body
 print(json.dumps(received))
 `,
