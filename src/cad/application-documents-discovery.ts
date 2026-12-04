@@ -7,16 +7,12 @@ const sourceMarker = "__FMCAD_DISCOVERY_SOURCE_HASH__";
 const template = `import adsk.core
 import json as _discovery_json
 import os as _discovery_os
-from typing import TYPE_CHECKING
 
 _discovery_request_id = ${JSON.stringify(requestMarker)}
 _discovery_source_hash = ${JSON.stringify(sourceMarker)}
 _discovery_app = adsk.core.Application.get()
 _discovery_documents = _discovery_app.documents
 _discovery_initial_count = _discovery_documents.count
-if TYPE_CHECKING:
-    _discovery_rows: list[dict[str, object]]
-    _discovery_row: dict[str, object]
 _discovery_rows = []
 
 for _discovery_index in range(_discovery_initial_count):

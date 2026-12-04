@@ -26,7 +26,7 @@ for (const requestId of [
     );
     assert.doesNotMatch(
       prepared.code,
-      /^\s*_discovery_(?:rows|row):\s*(?:list|dict)\[.*\]\s*=/m
+      /\bTYPE_CHECKING\b|^\s*_discovery_(?:rows|row):\s*(?:list|dict)\[/m
     );
     // Parse the actual generated Python; do not execute imports or SDK calls.
     const parsed = spawnSync(
@@ -66,11 +66,11 @@ test("minimal discovery payload has stable ordinary wire bytes", () => {
   });
   assert.equal(
     prepared.sourceHash,
-    "031c6fa61e238d57ed5b619486d07baa0b0adb4b7a040858bfcaa00734aedba3"
+    "51993c8ccb934120fb091c55dc6102f51f0e8a1731754a4fb04dd16eb4e6e35a"
   );
   assert.equal(
     prepared.wireHash,
-    "c267432b737bbdcb368721f90e4699a86f8c9747bdb9ed1e6f2480fd0521f778"
+    "f56aa7dee641b36859a56d91980465e76783a3ee09e5c28b4c9e8cd50c8ae292"
   );
 });
 
