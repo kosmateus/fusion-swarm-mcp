@@ -83,6 +83,34 @@ class ReferenceTests(unittest.TestCase):
         self.assertIs(self.ctx.resolve('root'), self.root)
         self.assertEqual(self.ctx.ref(self.root), {'kind': 'component', 'name': 'root'})
 
+    def test_selected_basic_reference_handlers_fail_closed(self):
+        def selected_resolver(context, ref, kind):
+            if ref == 'root':
+                return namespace['_cad_basic_reference_root'](context)
+            raise RuntimeError('Basic reference source branch was not included')
+
+        context = namespace['CadContext'](
+            self.doc, self.design, selected_resolver,
+            namespace['_cad_basic_reference_ref_full'])
+        self.assertIs(context.resolve('root'), self.root)
+        with self.assertRaisesRegex(
+                RuntimeError, 'source branch was not included'):
+            context.resolve('Part')
+
+    def test_observed_alias_handler_checks_exact_raw_snapshot(self):
+        body = self.body('Target')
+        raw = json.dumps(self.ctx.ref(body))
+        self.root.attributes.values[('fmcad.aliases', 'alias')] = types.SimpleNamespace(
+            value=raw)
+        context = namespace['CadContext'](
+            self.doc, self.design,
+            namespace['_cad_resolve_basic_reference_full'],
+            namespace['_cad_basic_reference_ref_full'], {'alias': raw})
+        self.assertIs(context.resolve('alias', 'body'), body)
+        self.root.attributes.values[('fmcad.aliases', 'alias')].value = '{"name":"changed"}'
+        with self.assertRaisesRegex(RuntimeError, 'alias changed'):
+            context.resolve('alias', 'body')
+
     def test_token_is_authoritative_over_stale_name_not_kind_or_scope(self):
         body = self.body()
         self.assertIs(self.ctx.resolve({'token': body.entityToken, 'name': 'old name'}), body)
@@ -107,6 +135,54 @@ class ReferenceTests(unittest.TestCase):
             self.ctx.resolve('missing')
         with self.assertRaisesRegex(ValueError, 'kind conflicts'):
             self.ctx.resolve({'name': 'Body', 'kind': 'body'}, 'face')
+
+    def test_attribute_get_uses_physical_name_when_root_alias_is_absent(self):
+        body = self.body('Body')
+        body.attributes = Attributes()
+        body.attributes.values[('coverage', 'source')] = types.SimpleNamespace(
+            name='source', value='physical-body-value')
+
+        result = attribute_namespace['entity_attribute_get'](
+            self.ctx,
+            {
+                'ref': {'kind': 'body', 'name': 'Body'},
+                'group': 'coverage',
+                'name': 'source',
+            })
+
+        self.assertEqual(result['attributes'], [
+            {'name': 'source', 'value': 'physical-body-value'}])
+        self.assertEqual(result['resourceIdentity'], self.ctx.ref(body))
+        self.assertIsNone(namespace['_cad_alias_snapshot'](self.root, 'Body'))
+        self.root.attributes.values[('fmcad.aliases', 'Body')] = types.SimpleNamespace(
+            value=json.dumps(self.ctx.ref(body)))
+        with self.assertRaisesRegex(RuntimeError, 'changed after its reference snapshot'):
+            namespace['_cad_alias_assert_absent'](self.root, 'Body')
+
+    def test_attribute_get_resolves_a_root_alias_and_current_guard_rejects_change(self):
+        body = self.body('Alias target')
+        body.attributes = Attributes()
+        body.attributes.values[('coverage', 'source')] = types.SimpleNamespace(
+            name='source', value='alias-target-value')
+        raw = json.dumps(self.ctx.ref(body))
+        self.root.attributes.values[('fmcad.aliases', 'bodyAlias')] = types.SimpleNamespace(
+            value=raw)
+
+        namespace['_cad_alias_assert_current'](self.root, 'bodyAlias', raw)
+        result = attribute_namespace['entity_attribute_get'](
+            self.ctx,
+            {
+                'ref': {'kind': 'body', 'name': 'bodyAlias'},
+                'group': 'coverage',
+                'name': 'source',
+            })
+        self.assertEqual(result['attributes'], [
+            {'name': 'source', 'value': 'alias-target-value'}])
+        self.assertEqual(result['resourceIdentity'], self.ctx.ref(body))
+
+        self.root.attributes.values[('fmcad.aliases', 'bodyAlias')].value = '{}'
+        with self.assertRaisesRegex(RuntimeError, 'changed after its reference snapshot'):
+            namespace['_cad_alias_assert_current'](self.root, 'bodyAlias', raw)
 
     def test_alias_reader_preserves_raw_values_and_physical_unique_semantics(self):
         physical = self.body('alias')
@@ -167,10 +243,19 @@ class ReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'found 2'):
             self.ctx.resolve({'kind': 'profile', 'sketch': 'Section'})
         calls = []
-        result = self.ctx._cad_resolve_basic_reference(
-            {'kind': 'profile', 'sketch': 'injected', 'index': 0}, 'profile',
-            lambda ref, kind: (calls.append((ref, kind)), sketch)[1],
-            lambda data: (self.root, None))
+
+        def injected_resolver(context, ref, kind):
+            data = ref if isinstance(ref, dict) else {'name': ref}
+            return namespace['_cad_basic_reference_profile'](
+                context, data,
+                lambda target, expected: (
+                    calls.append((target, expected)), sketch)[1])
+
+        context = namespace['CadContext'](
+            self.doc, self.design, injected_resolver,
+            namespace['_cad_basic_reference_ref_full'], None, True)
+        result = context.resolve(
+            {'kind': 'profile', 'sketch': 'injected', 'index': 0}, 'profile')
         self.assertIs(result, profiles[0])
         self.assertEqual(calls, [({'name': 'injected'}, 'sketch')])
 

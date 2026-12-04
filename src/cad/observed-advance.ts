@@ -1,6 +1,12 @@
-import type { BrokerPort, JobView, JsonValue } from "../contracts";
 import { createHash } from "node:crypto";
-import type { CadOperationInput, PreparedCadOperation } from "./types";
+import { decodeExecuteRequest } from "../contracts";
+import type {
+  BrokerPort,
+  ExecuteRequest,
+  JobView,
+  JsonValue,
+} from "../contracts";
+import type { CadOperationInput } from "./operation-input";
 import type { CadObservedBuildFence } from "./observed-build";
 
 /** Immutable records: an interrupted claim is deliberately not a retry permit. */
@@ -18,14 +24,23 @@ export interface CadObservedRoot {
 
 export interface CadObservedStep {
   readonly kind: "observe" | "execute";
-  readonly prepared: Pick<PreparedCadOperation, "request" | "sourceHash">;
+  readonly prepared: {
+    readonly request: ExecuteRequest;
+    readonly sourceHash: string;
+    /** Host-only typing context; never added to the public wire request. */
+    readonly typeCheckPrelude?: string;
+  };
 }
 
 export type CadObservedAdvance =
   | { readonly state: "pending"; readonly job: JobView }
   | { readonly state: "observed"; readonly job: JobView }
   | { readonly state: "finished"; readonly job: JobView }
-  | { readonly state: "needs_reconciliation"; readonly requestId: string };
+  | {
+      readonly state: "needs_reconciliation";
+      readonly requestId: string;
+      readonly sourceHash: string;
+    };
 
 export interface CadObservedPlanner extends Pick<
   CadObservedBuildFence,
@@ -81,6 +96,9 @@ export const cadObservedChildRequestId = (
     .update(canonical([root.clientId, root.requestId, index]))
     .digest("hex")}`;
 
+export const cadObservedAdmissionContextKey = (requestId: string): string =>
+  `admission-context/${requestId}`;
+
 const checkJob = (
   job: JobView,
   prepared: CadObservedStep["prepared"],
@@ -107,7 +125,7 @@ const checkJob = (
  */
 export const advanceObservedCad = async (
   journal: CadObservationJournal,
-  broker: BrokerPort,
+  broker: Pick<BrokerPort, "submit" | "get">,
   planner: CadObservedPlanner,
   supplied: CadObservedRoot
 ): Promise<CadObservedAdvance> => {
@@ -154,6 +172,9 @@ export const advanceObservedCad = async (
           prepared: {
             request: planned.prepared.request,
             sourceHash: planned.prepared.sourceHash,
+            ...(planned.prepared.typeCheckPrelude === undefined
+              ? {}
+              : { typeCheckPrelude: planned.prepared.typeCheckPrelude }),
           },
         })
       ) as CadObservedStep
@@ -166,20 +187,58 @@ export const advanceObservedCad = async (
       prepared.request.requestId !== childId ||
       !same(prepared.request.document, root.input.document) ||
       createHash("sha256").update(prepared.request.code).digest("hex") !==
-        prepared.sourceHash
+        prepared.sourceHash ||
+      (prepared.typeCheckPrelude !== undefined &&
+        (typeof prepared.typeCheckPrelude !== "string" ||
+          !prepared.typeCheckPrelude.trim()))
     )
       conflict(
-        "Planner changed the child request identity, exact target or source hash."
+        "Planner changed the child identity, target, source hash or typing context."
       );
     const intent: JsonValue = canonical({
       kind: step.kind,
       request: prepared.request,
       sourceHash: prepared.sourceHash,
+      ...(prepared.typeCheckPrelude === undefined
+        ? {}
+        : { typeCheckPrelude: prepared.typeCheckPrelude }),
     });
     const key = `${prefix}/${index}`;
     const stored = await journal.read(`${key}/intent`);
     if (stored !== undefined && stored !== intent)
       conflict("The bound planner emitted a different child.");
+    if (prepared.typeCheckPrelude !== undefined) {
+      const admissionContext: JsonValue = canonical({
+        version: 1,
+        buildId: root.buildId,
+        clientId: root.clientId,
+        rootRequestId: root.requestId,
+        index,
+        requestId: childId,
+        kind: step.kind,
+        inputHash: createHash("sha256")
+          .update(JSON.stringify(decodeExecuteRequest(prepared.request)))
+          .digest("hex"),
+        sourceHash: prepared.sourceHash,
+        contextHash: createHash("sha256")
+          .update(prepared.typeCheckPrelude)
+          .digest("hex"),
+        typeCheckPrelude: prepared.typeCheckPrelude,
+      });
+      const contextKey = cadObservedAdmissionContextKey(childId);
+      const existingContext = await journal.read(contextKey);
+      if (existingContext === undefined) {
+        if (
+          !(await journal.create(contextKey, admissionContext)) &&
+          (await journal.read(contextKey)) !== admissionContext
+        )
+          conflict(
+            "Observed child typing context already has another binding."
+          );
+      } else if (existingContext !== admissionContext) {
+        conflict("Observed child typing context already has another binding.");
+      }
+    }
     if (
       stored === undefined &&
       (await journal.create(`${key}/intent`, intent))
@@ -191,7 +250,11 @@ export const advanceObservedCad = async (
           broker.submit(root.clientId, prepared.request)
         );
       } catch {
-        return { state: "needs_reconciliation", requestId: childId };
+        return {
+          state: "needs_reconciliation",
+          requestId: childId,
+          sourceHash: prepared.sourceHash,
+        };
       }
       checkJob(job, prepared);
       const receipt: JsonValue = [job.id, job.requestId, job.sourceHash];
@@ -201,12 +264,20 @@ export const advanceObservedCad = async (
     }
     const receipt = await journal.read(`${key}/receipt`);
     if (receipt === undefined)
-      return { state: "needs_reconciliation", requestId: childId };
+      return {
+        state: "needs_reconciliation",
+        requestId: childId,
+        sourceHash: prepared.sourceHash,
+      };
     // Errors propagate. In particular NOT_FOUND is not a submit permission.
     const job = await broker.get(root.clientId, childId);
     checkJob(job, prepared, receipt);
     if (job.state === "needs_reconciliation")
-      return { state: "needs_reconciliation", requestId: childId };
+      return {
+        state: "needs_reconciliation",
+        requestId: childId,
+        sourceHash: prepared.sourceHash,
+      };
     if (job.state !== "succeeded" || step.kind === "execute")
       return {
         state:
