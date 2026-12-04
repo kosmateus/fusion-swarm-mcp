@@ -9,9 +9,9 @@ import {
 import type { CadObservedBuildFence } from "./observed-build";
 import type { CadAliasSnapshot } from "./routing/alias-observations";
 import { reduceCadObservedAliasPrefix } from "./observed-alias-prefix";
-import { cadMethod as documentBinding } from "./methods/document-status-readback";
 import {
   cadDocumentDefinitions,
+  cadDocumentHostBindingTypeCheckSources,
   cadDocumentSources,
   cadDocumentTypingSources,
 } from "./methods/shared/document";
@@ -623,9 +623,7 @@ const entityInspectSources: readonly CadSourceReference[] =
     symbol,
   }));
 
-const documentTypeCheckSources = documentBinding.typeCheckSources;
-if (!Array.isArray(documentTypeCheckSources))
-  throw new Error("documentBinding must expose static type-check sources.");
+const documentTypeCheckSources = cadDocumentHostBindingTypeCheckSources;
 
 const aliasDefinitionRoots = (
   previous: CadAliasSnapshot
