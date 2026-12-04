@@ -425,6 +425,12 @@ test("prepared entity.list query scope preserves minimal Caller and Native paylo
   });
   assert.match(prepared.request.code, /def _cad_entity_list_query_for_scope/);
   assert.match(prepared.request.code, /_reference_query_query_for_plan_0/);
+  assert.match(prepared.request.code, /ctx: "_CadComponentSelectionContext"/);
+  assert.doesNotMatch(prepared.request.code, /"CadContext"/);
+  assert.match(
+    prepared.typeCheckPrelude ?? "",
+    /class _CadComponentSelectionContext/
+  );
   assert.doesNotMatch(
     prepared.request.code,
     /def _reference_query_resolve_for_plan/

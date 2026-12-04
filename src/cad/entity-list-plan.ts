@@ -587,12 +587,12 @@ const selectedQueryResolverSource = (
     const suffix = `_${index}`;
     let source: string;
     if (plan.componentSelection) {
-      const candidates = cadReferenceQueryCandidateResolverSource(plan)
-        .replaceAll(
-          "_reference_query_candidates_for_plan",
-          `_reference_query_candidates_for_plan${suffix}`
-        )
-        .replaceAll("ctx: object", 'ctx: "CadContext"');
+      const candidates = cadReferenceQueryCandidateResolverSource(
+        plan
+      ).replaceAll(
+        "_reference_query_candidates_for_plan",
+        `_reference_query_candidates_for_plan${suffix}`
+      );
       source = [
         candidates.trimEnd(),
         componentReferenceQuerySource(plan, suffix).trimEnd(),
@@ -623,7 +623,7 @@ const selectedQueryResolverSource = (
     'def _cad_entity_list_query_for_scope(ctx: object, query: "JsonObject") -> "tuple[list[adsk.core.Base], JsonRecord]":',
     ...selected.flatMap(({ query, symbol, componentSelection }, index) => [
       `    ${index === 0 ? "if" : "elif"} query == ${pythonLiteral(query)}:`,
-      `        return ${symbol}(${componentSelection ? '_cad_cast("CadContext", ctx)' : "ctx"}, query)`,
+      `        return ${symbol}(${componentSelection ? '_cad_cast("_CadComponentSelectionContext", ctx)' : "ctx"}, query)`,
     ]),
     "    raise ValueError('Reference query changed after scope planning')",
   ];
@@ -695,7 +695,7 @@ const componentReferenceQuerySource = (
   if (!selection) throw new TypeError("Expected a component selection plan.");
   const queryFunction = `_reference_query_query_for_plan${suffix}`;
   const lines = [
-    `def ${queryFunction}(ctx: "CadContext", data: "JsonObject") -> "tuple[list[adsk.core.Base], JsonRecord]":`,
+    `def ${queryFunction}(ctx: "_CadComponentSelectionContext", data: "JsonObject") -> "tuple[list[adsk.core.Base], JsonRecord]":`,
     `    expected = _component_query_fields(data, ${selection.expectSymbol}, ${pythonLiteral(selection.defaultExpect)})`,
     "    filters = _component_filter_fields(data.get('filters', {}))",
     `    _entity_input_keys(filters, required=${pythonTuple(selection.filterKeys)})`,
