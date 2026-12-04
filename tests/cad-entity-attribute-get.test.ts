@@ -390,8 +390,13 @@ test("observed BODY alias absence prepares the qualified minimal payload", async
   assert.equal(final.prepared.sourceHash, sha256(callerCode));
   assert.equal(
     final.prepared.sourceHash,
-    "13ae6a214aecf45aa837bb18cd4630aa8fcbe6c0ed467e970e269dfc4e74820d"
+    "8d7d2e597649be1be8c381cbc339629cbbe13516082d6e2e8c8cf90d7d70de82"
   );
+  assert.deepEqual(
+    callerCode.match(/^from typing import cast(?: as \w+)?$/gm),
+    ["from typing import cast as _cad_document_cast"]
+  );
+  assert.doesNotMatch(callerCode, /^import adsk\.core$/m);
   assert.match(callerCode, /def entity_attribute_get_body_named\(/);
   assert.match(callerCode, /_cad_entity_candidate_bodies\(ctx\.root\)/);
   assert.match(
@@ -490,8 +495,12 @@ test("observed BODY alias absence prepares the qualified minimal payload", async
   assert.equal(native.wireHash, sha256(native.code));
   assert.equal(
     native.wireHash,
-    "3009f7caa2a46cb9b8683407639bd7ac4ade1e3194660294e51c183faac3f1ec"
+    "dbfb73c70c42dd70511ec19ab9c82b0da8665fa4d024daa1349668ef12a6a857"
   );
+  assert.deepEqual(native.code.match(/from typing import cast(?: as \w+)?/g), [
+    "from typing import cast as _cad_document_cast",
+  ]);
+  assert.doesNotMatch(native.code, /import adsk\.core(?:\\n|\\r)/);
   assert.ok(native.code.includes(JSON.stringify(callerCode)));
   assert.doesNotMatch(
     native.code,

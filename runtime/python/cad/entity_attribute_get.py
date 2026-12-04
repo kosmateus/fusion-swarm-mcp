@@ -46,14 +46,14 @@ def entity_attribute_get_body_named(
     ctx: "_CadRootBodyContext", body_name: str, group: str, name: str
 ) -> dict[str, object]:
     entity = _attr_root_body_by_name(ctx, body_name)
-    attributes_value = cast(
+    attributes_value = _cad_document_cast(
         "object | None", getattr(entity, "attributes", None)
     )
     if attributes_value is None:
         raise ValueError(
             "Target does not expose attributes; select a component, body, face, occurrence, or parameter"
         )
-    collection = cast("_AttributeCollection", attributes_value)
+    collection = _cad_document_cast("_AttributeCollection", attributes_value)
     attribute = collection.itemByName(group, name)
     attributes = (
         []

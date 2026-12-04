@@ -198,7 +198,10 @@ const attributeDefinitions = [
   {
     symbol: "entity_attribute_get_body_named",
     sourceId: "entity.attribute.get.body-named",
-    dependencies: [{ symbol: "_attr_root_body_by_name" }, { symbol: "cast" }],
+    dependencies: [
+      { symbol: "_attr_root_body_by_name" },
+      { symbol: "_cad_document_cast" },
+    ],
   },
   {
     symbol: "entity_attribute_get",
@@ -327,7 +330,6 @@ const buildRootBodyNamedAttributeWrapper = (
     );
   const aliasGuards = cadAliasObservationGuardLines(aliases);
   return [
-    "import adsk.core",
     'doc = _cad_document_cast("adsk.core.Document", globals()["__swarm_document__"])',
     "design = _cad_document_design(doc)",
     "ctx = _cad_entity_root_body_context(doc, design)",
