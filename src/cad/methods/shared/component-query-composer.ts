@@ -101,7 +101,7 @@ export const cadComponentReferenceQueryResolverSource = (input: {
     `    unsupported = set(filters)${selection.filterKeys.length ? ` - set(${tuple(selection.filterKeys)})` : ""}`,
     "    if unsupported:",
     "        raise ValueError('Unsupported geometry filters: ' + ', '.join(sorted(unsupported)))",
-    '    context = _cad_cast("CadContext", ctx)'
+    '    context = _cad_cast("_CadComponentSelectionContext", ctx)'
   );
   const validate = (step: CadComponentFilterStep): void => {
     const expression = validator(
