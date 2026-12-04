@@ -771,6 +771,7 @@ export interface CadEntityInspectObservedPlanner extends CadObservedPlanner {
 export interface CadEntityInspectObservedPlannerOptions {
   readonly sourceRoot: string;
   readonly build: CadObservedBuildFence;
+  readonly detachedTypeCheck?: boolean;
 }
 
 /**
@@ -781,6 +782,7 @@ export interface CadEntityInspectObservedPlannerOptions {
 export const createEntityInspectObservedPlanner = ({
   sourceRoot,
   build,
+  detachedTypeCheck = true,
 }: CadEntityInspectObservedPlannerOptions): CadEntityInspectObservedPlanner => {
   const typeCheckPreludes = new Map<string, string>();
   const preparedKey = (
@@ -794,7 +796,7 @@ export const createEntityInspectObservedPlanner = ({
     const runtime = createCadRuntime({
       sourceRoot,
       methods: [method],
-      detachTypeCheckSources: true,
+      detachTypeCheckSources: detachedTypeCheck,
     });
     const prepared = runtime.prepare({
       operation,
@@ -802,11 +804,12 @@ export const createEntityInspectObservedPlanner = ({
       document: root.input.document,
       requestId: cadObservedChildRequestId(root, index),
     });
-    if (prepared.typeCheckPrelude === undefined)
+    if (detachedTypeCheck && prepared.typeCheckPrelude === undefined)
       throw new Error(
         "entity.inspect requires host-owned Python type admission."
       );
-    typeCheckPreludes.set(preparedKey(prepared), prepared.typeCheckPrelude);
+    if (prepared.typeCheckPrelude !== undefined)
+      typeCheckPreludes.set(preparedKey(prepared), prepared.typeCheckPrelude);
     return { request: prepared.request, sourceHash: prepared.sourceHash };
   };
   return {

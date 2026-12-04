@@ -3,7 +3,14 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
-import type { DocumentPin, JsonValue } from "../src/contracts";
+import {
+  hostOperationRequestId,
+  type DocumentPin,
+  type ExecuteRequest,
+  type JobView,
+  type JsonValue,
+  type OperationRequest,
+} from "../src/contracts";
 import {
   loadPackagedCadMethodModules,
   createCadObservedBuildFence,
@@ -15,6 +22,7 @@ import type {
 } from "../src/cad/observed-advance";
 import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
+import { createObservedCadAdmission } from "../src/runtime/observed-cad-admission";
 
 const python =
   process.env["REFERENCE_TEST_PYTHON"] ??
@@ -910,11 +918,220 @@ test("unsupported inputs, query aliases, stale shapes, and extra suffixes fail c
   );
 });
 
-test("observed planner remains method-owned and does not alter production registration", () => {
-  assert.equal(
-    loadPackagedCadMethodModules().some(
-      ({ operation: registered }) => registered === "entity.inspect"
-    ),
-    false
+test("the public operation registers only its host-owned observed planner", () => {
+  const methods = loadPackagedCadMethodModules();
+  const registered = methods.filter(
+    ({ operation: candidate }) => candidate === "entity.inspect"
   );
+  assert.equal(registered.length, 1);
+  assert.equal(typeof registered[0]?.createObservedPlanner, "function");
+  assert.deepEqual(registered[0]?.roots, []);
+  assert.throws(
+    () =>
+      registered[0]?.buildWrapper({
+        data: { ref: { kind: "component", name: "root" } },
+        document,
+      }),
+    /host-owned observed source planner/
+  );
+});
+
+test("public observed children pass strict admission without client typing context", async () => {
+  const method = loadPackagedCadMethodModules().find(
+    ({ operation: candidate }) => candidate === "entity.inspect"
+  );
+  assert.equal(typeof method?.createObservedPlanner, "function");
+  const planner = method!.createObservedPlanner!({
+    sourceRoot: process.cwd(),
+    build: createCadObservedBuildFence("entity-inspect-build"),
+  });
+  const root = rootFor({
+    ref: {
+      kind: "body",
+      name: "Scoped body",
+      component: { kind: "component", name: "Part" },
+    },
+  });
+  const observed = planner.next(root, []);
+  assert.equal(observed.kind, "observe");
+  assert.match(observed.prepared.request.code, /if TYPE_CHECKING:/);
+  const execution = planner.next(root, [
+    aliasResult({ "Scoped body": null, Part: null }),
+  ]);
+  assert.equal(execution.kind, "execute");
+  assert.match(execution.prepared.request.code, /if TYPE_CHECKING:/);
+
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  for (const step of [observed, execution]) {
+    const native = preparePinnedPython(
+      step.prepared.request.code,
+      step.prepared.request.document,
+      step.prepared.request.resultMode,
+      step.prepared.request.activateDocument,
+      step.prepared.request.documentBinding,
+      []
+    );
+    const checked = await admission.check(
+      admission.prepare(native.admissionCode)
+    );
+    assert.equal(checked.report.status, "passed");
+    assert.deepEqual(checked.report.diagnostics, []);
+  }
+});
+
+test("public cad-submit advances a scoped body through exact admitted children", async () => {
+  const methods = loadPackagedCadMethodModules();
+  const journal = new Map<string, JsonValue>();
+  const requests: ExecuteRequest[] = [];
+  const jobs = new Map<string, JobView>();
+  const key = (clientId: string, requestId: string) =>
+    JSON.stringify([clientId, requestId]);
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  const broker = {
+    submit: async (clientId: string, request: ExecuteRequest) => {
+      const native = preparePinnedPython(
+        request.code,
+        request.document,
+        request.resultMode,
+        request.activateDocument,
+        request.documentBinding,
+        []
+      );
+      const checked = await admission.check(
+        admission.prepare(native.admissionCode)
+      );
+      assert.equal(checked.report.status, "passed");
+      assert.deepEqual(checked.report.diagnostics, []);
+      requests.push(request);
+      const job: JobView = {
+        id: `entity-inspect-job-${requests.length}`,
+        requestId: request.requestId,
+        state: "queued",
+        sourceHash: createHash("sha256")
+          .update(request.code, "utf8")
+          .digest("hex"),
+      };
+      jobs.set(key(clientId, request.requestId), job);
+      return job;
+    },
+    get: async (clientId: string, requestId: string) => {
+      const job = jobs.get(key(clientId, requestId));
+      if (job === undefined) throw new Error("NOT_FOUND");
+      return job;
+    },
+    cancel: async (clientId: string, requestId: string) => {
+      const job = jobs.get(key(clientId, requestId));
+      if (job === undefined) throw new Error("NOT_FOUND");
+      const cancelled = { ...job, state: "cancelled" as const };
+      jobs.set(key(clientId, requestId), cancelled);
+      return cancelled;
+    },
+  };
+  const publicCad = createObservedCadAdmission({
+    sourceRoot: process.cwd(),
+    buildId: createHash("sha256")
+      .update("entity-inspect-public-test")
+      .digest("hex"),
+    methods,
+    journal: {
+      read: async (recordKey) => journal.get(recordKey),
+      create: async (recordKey, value) => {
+        if (journal.has(recordKey)) return false;
+        journal.set(recordKey, structuredClone(value));
+        return true;
+      },
+    },
+    broker,
+    fallback: async () => {
+      throw new Error("entity.inspect unexpectedly used the fallback.");
+    },
+    assertOwner: () => {},
+  });
+  const clientId = "entity-inspect-public-client";
+  const input: OperationRequest = {
+    requestId: "entity-inspect-public-request",
+    operation: "entity.inspect",
+    data: {
+      ref: {
+        kind: "body",
+        name: "Scoped body",
+        component: { kind: "component", name: "Part" },
+      },
+    },
+    document,
+  };
+  const publicRequestId = hostOperationRequestId(clientId, input.requestId);
+  await assert.rejects(
+    publicCad.submitOperation(clientId, {
+      ...input,
+      requestId: "entity-inspect-unsupported-frame",
+      data: {
+        ref: {
+          kind: "body",
+          name: "Scoped body",
+          component: { kind: "component", name: "Part" },
+        },
+        frame: "root",
+      },
+    }),
+    /qualified ref-only profiles/
+  );
+  assert.equal(requests.length, 0);
+
+  const first = await publicCad.submitOperation(clientId, input);
+  assert.equal(first.requestId, publicRequestId);
+  assert.equal(first.state, "queued");
+  assert.equal(requests.length, 1);
+  jobs.set(key(clientId, requests[0]!.requestId), {
+    ...jobs.get(key(clientId, requests[0]!.requestId))!,
+    state: "succeeded",
+    result: {
+      stdout: JSON.stringify({
+        version: 1,
+        document,
+        aliases: { "Scoped body": null, Part: null },
+      }),
+      stderr: "",
+      returnValue: null,
+    },
+  });
+
+  const second = await publicCad.get(clientId, publicRequestId);
+  assert.equal(second.requestId, publicRequestId);
+  assert.equal(second.state, "queued");
+  assert.equal(requests.length, 2);
+  const execution = requests[1]!;
+  const native = preparePinnedPython(
+    execution.code,
+    execution.document,
+    execution.resultMode,
+    execution.activateDocument,
+    execution.documentBinding,
+    []
+  );
+  assert.equal(
+    native.sourceHash,
+    createHash("sha256").update(execution.code, "utf8").digest("hex")
+  );
+  assert.match(execution.code, /_entity_inspect_body_reference/);
+  assert.match(execution.code, /_cad_entity_native_body_snapshot/);
+  assert.doesNotMatch(
+    execution.code,
+    /_cad_basic_reference_resolver|_cad_entity_proxy|_entity_describe|_cad_geometry/
+  );
+  assert.match(native.code, /_entity_inspect_body_reference/);
+
+  jobs.set(key(clientId, execution.requestId), {
+    ...jobs.get(key(clientId, execution.requestId))!,
+    state: "succeeded",
+    result: { stdout: "complete", stderr: "", returnValue: null },
+  });
+  const finished = await publicCad.get(clientId, publicRequestId);
+  assert.equal(finished.requestId, publicRequestId);
+  assert.equal(finished.state, "succeeded");
+  assert.equal(requests.length, 2);
 });
