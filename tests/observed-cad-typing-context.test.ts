@@ -329,6 +329,41 @@ const createFixture = async (
   };
 };
 
+test("private typing context remains bound when cancelling the persisted child after restart", async () => {
+  for (const loseReplyAfterAccept of [false, true]) {
+    const fixture = await createFixture({ loseReplyAfterAccept });
+    try {
+      const submitted = await fixture.client.submitOperation(
+        clientId,
+        operation
+      );
+      const childId = fixture.broker.accepted[0]!.requestId;
+      fixture.reopen();
+      const cancelled = await fixture.client.cancel(
+        clientId,
+        submitted.requestId
+      );
+      assert.equal(cancelled.requestId, submitted.requestId);
+      assert.equal(cancelled.state, "cancelled");
+      assert.equal(fixture.broker.submitAttempts, 1);
+      assert.equal(fixture.broker.sdkDispatches, 1);
+      assert.equal(
+        fixture.broker.evidence[0]!.context.typeCheckPrelude,
+        typeCheckPrelude
+      );
+      await assert.rejects(fixture.client.get(clientId, childId), {
+        code: "CAD_OBSERVATION_CONFLICT",
+      });
+      await assert.rejects(fixture.client.cancel(clientId, childId), {
+        code: "CAD_OBSERVATION_CONFLICT",
+      });
+      assert.equal(fixture.broker.submitAttempts, 1);
+    } finally {
+      await fixture.close();
+    }
+  }
+});
+
 test("public IPC preserves host-only typing context through normalized admission and UNKNOWN restart", async () => {
   const fixture = await createFixture({ loseReplyAfterAccept: true });
   try {

@@ -407,6 +407,8 @@ class FakeBroker implements BrokerPort {
   >();
   readonly admissionContexts = new Map<string, string | undefined>();
   readonly admissionErrors: string[] = [];
+  readonly getRequests: string[] = [];
+  readonly cancelRequests: string[] = [];
   loseNextSubmitReply = false;
 
   constructor(
@@ -454,6 +456,7 @@ class FakeBroker implements BrokerPort {
   }
 
   async get(clientId: string, requestId: string): Promise<JobView> {
+    this.getRequests.push(requestId);
     const found = this.jobs.get(this.key(clientId, requestId));
     if (!found)
       throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
@@ -461,6 +464,7 @@ class FakeBroker implements BrokerPort {
   }
 
   async cancel(clientId: string, requestId: string): Promise<JobView> {
+    this.cancelRequests.push(requestId);
     const job = await this.get(clientId, requestId);
     const cancelled = { ...job, state: "cancelled" as const };
     this.jobs.set(this.key(clientId, requestId), {
@@ -1394,6 +1398,92 @@ test("lost child submit reply remains UNKNOWN and never resubmits; root ownershi
         } as unknown as OperationRequest),
       { name: "TypeError" }
     );
+    assert.equal(f.broker.requests.length, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("cancel after an observation succeeds and the adapter restarts never advances", async () => {
+  const f = await fixture();
+  try {
+    const clientId = "cancel-observed-client";
+    const rootId = rootRequestId(clientId);
+    await f.client.submitOperation(clientId, operation);
+    const observation = f.broker.requests[0]!.request;
+    f.broker.setSucceeded(clientId, observation.requestId, {
+      stdout: JSON.stringify({ privateAlias: "do-not-project" }),
+      stderr: "",
+      returnValue: null,
+    });
+    f.reopen();
+
+    const cancelled = await f.client.cancel(clientId, rootId);
+
+    assert.equal(cancelled.requestId, rootId);
+    assert.equal(cancelled.state, "cancelled");
+    assert.deepEqual(f.broker.cancelRequests, [observation.requestId]);
+    assert.equal(f.broker.requests.length, 1);
+    assert.equal(
+      f.broker.jobs.has(
+        JSON.stringify([
+          clientId,
+          cadObservedChildRequestId({ clientId, requestId: rootId }, 1),
+        ])
+      ),
+      false
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("cancel with an unknown child receipt after restart never replays the child", async () => {
+  const f = await fixture();
+  try {
+    const clientId = "cancel-unknown-receipt-client";
+    const rootId = rootRequestId(clientId);
+    f.broker.loseNextSubmitReply = true;
+    const submitted = await f.client.submitOperation(clientId, operation);
+    assert.equal(submitted.state, "needs_reconciliation");
+    assert.equal(f.broker.requests.length, 1);
+    const childId = f.broker.requests[0]!.request.requestId;
+    f.reopen();
+
+    const cancelled = await f.client.cancel(clientId, rootId);
+
+    assert.equal(cancelled.requestId, rootId);
+    assert.equal(cancelled.state, "cancelled");
+    assert.deepEqual(f.broker.cancelRequests, [childId]);
+    assert.equal(f.broker.requests.length, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("raw observed child get and cancel are rejected without reaching the broker", async () => {
+  const f = await fixture();
+  try {
+    const clientId = "observed-child-private-client";
+    await f.client.submitOperation(clientId, operation);
+    const child = f.broker.requests[0]!.request;
+    f.broker.setSucceeded(clientId, child.requestId, {
+      stdout: JSON.stringify({ privateAlias: "secret-observation" }),
+      stderr: "",
+      returnValue: null,
+    });
+
+    await assert.rejects(f.client.get(clientId, child.requestId), {
+      code: "CAD_OBSERVATION_CONFLICT",
+    });
+    await assert.rejects(f.client.cancel(clientId, child.requestId), {
+      code: "CAD_OBSERVATION_CONFLICT",
+    });
+    await assert.rejects(f.client.get("another-client", child.requestId), {
+      code: "CAD_OBSERVATION_CONFLICT",
+    });
+    assert.deepEqual(f.broker.getRequests, []);
+    assert.deepEqual(f.broker.cancelRequests, []);
     assert.equal(f.broker.requests.length, 1);
   } finally {
     await f.close();
