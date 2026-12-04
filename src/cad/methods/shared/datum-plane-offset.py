@@ -174,23 +174,82 @@ def _datum_plane_finish(
     return result
 
 
-def _datum_plane(
-    ctx: "_DatumPlaneOffsetContext", data: "JsonObject"
-) -> "JsonRecord":
-    if set(data) != {"name", "plane", "offset"}:
-        raise ValueError("Offset datum plane requires name, plane, and offset")
+def _datum_plane_reference_kind(
+    ctx: "_DatumPlaneContext", reference: object
+) -> str:
+    if isinstance(reference, str):
+        name = reference
+    elif isinstance(reference, dict):
+        data = _datum_plane_cast("JsonObject", reference)
+        if "query" in data:
+            raise ValueError("Query aliases are not supported for offset planes")
+        kind = data.get("kind")
+        if kind is not None:
+            if not isinstance(kind, str):
+                raise ValueError("Offset reference kind must be text")
+            return kind
+        token = data.get("token")
+        if token:
+            raise ValueError(
+                "Offset reference token requires a method-owned observed kind"
+            )
+        name = data.get("name")
+    else:
+        raise ValueError("Offset reference must be a plane or planar face")
 
-    planes = ctx.component.constructionPlanes
-    name = _datum_plane_name(data["name"], planes)
-    ctx.assert_identity()
-    plane_input = _cad_require_result(
-        planes.createInput(), "Create datum plane input"
+    if not isinstance(name, str) or not name:
+        raise ValueError("Offset reference must be a plane or planar face")
+    if name in ("XY", "XZ", "YZ"):
+        return "plane"
+    if name in ("X", "Y", "Z"):
+        return "axis"
+    if name == "origin":
+        return "point"
+    if name == "root":
+        return "component"
+
+    aliases = _datum_plane_cast(
+        "dict[str, str | None] | None",
+        getattr(ctx, "basic_reference_aliases", None),
     )
-    if ctx.occurrence is not None:
-        plane_input.creationOccurrence = ctx.occurrence
-    plane = _datum_plane_cast(
-        "adsk.fusion.ConstructionPlane", ctx.resolve(data["plane"], "plane")
-    )
+    if aliases is None:
+        raise RuntimeError("Basic reference source was not included")
+    visited: set[str] = set()
+    while name in aliases:
+        if name in visited:
+            raise RuntimeError("Cyclic observed alias reference: " + name)
+        visited.add(name)
+        alias = aliases[name]
+        if alias is None:
+            return "plane"
+        import json
+
+        target = _datum_plane_cast("JsonObject", json.loads(alias))
+        if "query" in target:
+            raise ValueError("Query aliases are not supported for offset planes")
+        kind = target.get("kind")
+        if kind is not None:
+            if not isinstance(kind, str):
+                raise ValueError("Offset reference kind must be text")
+            return kind
+        if target.get("token"):
+            raise ValueError(
+                "Offset reference token requires a method-owned observed kind"
+            )
+        name = target.get("name")
+        if not isinstance(name, str) or not name:
+            raise ValueError("Offset reference must be a plane or planar face")
+    raise RuntimeError("Basic reference source was not included")
+
+
+def _datum_plane_apply(
+    ctx: "_DatumPlaneOffsetContext",
+    data: "JsonObject",
+    planes: "adsk.fusion.ConstructionPlanes",
+    name: str,
+    plane_input: "adsk.fusion.ConstructionPlaneInput",
+    plane: "adsk.fusion.ConstructionPlane",
+) -> "JsonRecord":
     if not isinstance(data["offset"], str) or not data["offset"].strip():
         raise ValueError("Dimension expressions must be nonempty strings")
     ctx.length(data["offset"])
@@ -205,3 +264,56 @@ def _datum_plane(
     result = _datum_plane_finish(ctx, entity, name, "nativeExpression")
     ctx.assert_identity()
     return result
+
+
+def _datum_plane_start(
+    ctx: "_DatumPlaneContext", data: "JsonObject"
+) -> tuple[
+    "adsk.fusion.ConstructionPlanes",
+    str,
+    "adsk.fusion.ConstructionPlaneInput",
+]:
+    if set(data) != {"name", "plane", "offset"}:
+        raise ValueError("Offset datum plane requires name, plane, and offset")
+    planes = ctx.component.constructionPlanes
+    name = _datum_plane_name(data["name"], planes)
+    ctx.assert_identity()
+    plane_input = _cad_require_result(
+        planes.createInput(), "Create datum plane input"
+    )
+    if ctx.occurrence is not None:
+        plane_input.creationOccurrence = ctx.occurrence
+    return planes, name, plane_input
+
+
+def _datum_plane(
+    ctx: "_DatumPlaneOffsetContext", data: "JsonObject"
+) -> "JsonRecord":
+    planes, name, plane_input = _datum_plane_start(ctx, data)
+    reference_kind = _datum_plane_reference_kind(ctx, data["plane"])
+    if reference_kind not in ("plane", "face"):
+        raise ValueError(
+            "Offset reference must be a construction plane or planar face"
+        )
+    plane = _datum_plane_cast(
+        "adsk.fusion.ConstructionPlane",
+        ctx.resolve(data["plane"], reference_kind),
+    )
+    return _datum_plane_apply(ctx, data, planes, name, plane_input, plane)
+
+
+def _datum_plane_with_kind(
+    ctx: "_DatumPlaneOffsetContext",
+    data: "JsonObject",
+    reference_kind: str,
+) -> "JsonRecord":
+    planes, name, plane_input = _datum_plane_start(ctx, data)
+    if reference_kind not in ("plane", "face"):
+        raise ValueError(
+            "Offset reference must be a construction plane or planar face"
+        )
+    plane = _datum_plane_cast(
+        "adsk.fusion.ConstructionPlane",
+        ctx.resolve(data["plane"], reference_kind),
+    )
+    return _datum_plane_apply(ctx, data, planes, name, plane_input, plane)

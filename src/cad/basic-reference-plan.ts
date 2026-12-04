@@ -571,13 +571,18 @@ const pythonBasicReferenceResolver = (
 /**
  * Combine a projected context with only the handlers proved by its references.
  * A top-level array plans the union for independent references resolved one by one.
+ * The expected kind is method-owned and may be supplied by a host observation;
+ * it is rechecked against the resolved entity before the selected serializer runs.
+ * The serializer kind describes the entity passed to CadContext.ref, which may
+ * differ from the input reference handled by this plan.
  */
 export const cadObservedBasicReferenceSourcePlan = (
   reference: JsonValue,
   snapshot: CadAliasSnapshot,
   projectContext: CadBasicReferenceContextProjector,
   expectedKind?: string,
-  includeReferenceSerializer = false
+  includeReferenceSerializer = false,
+  referenceSerializerKind?: string
 ): CadBasicReferenceSourcePlan => {
   const branches = cadObservedBasicReferenceBranches(
     reference,
@@ -615,11 +620,42 @@ export const cadObservedBasicReferenceSourcePlan = (
   const hasAliases = branches.some((branch) => branch.startsWith("name:"));
   const trackProfileSelections =
     branches.includes("profile") || branches.includes("profile-token-check");
-  const referenceSerializerSymbol = includeReferenceSerializer
-    ? branches.length === 1 && branches[0] === "root" && !hasExplicitScope
-      ? "_cad_basic_reference_ref_root"
-      : "_cad_basic_reference_ref_full"
-    : undefined;
+  const serializerKinds =
+    referenceSerializerKind === undefined
+      ? (Array.isArray(reference) ? reference : [reference]).map((item) => {
+          const data = record(item) ? item : undefined;
+          const kind = pythonTruthy(expectedKind)
+            ? expectedKind
+            : data?.["kind"];
+          return pythonTruthy(kind) ? kind : undefined;
+        })
+      : [referenceSerializerKind];
+  const hasResolvableBranch = branches.some(
+    (branch) => branch !== "invalid" && branch !== "kind-conflict"
+  );
+  let referenceSerializerSymbol: string | undefined;
+  if (includeReferenceSerializer) {
+    if (
+      referenceSerializerKind === undefined &&
+      branches.length === 1 &&
+      branches[0] === "root" &&
+      !hasExplicitScope
+    )
+      referenceSerializerSymbol = "_cad_basic_reference_ref_root";
+    else if (
+      serializerKinds.length > 0 &&
+      serializerKinds.every((kind) => kind === "body")
+    )
+      referenceSerializerSymbol = "_cad_basic_reference_ref_body";
+    else if (
+      hasResolvableBranch &&
+      serializerKinds.some((kind) => kind === undefined)
+    )
+      throw new Error(
+        "Reference serializer requires a method-owned observed kind"
+      );
+    else referenceSerializerSymbol = "_cad_basic_reference_ref_full";
+  }
   const constructorBindings: Record<string, null> = {};
   if (!hasAliases) constructorBindings["basic_reference_aliases"] = null;
   if (!trackProfileSelections)
