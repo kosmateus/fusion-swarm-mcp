@@ -457,6 +457,76 @@ print(json.dumps([resolved.name, ctx._entity_reference_depth]))
   );
 });
 
+test("a query-only payload omits the unused reference-resolver wrapper", async () => {
+  const plan = cadReferenceQueryPlan({
+    kind: "body",
+    filters: { name: "Housing" },
+  });
+  const method: CadMethodModule = {
+    operation: "fixture.reference-query-plan",
+    roots: plan.roots.filter((symbol) => symbol !== plan.resolverSymbol),
+    conditions: {},
+    definitions: plan.definitions,
+    sources: plan.sources,
+    typingSources: plan.typingSources,
+    buildWrapper: () => `${cadReferenceQueryResolverSource(plan, false)}pass\n`,
+  };
+  const prepared = createCadRuntime({ sourceRoot, methods: [method] }).prepare({
+    operation: method.operation,
+    data: {},
+    document,
+    requestId: "reference-query-plan-query-only",
+  });
+
+  assertPayload(
+    prepared.request.code,
+    [
+      "def _reference_query_query_for_plan",
+      "def _reference_query_candidates_for_plan",
+      "def _reference_query_reasons_for_plan",
+    ],
+    [
+      "def _reference_query_resolve_for_plan",
+      "def _entity_resolve_reference_impl",
+    ]
+  );
+  await admission.check(admission.prepare(prepared.request.code));
+  assert.deepEqual(
+    runPayload(
+      prepared.request.code,
+      `
+class Collection:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+    def item(self, index):
+        return self.values[index]
+class Component:
+    def __init__(self):
+        self.bRepBodies = Collection([
+            type("Body", (), {"name": "Housing", "isValid": True})(),
+            type("Body", (), {"name": "Bracket", "isValid": True})(),
+        ])
+component = Component()
+class Context:
+    component = component
+    occurrence = None
+    def _scope(self, _data):
+        return component, None
+    def _proxy(self, entity, _occurrence):
+        return entity
+    def assert_identity(self):
+        return None
+ctx = Context()
+matches, result = _reference_query_query_for_plan(
+    ctx, {"kind": "body", "filters": {"name": "Housing"}})
+print(json.dumps([matches[0].name, result["count"], result["success"]]))
+`
+    ),
+    ["Housing", 1, true]
+  );
+});
+
 test("each filter key selects its validators and predicates without the full query engine", async () => {
   const cases = [
     {

@@ -1014,7 +1014,8 @@ export const cadReferenceQueryFilterCallbacksSource = (
 };
 
 export const cadReferenceQueryResolverSource = (
-  plan: CadReferenceQueryPlan
+  plan: CadReferenceQueryPlan,
+  includeReferenceResolver = true
 ): string => {
   if (plan.componentSelection)
     return cadComponentReferenceQueryResolverSource({
@@ -1117,11 +1118,14 @@ export const cadReferenceQueryResolverSource = (
     "        'candidateCount': len(candidates),",
     "        'expect': {'min': expected[0], 'max': expected[1], 'passed': passed},",
     "    }",
-    "    return matches, result",
-    "",
-    'def _reference_query_resolve_for_plan(ctx: object, ref: "JsonObject", kind: "str | None" = None) -> "adsk.core.Base":',
-    "    return _entity_resolve_reference_impl(ctx, ref, kind, _reference_query_query_for_plan)"
+    "    return matches, result"
   );
+  if (includeReferenceResolver)
+    lines.push(
+      "",
+      'def _reference_query_resolve_for_plan(ctx: object, ref: "JsonObject", kind: "str | None" = None) -> "adsk.core.Base":',
+      "    return _entity_resolve_reference_impl(ctx, ref, kind, _reference_query_query_for_plan)"
+    );
   return lines.join("\n") + "\n";
 };
 
