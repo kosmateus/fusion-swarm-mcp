@@ -20,6 +20,7 @@ interface SheetBendsSegment {
 }
 
 interface SheetBendsPlan {
+  readonly representation: "external" | "native";
   readonly segments: readonly SheetBendsSegment[];
   readonly calculators: readonly BendCalculation[];
 }
@@ -62,6 +63,13 @@ const readPlan = (data: JsonValue): SheetBendsPlan => {
   if (data["schemaVersion"] !== undefined && data["schemaVersion"] !== 1)
     throw new Error("sheet.bends requires schemaVersion 1");
 
+  const representation =
+    data["representation"] === undefined ? "external" : data["representation"];
+  if (representation !== "external" && representation !== "native")
+    throw new Error("representation must be external or native");
+  if (representation === "native")
+    return { representation, segments: [], calculators: [] };
+
   const rawSegments = data["segments"];
   if (!Array.isArray(rawSegments) || rawSegments.length === 0)
     throw new Error("segments must be a nonempty array");
@@ -86,6 +94,7 @@ const readPlan = (data: JsonValue): SheetBendsPlan => {
     throw new Error("reliefs must be an array");
 
   return {
+    representation,
     segments,
     calculators: [
       ...new Set(
@@ -112,6 +121,21 @@ const calculationCall = (
 
 const buildWrapper = ({ data }: CadMethodBuildInput): string => {
   const plan = readPlan(data);
+  if (plan.representation === "native") {
+    const result = JSON.stringify({
+      status: "blocked",
+      success: false,
+      representation: "native",
+      blocked: true,
+      nativeFlatPattern: {
+        available: false,
+        reason:
+          "The public native flat-pattern API is a gated availability; it is not faked as a static solid or guessed. Use representation: external for the local recipe.",
+      },
+    });
+    return `print(${JSON.stringify(result)})\n`;
+  }
+
   const flatSegments = plan.segments.filter(
     (segment) => segment.type === "flat"
   );
@@ -285,6 +309,7 @@ export const cadMethod: CadMethodModule = {
   documentBinding: "__swarm_document__",
   roots: ({ data }) => {
     const plan = readPlan(data);
+    if (plan.representation === "native") return [];
     const hasFlat = plan.segments.some((segment) => segment.type === "flat");
     const hasBend = plan.segments.some((segment) => segment.type === "bend");
     const roots = [
@@ -308,6 +333,9 @@ export const cadMethod: CadMethodModule = {
   conditions: {},
   definitions: [...cadDocumentDefinitions, ...sheetRecipeDefinitions],
   sources: [...cadDocumentSources, ...sheetRecipeSources],
-  typeCheckSources: [...cadDocumentTypingSources, ...sheetRecipeTypingSources],
+  typeCheckSources: ({ data }) =>
+    readPlan(data).representation === "native"
+      ? []
+      : [...cadDocumentTypingSources, ...sheetRecipeTypingSources],
   buildWrapper,
 };
