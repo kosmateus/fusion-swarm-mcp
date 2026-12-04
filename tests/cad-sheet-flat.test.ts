@@ -436,6 +436,92 @@ test("prepared Caller and Native payloads match the frozen oracle and strict adm
   }
 });
 
+test("sheet.flat detaches typing-only sources from Caller and Native payloads", async () => {
+  const detachedRuntime = createCadRuntime({
+    sourceRoot,
+    methods: [cadMethod],
+    detachTypeCheckSources: true,
+  });
+  const cases = [
+    "flat_only",
+    "allowance_positive_y",
+    "k_negative_y",
+    "k_positive_z",
+    "mixed_k_and_allowance",
+    "native_representation",
+  ];
+  const typingOnlyDeclarations =
+    /^\s*(?:from typing import Protocol|from collections\.abc import Callable|class _CadPinDocument\w*\(|class _CadProducts\(|class _SheetRecipeUnitsManager\()/m;
+
+  for (const name of cases) {
+    const oracleCase = flatCase(name);
+    const prepared = detachedRuntime.prepare({
+      operation: "sheet.flat",
+      data: oracleCase.input,
+      document,
+      requestId: `sheet-flat-detached-${name}`,
+    });
+    const caller = prepared.request.code;
+    assert.doesNotMatch(caller, typingOnlyDeclarations, `${name} Caller`);
+
+    const typeCheckPrelude = prepared.typeCheckPrelude;
+    assert.ok(typeCheckPrelude, `${name} host type-check prelude`);
+    assert.match(typeCheckPrelude, /_CAD_PROTOCOL/, `${name} pin types`);
+    assert.match(
+      typeCheckPrelude,
+      /class _CadPinDocument/,
+      `${name} pin protocol`
+    );
+    if (name !== "native_representation") {
+      assert.match(
+        typeCheckPrelude,
+        /class _SheetRecipeUnitsManager/,
+        `${name} sheet recipe types`
+      );
+      assert.match(
+        typeCheckPrelude,
+        /_sheet_recipe_Callable/,
+        `${name} typing-only Callable`
+      );
+    }
+
+    const native = preparePinnedPython(
+      caller,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding,
+      [],
+      typeCheckPrelude
+    );
+    assert.doesNotMatch(native.code, typingOnlyDeclarations, `${name} Native`);
+    assert.match(
+      native.admissionCode,
+      /class _CadPinDocument/,
+      `${name} Native admission context`
+    );
+    if (name !== "native_representation")
+      assert.match(
+        native.admissionCode,
+        /class _SheetRecipeUnitsManager/,
+        `${name} Native recipe admission context`
+      );
+
+    await checkAdmission(`${typeCheckPrelude}\n${caller}`);
+    await checkAdmission(native.admissionCode);
+    assert.deepEqual(
+      runPython(caller)["result"],
+      oracleCase.flat,
+      `${name} detached Caller`
+    );
+    assert.deepEqual(
+      runPython(native.code)["result"],
+      oracleCase.flat,
+      `${name} detached Native`
+    );
+  }
+});
+
 test("sheet.flat preserves canonical invalid input and nested bend errors", async () => {
   const invalidCases = oracle.cases["invalid"];
   assert.ok(Array.isArray(invalidCases));
