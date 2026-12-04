@@ -9,6 +9,8 @@ import { cadEntityBodySnapshotPlan } from "../src/cad/methods/shared/entity-cont
 import {
   cadEntityBodyDescriptionPlan,
   cadEntityComponentEnumerationPlan,
+  cadEntityOccurrenceEnumerationPlan,
+  cadEntityParameterEnumerationPlan,
 } from "../src/cad/methods/shared/entity-description-profiles";
 import { createPythonAdmission } from "../src/python";
 
@@ -19,6 +21,10 @@ test("component enumeration fragment preserves the pinned SDK collection branch"
   );
   const oracle = fs.readFileSync(
     "tests/fixtures/cad-component-enumeration-oracle.py",
+    "utf8"
+  );
+  const earlyOracle = fs.readFileSync(
+    "tests/fixtures/cad-early-entity-enumeration-oracle.py",
     "utf8"
   );
   const result = spawnSync(
@@ -32,13 +38,15 @@ test("component enumeration fragment preserves the pinned SDK collection branch"
 import ast, types
 tree = ast.parse(${JSON.stringify(source)})
 functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
-assert [node.name for node in functions] == ['_cad_entities_component']
+assert [node.name for node in functions] == [
+    '_cad_entities_component', '_cad_entities_occurrence', '_cad_entities_parameter']
 assert not any(isinstance(node, (ast.If, ast.Import, ast.ImportFrom, ast.ClassDef))
-               for node in ast.walk(functions[0]))
+               for function in functions for node in ast.walk(function))
 namespace = {}
 exec(compile(ast.Module(body=functions, type_ignores=[]), '<fragment>', 'exec'), namespace)
 oracle = {}
 exec(${JSON.stringify(oracle)}, oracle)
+exec(${JSON.stringify(earlyOracle)}, oracle)
 
 class Collection:
     def __init__(self, rows, calls):
@@ -67,6 +75,22 @@ for rows in ([], [object()], [object(), None, object()]):
     assert actual == expected and all(a is b for a, b in zip(actual, expected))
     assert calls == expected_calls, (calls, expected_calls)
 print('3 canonical component collection cases passed')
+
+for kind, prop in [('occurrence', 'allOccurrences'), ('parameter', 'allParameters')]:
+    for rows in ([], [object()], [object(), None, object()]):
+        calls = []
+        owner = types.SimpleNamespace(**{prop: Collection(rows, calls)})
+        context = types.SimpleNamespace(
+            root=owner if kind == 'occurrence' else object(),
+            design=owner if kind == 'parameter' else object())
+        expected = oracle['canonical_' + kind + '_branch'](
+            context, canonical_items, lambda _, value: value)
+        expected_calls = calls[:]
+        calls.clear()
+        actual = namespace['_cad_entities_' + kind](owner)
+        assert actual == expected and all(a is b for a, b in zip(actual, expected))
+        assert calls == expected_calls, (calls, expected_calls)
+print('6 canonical occurrence/parameter collection cases passed')
 `,
     ],
     { encoding: "utf8" }
@@ -89,70 +113,87 @@ test("fragment plans reuse the canonical body serializer and select no generic c
   assert.equal(cadEntityComponentEnumerationPlan.sources.length, 1);
 });
 
-test("the prepared component fragment excludes other entity families and passes strict admission", async () => {
-  // An unregistered test consumer uses the existing document selection guards.
-  // It is not a new public method or evidence of live qualification.
-  const fragment = cadEntityComponentEnumerationPlan;
-  const runtime = createCadRuntime({
-    sourceRoot: process.cwd(),
-    methods: [
-      {
-        ...documentStatus,
-        operation: "test.component-enumeration-fragment",
-        roots: (input) => [
-          ...(typeof documentStatus.roots === "function"
-            ? documentStatus.roots(input)
-            : documentStatus.roots
-          ).filter((symbol) => symbol !== "_document_status"),
-          ...fragment.roots,
-        ],
-        definitions: [...documentStatus.definitions, ...fragment.definitions],
-        sources: [...documentStatus.sources, ...fragment.sources],
-        typingSources: (input) => [
-          ...(typeof documentStatus.typingSources === "function"
-            ? documentStatus.typingSources(input)
-            : (documentStatus.typingSources ?? [])),
-          ...fragment.typingSources,
-        ],
-        buildWrapper: (input) =>
-          documentStatus
-            .buildWrapper(input)
-            .replace(
-              "print(json.dumps(_document_status(doc)))",
-              [
-                "import adsk.fusion",
-                "design = doc.products.itemByProductType('DesignProductType')",
-                "if not isinstance(design, adsk.fusion.Design):",
-                "    raise RuntimeError('No Fusion Design product in pinned document')",
-                "print(json.dumps([component.name for component in _cad_entities_component(design)]))",
-              ].join("\n")
-            ),
-      },
-    ],
-  });
-  const prepared = runtime.prepare({
-    operation: "test.component-enumeration-fragment",
-    data: {},
-    document: {
-      name: "Offline component enumeration fixture",
-      creationId: "component-enumeration-fixture",
-    },
-  });
-  const code = prepared.request.code;
-  assert.match(code, /def _cad_entities_component\(/);
-  assert.match(code, /design\.allComponents/);
-  assert.doesNotMatch(
-    code,
-    /CadContext|def _entities\(|_CAD_KINDS|_proxy|bRepBodies|sketches|allOccurrences|allParameters|_document_status|_cad_geometry|adjacency/
-  );
-  const admission = createPythonAdmission({
-    typingRoot: path.resolve("runtime/python/typing"),
-  });
-  const checked = await admission
-    .check(admission.prepare(code))
-    .catch((error: unknown) => {
-      throw new Error(JSON.stringify(error, null, 2), { cause: error });
+for (const [kind, fragment, owner, member] of [
+  ["component", cadEntityComponentEnumerationPlan, "design", "allComponents"],
+  [
+    "occurrence",
+    cadEntityOccurrenceEnumerationPlan,
+    "design.rootComponent",
+    "allOccurrences",
+  ],
+  ["parameter", cadEntityParameterEnumerationPlan, "design", "allParameters"],
+] as const) {
+  test(`the prepared ${kind} fragment excludes other entity families and passes strict admission`, async () => {
+    // An unregistered test consumer uses the existing document selection guards.
+    // It is not a new public method or evidence of live qualification.
+    const runtime = createCadRuntime({
+      sourceRoot: process.cwd(),
+      methods: [
+        {
+          ...documentStatus,
+          operation: `test.${kind}-enumeration-fragment`,
+          roots: (input) => [
+            ...(typeof documentStatus.roots === "function"
+              ? documentStatus.roots(input)
+              : documentStatus.roots
+            ).filter((symbol) => symbol !== "_document_status"),
+            ...fragment.roots,
+          ],
+          definitions: [...documentStatus.definitions, ...fragment.definitions],
+          sources: [...documentStatus.sources, ...fragment.sources],
+          typingSources: (input) => [
+            ...(typeof documentStatus.typingSources === "function"
+              ? documentStatus.typingSources(input)
+              : (documentStatus.typingSources ?? [])),
+            ...fragment.typingSources,
+          ],
+          buildWrapper: (input) =>
+            documentStatus
+              .buildWrapper(input)
+              .replace(
+                "print(json.dumps(_document_status(doc)))",
+                [
+                  "import adsk.fusion",
+                  "design = doc.products.itemByProductType('DesignProductType')",
+                  "if not isinstance(design, adsk.fusion.Design):",
+                  "    raise RuntimeError('No Fusion Design product in pinned document')",
+                  `print(json.dumps([entity.name for entity in _cad_entities_${kind}(${owner})]))`,
+                ].join("\n")
+              ),
+        },
+      ],
     });
-  assert.equal(checked.report.status, "passed");
-  assert.deepEqual(checked.report.diagnostics, []);
-});
+    const prepared = runtime.prepare({
+      operation: `test.${kind}-enumeration-fragment`,
+      data: {},
+      document: {
+        name: "Offline component enumeration fixture",
+        creationId: "component-enumeration-fixture",
+      },
+    });
+    const code = prepared.request.code;
+    assert.ok(code.includes(`def _cad_entities_${kind}(`));
+    assert.ok(code.includes(`.${member}`));
+    for (const other of ["component", "occurrence", "parameter"]) {
+      if (other !== kind)
+        assert.ok(!code.includes(`def _cad_entities_${other}(`));
+    }
+    for (const other of ["allComponents", "allOccurrences", "allParameters"]) {
+      if (other !== member) assert.ok(!code.includes(`.${other}`));
+    }
+    assert.doesNotMatch(
+      code,
+      /CadContext|def _entities\(|_CAD_KINDS|_proxy|bRepBodies|sketches|_document_status|_cad_geometry|adjacency/
+    );
+    const admission = createPythonAdmission({
+      typingRoot: path.resolve("runtime/python/typing"),
+    });
+    const checked = await admission
+      .check(admission.prepare(code))
+      .catch((error: unknown) => {
+        throw new Error(JSON.stringify(error, null, 2), { cause: error });
+      });
+    assert.equal(checked.report.status, "passed");
+    assert.deepEqual(checked.report.diagnostics, []);
+  });
+}
