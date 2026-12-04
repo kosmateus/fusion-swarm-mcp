@@ -3,9 +3,9 @@ import { lstat, readFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export const sdkDefinitionsSnapshot =
-  "30d2025944316c578283b2c04db83cca8e1e5dcb4c8f7f010a9e9b7340dcfaf6";
+  "e676b725d5d96e8b45072e66e3aa017798f6a32fb1cf381975a7a232abe0aac2";
 const sdkCorrectionHash =
-  "baf9590e5ec9d29a40b787f848d83d529948de8b652dafd562ced05abf0155a5";
+  "ed65117ce6079e1df204e1fbe504ce14de941ed6850d2301b36e9ba4880c3ab6";
 
 export const checkerHash = (value: string | Uint8Array): string =>
   createHash("sha256").update(value).digest("hex");
@@ -45,7 +45,7 @@ export const stageCheckerDefinitions = async (
     manifest["schema"] !== 2 ||
     manifest["repository"] !== "AutodeskFusion360/FusionAPIReference" ||
     manifest["generator"] !== "fmcad-annotated-copy-v2" ||
-    manifest["overlay"] !== "point3d-joint-contracts-v2" ||
+    manifest["overlay"] !== "point3d-joint-document-design-contracts-v3" ||
     manifest["correctionHash"] !== sdkCorrectionHash ||
     manifest["authorization"] !==
       "user-authorized-2026-10-24; Autodesk rights unverified; not legal clearance" ||
