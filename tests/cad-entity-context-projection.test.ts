@@ -164,6 +164,18 @@ test("projects only the canonical runtime method closure and keeps type declarat
     "resolve",
     "_cad_resolve_basic_reference",
   ]);
+  assert.match(
+    prepared.request.code,
+    /basic_reference_resolver: 'Callable\[\[CadContext, object, str \| None\], CadEntity\]'/
+  );
+  assert.match(
+    prepared.request.code,
+    /basic_reference_serializer: 'Callable\[\[CadContext, adsk\.core\.Base\], JsonRecord\]'/
+  );
+  assert.match(
+    prepared.request.code,
+    /self\._basic_reference_resolver = basic_reference_resolver/
+  );
   assert.doesNotMatch(prepared.request.code, /def describe\(/);
   assert.doesNotMatch(prepared.request.code, /def length\(/);
   assert.doesNotMatch(prepared.request.code, /def angle\(/);
@@ -181,6 +193,14 @@ test("projects only the canonical runtime method closure and keeps type declarat
     ...Array.from({ length: 15 }, () => "resolve"),
     "_cad_resolve_basic_reference",
   ]);
+  assert.match(
+    prepared.typeCheckPrelude,
+    /basic_reference_resolver: 'Callable\[\[CadContext, object, str \| None\], CadEntity\]'/
+  );
+  assert.match(
+    prepared.typeCheckPrelude,
+    /basic_reference_serializer: 'Callable\[\[CadContext, adsk\.core\.Base\], JsonRecord\]'/
+  );
   assert.doesNotMatch(prepared.typeCheckPrelude, /def describe\(/);
   assert.doesNotMatch(prepared.typeCheckPrelude, /def length\(/);
   assert.match(
@@ -309,6 +329,84 @@ test("exposes the shared constructor-binding projector contract", () => {
       }),
     /Expected unique CadContext methods and valid bindings/
   );
+});
+
+test("projects root-expression callers without an unused basic reference resolver", async () => {
+  const operation = "test.cad-root-expression-context-projection";
+  const projection = cadEntityContextMethodProjection(["ref", "length"], {}, [
+    "length",
+  ]);
+  const wrapper = [
+    "def _cad_root_expression_probe(doc: 'adsk.core.Document', design: 'adsk.fusion.Design', expression: object) -> tuple[float, JsonRecord]:",
+    "    runtime_ctx = _CadQueryContext(doc, design, _cad_basic_reference_ref_root)",
+    '    ctx: "CadContextInterface" = runtime_ctx',
+    "    ctx.assert_identity()",
+    "    return ctx.length(expression), ctx.ref(runtime_ctx.root)",
+    "",
+  ].join("\n");
+  const prepared = createCadRuntime({
+    sourceRoot,
+    methods: [
+      {
+        operation,
+        ...projection,
+        roots: [...projection.roots, "_cad_basic_reference_ref_root"],
+        buildWrapper: () => wrapper,
+      },
+    ],
+    detachTypeCheckSources: true,
+  }).prepare({
+    operation,
+    data: {},
+    document: {
+      name: "Root expression projection",
+      creationId: "root-expression-projection",
+    },
+  });
+
+  assert.doesNotMatch(prepared.request.code, /basic_reference_resolver/);
+  assert.doesNotMatch(
+    prepared.typeCheckPrelude ?? "",
+    /basic_reference_resolver/
+  );
+  assert.match(prepared.request.code, /self\._basic_reference_serializer/);
+  assert.match(prepared.request.code, /Pinned document identity changed/);
+  assert.match(
+    prepared.request.code,
+    /_CadQueryContext\(doc, design, _cad_basic_reference_ref_root\)/
+  );
+  assert.match(
+    prepared.request.code,
+    /Pinned document identity changed during entity reference resolution/
+  );
+  assert.match(prepared.request.code, /ctx\.length\(expression\)/);
+  assert.match(prepared.request.code, /ctx\.ref\(runtime_ctx\.root\)/);
+
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding,
+    [],
+    prepared.typeCheckPrelude
+  );
+  assert.doesNotMatch(native.code, /basic_reference_resolver/);
+  assert.match(native.code, /self\._basic_reference_serializer/);
+  assert.match(native.code, /Pinned document identity changed/);
+  assert.match(
+    native.code,
+    /_CadQueryContext\(doc, design, _cad_basic_reference_ref_root\)/
+  );
+  assert.match(native.admissionCode, /Pinned document identity changed/);
+  const admission = createPythonAdmission({
+    typingRoot: join(sourceRoot, "runtime/python/typing"),
+  });
+  const checked = await admission.check(
+    admission.prepare(native.admissionCode)
+  );
+  assert.equal(checked.report.status, "passed");
+  assert.deepEqual(checked.report.diagnostics, []);
 });
 
 test("projects canonical runtime expression, length, and point closures through the compiler", async () => {
@@ -458,6 +556,47 @@ test("rejects unknown class-level initialization instead of dropping it", () => 
     assert.throws(
       () => prepare(root),
       /Class initialization needs an explicit source plan/
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("refuses resolver binding projection when its canonical assignment changes", () => {
+  const mutated = contextSource.replace(
+    "        self._basic_reference_resolver = basic_reference_resolver\n",
+    ""
+  );
+  assert.notEqual(mutated, contextSource);
+  const root = createMutatedSourceRoot(mutated);
+
+  try {
+    const projection = cadEntityContextMethodProjection(["ref", "length"]);
+    assert.throws(
+      () =>
+        createCadRuntime({
+          sourceRoot: root,
+          methods: [
+            {
+              operation: "test.cad-context-resolver-projection-source-drift",
+              ...projection,
+              buildWrapper: () =>
+                [
+                  "def _cad_resolver_projection_probe():",
+                  "    return CadContext",
+                  "",
+                ].join("\n"),
+            },
+          ],
+        }).prepare({
+          operation: "test.cad-context-resolver-projection-source-drift",
+          data: {},
+          document: {
+            name: "Resolver projection source drift",
+            creationId: "resolver-projection-source-drift",
+          },
+        }),
+      /CadContext resolver assignment needs an explicit source plan/
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

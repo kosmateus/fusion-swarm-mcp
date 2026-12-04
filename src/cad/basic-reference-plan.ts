@@ -358,6 +358,7 @@ const pythonBasicReferenceResolver = (
   branches: readonly CadBasicReferenceBranch[],
   snapshot: CadAliasSnapshot,
   needsScope: boolean,
+  needsInputNormalizer: boolean,
   nameCandidatePlansByName: Readonly<
     Record<string, CadBasicReferenceNameCandidatePlan>
   >
@@ -541,9 +542,13 @@ const pythonBasicReferenceResolver = (
     : "";
   return [
     "def _cad_basic_reference_resolver(ctx: 'CadContext', ref: object, required_kind: str | None) -> 'CadEntity':",
-    needsScope
-      ? "    data, kind, component, occurrence = _cad_basic_reference_input(ctx, ref, required_kind)"
-      : "    data, kind = _cad_basic_reference_data(ref, required_kind)",
+    ...(needsInputNormalizer
+      ? [
+          needsScope
+            ? "    data, kind, component, occurrence = _cad_basic_reference_input(ctx, ref, required_kind)"
+            : "    data, kind = _cad_basic_reference_data(ref, required_kind)",
+        ]
+      : []),
     ...(needsMatchesType ? ["    matches: list[CadEntity]"] : []),
     ...(needsDispatch &&
     callableBranches.some(
@@ -597,6 +602,11 @@ export const cadObservedBasicReferenceSourcePlan = (
       (branch) =>
         branch !== "root" && branch !== "invalid" && branch !== "kind-conflict"
     );
+  const rootOnly =
+    expectedKind === undefined &&
+    branches.length === 1 &&
+    branches[0] === "root";
+  const needsInputNormalizer = needsScope || !rootOnly;
   const nameCandidatePlan = nameCandidatePlansFor(
     reference,
     snapshot,
@@ -645,9 +655,10 @@ export const cadObservedBasicReferenceSourcePlan = (
   const roots = [...projection.roots, ...handlerRoots];
   if (referenceSerializerSymbol !== undefined)
     roots.push(referenceSerializerSymbol);
-  roots.push(
-    needsScope ? "_cad_basic_reference_input" : "_cad_basic_reference_data"
-  );
+  if (needsInputNormalizer)
+    roots.push(
+      needsScope ? "_cad_basic_reference_input" : "_cad_basic_reference_data"
+    );
   planPayloadDependencies([...definitions.values()], roots, {});
   const aliasSnapshotExpression = pythonAliasSnapshot(branches, snapshot);
   return {
@@ -667,6 +678,7 @@ export const cadObservedBasicReferenceSourcePlan = (
       branches,
       snapshot,
       needsScope,
+      needsInputNormalizer,
       nameCandidatePlan
     ),
   };

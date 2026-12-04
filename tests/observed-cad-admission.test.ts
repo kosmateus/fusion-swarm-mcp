@@ -17,6 +17,7 @@ import {
 import { cadObservedChildRequestId } from "../src/cad/observed-advance";
 import { createCadObservationJournal } from "../src/cad/observed-journal";
 import type { CadObservedRoot } from "../src/cad/observed-advance";
+import { cadMethod as entityAttributeGetMethod } from "../src/cad/methods/entity-attribute-get";
 import { createCadObservedAliasPlanner } from "../src/cad/observed-alias-planner";
 import { cadMethod as entityStatsMethod } from "../src/cad/methods/entity-stats";
 import type { CadMethodModule } from "../src/cad/types";
@@ -60,6 +61,17 @@ const operation: OperationRequest = {
     name: "Owned",
     creationId: "owned",
     fileId: "owned-file",
+  },
+};
+
+const attributeGetOperation: OperationRequest = {
+  ...operation,
+  requestId: "attribute-get-body",
+  operation: "entity.attribute.get",
+  data: {
+    ref: { kind: "body", name: "Body" },
+    group: "coverage",
+    name: "source",
   },
 };
 
@@ -575,6 +587,89 @@ test("public entity.stats UNKNOWN submit and changed root identity never replay"
       { code: "CAD_OBSERVATION_CONFLICT" }
     );
     assert.equal(f.broker.requests.length, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("public entity.attribute.get submits, advances, and cancels its own alias observation", async () => {
+  const f = await fixture([entityAttributeGetMethod]);
+  try {
+    const clientId = "attribute-get-client";
+    const rootId = rootRequestId(clientId, attributeGetOperation);
+    const submitted = await f.client.submitOperation(
+      clientId,
+      attributeGetOperation
+    );
+    assert.equal(submitted.requestId, rootId);
+    assert.equal(f.broker.requests.length, 1);
+    const observationRequest = f.broker.requests[0]!.request;
+    assert.equal(
+      observationRequest.requestId,
+      cadObservedChildRequestId({ clientId, requestId: rootId }, 0)
+    );
+    assert.match(
+      observationRequest.code,
+      /_cad_alias_snapshot\(ctx\.root, "Body"\)/
+    );
+
+    f.broker.setSucceeded(clientId, observationRequest.requestId, {
+      stdout: JSON.stringify({
+        version: 1,
+        document: {
+          name: attributeGetOperation.document.name,
+          creationId: attributeGetOperation.document.creationId,
+        },
+        aliases: { Body: null },
+      }),
+      stderr: "",
+      returnValue: null,
+    });
+    const advanced = await f.client.get(clientId, rootId);
+    assert.equal(advanced.requestId, rootId);
+    assert.equal(advanced.state, "queued");
+    assert.equal(f.broker.requests.length, 2);
+    const executionRequest = f.broker.requests[1]!.request;
+    assert.equal(
+      executionRequest.requestId,
+      cadObservedChildRequestId({ clientId, requestId: rootId }, 1)
+    );
+    assert.match(executionRequest.code, /def _attr_get_named\(/);
+    assert.match(
+      executionRequest.code,
+      /result = _attr_get_named\(ctx, _attr_operation_data\(data\)\)/
+    );
+    assert.match(
+      executionRequest.code,
+      /_cad_alias_assert_absent\(ctx\.root, "Body"\)/
+    );
+    const aliasGuard = '_cad_alias_assert_absent(ctx.root, "Body")';
+    assert.equal(executionRequest.code.split(aliasGuard).length - 1, 2);
+    assert.doesNotMatch(
+      executionRequest.code,
+      /class _CadQueryContext|def _entity_query\(|def entity_attribute_get\(|def _attr_get_group\(|itemsByGroup\(|entity_attribute_set/
+    );
+
+    f.broker.setSucceeded(clientId, executionRequest.requestId, {
+      stdout: JSON.stringify({ operation: "entity.attribute.get", count: 1 }),
+      stderr: "",
+      returnValue: null,
+    });
+    const finished = await f.client.get(clientId, rootId);
+    assert.equal(finished.requestId, rootId);
+    assert.equal(finished.state, "succeeded");
+
+    const cancelInput = {
+      ...attributeGetOperation,
+      requestId: "attribute-get-cancel",
+    };
+    const cancelRootId = rootRequestId(clientId, cancelInput);
+    await f.client.submitOperation(clientId, cancelInput);
+    const cancelChild = f.broker.requests.at(-1)!.request;
+    const cancelled = await f.client.cancel(clientId, cancelRootId);
+    assert.equal(cancelled.requestId, cancelRootId);
+    assert.equal(cancelled.state, "cancelled");
+    assert.equal(cancelled.sourceHash, hash(cancelChild.code));
   } finally {
     await f.close();
   }
