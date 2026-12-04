@@ -158,3 +158,47 @@ export const cadEntityLineGeometryDescriptionPlan = {
     { id: lineGeometryMath, filename, symbol: "math", importName: "math" },
   ] satisfies readonly CadSourceReference[],
 } as const;
+const curveGeometryDescriptionPlan = (symbol: string, coordinates: boolean) => {
+  const sourceId = `shared.entity-description-profiles.${symbol}`;
+  const common = (candidate: string) =>
+    candidate !== arcGeometrySymbol &&
+    (coordinates || candidate !== "_cad_xyz");
+  return {
+    roots: [symbol],
+    definitions: [
+      {
+        symbol,
+        sourceId,
+        dependencies: [
+          { symbol: "adsk" },
+          { symbol: "_cad_type" },
+          ...(coordinates ? [{ symbol: "_cad_xyz" }] : []),
+        ],
+      },
+      ...cadEntityArcGeometryDescriptionPlan.definitions.filter((definition) =>
+        common(definition.symbol)
+      ),
+    ] satisfies readonly CadSourceDefinition[],
+    sources: [
+      { id: sourceId, filename, symbol },
+      ...cadEntityArcGeometryDescriptionPlan.sources.filter((source) =>
+        common(source.symbol)
+      ),
+    ] satisfies readonly CadSourceReference[],
+  } as const;
+};
+
+export const cadEntityCircleGeometryDescriptionPlan =
+  curveGeometryDescriptionPlan("_cad_entity_circle_geometry_snapshot", true);
+export const cadEntityEllipseGeometryDescriptionPlan =
+  curveGeometryDescriptionPlan("_cad_entity_ellipse_geometry_snapshot", true);
+export const cadEntityEllipticalArcGeometryDescriptionPlan =
+  curveGeometryDescriptionPlan(
+    "_cad_entity_elliptical_arc_geometry_snapshot",
+    true
+  );
+export const cadEntityNurbsCurveGeometryDescriptionPlan =
+  curveGeometryDescriptionPlan(
+    "_cad_entity_nurbs_curve_geometry_snapshot",
+    false
+  );
