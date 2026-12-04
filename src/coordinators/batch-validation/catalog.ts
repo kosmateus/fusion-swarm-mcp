@@ -623,6 +623,8 @@ export const batchCatalog: BatchCatalog = {
       "extrusionGapLimit",
       "swell",
       "stretch",
+      "pressure",
+      "hardness",
       "hardStop",
     ],
     readOnly: true,

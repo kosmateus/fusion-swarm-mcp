@@ -77,6 +77,8 @@ const optionalFields = [
   "swell",
   "stretch",
   "extrusionGapLimit",
+  "pressure",
+  "hardness",
   "hardStop",
 ] as const;
 
@@ -100,18 +102,28 @@ const sealEvaluateRoots = (input: CadMethodBuildInput): readonly string[] => {
   const hasGap = data !== undefined && Object.hasOwn(data, "gap");
   const hasGapLimit =
     hasGap && data !== undefined && Object.hasOwn(data, "extrusionGapLimit");
+  const hasGapBasis =
+    data !== undefined &&
+    Object.hasOwn(data, "pressure") &&
+    Object.hasOwn(data, "hardness");
   const hasSwell = data !== undefined && Object.hasOwn(data, "swell");
+  const hasStretch = data !== undefined && Object.hasOwn(data, "stretch");
+  const hasType = data !== undefined && Object.hasOwn(data, "type");
   const hasHardStop = data !== undefined && Object.hasOwn(data, "hardStop");
 
   return [
     "_seal_evaluate_state",
     "_seal_evaluate_result",
     "_seal_evaluate_contract",
+    ...(hasType ? ["_seal_evaluate_type"] : []),
     ...(hasSwell ? ["_seal_evaluate_swell"] : []),
+    ...(hasStretch ? ["_seal_evaluate_stretch"] : []),
     ...(hasGap
       ? [
           hasGapLimit
-            ? "_seal_evaluate_gap_with_limit"
+            ? hasGapBasis
+              ? "_seal_evaluate_gap_with_limit"
+              : "_seal_evaluate_gap_with_limit_without_basis"
             : "_seal_evaluate_gap_without_limit",
         ]
       : ["_seal_evaluate_no_gap"]),
@@ -167,6 +179,16 @@ const sealEvaluateDefinitions: readonly CadSourceDefinition[] = [
     ],
   },
   {
+    symbol: "_seal_evaluate_stretch",
+    sourceId: "seal.evaluate.stretch",
+    dependencies: [{ symbol: "_seal_evaluate_math" }],
+  },
+  {
+    symbol: "_seal_evaluate_type",
+    sourceId: "seal.evaluate.type",
+    dependencies: [],
+  },
+  {
     symbol: "_seal_evaluate_result",
     sourceId: "seal.evaluate.result",
     dependencies: [{ symbol: "_seal_evaluate_math" }],
@@ -184,6 +206,11 @@ const sealEvaluateDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_seal_evaluate_gap_with_limit",
     sourceId: "seal.evaluate.gap-with-limit",
+    dependencies: [{ symbol: "_seal_evaluate_mm" }, { symbol: "_cad_cast" }],
+  },
+  {
+    symbol: "_seal_evaluate_gap_with_limit_without_basis",
+    sourceId: "seal.evaluate.gap-with-limit-without-basis",
     dependencies: [{ symbol: "_seal_evaluate_mm" }, { symbol: "_cad_cast" }],
   },
   {
@@ -261,11 +288,14 @@ export const cadMethod: CadMethodModule = {
     });
     const data = record(input.data) ? input.data : undefined;
     const hasSwell = data !== undefined && Object.hasOwn(data, "swell");
+    const hasStretch = data !== undefined && Object.hasOwn(data, "stretch");
+    const hasType = data !== undefined && Object.hasOwn(data, "type");
     const optionalCalls = sealEvaluateRoots(input).filter((symbol) =>
       [
         "_seal_evaluate_no_gap",
         "_seal_evaluate_gap_without_limit",
         "_seal_evaluate_gap_with_limit",
+        "_seal_evaluate_gap_with_limit_without_basis",
         "_seal_evaluate_hard_stop",
       ].includes(symbol)
     );
@@ -274,13 +304,24 @@ export const cadMethod: CadMethodModule = {
         return "_seal_evaluate_no_gap(result)";
       if (symbol === "_seal_evaluate_gap_without_limit")
         return "_seal_evaluate_gap_without_limit(ctx, fields, result)";
+      if (symbol === "_seal_evaluate_gap_with_limit_without_basis")
+        return "_seal_evaluate_gap_with_limit_without_basis(ctx, fields, result)";
       if (symbol === "_seal_evaluate_gap_with_limit")
         return "status = _seal_evaluate_gap_with_limit(ctx, fields, result, status)";
       return "status = _seal_evaluate_hard_stop(ctx, fields, result, status)";
     });
-    const swellStatement = hasSwell
-      ? "cs_installed = _seal_evaluate_swell(fields['swell'], dims['cs'])"
-      : "cs_installed = dims['cs']";
+    const installedCsStatements = [
+      "cs_installed = dims['cs']",
+      ...(hasSwell
+        ? ["cs_installed = _seal_evaluate_swell(fields['swell'], cs_installed)"]
+        : []),
+      ...(hasStretch
+        ? [
+            "cs_installed = _seal_evaluate_stretch(fields['stretch'], cs_installed)",
+          ]
+        : []),
+      ...(hasType ? ["_seal_evaluate_type(fields)"] : []),
+    ];
     const optionalTuple = pythonStringTuple(presentOptionalFields(input));
     return [
       "import adsk.core",
@@ -294,7 +335,7 @@ export const cadMethod: CadMethodModule = {
       "ctx.assert_identity()",
       `_data = _cad_cast("object", json.loads(${JSON.stringify(JSON.stringify(input.data))}))`,
       `fields, dims, depth, width = _seal_evaluate_state(ctx, _data, ${optionalTuple})`,
-      swellStatement,
+      ...installedCsStatements,
       "result, status = _seal_evaluate_result(fields, dims, depth, width, cs_installed)",
       ...optionalStatements,
       '_component_ref = _cad_cast("JsonRecord | None", None)',
