@@ -17,6 +17,18 @@ const filename = "src/cad/methods/sheet-flat.py";
 
 const sheetFlatDefinitions = [
   {
+    symbol: "_sheet_flat_formed_walk",
+    sourceId: "sheet.flat.formed_walk",
+    dependencies: [
+      { symbol: "_sheet_recipe_cast" },
+      { symbol: "_sheet_recipe_rotate" },
+      { symbol: "_sheet_recipe_vadd" },
+      { symbol: "_sheet_recipe_vcross" },
+      { symbol: "_sheet_recipe_vscale" },
+      { symbol: "_sheet_recipe_vunit" },
+    ],
+  },
+  {
     symbol: "_sheet_flat_result",
     sourceId: "sheet.flat.result",
     dependencies: [],
@@ -24,6 +36,11 @@ const sheetFlatDefinitions = [
 ] as const;
 
 const sheetFlatSources = [
+  {
+    id: "sheet.flat.formed_walk",
+    filename,
+    symbol: "_sheet_flat_formed_walk",
+  },
   {
     id: "sheet.flat.result",
     filename,
@@ -176,7 +193,7 @@ const roots = ({ data, document }: CadMethodBuildInput): readonly string[] => {
       "_sheet_recipe_bend_table",
       allowanceRoot(plan),
       "_sheet_recipe_flat_walk",
-      "_sheet_recipe_formed_walk",
+      "_sheet_flat_formed_walk",
       "_sheet_flat_result"
     );
   } else {
@@ -276,6 +293,25 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
       `_sheet_flat_output = _sheet_flat_result(thickness, flat_points, flat_mapping, formed_points, bend_table, ${previousPosition})`
     );
   } else {
+    const axisVectorsByName: Readonly<
+      Record<"x" | "y" | "z", readonly number[]>
+    > = {
+      x: [1, 0, 0],
+      y: [0, 1, 0],
+      z: [0, 0, 1],
+    };
+    const selectedAxes = new Set(
+      plan.steps
+        .filter(({ type }) => type === "bend")
+        .map(({ value }) => value["axis"] ?? "y")
+        .filter(
+          (axis): axis is keyof typeof axisVectorsByName =>
+            typeof axis === "string" && Object.hasOwn(axisVectorsByName, axis)
+        )
+    );
+    const axisVectors = Object.fromEntries(
+      [...selectedAxes].map((axis) => [axis, axisVectorsByName[axis]])
+    );
     const calculator = allowanceRoot(plan);
     const calculateAllowance =
       calculator === "_sheet_recipe_bend_k"
@@ -284,13 +320,14 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
           ? "return _sheet_recipe_bend_explicit_allowance(length, segment)"
           : "return _sheet_recipe_bend_allowance(length, thickness, segment)";
     lines.push(
+      `axis_vectors: dict[str, list[float]] = ${JSON.stringify(axisVectors)}`,
       "def calculate_allowance(segment: dict[str, object]) -> tuple[float, float]:",
       `    ${calculateAllowance}`,
       "bend_table, total_developed = _sheet_recipe_bend_table(segments, calculate_allowance)",
       "developed = {_sheet_recipe_cast(int, row['index']): _sheet_recipe_cast(float, row['developedLength']) for row in bend_table}",
       "neutral_radii = {_sheet_recipe_cast(int, row['index']): _sheet_recipe_cast(float, row['neutralRadius']) for row in bend_table}",
       "flat_points, flat_mapping = _sheet_recipe_flat_walk(segments, developed)",
-      "formed_points, _ = _sheet_recipe_formed_walk(segments, neutral_radii)",
+      "formed_points = _sheet_flat_formed_walk(segments, neutral_radii, axis_vectors)",
       "_sheet_flat_output = _sheet_flat_result(thickness, flat_points, flat_mapping, formed_points, bend_table, total_developed)"
     );
   }
