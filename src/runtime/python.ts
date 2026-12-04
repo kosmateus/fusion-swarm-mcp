@@ -163,21 +163,12 @@ ${activation}${scopeDeclaration}exec(compile(${JSON.stringify(callerSource)}, "<
 ${completion}
 `;
   const source = buildSource(code);
-  const admissionCode =
-    typeCheckPrelude !== undefined &&
-    typeCheckPrelude.startsWith("from typing import TYPE_CHECKING\n") &&
-    code.startsWith("from typing import TYPE_CHECKING\n")
-      ? buildSource(
-          `${typeCheckPrelude}\n${code.slice(
-            "from typing import TYPE_CHECKING\n".length
-          )}`
-        )
-      : typeCheckPrelude === undefined
-        ? source
-        : buildSource(`${typeCheckPrelude}\n${code}`);
   return Object.freeze({
     code: source,
-    admissionCode,
+    admissionCode:
+      typeCheckPrelude === undefined
+        ? source
+        : buildSource(`${typeCheckPrelude}\n${code}`),
     sourceHash,
     wireHash: createHash("sha256").update(source, "utf8").digest("hex"),
   });
