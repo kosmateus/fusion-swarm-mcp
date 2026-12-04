@@ -305,6 +305,6 @@ export const cadMethod: CadMethodModule = {
   conditions: {},
   definitions: [...cadDocumentDefinitions, ...sheetRecipeDefinitions],
   sources: [...cadDocumentSources, ...sheetRecipeSources],
-  typingSources: [...cadDocumentTypingSources, ...sheetRecipeTypingSources],
+  typeCheckSources: [...cadDocumentTypingSources, ...sheetRecipeTypingSources],
   buildWrapper,
 };
