@@ -1,9 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  decodeApplicationDocumentsDiscoveryInput,
+  decodeOperationRequest,
+} from "../contracts";
 import { ensurePrivateDirectory } from "./paths";
 
-/** Captures only source-free application-discovery IPC frames for tests. */
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** Captures only the typed source-free IPC calls needed by public-path tests. */
 export const createCallerIpcCapture = (target: string | undefined) => {
   if (target === undefined) return undefined;
   const directory = path.resolve(target);
@@ -16,27 +23,31 @@ export const createCallerIpcCapture = (target: string | undefined) => {
       return;
     }
     if (
-      !request ||
-      typeof request !== "object" ||
-      Array.isArray(request) ||
-      Object.keys(request).some(
-        (key) => !["version", "method", "clientId", "input"].includes(key)
-      ) ||
-      !("version" in request) ||
-      request.version !== 1 ||
-      !("method" in request) ||
-      request.method !== "discover-open-documents" ||
-      !("clientId" in request) ||
-      typeof request.clientId !== "string" ||
-      !("input" in request) ||
-      !request.input ||
-      typeof request.input !== "object" ||
-      Array.isArray(request.input) ||
-      Object.keys(request.input).some((key) => key !== "requestId") ||
-      !("requestId" in request.input) ||
-      typeof request.input.requestId !== "string"
+      !isRecord(request) ||
+      (request["method"] !== "discover-open-documents" &&
+        request["method"] !== "cad-submit")
     )
       return;
+    try {
+      if (
+        Object.keys(request).some(
+          (key) => !["version", "method", "clientId", "input"].includes(key)
+        ) ||
+        request["version"] !== 1 ||
+        typeof request["clientId"] !== "string" ||
+        !request["clientId"].trim() ||
+        request["clientId"].length > 256 ||
+        !Object.hasOwn(request, "input")
+      )
+        throw new TypeError();
+      if (request["method"] === "discover-open-documents")
+        decodeApplicationDocumentsDiscoveryInput(request["input"]);
+      else decodeOperationRequest(request["input"]);
+    } catch {
+      throw new Error(
+        "Caller IPC capture received an invalid source-free frame"
+      );
+    }
     const bytes = Buffer.from(frame);
     const digest = createHash("sha256").update(bytes).digest("hex");
     const filename = `${digest}-${randomUUID()}.caller-ipc`;

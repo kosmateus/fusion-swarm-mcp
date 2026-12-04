@@ -13,7 +13,7 @@ import {
   createSnapshotStore,
 } from "../src/broker/adapters/fs-store";
 import * as records from "../src/broker/adapters/records";
-import { decodeExecuteRequest } from "../src/contracts";
+import { decodeExecuteRequest, hostOperationRequestId } from "../src/contracts";
 import { claimBrokerLifetime } from "../src/lifecycle";
 import { listenBrokerIpc, resolveBrokerIpcEndpoint } from "../src/ipc";
 
@@ -161,6 +161,7 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
   const lifetime = claimBrokerLifetime({ dir: directory, store: records });
   let dispatches = 0;
   let discoveries = 0;
+  let cadSubmissions = 0;
   const broker = await createBroker({
     snapshotStore: createSnapshotStore(directory),
     evidenceStore: createBrokerEvidenceStore(directory),
@@ -207,7 +208,17 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
     async (message) => {
       switch (message.method) {
         case "cad-submit":
-          throw new Error("This fixture only exercises raw broker submission");
+          cadSubmissions++;
+          return {
+            id: `cad-job-${cadSubmissions}`,
+            requestId: hostOperationRequestId(
+              message.clientId,
+              message.input.requestId
+            ),
+            state: "succeeded",
+            sourceHash: "fixture-source",
+            result: { operation: message.input.operation },
+          };
         case "status":
           return broker.status();
         case "submit":
@@ -268,6 +279,19 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
     ],
   });
   assert.equal(discoveries, 1);
+  const operationPath = path.join(directory, "cad-request.json");
+  fs.writeFileSync(
+    operationPath,
+    JSON.stringify({
+      requestId: "cli-cad",
+      operation: "document.status",
+      data: {},
+      document: { name: "Open design", creationId: "creation-1" },
+    })
+  );
+  const cliCadResult = await run("cad", operationPath);
+  assert.equal(cliCadResult["state"], "succeeded");
+  assert.equal(cadSubmissions, 1);
   const mcp = spawn(
     process.execPath,
     [
@@ -285,59 +309,65 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
     mcpDiagnostics.push(Buffer.from(chunk))
   );
   const mcpClosed = once(mcp, "close");
+  const mcpCadRequest = {
+    requestId: "mcp-cad",
+    operation: "document.status",
+    data: {},
+    document: { name: "Open design", creationId: "creation-1" },
+  };
   mcp.stdin.end(
-    JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: {
-        name: "discover_open_documents",
-        arguments: { requestId: "cli-mcp-discovery" },
-      },
-    }) + "\n"
+    [
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "discover_open_documents",
+          arguments: { requestId: "cli-mcp-discovery" },
+        },
+      }),
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "execute_cad",
+          arguments: mcpCadRequest,
+        },
+      }),
+      "",
+    ].join("\n")
   );
   const [mcpCode] = (await mcpClosed) as [number | null, NodeJS.Signals | null];
   const mcpStdout = Buffer.concat(mcpOutput).toString("utf8");
   const mcpStderr = Buffer.concat(mcpDiagnostics).toString("utf8");
   assert.equal(mcpCode, 0, mcpStderr);
   assert.equal(mcpStderr, "");
-  const mcpReply = JSON.parse(mcpStdout) as {
-    result: { structuredContent: { requestId: string; documents: unknown[] } };
-  };
+  const mcpReplies = mcpStdout
+    .trim()
+    .split("\n")
+    .map(
+      (line) =>
+        JSON.parse(line) as {
+          id: number;
+          result: { structuredContent: Record<string, unknown> };
+        }
+    );
+  assert.equal(mcpReplies.length, 2);
+  const mcpReply = mcpReplies.find(({ id }) => id === 1);
+  assert.ok(mcpReply);
   assert.equal(
-    mcpReply.result.structuredContent.requestId,
+    mcpReply.result.structuredContent["requestId"],
     "cli-mcp-discovery"
   );
-  assert.equal(mcpReply.result.structuredContent.documents.length, 1);
+  const mcpDocuments = mcpReply.result.structuredContent["documents"];
+  assert.ok(Array.isArray(mcpDocuments));
+  assert.equal(mcpDocuments.length, 1);
+  const mcpCadReply = mcpReplies.find(({ id }) => id === 2);
+  assert.ok(mcpCadReply);
+  assert.equal(mcpCadReply.result.structuredContent["state"], "succeeded");
   assert.equal(discoveries, 2);
-  const callerFrames = fs
-    .readdirSync(captureDirectory)
-    .filter((name) => name.endsWith(".caller-ipc"));
-  assert.equal(callerFrames.length, 2);
-  const capturedRequestIds = callerFrames.map((name) => {
-    const bytes = fs.readFileSync(path.join(captureDirectory, name));
-    const mode = fs.statSync(path.join(captureDirectory, name)).mode;
-    const digest = createHash("sha256").update(bytes).digest("hex");
-    assert.ok(name.startsWith(`${digest}-`));
-    assert.equal(mode & 0o077, 0, "Caller IPC captures must be private");
-    const frame = JSON.parse(bytes.toString("utf8")) as {
-      method: string;
-      clientId: string;
-      input: { requestId: string };
-    };
-    assert.equal(frame.method, "discover-open-documents");
-    assert.ok(frame.clientId.length > 0);
-    return frame.input.requestId;
-  });
-  assert.deepEqual(capturedRequestIds.sort(), [
-    "cli-discovery",
-    "cli-mcp-discovery",
-  ]);
-  assert.ok(
-    callerFrames.every((name) =>
-      /^[a-f0-9]{64}-[a-f0-9-]{36}\.caller-ipc$/.test(name)
-    )
-  );
+  assert.equal(cadSubmissions, 2);
   const request = path.join(directory, "request.json");
   fs.writeFileSync(
     request,
@@ -352,7 +382,71 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
   assert.equal(result["state"], "succeeded");
   assert.deepEqual(result["result"], { stdout: "fixture-result" });
   await run("get", "cli-pipeline");
+  await run("pause", "capture-pause");
+  await run("resume", "capture-resume");
   assert.equal(dispatches, 1, "Reading a request never executes it again");
+  const callerFrames = fs
+    .readdirSync(captureDirectory)
+    .filter((name) => name.endsWith(".caller-ipc"));
+  assert.equal(callerFrames.length, 4);
+  const capturedFrames = callerFrames.map((name) => {
+    const bytes = fs.readFileSync(path.join(captureDirectory, name));
+    const mode = fs.statSync(path.join(captureDirectory, name)).mode;
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    assert.ok(name.startsWith(`${digest}-`));
+    assert.equal(mode & 0o077, 0, "Caller IPC captures must be private");
+    assert.equal(bytes.at(-1), 10, "Caller frames include their newline");
+    const frame = JSON.parse(bytes.toString("utf8")) as {
+      version: number;
+      method: string;
+      clientId: string;
+      input: Record<string, unknown> & { requestId: string };
+    };
+    assert.deepEqual(Object.keys(frame).sort(), [
+      "clientId",
+      "input",
+      "method",
+      "version",
+    ]);
+    assert.equal(frame.version, 1);
+    assert.ok(frame.clientId.length > 0);
+    assert.deepEqual(Buffer.from(`${JSON.stringify(frame)}\n`), bytes);
+    if (frame.method === "discover-open-documents") {
+      assert.deepEqual(Object.keys(frame.input), ["requestId"]);
+      return { method: frame.method, requestId: frame.input.requestId };
+    }
+    assert.equal(frame.method, "cad-submit");
+    assert.deepEqual(Object.keys(frame.input), [
+      "requestId",
+      "operation",
+      "data",
+      "document",
+    ]);
+    assert.equal(frame.input["operation"], "document.status");
+    assert.deepEqual(frame.input["data"], {});
+    assert.deepEqual(frame.input["document"], {
+      name: "Open design",
+      creationId: "creation-1",
+    });
+    assert.equal("code" in frame.input, false);
+    return { method: frame.method, requestId: frame.input.requestId };
+  });
+  assert.deepEqual(
+    capturedFrames
+      .map(({ method, requestId }) => `${method}:${requestId}`)
+      .sort(),
+    [
+      "cad-submit:cli-cad",
+      "cad-submit:mcp-cad",
+      "discover-open-documents:cli-discovery",
+      "discover-open-documents:cli-mcp-discovery",
+    ]
+  );
+  assert.ok(
+    callerFrames.every((name) =>
+      /^[a-f0-9]{64}-[a-f0-9-]{36}\.caller-ipc$/.test(name)
+    )
+  );
   assert.equal(
     fs.existsSync(path.join(directory, "daemon.log")),
     false,

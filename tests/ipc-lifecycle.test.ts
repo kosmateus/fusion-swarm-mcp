@@ -144,7 +144,12 @@ test("a failing IPC frame observer refuses the request without sending or retryi
         observations++;
         throw new Error("capture disk full");
       },
-    }).status(),
+    }).submitOperation("capture-client", {
+      requestId: "capture-fails",
+      operation: "document.status",
+      data: {},
+      document: { name: "Open design", creationId: "creation-1" },
+    }),
     { code: "IPC_FRAME_CAPTURE_FAILED" }
   );
   assert.equal(observations, 1);
