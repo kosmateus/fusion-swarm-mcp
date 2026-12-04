@@ -912,8 +912,7 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
             transform: { type: "Matrix3D", matrix: transform },
           },
         };
-        fixtureReadbackStatus =
-          "FIXTURE_FIELDS_MATCHED_FULL_PATH_NAME_NOT_CAPTURED";
+        fixtureReadbackStatus = "FIXTURE_FIELDS_MAPPED_WITH_PATH_UNVERIFIED";
         evidence.readback.inputComparisons.push({
           templateId: template.id,
           status: fixtureReadbackStatus,
@@ -1107,7 +1106,7 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
         evidence.readback.inputComparisons.find(
           (input) => input["templateId"] === "readonly-kind-occurrence-root"
         )?.["status"] as string,
-        /FULL_PATH_NAME_NOT_CAPTURED/
+        /FIELDS_MAPPED_WITH_PATH_UNVERIFIED/
       );
       fs.mkdirSync(payloadHomeDirectory, { recursive: true });
       for (const artifact of payloadArtifactsToWrite) {
