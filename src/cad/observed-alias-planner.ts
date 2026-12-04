@@ -5,11 +5,8 @@ import type {
   CadObservedRoot,
   CadObservedStep,
 } from "./observed-advance";
-import {
-  decodeCadAliasObservation,
-  discoverCadReferenceObservations,
-  type CadAliasSnapshot,
-} from "./routing/alias-observations";
+import { type CadAliasSnapshot } from "./routing/alias-observations";
+import { reduceCadObservedAliasPrefix } from "./observed-alias-prefix";
 
 export interface CadObservedAliasPreparation {
   readonly build: CadObservedBuildFence;
@@ -40,48 +37,32 @@ export const createCadObservedAliasPlanner = (
   currentBuildId: () => preparation.build.currentBuildId(),
   withBuild: (expected, admit) => preparation.build.withBuild(expected, admit),
   next: (root, observations) => {
-    const reference = preparation.reference(root);
-    const expectedKind = preparation.expectedKind?.(root);
-    let snapshot: CadAliasSnapshot = Object.freeze({});
-    for (const observation of observations) {
-      const required = discoverCadReferenceObservations(
-        reference,
-        snapshot,
-        expectedKind
-      );
-      if (required.missing.length === 0)
-        throw new Error("Unexpected additional alias observation.");
-      snapshot = Object.freeze({
-        ...snapshot,
-        ...decodeCadAliasObservation(
-          observation,
-          root.input.document,
-          required.missing
-        ),
-      });
-    }
-    const discovered = discoverCadReferenceObservations(
-      reference,
-      snapshot,
-      expectedKind
+    const prefix = reduceCadObservedAliasPrefix(
+      preparation.reference(root),
+      root.input.document,
+      observations,
+      preparation.expectedKind?.(root)
     );
-    return discovered.missing.length > 0
+    // The existing alias-only adapter must not silently accept a method suffix.
+    if (prefix.consumed !== observations.length)
+      throw new Error("Unexpected additional alias observation.");
+    return prefix.kind === "observe"
       ? {
           kind: "observe",
           prepared: preparation.observation(
             root,
-            discovered.missing,
-            snapshot,
-            observations.length
+            prefix.names,
+            prefix.snapshot,
+            prefix.consumed
           ),
         }
       : {
           kind: "execute",
           prepared: preparation.execution(
             root,
-            snapshot,
-            discovered.queries,
-            observations.length
+            prefix.snapshot,
+            prefix.queries,
+            prefix.consumed
           ),
         };
   },
