@@ -93,6 +93,18 @@ export const cadObservedChildRequestId = (
     .update(canonical([root.clientId, root.requestId, index]))
     .digest("hex")}`;
 
+export const cadObservedRootCancellationKey = (
+  root: Pick<CadObservedRoot, "clientId" | "requestId">
+): string => `${canonical([root.clientId, root.requestId])}/cancelled`;
+
+const assertNotCancelled = async (
+  journal: CadObservationJournal,
+  root: Pick<CadObservedRoot, "clientId" | "requestId">
+): Promise<void> => {
+  if ((await journal.read(cadObservedRootCancellationKey(root))) !== undefined)
+    conflict("Observed root continuation has been cancelled.");
+};
+
 const checkJob = (
   job: JobView,
   prepared: CadObservedStep["prepared"],
@@ -211,9 +223,11 @@ export const advanceObservedCad = async (
         "Observed execution differs from the current host compiler build."
       );
   };
+  await assertNotCancelled(journal, root);
   assertBuild();
   const observations: JsonValue[] = [];
   for (let index = 0; ; index += 1) {
+    await assertNotCancelled(journal, root);
     assertBuild();
     const { step, intent } = prepareStep(planner, root, observations, index);
     const prepared = step.prepared;
@@ -227,6 +241,7 @@ export const advanceObservedCad = async (
       (await journal.create(`${key}/intent`, intent))
     ) {
       let job: JobView;
+      await assertNotCancelled(journal, root);
       assertBuild();
       try {
         job = await planner.withBuild(root.buildId, () =>
@@ -298,14 +313,14 @@ export const resolveObservedCurrentChild = async (
 ): Promise<
   { readonly requestId: string; readonly job: JobView } | undefined
 > => {
-  const { root, prefix } = await bindRoot(
-    journal,
-    supplied,
-    () => planner.currentBuildId(),
-    false
+  const { root, prefix } = await bindRoot(journal, supplied, () =>
+    planner.currentBuildId()
   );
   const observations: JsonValue[] = [];
+  let lastObserved:
+    { readonly requestId: string; readonly job: JobView } | undefined;
   for (let index = 0; ; index += 1) {
+    await assertNotCancelled(journal, root);
     if (planner.currentBuildId() !== root.buildId)
       conflict(
         "Observed execution differs from the current host compiler build."
@@ -317,7 +332,7 @@ export const resolveObservedCurrentChild = async (
     if (stored === undefined) {
       if (accepted !== undefined)
         conflict("Accepted observation has no durable child intent.");
-      return undefined;
+      return lastObserved;
     }
     if (stored !== intent)
       conflict("The bound planner emitted a different child.");
@@ -336,6 +351,10 @@ export const resolveObservedCurrentChild = async (
         !same(accepted, observedJob.result)
       )
         conflict("Accepted observation differs from the broker result.");
+      lastObserved = {
+        requestId: observedJob.requestId,
+        job: observedJob,
+      };
       observations.push(freeze(JSON.parse(canonical(accepted)) as JsonValue));
       continue;
     }
