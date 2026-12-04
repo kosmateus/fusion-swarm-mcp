@@ -95,11 +95,13 @@ def _snap_evaluate_metrics(
     deflection: float,
     modulus: float,
     stiffness_factor: float,
+    strain_factor: float,
+    model: str,
 ) -> tuple["JsonObject", float, float]:
     inertia = width * thickness**3 / 12.0
     stiffness = stiffness_factor * modulus * inertia / length**3
     force = stiffness * deflection
-    strain = 3.0 * thickness * deflection / (2.0 * length * length)
+    strain = strain_factor * thickness * deflection / (length * length)
     stress = strain * modulus
     return (
         {
@@ -108,8 +110,8 @@ def _snap_evaluate_metrics(
             "deflection": {"value": deflection, "units": "mm"},
             "strain": strain,
             "stress": {"value": stress, "units": "MPa"},
-            "model": "linear elastic small-deflection beam: deflection = P L^3 / (3 E I) (cantilever), I = w t^3 / 12",
-            "scope": "no fatigue-life or large-deflection claim",
+            "model": model,
+            "scope": "linear-elastic small-deflection analytical estimate only; no physical strength or fatigue certification",
         },
         strain,
         stress,

@@ -78,9 +78,14 @@ const methodWrapper = (data: JsonValue): string =>
 
 interface PythonPayloadShape {
   readonly functions: readonly string[];
+  readonly functionBodies: Readonly<Record<string, string>>;
   readonly classes: Readonly<Record<string, readonly string[]>>;
+  readonly classMethods: Readonly<
+    Record<string, Readonly<Record<string, string>>>
+  >;
   readonly imports: readonly string[];
   readonly typingImports: readonly string[];
+  readonly moduleStatements: readonly string[];
 }
 
 const payloadShape = (code: string): PythonPayloadShape => {
@@ -106,8 +111,22 @@ compiled = next((
 payload = compiled.args[0].value if compiled else ${JSON.stringify(code)}
 tree = ast.parse(payload)
 functions = sorted(node.name for node in tree.body if isinstance(node, ast.FunctionDef))
+function_bodies = {
+    node.name: ast.unparse(node)
+    for node in tree.body
+    if isinstance(node, ast.FunctionDef)
+}
 classes = {
     node.name: sorted(child.name for child in node.body if isinstance(child, ast.FunctionDef))
+    for node in ast.walk(tree)
+    if isinstance(node, ast.ClassDef)
+}
+class_methods = {
+    node.name: {
+        child.name: ast.unparse(child)
+        for child in node.body
+        if isinstance(child, ast.FunctionDef)
+    }
     for node in ast.walk(tree)
     if isinstance(node, ast.ClassDef)
 }
@@ -125,9 +144,12 @@ typing_imports = sorted(
 ) if typing else []
 print(json.dumps({
     "functions": functions,
+    "functionBodies": function_bodies,
     "classes": classes,
+    "classMethods": class_methods,
     "imports": imports,
     "typingImports": typing_imports,
+    "moduleStatements": [ast.unparse(node) for node in tree.body],
 }))
 `,
     ],
@@ -279,11 +301,22 @@ test("snap.evaluate wrapper preserves validation order and omits ignored inputs"
   assert.ok(yieldValue < metricCalculation);
   assert.ok(!withYield.includes("angle"));
   assert.ok(!withYield.includes("ABS"));
-  assert.ok(withYield.includes(", 192)"));
+  assert.ok(withYield.includes(", 192, 12, "));
+  assert.ok(
+    withYield.includes(
+      '"linear-elastic small-deflection fixed-fixed beam (both ends clamped, centered transverse point load): deflection = P L^3 / (192 E I), I = w t^3 / 12"'
+    )
+  );
   assert.equal((withYield.match(/ctx\.length\(/g) ?? []).length, 5);
 
   const withoutYieldOrDeflection = methodWrapper(snapData({ modulus: 2100 }));
   assert.ok(withoutYieldOrDeflection.includes("deflection = engagement"));
+  assert.ok(withoutYieldOrDeflection.includes(", 3, 1.5, "));
+  assert.ok(
+    withoutYieldOrDeflection.includes(
+      '"linear-elastic small-deflection cantilever with a tip point load: deflection = P L^3 / (3 E I), I = w t^3 / 12"'
+    )
+  );
   assert.ok(!withoutYieldOrDeflection.includes("yield_strength"));
   assert.ok(
     !withoutYieldOrDeflection.includes("_snap_evaluate_pressure_string")
@@ -327,7 +360,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
     _CadPinDocument: ["allDocumentReferences", "creationId", "name"],
     _CadPinDocumentReferences: ["count"],
     _CadProducts: ["itemByProductType"],
-    _FastenerContractContext: ["doc", "ref", "root"],
     _SnapEvaluateContext: ["__init__", "assert_identity", "length", "ref"],
   };
   const expectedImports = [
@@ -345,8 +377,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
     "from collections.abc import Mapping",
     "from collections.abc import Sequence",
     "from typing import TypeAlias",
-    "from typing import Protocol",
-    "import adsk.core",
   ].sort();
   for (const [data, required, absent, functions] of [
     [
@@ -355,7 +385,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_SnapEvaluateContext",
         "_snap_evaluate_metrics",
         "_snap_evaluate_without_yield",
-        "_fastener_contract",
       ],
       [
         "_snap_evaluate_pressure_string",
@@ -372,7 +401,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_cad_document_design",
         "_cad_document_pin_fields",
         "_cad_document_target_identity",
-        "_fastener_contract",
         "_snap_evaluate_metrics",
         "_snap_evaluate_without_yield",
       ],
@@ -383,7 +411,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_SnapEvaluateContext",
         "_snap_evaluate_metrics",
         "_snap_evaluate_without_yield",
-        "_fastener_contract",
       ],
       [
         "_snap_evaluate_pressure_string",
@@ -396,7 +423,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_cad_document_design",
         "_cad_document_pin_fields",
         "_cad_document_target_identity",
-        "_fastener_contract",
         "_snap_evaluate_metrics",
         "_snap_evaluate_without_yield",
       ],
@@ -411,7 +437,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_SnapEvaluateContext",
         "_snap_evaluate_metrics",
         "_snap_evaluate_with_yield",
-        "_fastener_contract",
       ],
       [
         "_snap_evaluate_pressure_string",
@@ -423,7 +448,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_cad_document_design",
         "_cad_document_pin_fields",
         "_cad_document_target_identity",
-        "_fastener_contract",
         "_snap_evaluate_metrics",
         "_snap_evaluate_with_yield",
       ],
@@ -438,7 +462,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_SnapEvaluateContext",
         "_snap_evaluate_metrics",
         "_snap_evaluate_without_yield",
-        "_fastener_contract",
       ],
       [
         "_snap_evaluate_pressure_string",
@@ -451,7 +474,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_cad_document_design",
         "_cad_document_pin_fields",
         "_cad_document_target_identity",
-        "_fastener_contract",
         "_snap_evaluate_metrics",
         "_snap_evaluate_without_yield",
       ],
@@ -467,7 +489,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_SnapEvaluateContext",
         "_snap_evaluate_metrics",
         "_snap_evaluate_with_yield",
-        "_fastener_contract",
       ],
       [
         "_snap_evaluate_pressure_string",
@@ -479,7 +500,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_cad_document_design",
         "_cad_document_pin_fields",
         "_cad_document_target_identity",
-        "_fastener_contract",
         "_snap_evaluate_metrics",
         "_snap_evaluate_with_yield",
       ],
@@ -490,7 +510,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_SnapEvaluateContext",
         "_snap_evaluate_metrics",
         "_snap_evaluate_without_yield",
-        "_fastener_contract",
       ],
       [
         "_snap_evaluate_pressure_string",
@@ -503,7 +522,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_cad_document_design",
         "_cad_document_pin_fields",
         "_cad_document_target_identity",
-        "_fastener_contract",
         "_snap_evaluate_metrics",
         "_snap_evaluate_without_yield",
       ],
@@ -518,7 +536,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_SnapEvaluateContext",
         "_snap_evaluate_metrics",
         "_snap_evaluate_with_yield",
-        "_fastener_contract",
       ],
       [
         "_snap_evaluate_pressure_string",
@@ -530,7 +547,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_cad_document_design",
         "_cad_document_pin_fields",
         "_cad_document_target_identity",
-        "_fastener_contract",
         "_snap_evaluate_metrics",
         "_snap_evaluate_with_yield",
       ],
@@ -545,7 +561,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_SnapEvaluateContext",
         "_snap_evaluate_metrics",
         "_snap_evaluate_without_yield",
-        "_fastener_contract",
       ],
       [
         "_snap_evaluate_pressure_string",
@@ -558,7 +573,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_cad_document_design",
         "_cad_document_pin_fields",
         "_cad_document_target_identity",
-        "_fastener_contract",
         "_snap_evaluate_metrics",
         "_snap_evaluate_without_yield",
       ],
@@ -574,7 +588,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_SnapEvaluateContext",
         "_snap_evaluate_metrics",
         "_snap_evaluate_with_yield",
-        "_fastener_contract",
       ],
       [
         "_snap_evaluate_pressure_string",
@@ -589,7 +602,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_cad_document_design",
         "_cad_document_pin_fields",
         "_cad_document_target_identity",
-        "_fastener_contract",
         "_snap_evaluate_metrics",
         "_snap_evaluate_with_yield",
       ],
@@ -606,7 +618,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_SnapEvaluateContext",
         "_snap_evaluate_metrics",
         "_snap_evaluate_with_yield",
-        "_fastener_contract",
       ],
       [
         "_snap_evaluate_pressure_string",
@@ -621,7 +632,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_cad_document_design",
         "_cad_document_pin_fields",
         "_cad_document_target_identity",
-        "_fastener_contract",
         "_snap_evaluate_metrics",
         "_snap_evaluate_with_yield",
       ],
@@ -637,7 +647,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_SnapEvaluateContext",
         "_snap_evaluate_metrics",
         "_snap_evaluate_with_yield",
-        "_fastener_contract",
       ],
       [
         "_snap_evaluate_pressure_string",
@@ -649,7 +658,6 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "_cad_document_design",
         "_cad_document_pin_fields",
         "_cad_document_target_identity",
-        "_fastener_contract",
         "_snap_evaluate_metrics",
         "_snap_evaluate_with_yield",
       ],
@@ -665,11 +673,37 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
       assert.ok(prepared.request.code.includes(symbol), symbol);
     for (const symbol of absent)
       assert.ok(!prepared.request.code.includes(symbol), symbol);
+    assert.ok(!prepared.request.code.includes("_fastener_contract"));
+    assert.ok(
+      prepared.request.code.includes(
+        '"documentIdentity": {"creationId": doc.creationId, "name": doc.name},'
+      )
+    );
+    assert.ok(prepared.request.code.includes('"warnings": [],'));
+    assert.ok(prepared.request.code.includes('"affected": [],'));
+    assert.ok(!prepared.request.code.includes('"angle":'));
+    assert.ok(!prepared.request.code.includes('"torque":'));
     const preparedShape = payloadShape(prepared.request.code);
     assert.deepEqual(preparedShape.functions, functions);
     assert.deepEqual(preparedShape.classes, expectedClasses);
     assert.deepEqual(preparedShape.imports, expectedImports);
     assert.deepEqual(preparedShape.typingImports, expectedTypingImports);
+    assert.ok(
+      preparedShape.moduleStatements.includes("component = ctx.ref(ctx.root)")
+    );
+    const rootReference =
+      preparedShape.classMethods["_SnapEvaluateContext"]!["ref"]!;
+    assert.ok(rootReference.includes("raise RuntimeError"));
+    assert.ok(!rootReference.includes("try"));
+    assert.ok(!rootReference.includes("except"));
+    const metricFunction =
+      preparedShape.functionBodies["_snap_evaluate_metrics"]!;
+    assert.ok(
+      metricFunction.includes(
+        "strain = strain_factor * thickness * deflection / (length * length)"
+      )
+    );
+    assert.ok(!metricFunction.includes("if support"));
     assert.equal(
       createHash("sha256").update(prepared.request.code).digest("hex"),
       prepared.sourceHash
@@ -714,17 +748,25 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
   );
 });
 
-test("snap.evaluate matches the frozen cantilever and fixed-fixed beam values", () => {
+test("snap.evaluate uses support-specific strain for cantilever and fixed-fixed beams", () => {
   const result = runPython(`
 metrics = namespace["_snap_evaluate_metrics"]
 without_yield = namespace["_snap_evaluate_without_yield"]
 with_yield = namespace["_snap_evaluate_with_yield"]
 modulus = 2100.0
 
-# Cantilever oracle: fmcad/tests/fastener_test.py::test_snap_evaluate_cantilever_beam.
-# Fixed-fixed values follow the declared 192 stiffness factor and same strain equation.
+# Independent beam-table check: MechaniCalc, "Beam Stress & Deflection",
+# https://mechanicalc.com/reference/beam-analysis (Cantilever, End Load;
+# Fixed-Fixed, Center Load). For the rectangle, I = w*t^3/12 and c=t/2.
+# Cantilever: delta=P*L^3/(3*E*I), Mmax=P*L, so epsilon=Mmax*c/(E*I)
+# reduces to 3*delta*t/(2*L^2). Fixed-fixed with a centered point load:
+# delta=P*L^3/(192*E*I), |M|max=P*L/8, so the same flexure equation reduces
+# to 12*delta*t/L^2. The boundary/load case, not an 8x output multiplier,
+# selects the applicable strain equation.
+cantilever_model = "linear-elastic small-deflection cantilever with a tip point load: deflection = P L^3 / (3 E I), I = w t^3 / 12"
+fixed_fixed_model = "linear-elastic small-deflection fixed-fixed beam (both ends clamped, centered transverse point load): deflection = P L^3 / (192 E I), I = w t^3 / 12"
 cantilever, cantilever_strain, cantilever_stress = metrics(
-    10.0, 4.0, 1.0, 0.6, modulus, 3.0
+    10.0, 4.0, 1.0, 0.6, modulus, 3.0, 1.5, cantilever_model
 )
 cantilever_result, cantilever_status = with_yield(
     cantilever, "cantilever", cantilever_strain, cantilever_stress, 40.0
@@ -733,21 +775,47 @@ assert cantilever["stiffness"] == {"value": 2.1, "units": "N/mm"}
 assert cantilever["engagementForce"] == {"value": 1.26, "units": "N"}
 assert cantilever["strain"] == 0.009
 assert cantilever["stress"] == {"value": 18.9, "units": "MPa"}
+assert cantilever["model"] == cantilever_model
 assert cantilever_status == "pass"
 assert cantilever_result["checks"][0]["status"] == "pass"
 
 fixed, fixed_strain, fixed_stress = metrics(
-    10.0, 4.0, 1.0, 0.6, modulus, 192.0
+    10.0, 4.0, 1.0, 0.6, modulus, 192.0, 12.0, fixed_fixed_model
 )
 fixed_result, fixed_status = with_yield(
     fixed, "fixed-fixed", fixed_strain, fixed_stress, 40.0
 )
 assert fixed["stiffness"] == {"value": 134.4, "units": "N/mm"}
 assert fixed["engagementForce"] == {"value": 80.64, "units": "N"}
-assert fixed["strain"] == 0.009
-assert fixed["stress"] == {"value": 18.9, "units": "MPa"}
-assert fixed_status == "pass"
+assert math.isclose(fixed["strain"], 0.072, rel_tol=0.0, abs_tol=1e-15)
+assert math.isclose(fixed["stress"]["value"], 151.2, rel_tol=0.0, abs_tol=1e-12)
+assert fixed["stress"]["units"] == "MPa"
+assert fixed["model"] == fixed_fixed_model
+assert fixed_status == "fail"
+assert fixed_result["checks"][0]["status"] == "fail"
+assert fixed_result["checks"][0]["safetyFactor"] < 1.0
 assert fixed_result["support"] == "fixed-fixed"
+
+# A different span/thickness/deflection verifies that the central-load beam
+# equation scales with its inputs instead of copying an 8x result multiplier.
+scaled_fixed, scaled_fixed_strain, scaled_fixed_stress = metrics(
+    20.0,
+    2.0,
+    1.5,
+    0.4,
+    modulus,
+    192.0,
+    12.0,
+    "linear-elastic small-deflection fixed-fixed beam (both ends clamped, centered transverse point load): deflection = P L^3 / (192 E I), I = w t^3 / 12",
+)
+scaled_fixed_result, scaled_fixed_status = with_yield(
+    scaled_fixed, "fixed-fixed", scaled_fixed_strain, scaled_fixed_stress, 40.0
+)
+assert math.isclose(scaled_fixed["strain"], 0.018, rel_tol=0.0, abs_tol=1e-15)
+assert math.isclose(scaled_fixed["stress"]["value"], 37.8, rel_tol=0.0, abs_tol=1e-12)
+assert scaled_fixed["stress"]["units"] == "MPa"
+assert scaled_fixed_status == "pass"
+assert scaled_fixed_result["checks"][0]["status"] == "pass"
 
 no_yield_result, no_yield_status = without_yield(
     cantilever, "cantilever", cantilever_strain
@@ -761,7 +829,7 @@ assert no_yield_result["checks"] == [{
 }]
 
 failed_metrics, failed_strain, failed_stress = metrics(
-    10.0, 4.0, 1.0, 2.0, modulus, 3.0
+    10.0, 4.0, 1.0, 2.0, modulus, 3.0, 1.5, cantilever_model
 )
 failed, failed_status = with_yield(
     failed_metrics, "cantilever", failed_strain, failed_stress, 10.0
@@ -781,7 +849,7 @@ assert equal_limit_status == "fail"
 assert equal_limit["checks"][0]["safetyFactor"] <= 1.0
 
 zero_metrics, zero_strain, zero_stress = metrics(
-    10.0, 4.0, 1.0, 0.0, modulus, 3.0
+    10.0, 4.0, 1.0, 0.0, modulus, 3.0, 1.5, cantilever_model
 )
 zero, zero_status = with_yield(
     zero_metrics, "cantilever", zero_strain, zero_stress, 40.0

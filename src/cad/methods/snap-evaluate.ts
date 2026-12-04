@@ -8,11 +8,6 @@ import {
   cadDocumentTypingSources,
 } from "./shared/document";
 import { cadEntityContextTypingSources } from "./shared/entity-context";
-import {
-  cadFastenerContractDefinitions,
-  cadFastenerContractSources,
-  cadFastenerContractTypingSources,
-} from "./shared/fastener-contract";
 import type { CadSourceDefinition, CadSourceReference } from "../types";
 
 const filename = "src/cad/methods/snap-evaluate.py";
@@ -246,7 +241,20 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
   const pin = JSON.stringify(document);
   if (!pin) throw new Error("snap.evaluate requires an exact document pin");
   const pinPlan = documentPinPlan(document);
-  const stiffnessFactor = input.support === "cantilever" ? 3.0 : 192.0;
+  const beamModel =
+    input.support === "cantilever"
+      ? {
+          stiffnessFactor: 3.0,
+          strainFactor: 1.5,
+          description:
+            "linear-elastic small-deflection cantilever with a tip point load: deflection = P L^3 / (3 E I), I = w t^3 / 12",
+        }
+      : {
+          stiffnessFactor: 192.0,
+          strainFactor: 12.0,
+          description:
+            "linear-elastic small-deflection fixed-fixed beam (both ends clamped, centered transverse point load): deflection = P L^3 / (192 E I), I = w t^3 / 12",
+        };
   const resultCall =
     input.yieldStrength === undefined
       ? `_snap_evaluate_without_yield(metrics, ${JSON.stringify(input.support)}, strain)`
@@ -264,6 +272,7 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
     "design = _cad_document_design(doc)",
     "ctx = _SnapEvaluateContext(doc, design)",
     "ctx.assert_identity()",
+    "component = ctx.ref(ctx.root)",
     `length = ctx.length(${pythonJsonValue(input.length, "object")}) * 10.0`,
     `width = ctx.length(${pythonJsonValue(input.width, "object")}) * 10.0`,
     `thickness = ctx.length(${pythonJsonValue(input.thickness, "object")}) * 10.0`,
@@ -279,9 +288,24 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
     ...(input.yieldStrength === undefined
       ? []
       : [`yield_strength = ${pythonPressureValue(input.yieldStrength)}`]),
-    `${metricOutputs} = _snap_evaluate_metrics(length, width, thickness, deflection, modulus, ${stiffnessFactor})`,
-    `result, status = ${resultCall}`,
-    `result = _fastener_contract(ctx, "snap.evaluate", result, status, limitations=["Linear elastic beam estimate; explicit model scope, no fatigue-life claim.", "Material modulus/yield are declared, never defaulted."])`,
+    `${metricOutputs} = _snap_evaluate_metrics(length, width, thickness, deflection, modulus, ${beamModel.stiffnessFactor}, ${beamModel.strainFactor}, ${JSON.stringify(beamModel.description)})`,
+    `result_values, status = ${resultCall}`,
+    "result = {",
+    '    "schemaVersion": 1,',
+    '    "operation": "snap.evaluate",',
+    '    "status": status,',
+    '    "success": status == "pass",',
+    '    "documentIdentity": {"creationId": doc.creationId, "name": doc.name},',
+    '    "units": {"length": "mm", "force": "N", "pressure": "MPa"},',
+    '    "frame": {"space": "component", "component": component},',
+    '    "associativity": "snapshot",',
+    '    "warnings": [],',
+    '    "method": "GM16 snap-fit analytical evaluation from declared beam geometry and material",',
+    '    "limitations": ["Analytical evaluations; geometry does not certify strength, fatigue or assembly feasibility.", "Material modulus/yield are declared, never defaulted."],',
+    '    "provenance": {"requirement": "GM16", "source": "docs/FASTENERS.md"},',
+    '    "affected": [],',
+    "    **result_values,",
+    "}",
     "print(json.dumps(result, allow_nan=False))",
     "",
   ].join("\n");
@@ -293,7 +317,6 @@ export const cadMethod: CadMethodModule = {
   roots: (input) => {
     const values = readInput(input.data);
     return [
-      "_fastener_contract",
       "_SnapEvaluateContext",
       "_snap_evaluate_metrics",
       ...(values.yieldStrength === undefined
@@ -308,16 +331,8 @@ export const cadMethod: CadMethodModule = {
     ];
   },
   conditions: (input) => documentPinPlan(input.document).conditions,
-  definitions: [
-    ...cadDocumentPinDefinitions,
-    ...snapDefinitions,
-    ...cadFastenerContractDefinitions,
-  ],
-  sources: [
-    ...cadDocumentPinSources,
-    ...snapSources,
-    ...cadFastenerContractSources,
-  ],
+  definitions: [...cadDocumentPinDefinitions, ...snapDefinitions],
+  sources: [...cadDocumentPinSources, ...snapSources],
   typeCheckSources: () => [
     ...cadDocumentPinTypingSources,
     ...cadDocumentTypingSources.filter(({ symbol }) =>
@@ -333,7 +348,6 @@ export const cadMethod: CadMethodModule = {
         "TypeAlias",
       ].includes(symbol)
     ),
-    ...cadFastenerContractTypingSources,
   ],
   buildWrapper,
 };
