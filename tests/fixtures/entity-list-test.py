@@ -163,7 +163,12 @@ class EntityEnumerationTests(unittest.TestCase):
             compile(CONTEXT_SOURCE.read_text(), str(CONTEXT_SOURCE), "exec"),
             namespace,
         )
-        self.context = namespace["CadContext"](self.doc, self.design)
+        self.context = namespace["CadContext"](
+            self.doc,
+            self.design,
+            lambda context, reference, kind: None,
+            lambda context, entity: {},
+        )
 
     def component(self, name):
         component = SDKEntity("Component", name)
@@ -197,7 +202,7 @@ class EntityEnumerationTests(unittest.TestCase):
         self.assertEqual({case["kind"] for case in cases}, declared_kinds)
         for case in cases:
             with self.subTest(kind=case["kind"]):
-                entities = self.context._entities(
+                entities = self.context.entities(
                     case["kind"], self.root, None
                 )
                 self.assertEqual(
@@ -213,7 +218,7 @@ class EntityEnumerationTests(unittest.TestCase):
             proxy if occurrence is self.occurrence else None
         )
         self.assertEqual(
-            self.context._entities("body", self.root, self.occurrence), [proxy]
+            self.context.entities("body", self.root, self.occurrence), [proxy]
         )
 
     def test_scope_resolves_component_then_occurrence_and_rejects_mismatch(self):

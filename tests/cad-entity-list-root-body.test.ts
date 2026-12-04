@@ -5,25 +5,9 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 import { createCadRuntime } from "../src/cad";
-import {
-  cadDocumentPinDefinitions,
-  cadDocumentPinPlan,
-  cadDocumentPinSources,
-  cadDocumentPinTypingSources,
-  cadDocumentTypingSources,
-} from "../src/cad/methods/shared/document";
-import {
-  cadEntityBodyCandidatesPlan,
-  cadEntityRootBodyContextPlan,
-  cadEntityRootBodyContextTypingSources,
-} from "../src/cad/methods/shared/entity-context";
-import type {
-  CadMethodBuildInput,
-  CadMethodModule,
-  CadSourceDefinition,
-  CadSourceReference,
-} from "../src/cad/types";
+import { cadEntityListProfileMethod } from "../src/cad/entity-list-plan";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 interface BodyFixture {
   readonly entityToken: string;
@@ -63,119 +47,10 @@ const oracle = JSON.parse(
 ) as BodyOracle;
 
 const operation = oracle.operation;
-const filename = "src/cad/methods/entity-list.py";
-const describeSourceId = "entity-list.root-body.describe";
-const handlerSourceId = "entity-list.root-body.handler";
-
-const isRecord = (
-  value: CadMethodBuildInput["data"]
-): value is { readonly [key: string]: CadMethodBuildInput["data"] } =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
-const assertRootBodyInput = (data: CadMethodBuildInput["data"]): void => {
-  if (
-    !isRecord(data) ||
-    data["kind"] !== "body" ||
-    Object.keys(data).length !== 1
-  )
-    throw new Error(
-      "The private body-root profile requires exactly {kind: body}"
-    );
-};
-
-const documentPinPlan = (document: CadMethodBuildInput["document"]) =>
-  cadDocumentPinPlan(document, {
-    narrowNameCID: true,
-    knownPinDictionary: true,
-  });
-
-const methodDefinitions: readonly CadSourceDefinition[] = [
-  ...cadDocumentPinDefinitions,
-  ...cadEntityRootBodyContextPlan.definitions,
-  ...cadEntityBodyCandidatesPlan.definitions,
-  {
-    symbol: "_cad_entity_list_root_body_description",
-    sourceId: describeSourceId,
-    dependencies: [],
-  },
-  {
-    symbol: "entity_list_root_body",
-    sourceId: handlerSourceId,
-    dependencies: [
-      { symbol: "_cad_entity_list_root_body_description" },
-      { symbol: "_cad_entity_candidate_bodies" },
-    ],
-  },
-];
-
-const methodSources: readonly CadSourceReference[] = [
-  ...cadDocumentPinSources,
-  ...cadEntityRootBodyContextPlan.sources,
-  ...cadEntityBodyCandidatesPlan.sources,
-  {
-    id: describeSourceId,
-    filename,
-    symbol: "_cad_entity_list_root_body_description",
-  },
-  {
-    id: handlerSourceId,
-    filename,
-    symbol: "entity_list_root_body",
-  },
-];
-
-const methodTypingSources: readonly CadSourceReference[] = [
-  ...cadDocumentPinTypingSources,
-  ...cadDocumentTypingSources.filter(({ symbol }) =>
-    ["_CAD_FUSION", "Callable", "_CadProducts"].includes(symbol)
-  ),
-  ...cadEntityRootBodyContextTypingSources,
-];
-
-const assertQualifiedInput = ({ data }: CadMethodBuildInput): void =>
-  assertRootBodyInput(data);
-
-const privateBodyRootMethod: CadMethodModule = {
-  operation,
-  resultMode: "none",
-  roots: (input) => {
-    assertQualifiedInput(input);
-    return [
-      ...documentPinPlan(input.document).roots,
-      "_cad_document_design",
-      ...cadEntityRootBodyContextPlan.roots,
-      "entity_list_root_body",
-    ];
-  },
-  conditions: (input) => {
-    assertQualifiedInput(input);
-    return documentPinPlan(input.document).conditions;
-  },
-  definitions: methodDefinitions,
-  sources: methodSources,
-  typingSources: methodTypingSources,
-  buildWrapper: ({ data, document }) => {
-    assertRootBodyInput(data);
-    const pinLiteral = JSON.stringify(document);
-    if (!pinLiteral) throw new Error("An exact document pin is required");
-    const pinPlan = documentPinPlan(document);
-    return [
-      "import adsk.core",
-      "import json",
-      "app = adsk.core.Application.get()",
-      ...pinPlan.selectionLines({ pin: pinLiteral }),
-      'doc = _cad_document_cast("adsk.core.Document", doc)',
-      "design = _cad_document_design(doc)",
-      "ctx = _cad_entity_root_body_context(doc, design)",
-      "print(json.dumps(entity_list_root_body(ctx), allow_nan=False))",
-      "",
-    ].join("\n");
-  },
-};
-
 const privateRuntime = createCadRuntime({
   sourceRoot: process.cwd(),
-  methods: [privateBodyRootMethod],
+  detachTypeCheckSources: true,
+  methods: [cadEntityListProfileMethod],
 });
 
 const prepared = privateRuntime.prepare({
@@ -378,7 +253,7 @@ test("private entity.list root-body caller is minimal and matches the pinned ora
   const code = prepared.request.code;
   assertRootBodyPayloadMinimum(code);
   assert.equal(prepared.request.resultMode, "none");
-  assert.notEqual(prepared.request.activateDocument, true);
+  assert.equal(prepared.request.activateDocument, false);
   assert.equal(
     prepared.sourceHash,
     createHash("sha256").update(code).digest("hex")
@@ -396,7 +271,7 @@ test("private entity.list root-body caller is minimal and matches the pinned ora
           data,
           document: { name: "Root body profile", creationId: "root-body-doc" },
         }),
-      /private body-root profile requires exactly/
+      /No qualified entity\.list profile for this input/
     );
   }
 
@@ -413,7 +288,25 @@ test("private entity.list root-body caller is minimal and matches the pinned ora
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
   });
-  await admission.check(admission.prepare(code));
+  const native = preparePinnedPython(
+    code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding,
+    [],
+    prepared.typeCheckPrelude
+  );
+  assert.equal(native.sourceHash, prepared.sourceHash);
+  assert.equal(
+    native.wireHash,
+    createHash("sha256").update(native.code, "utf8").digest("hex")
+  );
+  assert.ok(native.code.includes(JSON.stringify(code)));
+  assert.equal((native.code.match(/exec\(compile\(/g) ?? []).length, 1);
+  assert.ok(prepared.typeCheckPrelude);
+  assert.doesNotMatch(prepared.typeCheckPrelude, /CadContext|_CadQueryContext/);
+  await admission.check(admission.prepare(native.admissionCode));
 
   for (const oracleCase of oracle.cases) {
     const execution = runFakeSdk(code, { bodies: oracleCase.bodies });

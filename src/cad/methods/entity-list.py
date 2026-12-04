@@ -33,6 +33,47 @@ def entity_list_root_body(ctx: "_CadRootBodyContext") -> "dict[str, object]":
     }
 
 
+def _cad_entity_list_component_reference(
+    component: "adsk.fusion.Component", root: "adsk.fusion.Component"
+) -> "dict[str, object]":
+    """Serialize only root/native components; refuse owner/proxy shape drift."""
+    if component == root:
+        return {"kind": "component", "name": "root"}
+    token = getattr(component, "entityToken", None)
+    if component.objectType != "adsk::fusion::Component":
+        raise ValueError("Component reference shape changed")
+    name = getattr(component, "name", None)
+    if getattr(component, "nativeObject", None):
+        raise ValueError("Component reference shape changed")
+    if component.objectType != "adsk::fusion::Component":
+        raise ValueError("Component reference shape changed")
+    if getattr(component, "assemblyContext", None) is not None:
+        raise ValueError("Component reference shape changed")
+    return {
+        "token": token,
+        "kind": "component",
+        "name": name,
+    }
+
+
+def _cad_entity_list_component_description(
+    component: "adsk.fusion.Component", root: "adsk.fusion.Component"
+) -> "dict[str, object]":
+    reference = _cad_entity_list_component_reference(component, root)
+    return _cad_entity_component_box_snapshot(component, reference)
+
+
+def entity_list_component_root(
+    ctx: "_CadDocumentContext",
+) -> "dict[str, object]":
+    return {
+        "entities": [
+            _cad_entity_list_component_description(component, ctx.root)
+            for component in _cad_entities_component(ctx.design)
+        ]
+    }
+
+
 def entity_list(ctx: "CadContext", data: "JsonObject") -> "JsonRecord":
     if not isinstance(data, dict):
         raise TypeError("Operation data must be an object")
