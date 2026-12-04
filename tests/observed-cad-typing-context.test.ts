@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 import {
   decodeExecuteRequest,
@@ -17,9 +18,11 @@ import { cadObservedChildRequestId } from "../src/cad/observed-advance";
 import { assertRawCadAdmissionRequest } from "../src/cad/admission-context";
 import type { CadObservationJournal } from "../src/cad/observed-advance";
 import { createCadObservationJournal } from "../src/cad/observed-journal";
+import { cadMethod as curveInspectMethod } from "../src/cad/methods/curve-inspect";
 import type { CadMethodModule } from "../src/cad/types";
 import { createBrokerIpcClient } from "../src/ipc/client";
 import { listenBrokerIpc } from "../src/ipc/server";
+import { createMcpDispatcher } from "../src/mcp/dispatcher";
 import { createObservedCadAdmission } from "../src/runtime/observed-cad-admission";
 import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
@@ -179,6 +182,17 @@ class FakeBroker implements BrokerPort {
     return cancelled;
   }
 
+  setSucceeded(
+    client: string,
+    requestId: string,
+    result: NonNullable<JobView["result"]>
+  ): void {
+    const key = JSON.stringify([client, requestId]);
+    const job = this.jobs.get(key);
+    assert.ok(job);
+    this.jobs.set(key, { ...job, state: "succeeded", result });
+  }
+
   async status(): Promise<BrokerSnapshot> {
     return {
       instanceId: "synthetic",
@@ -198,6 +212,7 @@ const createFixture = async (
   options: {
     readonly mutation?: Mutation;
     readonly loseReplyAfterAccept?: boolean;
+    readonly methods?: readonly CadMethodModule[];
   } = {}
 ) => {
   const directory = fs.mkdtempSync(
@@ -272,7 +287,7 @@ const createFixture = async (
     createObservedCadAdmission({
       sourceRoot: process.cwd(),
       buildId,
-      methods: [syntheticMethod],
+      methods: options.methods ?? [syntheticMethod],
       journal,
       broker,
       fallback: async () =>
@@ -516,5 +531,218 @@ test("raw IPC cannot replay another client's observed child after journal restar
     assert.equal(fixture.broker.sdkDispatches, 1);
   } finally {
     await fixture.close();
+  }
+});
+
+const curveInspectOperation: OperationRequest = {
+  requestId: "curve-inspect-host-typing",
+  operation: "curve.inspect",
+  data: {
+    schemaVersion: 1,
+    sketch: "Profile",
+    frame: "sketch",
+    entities: [{ token: "curve-token" }],
+  },
+  document: {
+    name: "Curve inspect",
+    creationId: "curve-inspect-public",
+  },
+};
+
+const runCurveKindObservation = (
+  request: ExecuteRequest,
+  input: OperationRequest,
+  aliases: Readonly<Record<string, string | null>>
+): NonNullable<JobView["result"]> => {
+  const run = spawnSync(
+    process.env["FMCAD_PYTHON"] ?? "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      path.resolve("tests/fixtures/curve-inspect-kind-observation-oracle.py"),
+    ],
+    {
+      input: JSON.stringify({
+        code: request.code,
+        document: input.document,
+        aliases,
+      }),
+      encoding: "utf8",
+      timeout: 5000,
+    }
+  );
+  assert.equal(run.error, undefined, run.error?.message);
+  assert.equal(run.status, 0, run.stderr || run.stdout);
+  return { stdout: run.stdout, stderr: "", returnValue: null };
+};
+
+const curveAliasResult = (
+  input: OperationRequest,
+  aliases: Readonly<Record<string, string | null>>
+): NonNullable<JobView["result"]> => ({
+  stdout: JSON.stringify({
+    version: 1,
+    document: {
+      name: input.document.name,
+      creationId: input.document.creationId,
+    },
+    aliases,
+  }),
+  stderr: "",
+  returnValue: null,
+});
+
+test("public MCP curve.inspect binds alias, kind, and execute children before Native admission", async () => {
+  const fixture = await createFixture({ methods: [curveInspectMethod] });
+  try {
+    const curveClientId = "curve-inspect-typing-context-client";
+    const rootRequestId = hostOperationRequestId(
+      curveClientId,
+      curveInspectOperation.requestId
+    );
+    const dispatch = createMcpDispatcher(
+      fixture.client,
+      curveClientId,
+      { execute: async () => assert.fail("Unexpected coordinator request") },
+      fixture.client
+    );
+    const call = (id: number, name: string, args: object) =>
+      dispatch({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name, arguments: args },
+      });
+    const assertNativeAdmission = (index: number): ExecuteRequest => {
+      const sent = fixture.broker.sent[index]!;
+      const evidence = fixture.broker.evidence[index]!;
+      assert.equal(
+        evidence.context.inputHash,
+        hash(JSON.stringify(sent.decoded))
+      );
+      assert.equal(evidence.context.sourceHash, hash(sent.decoded.code));
+      assert.equal(
+        evidence.context.contextHash,
+        hash(evidence.context.typeCheckPrelude)
+      );
+      assert.ok(evidence.context.typeCheckPrelude.trim());
+      assert.ok(
+        evidence.admissionCode.includes(
+          JSON.stringify(evidence.context.typeCheckPrelude).slice(1, -1)
+        )
+      );
+      assert.equal(evidence.status, "passed");
+      assert.deepEqual(evidence.diagnostics, []);
+      assert.equal(evidence.wireHash, hash(evidence.nativeCode));
+      assert.equal(sent.raw.code, sent.decoded.code);
+      assert.equal(sent.raw.requestId, sent.decoded.requestId);
+      assert.equal(Object.hasOwn(sent.raw, "typeCheckPrelude"), false);
+      assert.equal(Object.hasOwn(sent.decoded, "typeCheckPrelude"), false);
+      assert.doesNotMatch(
+        evidence.nativeCode,
+        /from typing import Protocol|class CadContext\w*\(Protocol\)/
+      );
+      return sent.decoded;
+    };
+
+    const submitted = await call(1, "execute_cad", curveInspectOperation);
+    assert.ok(submitted && "result" in submitted);
+    assert.equal(fixture.broker.sent.length, 1);
+    const aliasChild = assertNativeAdmission(0);
+    assert.match(aliasChild.code, /'aliases': aliases/);
+    fixture.broker.setSucceeded(
+      curveClientId,
+      aliasChild.requestId,
+      curveAliasResult(curveInspectOperation, { Profile: null })
+    );
+
+    const kindQueued = await call(2, "get_request", {
+      requestId: rootRequestId,
+    });
+    assert.ok(kindQueued && "result" in kindQueued);
+    assert.equal(fixture.broker.sent.length, 2);
+    const kindChild = assertNativeAdmission(1);
+    assert.match(kindChild.code, /slots: list\[JsonRecord\]/);
+    fixture.broker.setSucceeded(
+      curveClientId,
+      kindChild.requestId,
+      runCurveKindObservation(kindChild, curveInspectOperation, {
+        Profile: null,
+      })
+    );
+
+    const executeQueued = await call(3, "get_request", {
+      requestId: rootRequestId,
+    });
+    assert.ok(executeQueued && "result" in executeQueued);
+    assert.equal(fixture.broker.sent.length, 3);
+    const executeChild = assertNativeAdmission(2);
+    assert.match(
+      executeChild.code,
+      /result = curve_inspect\(ctx, data, expected_slots\)/
+    );
+    fixture.broker.setSucceeded(curveClientId, executeChild.requestId, {
+      stdout: "{}",
+      stderr: "",
+      returnValue: null,
+    });
+    const finished = await call(4, "get_request", {
+      requestId: rootRequestId,
+    });
+    assert.ok(finished && "result" in finished);
+    assert.equal(fixture.broker.sent.length, 3);
+    assert.ok(
+      fixture.publicFrames.every(
+        (frame) => !/typeCheckPrelude|CadContext\w*Protocol/.test(frame)
+      )
+    );
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("public MCP curve.inspect fails closed on changed alias-child admission bindings", async () => {
+  for (const mutation of [
+    "source",
+    "context",
+    "document",
+    "resultMode",
+    "timeout",
+  ] satisfies readonly Mutation[]) {
+    const fixture = await createFixture({
+      methods: [curveInspectMethod],
+      mutation,
+    });
+    try {
+      const curveClientId = `curve-inspect-mutated-${mutation}`;
+      const dispatch = createMcpDispatcher(
+        fixture.client,
+        curveClientId,
+        { execute: async () => assert.fail("Unexpected coordinator request") },
+        fixture.client
+      );
+      const response = await dispatch({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "execute_cad", arguments: curveInspectOperation },
+      });
+      assert.ok(response && "error" in response, mutation);
+      assert.equal(fixture.broker.submitAttempts, 1, mutation);
+      assert.equal(fixture.broker.accepted.length, 0, mutation);
+      assert.equal(fixture.broker.evidence.length, 0, mutation);
+      assert.equal(fixture.broker.admissionFailures.length, 1, mutation);
+      const failure = fixture.broker.admissionFailures[0];
+      assert.ok(failure instanceof Error, mutation);
+      assert.equal(
+        "code" in failure ? failure.code : undefined,
+        "CAD_OBSERVATION_CONFLICT",
+        mutation
+      );
+      assert.equal(fixture.broker.sdkDispatches, 0, mutation);
+    } finally {
+      await fixture.close();
+    }
   }
 });
