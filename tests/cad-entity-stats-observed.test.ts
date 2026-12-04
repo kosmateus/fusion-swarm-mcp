@@ -147,6 +147,9 @@ test("observed edge stages select count/filter/geometry sources for concrete inp
   assert.match(observeCode, /def _entity_count_interval_min\(/);
   assert.match(observeCode, /_cad_document_pin_fields\(/);
   assert.doesNotMatch(observeCode, /def _entity_resolve_reference_impl\(/);
+  assert.doesNotMatch(observeCode, /_entity_stats_unavailable_reference/);
+  assert.doesNotMatch(observeCode, /self\._basic_reference_resolver\s*=/);
+  assert.match(observeCode, /doc, design,\s+lambda _ctx, _entity: \{\}/);
   assert.doesNotMatch(
     observeCode,
     /def _reference_query_filter_radius_reasons\(/
@@ -173,12 +176,7 @@ test("observed edge stages select count/filter/geometry sources for concrete inp
     _CadItemCollection: ["count", "item"],
     _EntityQuantity: [],
   };
-  const expectedTypeAliases = [
-    "CadEntity",
-    "JsonObject",
-    "JsonRecord",
-    "JsonValue",
-  ];
+  const expectedTypeAliases = ["JsonObject", "JsonRecord", "JsonValue"];
   assert.deepEqual(inspectPreparedPayload(observeCode), {
     classes: expectedClasses,
     typeAliases: expectedTypeAliases,

@@ -323,7 +323,7 @@ const contextLines = (
     : "CadContext";
   return [
     `ctx = ${className}(`,
-    "    doc, design, _entity_stats_unavailable_reference,",
+    "    doc, design,",
     "    lambda _ctx, _entity: {},",
     ")",
   ];
@@ -390,8 +390,6 @@ const buildWrapper = (args: {
     'doc = _cad_document_cast("adsk.core.Document", doc)',
     "design = _cad_document_design(doc)",
     ...constants,
-    "def _entity_stats_unavailable_reference(ctx: 'CadContext', ref: object, required_kind: str | None) -> 'CadEntity':",
-    "    raise ValueError('Observed entity.stats edge planner does not resolve reference values')",
     queryCode,
     ...contextLines(args.projection),
     "setattr(ctx, '_proxy', _entity_stats_native_proxy)",
