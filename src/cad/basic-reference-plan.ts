@@ -566,13 +566,16 @@ const pythonBasicReferenceResolver = (
 /**
  * Combine a projected context with only the handlers proved by its references.
  * A top-level array plans the union for independent references resolved one by one.
+ * The serializer kind describes the entity passed to CadContext.ref, which may
+ * differ from the input reference handled by this plan.
  */
 export const cadObservedBasicReferenceSourcePlan = (
   reference: JsonValue,
   snapshot: CadAliasSnapshot,
   projectContext: CadBasicReferenceContextProjector,
   expectedKind?: string,
-  includeReferenceSerializer = false
+  includeReferenceSerializer = false,
+  referenceSerializerKind?: string
 ): CadBasicReferenceSourcePlan => {
   const branches = cadObservedBasicReferenceBranches(
     reference,
@@ -606,7 +609,10 @@ export const cadObservedBasicReferenceSourcePlan = (
   const trackProfileSelections =
     branches.includes("profile") || branches.includes("profile-token-check");
   const referenceSerializerSymbol = includeReferenceSerializer
-    ? branches.length === 1 && branches[0] === "root" && !hasExplicitScope
+    ? referenceSerializerKind === undefined &&
+      branches.length === 1 &&
+      branches[0] === "root" &&
+      !hasExplicitScope
       ? "_cad_basic_reference_ref_root"
       : "_cad_basic_reference_ref_full"
     : undefined;
