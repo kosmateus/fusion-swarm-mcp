@@ -736,13 +736,16 @@ const pythonBasicReferenceResolver = (
  * A top-level array plans the union for independent references resolved one by one.
  * The expected kind is method-owned and may be supplied by a host observation;
  * it is rechecked against the resolved entity before the selected serializer runs.
+ * The serializer kind describes the entity passed to CadContext.ref, which may
+ * differ from the input reference handled by this plan.
  */
 export const cadObservedBasicReferenceSourcePlan = (
   reference: JsonValue,
   snapshot: CadAliasSnapshot,
   projectContext: CadBasicReferenceContextProjector,
   expectedKind?: string,
-  includeReferenceSerializer = false
+  includeReferenceSerializer = false,
+  referenceSerializerKind?: string
 ): CadBasicReferenceSourcePlan => {
   const branches = cadObservedBasicReferenceBranches(
     reference,
@@ -785,13 +788,14 @@ export const cadObservedBasicReferenceSourcePlan = (
   const hasAliases = branches.some((branch) => branch.startsWith("name:"));
   const trackProfileSelections =
     branches.includes("profile") || branches.includes("profile-token-check");
-  const serializerKinds = (
-    Array.isArray(reference) ? reference : [reference]
-  ).map((item) => {
-    const data = record(item) ? item : undefined;
-    const kind = pythonTruthy(expectedKind) ? expectedKind : data?.["kind"];
-    return pythonTruthy(kind) ? kind : undefined;
-  });
+  const serializerKinds =
+    referenceSerializerKind === undefined
+      ? (Array.isArray(reference) ? reference : [reference]).map((item) => {
+          const data = record(item) ? item : undefined;
+          const kind = pythonTruthy(expectedKind) ? expectedKind : data?.["kind"];
+          return pythonTruthy(kind) ? kind : undefined;
+        })
+      : [referenceSerializerKind];
   const hasResolvableBranch = branches.some(
     (branch) => branch !== "invalid" && branch !== "kind-conflict"
   );
@@ -799,16 +803,22 @@ export const cadObservedBasicReferenceSourcePlan = (
     hasResolvableBranch &&
     serializerKinds.length > 0 &&
     serializerKinds.every((kind) => kind === "face");
+  const allBodyReferences =
+    hasResolvableBranch &&
+    serializerKinds.length > 0 &&
+    serializerKinds.every((kind) => kind === "body");
   let referenceSerializerSymbol: string | undefined;
   if (includeReferenceSerializer) {
-    if (branches.length === 1 && branches[0] === "root" && !hasExplicitScope)
+    if (
+      referenceSerializerKind === undefined &&
+      branches.length === 1 &&
+      branches[0] === "root" &&
+      !hasExplicitScope
+    )
       referenceSerializerSymbol = "_cad_basic_reference_ref_root";
     else if (allFaceReferences)
       referenceSerializerSymbol = "_cad_basic_reference_ref_face";
-    else if (
-      serializerKinds.length > 0 &&
-      serializerKinds.every((kind) => kind === "body")
-    )
+    else if (allBodyReferences)
       referenceSerializerSymbol = "_cad_basic_reference_ref_body";
     else if (
       hasResolvableBranch &&
