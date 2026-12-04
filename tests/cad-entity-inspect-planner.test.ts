@@ -1399,6 +1399,34 @@ test("public observed children pass strict admission without client typing conte
   }
 });
 
+for (const valueType of ["numeric", "text"] as const) {
+  test(`prepared ${valueType} parameter Caller and Native use one cast import`, async () => {
+    const name = `swarm_qualification_${valueType}`;
+    const planner = plannerFor();
+    const root = rootFor({ ref: { kind: "parameter", name } });
+    const aliases = planner.next(root, []);
+    assert.equal(aliases.kind, "observe");
+    await qualifyPayload(planner, aliases);
+
+    const execution = planner.next(root, [aliasResult({ [name]: null })]);
+    assert.equal(execution.kind, "execute");
+    const { code, native } = await qualifyPayload(planner, execution);
+    assert.deepEqual(code.match(/^from typing import cast as .+$/gm), [
+      "from typing import cast as _cad_document_cast",
+    ]);
+    assert.match(code, /^_cad_cast = _cad_document_cast$/m);
+    assert.equal(
+      native.code.includes("from typing import cast as _cad_cast"),
+      false
+    );
+    assert.equal(
+      native.code.split("from typing import cast as ").length - 1,
+      1
+    );
+    assert.equal(native.code.includes("_cad_cast = _cad_document_cast"), true);
+  });
+}
+
 test("public cad-submit advances body, parameter, edge, occurrence, and component profiles through exact admitted children", async (t) => {
   const methods = loadPackagedCadMethodModules();
   const journal = new Map<string, JsonValue>();
@@ -1649,6 +1677,19 @@ test("public cad-submit advances body, parameter, edge, occurrence, and componen
   assert.match(parameterExecution.code, /_cad_entities_parameter/);
   assert.match(parameterExecution.code, /_cad_entity_parameter_description/);
   assert.match(parameterExecution.code, /_cad_parameter_snapshot\(parameter\)/);
+  assert.deepEqual(
+    parameterExecution.code.match(/^from typing import cast as .+$/gm),
+    ["from typing import cast as _cad_document_cast"]
+  );
+  assert.match(parameterExecution.code, /^_cad_cast = _cad_document_cast$/m);
+  assert.equal(
+    parameterNative.code.includes("from typing import cast as _cad_cast"),
+    false
+  );
+  assert.equal(
+    parameterNative.code.includes("_cad_cast = _cad_document_cast"),
+    true
+  );
   assert.doesNotMatch(
     parameterExecution.code,
     /_cad_entity_native_body_snapshot|_cad_entity_candidate_bodies|_cad_geometry|_entity_describe|CadContext|Occurrence|Profile|metadata = snapshot\['metadata'\]/

@@ -1,6 +1,9 @@
 """Canonical parameter description with a closed, observed SDK shape."""
 
 
+_cad_cast = _cad_document_cast
+
+
 def _cad_entity_parameter_description(
         parameter: '_EntityFusionTypes.Parameter',
         reference: 'Mapping[str, object]'
