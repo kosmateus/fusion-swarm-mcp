@@ -38,6 +38,74 @@ class BoundingBox(Base):
         self.maxPoint = Point(1.0, 0.0, 0.0)
 
 
+class Matrix(Base):
+    objectType = "adsk::core::Matrix3D"
+
+    def asArray(self):
+        return [
+            1.0, 0.0, 0.0, 0.5,
+            0.0, 1.0, 0.0, -0.25,
+            0.0, 0.0, 1.0, 1.0,
+            0.0, 0.0, 0.0, 1.0,
+        ]
+
+
+class Attribute:
+    def __init__(self, value):
+        self.value = value
+
+
+class Attributes:
+    def __init__(self, metadata):
+        self.metadata = metadata
+
+    def itemByName(self, group, name):
+        if group == "fmcad.parameter" and name == "metadata":
+            return self.metadata
+        return None
+
+
+class Parameter(Base):
+    def __init__(
+        self,
+        name,
+        token,
+        object_type,
+        expression,
+        unit,
+        value,
+        comment,
+        metadata=None,
+        text_value=None,
+    ):
+        self.name = name
+        self.entityToken = token
+        self.objectType = object_type
+        self.isValid = True
+        self.expression = expression
+        self.unit = unit
+        self.value = value
+        self.comment = comment
+        self.attributes = Attributes(
+            None if metadata is None else Attribute(json.dumps(metadata))
+        )
+        self.textValue = text_value
+
+
+class Occurrence(Base):
+    objectType = "adsk::fusion::Occurrence"
+    isValid = True
+    isVisible = True
+
+    def __init__(self, component):
+        self.entityToken = "occurrence-1"
+        self.name = "Qualification Component:1"
+        self.fullPathName = self.name
+        self.component = component
+        self.boundingBox = BoundingBox()
+        self.transform2 = Matrix()
+
+
 class Arc3D(Base):
     objectType = "adsk::core::Arc3D"
 
@@ -119,9 +187,12 @@ class Body(Base):
 
 class Component(Base):
     objectType = "adsk::fusion::Component"
-    name = "Root"
 
-    def __init__(self):
+    def __init__(self, name="Root", token="root-component"):
+        self.name = name
+        self.entityToken = token
+        self.isValid = True
+        self.boundingBox = BoundingBox()
         self.bRepBodies = Collection([])
         self.allOccurrences = Collection([])
 
@@ -179,6 +250,34 @@ class Design(Base):
     def __init__(self, document):
         self.parentDocument = document
         self.rootComponent = Component()
+        named_component = Component(
+            "Qualification Component", "component-1"
+        )
+        occurrence = Occurrence(named_component)
+        self.rootComponent.allOccurrences = Collection([occurrence])
+        self.allComponents = Collection([self.rootComponent, named_component])
+        numeric = Parameter(
+            "swarm_qualification_numeric",
+            "parameter-numeric",
+            "adsk::fusion::UserParameter",
+            "1.25 cm",
+            "cm",
+            1.25,
+            "Owned numeric profile fixture",
+            {"fixture": "description-profiles-v3", "number": 7},
+        )
+        text = Parameter(
+            "swarm_qualification_text",
+            "parameter-text",
+            "adsk::fusion::UserParameter",
+            "'Swarm profile fixture'",
+            "Text",
+            None,
+            "Owned text profile fixture",
+            text_value="Swarm profile fixture",
+        )
+        self.allParameters = Collection([numeric, text])
+        self.userParameters = self.allParameters
         body = Body(self.rootComponent)
         self.rootComponent.bRepBodies = Collection(
             [] if request.get("bodyCandidateDrift") else [body]
@@ -205,6 +304,10 @@ class Design(Base):
             "edge-1": first,
             "edge-2": second,
             body.entityToken: body,
+            "component-1": named_component,
+            "occurrence-1": occurrence,
+            "parameter-numeric": numeric,
+            "parameter-text": text,
         }
         if request.get("tokenDrift"):
             self.entities_by_token["edge-1"] = Edge(
@@ -264,6 +367,8 @@ core.Application = Application
 fusion = types.ModuleType("adsk.fusion")
 fusion.Design = Design
 fusion.BRepBody = Body
+fusion.Occurrence = Occurrence
+fusion.Parameter = Parameter
 adsk = types.ModuleType("adsk")
 adsk.core = core
 adsk.fusion = fusion

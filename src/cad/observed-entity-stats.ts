@@ -41,11 +41,14 @@ import {
   cadEntityBodyDescriptionPlan,
   cadEntityArcGeometryDescriptionPlan,
   cadEntityCircleGeometryDescriptionPlan,
+  cadEntityComponentBoxDescriptionPlan,
   cadEntityEllipseGeometryDescriptionPlan,
   cadEntityEllipticalArcGeometryDescriptionPlan,
   cadEntityLineGeometryDescriptionPlan,
   cadEntityNurbsCurveGeometryDescriptionPlan,
   cadEntityNativeEdgeDescriptionPlan,
+  cadEntityOccurrenceEnumerationPlan,
+  cadEntityParameterEnumerationPlan,
 } from "./methods/shared/entity-description-profiles";
 import type {
   CadMethodModule,
@@ -60,12 +63,50 @@ type DocumentIdentity = { readonly name: string; readonly creationId: string };
 type Stage = "query-observation" | "geometry-observation" | "execute";
 type BodyStage =
   "body-query-observation" | "body-shape-observation" | "body-execute";
+type NamedProfileStage = "component-query-observation" | "component-execute";
+type NamedProfileKind = "component" | "occurrence" | "parameter";
+type NamedProfileResultMetadata = {
+  readonly method: string;
+  readonly limitations: readonly string[];
+};
+const namedProfileResultMetadata: Record<
+  NamedProfileKind,
+  NamedProfileResultMetadata
+> = {
+  component: {
+    method: "current native component identity and bounding box",
+    limitations: [
+      "Re-run after component or topology changes; no native selection rule is stored.",
+    ],
+  },
+  occurrence: {
+    method: "current native occurrence identity, transform and bounding box",
+    limitations: [
+      "Re-run after occurrence, pose, or topology changes; no native selection rule is stored.",
+    ],
+  },
+  parameter: {
+    method: "current native parameter expression, value and metadata",
+    limitations: [
+      "Re-run after parameter changes; no native selection rule is stored.",
+    ],
+  },
+};
 type ObservedQuery = Readonly<{
   candidateCount: number;
   matches: readonly JsonRecord[];
   query: JsonRecord;
   rejected: readonly JsonRecord[];
 }>;
+type NamedObservedQuery = ObservedQuery &
+  Readonly<{
+    expect: Readonly<{
+      min: number | null;
+      max: number | null;
+      passed: boolean;
+    }>;
+    ambiguous: boolean;
+  }>;
 
 const geometryProfiles = {
   Arc3D: {
@@ -232,6 +273,72 @@ const bodyQueryInputFor = (root: CadObservedRoot): JsonRecord => {
   return query;
 };
 
+const componentQueryInputFor = (root: CadObservedRoot): JsonRecord => {
+  if (root.input.operation !== operation || !isRecord(root.input.data))
+    throw new Error("Observed entity.stats requires an object input.");
+  const data = root.input.data;
+  if (data["kind"] !== "component")
+    throw new Error(
+      "Observed entity.stats component planner requires kind=component."
+    );
+  const unsupported = Object.keys(data).filter(
+    (key) => !["schemaVersion", "kind", "filters", "expect"].includes(key)
+  );
+  if (unsupported.length)
+    throw new Error(
+      "Observed entity.stats component planner supports only a name filter."
+    );
+  if (data["schemaVersion"] !== undefined && data["schemaVersion"] !== 1)
+    throw new Error(
+      "Observed entity.stats component planner requires schemaVersion=1."
+    );
+  const filters = data["filters"];
+  if (
+    !isRecord(filters) ||
+    Object.keys(filters).length !== 1 ||
+    typeof filters["name"] !== "string"
+  )
+    throw new Error(
+      "Observed entity.stats component planner requires exactly filters.name."
+    );
+  const query: Record<string, JsonValue> = { ...data };
+  if (!Object.hasOwn(query, "expect")) query["expect"] = { min: 0 };
+  return query;
+};
+
+const namedProfileQueryInputFor = (
+  root: CadObservedRoot,
+  kind: Exclude<NamedProfileKind, "component">
+): JsonRecord => {
+  if (root.input.operation !== operation || !isRecord(root.input.data))
+    throw new Error("Observed entity.stats requires an object input.");
+  const data = root.input.data;
+  const allowed = ["schemaVersion", "kind", "filters", "expect"];
+  if (
+    data["kind"] !== kind ||
+    Object.keys(data).some((key) => !allowed.includes(key))
+  )
+    throw new Error(
+      `Observed entity.stats ${kind} planner supports only a name filter.`
+    );
+  if (data["schemaVersion"] !== undefined && data["schemaVersion"] !== 1)
+    throw new Error(
+      `Observed entity.stats ${kind} planner requires schemaVersion=1.`
+    );
+  const filters = data["filters"];
+  if (
+    !isRecord(filters) ||
+    Object.keys(filters).length !== 1 ||
+    typeof filters["name"] !== "string"
+  )
+    throw new Error(
+      `Observed entity.stats ${kind} planner requires exactly filters.name.`
+    );
+  const query: Record<string, JsonValue> = { ...data };
+  if (!Object.hasOwn(query, "expect")) query["expect"] = { min: 0 };
+  return query;
+};
+
 const sourceMap = (
   groups: readonly (readonly CadSourceReference[])[]
 ): readonly CadSourceReference[] => {
@@ -344,6 +451,129 @@ const bodyObservedDefinitions: readonly CadSourceDefinition[] = [
   },
 ];
 
+const componentProfileDefinitions: readonly CadSourceDefinition[] = [
+  {
+    symbol: "_entity_stats_component_reference",
+    sourceId: "entity.stats.observed.component-reference",
+    dependencies: [],
+  },
+  {
+    symbol: "_entity_stats_observe_components",
+    sourceId: "entity.stats.observed.component-matches",
+    dependencies: [{ symbol: "_entity_stats_component_reference" }],
+  },
+  {
+    symbol: "_entity_stats_query_component",
+    sourceId: "entity.stats.observed.query-component",
+    dependencies: [
+      { symbol: "_entity_input_keys" },
+      { symbol: "_entity_json_object" },
+      { symbol: "_entity_name_filter" },
+      { symbol: "_entity_name_reasons" },
+      { symbol: "_entity_in" },
+      { symbol: "_component_global_candidates" },
+      { symbol: "_component_query_identity" },
+      { symbol: "_entity_stats_component_reference" },
+    ],
+  },
+  {
+    symbol: "_entity_stats_build_named_profile_result",
+    sourceId: "entity.stats.observed.build-named-profile-result",
+    dependencies: [{ symbol: "_entity_statistics_missing" }],
+  },
+];
+const occurrenceDescriptionDefinition: CadSourceDefinition = {
+  symbol: "_entity_stats_occurrence_description",
+  sourceId: "entity.stats.observed.occurrence-description",
+  dependencies: [],
+};
+const occurrenceProfileDefinitions: readonly CadSourceDefinition[] = [
+  {
+    symbol: "_entity_stats_component_reference",
+    sourceId: "entity.stats.observed.component-reference",
+    dependencies: [],
+  },
+  {
+    symbol: "_entity_stats_occurrence_reference",
+    sourceId: "entity.stats.observed.occurrence-reference",
+    dependencies: [{ symbol: "_entity_stats_component_reference" }],
+  },
+  {
+    symbol: "_entity_stats_observe_occurrences",
+    sourceId: "entity.stats.observed.occurrence-matches",
+    dependencies: [
+      { symbol: "_entity_stats_occurrence_reference" },
+      { symbol: "_cad_cast" },
+    ],
+  },
+  {
+    symbol: "_entity_stats_query_occurrence",
+    sourceId: "entity.stats.observed.query-occurrence",
+    dependencies: [
+      { symbol: "_entity_input_keys" },
+      { symbol: "_entity_json_object" },
+      { symbol: "_entity_name_filter" },
+      { symbol: "_entity_name_reasons" },
+      { symbol: "_entity_in" },
+      { symbol: "_cad_entities_occurrence" },
+      { symbol: "_entity_stats_occurrence_reference" },
+    ],
+  },
+  {
+    symbol: "_entity_stats_build_named_profile_result",
+    sourceId: "entity.stats.observed.build-named-profile-result",
+    dependencies: [{ symbol: "_entity_statistics_missing" }],
+  },
+  occurrenceDescriptionDefinition,
+];
+const numericParameterDescriptionDefinition: CadSourceDefinition = {
+  symbol: "_entity_stats_numeric_parameter_description",
+  sourceId: "entity.stats.observed.numeric-parameter-description",
+  dependencies: [],
+};
+const textParameterDescriptionDefinition: CadSourceDefinition = {
+  symbol: "_entity_stats_text_parameter_description",
+  sourceId: "entity.stats.observed.text-parameter-description",
+  dependencies: [],
+};
+const parameterProfileDefinitions: readonly CadSourceDefinition[] = [
+  {
+    symbol: "_EntityStatsParameterContext",
+    sourceId: "entity.stats.observed.parameter-context",
+    dependencies: [],
+  },
+  {
+    symbol: "_entity_stats_parameter_reference",
+    sourceId: "entity.stats.observed.parameter-reference",
+    dependencies: [],
+  },
+  {
+    symbol: "_entity_stats_observe_parameters",
+    sourceId: "entity.stats.observed.parameter-matches",
+    dependencies: [{ symbol: "_entity_stats_parameter_reference" }],
+  },
+  {
+    symbol: "_entity_stats_query_parameter",
+    sourceId: "entity.stats.observed.query-parameter",
+    dependencies: [
+      { symbol: "_entity_input_keys" },
+      { symbol: "_entity_json_object" },
+      { symbol: "_entity_name_filter" },
+      { symbol: "_entity_name_reasons" },
+      { symbol: "_entity_in" },
+      { symbol: "_cad_entities_parameter" },
+      { symbol: "_entity_stats_parameter_reference" },
+    ],
+  },
+  {
+    symbol: "_entity_stats_build_named_profile_result",
+    sourceId: "entity.stats.observed.build-named-profile-result",
+    dependencies: [{ symbol: "_entity_statistics_missing" }],
+  },
+  numericParameterDescriptionDefinition,
+  textParameterDescriptionDefinition,
+];
+
 const observedSources: readonly CadSourceReference[] = observedDefinitions.map(
   ({ symbol, sourceId }) => ({
     id: sourceId,
@@ -351,8 +581,32 @@ const observedSources: readonly CadSourceReference[] = observedDefinitions.map(
     symbol,
   })
 );
+const edgeEntityContextSources: readonly CadSourceReference[] =
+  cadEntityContextSources
+    .filter(({ symbol }) => symbol !== "CadContext")
+    .map((source) =>
+      source.symbol === "_cad_items" ? { ...source, filename } : source
+    );
 const bodyObservedSources: readonly CadSourceReference[] =
   bodyObservedDefinitions.map(({ symbol, sourceId }) => ({
+    id: sourceId,
+    filename,
+    symbol,
+  }));
+const componentProfileSources: readonly CadSourceReference[] =
+  componentProfileDefinitions.map(({ symbol, sourceId }) => ({
+    id: sourceId,
+    filename,
+    symbol,
+  }));
+const occurrenceProfileSources: readonly CadSourceReference[] =
+  occurrenceProfileDefinitions.map(({ symbol, sourceId }) => ({
+    id: sourceId,
+    filename,
+    symbol,
+  }));
+const parameterProfileSources: readonly CadSourceReference[] =
+  parameterProfileDefinitions.map(({ symbol, sourceId }) => ({
     id: sourceId,
     filename,
     symbol,
@@ -385,6 +639,7 @@ const observedContextConstructorBindings = {
   basic_reference_serializer: null,
   basic_reference_aliases: null,
   track_profile_selections: null,
+  track_reference_scope: null,
 } as const;
 
 const queryCodeFor = (
@@ -394,12 +649,24 @@ const queryCodeFor = (
     throw new Error(
       "Observed entity.stats edge planner would require an unselected reference resolver."
     );
+  if (
+    plan.scopeSymbol !== "_reference_query_scope_root" ||
+    plan.componentSelection !== undefined
+  )
+    throw new Error(
+      "Observed entity.stats edge planner requires its unscoped root query profile."
+    );
   const source = cadReferenceQueryResolverSource(plan);
   const resolver = "\ndef _reference_query_resolve_for_plan(";
   const resolverOffset = source.indexOf(resolver);
   if (resolverOffset < 0)
     throw new Error("Reference query plan omitted its guarded resolver.");
-  return `${source.slice(0, resolverOffset).trimEnd()}\n`;
+  return [
+    'def _reference_query_scope_root(ctx: object) -> "tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None]":',
+    '    return (_cad_cast("adsk.fusion.Component", getattr(ctx, "root")), None)',
+    source.slice(0, resolverOffset).trimEnd(),
+    "",
+  ].join("\n");
 };
 
 const contextPlanFor = (plan: ReturnType<typeof cadReferenceQueryPlan>) => {
@@ -414,8 +681,11 @@ const contextPlanFor = (plan: ReturnType<typeof cadReferenceQueryPlan>) => {
 };
 
 const contextLines = (
-  projection: ReturnType<typeof contextPlanFor>
+  projection: ReturnType<typeof contextPlanFor>,
+  kind?: NamedProfileKind
 ): readonly string[] => {
+  if (kind === "parameter")
+    return ["ctx = _EntityStatsParameterContext(doc, design)"];
   const className = projection.roots.includes("_CadQueryContext")
     ? "_CadQueryContext"
     : "CadContext";
@@ -529,7 +799,7 @@ const bodySourcePlan = (args: {
       ? [cadEntityBodyDescriptionPlan.sources]
       : []),
   ]);
-  const typingSources = sourceMap([
+  const typeCheckSources = sourceMap([
     cadDocumentPinTypingSources,
     cadDocumentTypingSources.filter(({ symbol }) =>
       ["Callable", "_CadProducts"].includes(symbol)
@@ -547,8 +817,253 @@ const bodySourcePlan = (args: {
     roots: [...new Set(roots)],
     definitions,
     sources,
-    typingSources,
-    typeCheckSources: [],
+    typingSources: [],
+    typeCheckSources,
+  };
+};
+
+const componentSourcePlan = (args: {
+  readonly root: CadObservedRoot;
+  readonly plan: ReturnType<typeof cadReferenceQueryPlan>;
+  readonly projection: ReturnType<typeof contextPlanFor>;
+  readonly stage: NamedProfileStage;
+  readonly hasMatches: boolean;
+}): Readonly<{
+  roots: readonly string[];
+  definitions: readonly CadSourceDefinition[];
+  sources: readonly CadSourceReference[];
+  typingSources: readonly CadSourceReference[];
+  typeCheckSources: readonly CadSourceReference[];
+}> => {
+  const selection = args.plan.componentSelection;
+  if (
+    !selection ||
+    selection.scopeSymbol !== "_component_scope_root" ||
+    selection.candidateSymbol !== "_component_global_candidates" ||
+    selection.directNameMatch !== true
+  )
+    throw new Error(
+      "Observed entity.stats component planner requires the global name profile."
+    );
+  const pinPlan = documentPlan(args.root);
+  const executing = args.stage === "component-execute";
+  const roots = [
+    ...pinPlan.roots,
+    "_cad_document_cast",
+    "_cad_document_design",
+    ...args.projection.roots,
+    "_component_global_candidates",
+    "_component_query_identity",
+    args.plan.expectSymbol,
+    "_entity_in",
+    "_entity_input_keys",
+    "_entity_json_object",
+    "_entity_name_filter",
+    "_entity_name_reasons",
+    "_entity_stats_component_reference",
+    "_entity_stats_observe_components",
+    "_entity_stats_query_component",
+    ...(executing
+      ? [
+          "_cad_cast",
+          "_entity_stats_build_named_profile_result",
+          ...(args.hasMatches
+            ? cadEntityComponentBoxDescriptionPlan.roots
+            : []),
+          "_entity_statistics_missing",
+        ]
+      : []),
+  ];
+  const definitions = definitionMap([
+    cadDocumentPinDefinitions,
+    documentDefinitions,
+    args.projection.definitions,
+    cadEntityContextDefinitions,
+    args.plan.definitions,
+    componentProfileDefinitions,
+    ...(executing
+      ? [
+          cadEntityStatisticsDefinitionsForKind("component"),
+          ...(args.hasMatches
+            ? [cadEntityComponentBoxDescriptionPlan.definitions]
+            : []),
+        ]
+      : []),
+  ]);
+  const sources = sourceMap([
+    cadDocumentPinSources,
+    documentSources,
+    args.projection.sources,
+    args.plan.sources,
+    cadEntityContextSources,
+    cadEntityQuerySources,
+    componentProfileSources,
+    ...(executing
+      ? [
+          cadEntityStatisticsSources,
+          ...(args.hasMatches
+            ? [cadEntityComponentBoxDescriptionPlan.sources]
+            : []),
+        ]
+      : []),
+  ]);
+  const typeCheckSources = sourceMap([
+    cadDocumentPinTypingSources,
+    cadDocumentTypingSources.filter(({ symbol }) =>
+      ["Callable", "_CadProducts"].includes(symbol)
+    ),
+    args.projection.typeCheckSources,
+    args.plan.typingSources.filter(({ symbol }) => symbol !== "CadContext"),
+    cadEntityQueryTypingSources,
+    ...(executing && args.hasMatches
+      ? [cadEntityComponentBoxDescriptionPlan.typeCheckSources]
+      : []),
+  ]);
+  return {
+    roots: [...new Set(roots)],
+    definitions,
+    sources,
+    typingSources: [],
+    typeCheckSources,
+  };
+};
+
+const otherProfileSourcePlan = (args: {
+  readonly root: CadObservedRoot;
+  readonly kind: Exclude<NamedProfileKind, "component">;
+  readonly plan: ReturnType<typeof cadReferenceQueryPlan>;
+  readonly projection: ReturnType<typeof contextPlanFor>;
+  readonly stage: NamedProfileStage;
+  readonly hasMatches: boolean;
+  readonly observedQuery?: NamedObservedQuery;
+}): Readonly<{
+  roots: readonly string[];
+  definitions: readonly CadSourceDefinition[];
+  sources: readonly CadSourceReference[];
+  typingSources: readonly CadSourceReference[];
+  typeCheckSources: readonly CadSourceReference[];
+}> => {
+  if (args.plan.queryKind !== args.kind)
+    throw new Error(
+      `Observed entity.stats ${args.kind} planner received a mismatched query plan.`
+    );
+  const executing = args.stage === "component-execute";
+  const parameterContext = args.kind === "parameter";
+  const enumeration =
+    args.kind === "occurrence"
+      ? cadEntityOccurrenceEnumerationPlan
+      : cadEntityParameterEnumerationPlan;
+  const profileDefinitions =
+    args.kind === "occurrence"
+      ? occurrenceProfileDefinitions
+      : parameterProfileDefinitions;
+  const profileSources =
+    args.kind === "occurrence"
+      ? occurrenceProfileSources
+      : parameterProfileSources;
+  const descriptorFunction =
+    args.kind === "occurrence"
+      ? "_entity_stats_occurrence_description"
+      : args.observedQuery?.matches[0]?.["valueType"] === "text"
+        ? "_entity_stats_text_parameter_description"
+        : "_entity_stats_numeric_parameter_description";
+  if (
+    executing &&
+    args.hasMatches &&
+    args.kind === "parameter" &&
+    (args.observedQuery === undefined ||
+      args.observedQuery.matches.some(
+        ({ valueType }) =>
+          valueType !== args.observedQuery?.matches[0]?.["valueType"]
+      ))
+  )
+    throw new Error(
+      "Observed entity.stats parameter values do not share one description profile."
+    );
+  if (executing && args.hasMatches && args.observedQuery === undefined)
+    throw new Error(
+      "Observed entity.stats description requires its guarded query profile."
+    );
+  const queryFunction =
+    args.kind === "occurrence"
+      ? "_entity_stats_query_occurrence"
+      : "_entity_stats_query_parameter";
+  const observeFunction =
+    args.kind === "occurrence"
+      ? "_entity_stats_observe_occurrences"
+      : "_entity_stats_observe_parameters";
+  const referenceFunction =
+    args.kind === "occurrence"
+      ? "_entity_stats_occurrence_reference"
+      : "_entity_stats_parameter_reference";
+  const pinPlan = documentPlan(args.root);
+  const roots = [
+    ...pinPlan.roots,
+    "_cad_document_cast",
+    "_cad_document_design",
+    ...(parameterContext ? [] : args.projection.roots),
+    ...enumeration.roots,
+    ...(parameterContext ? ["_EntityStatsParameterContext"] : []),
+    args.plan.expectSymbol,
+    ...(args.kind === "occurrence" ? ["_cad_cast"] : []),
+    "_entity_input_keys",
+    "_entity_json_object",
+    "_entity_name_filter",
+    "_entity_name_reasons",
+    "_entity_in",
+    queryFunction,
+    observeFunction,
+    referenceFunction,
+    ...(args.kind === "occurrence"
+      ? ["_entity_stats_component_reference"]
+      : []),
+    ...(executing
+      ? [
+          "_cad_cast",
+          "_entity_stats_build_named_profile_result",
+          "_entity_statistics_missing",
+          ...(args.hasMatches ? [descriptorFunction] : []),
+        ]
+      : []),
+  ];
+  const definitions = definitionMap([
+    cadDocumentPinDefinitions,
+    documentDefinitions,
+    ...(parameterContext
+      ? []
+      : [args.projection.definitions, cadEntityContextDefinitions]),
+    args.plan.definitions,
+    enumeration.definitions,
+    profileDefinitions,
+    ...(executing ? [cadEntityStatisticsDefinitionsForKind(args.kind)] : []),
+  ]);
+  const sources = sourceMap([
+    cadDocumentPinSources,
+    documentSources,
+    ...(parameterContext ? [] : [args.projection.sources]),
+    args.plan.sources,
+    ...(parameterContext ? [] : [cadEntityContextSources]),
+    cadEntityQuerySources,
+    enumeration.sources,
+    profileSources,
+    ...(executing ? [cadEntityStatisticsSources] : []),
+  ]);
+  const typeCheckSources = sourceMap([
+    cadDocumentPinTypingSources,
+    cadDocumentTypingSources.filter(({ symbol }) =>
+      ["Callable", "_CadProducts"].includes(symbol)
+    ),
+    ...(parameterContext ? [] : [args.projection.typeCheckSources]),
+    args.plan.typingSources.filter(({ symbol }) => symbol !== "CadContext"),
+    cadEntityQueryTypingSources,
+    enumeration.typeCheckSources,
+  ]);
+  return {
+    roots: [...new Set(roots)],
+    definitions,
+    sources,
+    typingSources: [],
+    typeCheckSources,
   };
 };
 
@@ -816,6 +1331,158 @@ const buildWrapper = (args: {
   ].join("\n");
 };
 
+const buildComponentWrapper = (args: {
+  readonly kind: NamedProfileKind;
+  readonly root: CadObservedRoot;
+  readonly data: JsonRecord;
+  readonly query: JsonRecord;
+  readonly binding: string;
+  readonly plan: ReturnType<typeof cadReferenceQueryPlan>;
+  readonly projection: ReturnType<typeof contextPlanFor>;
+  readonly stage: NamedProfileStage;
+  readonly observedQuery?: NamedObservedQuery;
+}): string => {
+  const identity = documentIdentity(args.root);
+  const pin = JSON.stringify(args.root.input.document);
+  if (!pin) throw new Error("Observed entity.stats requires a document pin.");
+  const pinPlan = documentPlan(args.root);
+  const serializedData = JSON.stringify(args.data);
+  const serializedQuery = JSON.stringify(args.query);
+  const queryFunction =
+    args.kind === "component"
+      ? "_entity_stats_query_component"
+      : args.kind === "occurrence"
+        ? "_entity_stats_query_occurrence"
+        : "_entity_stats_query_parameter";
+  const observeFunction =
+    args.kind === "component"
+      ? "_entity_stats_observe_components"
+      : args.kind === "occurrence"
+        ? "_entity_stats_observe_occurrences"
+        : "_entity_stats_observe_parameters";
+  const referenceFunction =
+    args.kind === "component"
+      ? "_entity_stats_component_reference"
+      : args.kind === "occurrence"
+        ? "_entity_stats_occurrence_reference"
+        : "_entity_stats_parameter_reference";
+  const parameterDescription =
+    args.observedQuery?.matches[0]?.["valueType"] === "text"
+      ? "_entity_stats_text_parameter_description"
+      : "_entity_stats_numeric_parameter_description";
+  const descriptionExpression =
+    args.kind === "component"
+      ? "_cad_entity_component_box_snapshot(_cad_cast('adsk.fusion.Component', entity), reference)"
+      : args.kind === "occurrence"
+        ? "_entity_stats_occurrence_description(_cad_cast('adsk.fusion.Occurrence', entity), reference)"
+        : `${parameterDescription}(_cad_cast('adsk.fusion.UserParameter', entity), reference)`;
+  const describedRow =
+    args.kind === "component"
+      ? `_cad_cast('JsonRecord', ${descriptionExpression})`
+      : descriptionExpression;
+  const referenceCall =
+    args.kind === "parameter"
+      ? `${referenceFunction}(entity)`
+      : `${referenceFunction}(ctx, entity)`;
+  const constants = [
+    `expected_document = ${JSON.stringify(identity)}`,
+    `expected_build = ${JSON.stringify(args.root.buildId)}`,
+    `expected_binding = ${JSON.stringify(args.binding)}`,
+  ];
+  const common = [
+    "import json",
+    "import adsk.core",
+    "app = adsk.core.Application.get()",
+    `document_pin: dict[str, object] = ${pin}`,
+    ...pinPlan.selectionLines({ app: "app", pin: "document_pin" }),
+    'doc = _cad_document_cast("adsk.core.Document", doc)',
+    "design = _cad_document_design(doc)",
+    ...constants,
+    ...contextLines(args.projection, args.kind),
+    `data = _cad_document_cast("JsonObject", json.loads(${JSON.stringify(serializedQuery)}))`,
+    `matches, query_result, rejected = ${queryFunction}(ctx, data, ${args.plan.expectSymbol})`,
+  ];
+  if (args.stage === "component-query-observation") {
+    return [
+      ...common,
+      `observed_matches = ${observeFunction}(ctx, matches)`,
+      "ctx.assert_identity()",
+      "print(json.dumps({'stage': 'component-query-observation', 'version': 1, 'buildId': expected_build, 'binding': expected_binding, 'document': expected_document, 'candidateCount': query_result['candidateCount'], 'matches': observed_matches, 'query': query_result, 'rejected': rejected}, allow_nan=False))",
+      "",
+    ].join("\n");
+  }
+  if (!args.observedQuery)
+    throw new Error("Observed component plan requires its query observation.");
+  const expectedQuery = JSON.stringify(
+    JSON.stringify(args.observedQuery.query)
+  );
+  const expectedRejected = JSON.stringify(
+    JSON.stringify(args.observedQuery.rejected)
+  );
+  const expectedMatches = JSON.stringify(
+    JSON.stringify(args.observedQuery.matches)
+  );
+  const { expect } = args.observedQuery;
+  const expectLiteral = `{'min': ${expect.min ?? "None"}, 'max': ${expect.max ?? "None"}, 'passed': ${expect.passed ? "True" : "False"}}`;
+  const hasMatches = args.observedQuery.matches.length > 0;
+  const resultMetadata = namedProfileResultMetadata[args.kind];
+  return [
+    ...common,
+    `expected_query_result = _cad_cast("JsonRecord", json.loads(${expectedQuery}))`,
+    `expected_rejected = _cad_cast("list[JsonRecord]", json.loads(${expectedRejected}))`,
+    "if query_result != expected_query_result or rejected != expected_rejected:",
+    "    raise RuntimeError('Observed named-profile query facts or rejection order changed')",
+    `expected_matches = _cad_cast("list[JsonRecord]", json.loads(${expectedMatches}))`,
+    `observed_matches = ${observeFunction}(ctx, matches)`,
+    "if observed_matches != expected_matches:",
+    "    raise RuntimeError('Observed named-profile identities or order changed')",
+    `references = [${referenceCall} for entity in matches]`,
+    ...(hasMatches
+      ? [
+          `rows = [${describedRow} for entity, reference in zip(matches, references)]`,
+        ]
+      : ["rows = _cad_cast('list[JsonRecord]', [])"]),
+    `input_data = _cad_cast("JsonObject", json.loads(${JSON.stringify(serializedData)}))`,
+    `expect = _cad_cast('JsonRecord', ${expectLiteral})`,
+    `ambiguous = ${args.observedQuery.ambiguous ? "True" : "False"}`,
+    `result = _entity_stats_build_named_profile_result(doc, input_data, matches, query_result, _cad_cast('Sequence[JsonRecord]', rejected), references, rows, expect, ambiguous, ${JSON.stringify(resultMetadata.method)}, ${JSON.stringify(resultMetadata.limitations)})`,
+    "ctx.assert_identity()",
+    "print(json.dumps(result, allow_nan=False))",
+    "",
+  ].join("\n");
+};
+
+const edgeStatisticsDefinitionsForGeometryTypes = (
+  geometryTypes: readonly string[]
+): readonly CadSourceDefinition[] => {
+  const hasRadius = geometryTypes.some(
+    (geometryType) => geometryType === "Arc3D" || geometryType === "Circle3D"
+  );
+  return cadEntityStatisticsDefinitionsForKind("edge").map((definition) =>
+    definition.symbol === "_entity_statistics" && !hasRadius
+      ? {
+          ...definition,
+          dependencies: definition.dependencies.filter(
+            ({ symbol }) => symbol !== "_entity_stat_radius_known"
+          ),
+        }
+      : definition
+  );
+};
+
+const edgeStatisticsSourcesForGeometryTypes = (
+  geometryTypes: readonly string[]
+): readonly CadSourceReference[] => {
+  const hasRadius = geometryTypes.some(
+    (geometryType) => geometryType === "Arc3D" || geometryType === "Circle3D"
+  );
+  return hasRadius
+    ? cadEntityStatisticsSources
+    : cadEntityStatisticsSources.filter(
+        ({ id }) => id !== "shared.query-statistics.radius-known"
+      );
+};
+
 const sourcePlan = (args: {
   readonly root: CadObservedRoot;
   readonly data: JsonRecord;
@@ -851,7 +1518,9 @@ const sourcePlan = (args: {
     "_entity_stats_native_proxy",
     "_entity_stats_edge_reference",
     ...args.plan.roots.filter(
-      (symbol) => symbol !== "_entity_resolve_reference_impl"
+      (symbol) =>
+        symbol !== "_entity_resolve_reference_impl" &&
+        symbol !== "_reference_query_scope_root"
     ),
     ...(observingQuery
       ? ["_cad_type", "_entity_stats_observe_edge_matches"]
@@ -883,14 +1552,25 @@ const sourcePlan = (args: {
     documentDefinitions,
     args.projection.definitions,
     cadEntityContextDefinitions,
-    ...(executing ? [cadEntityStatisticsDefinitionsForKind("edge")] : []),
+    ...(executing
+      ? [edgeStatisticsDefinitionsForGeometryTypes(args.geometryTypes)]
+      : []),
     args.plan.definitions,
     observedDefinitions,
     ...(!observingQuery && hasDescriptions
       ? [
           cadEntityNativeEdgeDescriptionPlan.definitions,
           ...descriptionPlans.map(
-            ({ definitions: profileDefinitions }) => profileDefinitions
+            // The wrapper provides runtime adsk.core; quoted profile types need no adsk.fusion binding.
+            ({ definitions: profileDefinitions }) =>
+              profileDefinitions
+                .filter(({ symbol }) => symbol !== "adsk")
+                .map((definition) => ({
+                  ...definition,
+                  dependencies: definition.dependencies.filter(
+                    ({ symbol }) => symbol !== "adsk"
+                  ),
+                }))
           ),
         ]
       : []),
@@ -898,12 +1578,14 @@ const sourcePlan = (args: {
   const sources = sourceMap([
     cadDocumentPinSources,
     documentSources,
+    edgeEntityContextSources,
     args.projection.sources,
-    cadEntityContextSources,
     args.plan.sources,
     cadEntityQuerySources,
     observedSources,
-    ...(executing ? [cadEntityStatisticsSources] : []),
+    ...(executing
+      ? [edgeStatisticsSourcesForGeometryTypes(args.geometryTypes)]
+      : []),
     ...(!observingQuery && hasDescriptions
       ? [
           cadEntityNativeEdgeDescriptionPlan.sources,
@@ -913,7 +1595,7 @@ const sourcePlan = (args: {
         ]
       : []),
   ]);
-  const typingSources = sourceMap([
+  const typeCheckSources = sourceMap([
     cadDocumentPinTypingSources,
     cadDocumentTypingSources.filter(({ symbol }) =>
       ["Callable", "_CadProducts"].includes(symbol)
@@ -922,22 +1604,16 @@ const sourcePlan = (args: {
     args.plan.typingSources,
     cadEntityQueryTypingSources,
     ...(executing ? [cadEntityStatisticsTypingSources] : []),
-  ]);
-  const typeCheckCandidates = sourceMap([
     args.projection.typeCheckSources,
     ...(!observingQuery && hasDescriptions
       ? [cadEntityNativeEdgeDescriptionPlan.typeCheckSources]
       : []),
   ]);
-  const typingSourceIds = new Set(typingSources.map(({ id }) => id));
-  const typeCheckSources = typeCheckCandidates.filter(
-    ({ id }) => !typingSourceIds.has(id)
-  );
   return {
     roots: [...new Set(roots)],
     definitions,
     sources,
-    typingSources,
+    typingSources: [],
     typeCheckSources,
   };
 };
@@ -989,7 +1665,11 @@ const prepareStep = (
     typeCheckSources: selected.typeCheckSources,
     buildWrapper: () => wrapper,
   };
-  const runtime = createCadRuntime({ sourceRoot, methods: [method] });
+  const runtime = createCadRuntime({
+    sourceRoot,
+    methods: [method],
+    detachTypeCheckSources: true,
+  });
   const prepared = runtime.prepare({
     operation,
     data: root.input.data,
@@ -999,7 +1679,13 @@ const prepareStep = (
       ? {}
       : { timeoutMs: root.input.timeoutMs }),
   });
-  return { request: prepared.request, sourceHash: prepared.sourceHash };
+  return {
+    request: prepared.request,
+    sourceHash: prepared.sourceHash,
+    ...(prepared.typeCheckPrelude === undefined
+      ? {}
+      : { typeCheckPrelude: prepared.typeCheckPrelude }),
+  };
 };
 
 const prepareBodyStep = (
@@ -1043,7 +1729,11 @@ const prepareBodyStep = (
     typeCheckSources: selected.typeCheckSources,
     buildWrapper: () => wrapper,
   };
-  const runtime = createCadRuntime({ sourceRoot, methods: [method] });
+  const runtime = createCadRuntime({
+    sourceRoot,
+    methods: [method],
+    detachTypeCheckSources: true,
+  });
   const prepared = runtime.prepare({
     operation,
     data: root.input.data,
@@ -1053,7 +1743,92 @@ const prepareBodyStep = (
       ? {}
       : { timeoutMs: root.input.timeoutMs }),
   });
-  return { request: prepared.request, sourceHash: prepared.sourceHash };
+  return {
+    request: prepared.request,
+    sourceHash: prepared.sourceHash,
+    ...(prepared.typeCheckPrelude === undefined
+      ? {}
+      : { typeCheckPrelude: prepared.typeCheckPrelude }),
+  };
+};
+
+const prepareNamedProfileStep = (
+  sourceRoot: string,
+  root: CadObservedRoot,
+  kind: NamedProfileKind,
+  index: number,
+  wrapper: string,
+  plan: ReturnType<typeof cadReferenceQueryPlan>,
+  projection: ReturnType<typeof contextPlanFor>,
+  stage: NamedProfileStage,
+  hasMatches: boolean,
+  observedQuery?: NamedObservedQuery
+): PreparedStep => {
+  const selected =
+    kind === "component"
+      ? componentSourcePlan({
+          root,
+          plan,
+          projection,
+          stage,
+          hasMatches,
+        })
+      : otherProfileSourcePlan({
+          root,
+          kind,
+          plan,
+          projection,
+          stage,
+          hasMatches,
+          ...(observedQuery === undefined ? {} : { observedQuery }),
+        });
+  const method: CadMethodModule = {
+    operation,
+    resultMode: "none",
+    activateDocument: false,
+    documentBinding: "__swarm_document__",
+    roots: selected.roots,
+    conditions: documentPlan(root).conditions,
+    definitions: [],
+    sources: [],
+    selectSourcePlan: (input) => {
+      if (
+        canonical(input.data) !== canonical(root.input.data) ||
+        canonical(input.document) !== canonical(root.input.document)
+      )
+        throw new Error(
+          "Observed entity.stats named-profile source plan differs from its bound request."
+        );
+      return {
+        definitions: selected.definitions,
+        sources: selected.sources,
+      };
+    },
+    typingSources: selected.typingSources,
+    typeCheckSources: selected.typeCheckSources,
+    buildWrapper: () => wrapper,
+  };
+  const runtime = createCadRuntime({
+    sourceRoot,
+    methods: [method],
+    detachTypeCheckSources: true,
+  });
+  const prepared = runtime.prepare({
+    operation,
+    data: root.input.data,
+    document: root.input.document,
+    requestId: cadObservedChildRequestId(root, index),
+    ...(root.input.timeoutMs === undefined
+      ? {}
+      : { timeoutMs: root.input.timeoutMs }),
+  });
+  return {
+    request: prepared.request,
+    sourceHash: prepared.sourceHash,
+    ...(prepared.typeCheckPrelude === undefined
+      ? {}
+      : { typeCheckPrelude: prepared.typeCheckPrelude }),
+  };
 };
 
 const decodeResult = (result: JsonValue): JsonValue => {
@@ -1075,7 +1850,8 @@ const decodeObservationEnvelope = (
     | "edge-query-observation"
     | "edge-geometry-observation"
     | "body-query-observation"
-    | "body-shape-observation",
+    | "body-shape-observation"
+    | "component-query-observation",
   keys: string
 ): JsonRecord => {
   const decoded = decodeResult(result);
@@ -1128,13 +1904,11 @@ const decodeQueryObservation = (
   for (const match of matches) {
     if (
       !isRecord(match) ||
-      Object.keys(match).sort().join(",") !==
-        "entityType,geometryType,occurrencePath,token" ||
+      Object.keys(match).sort().join(",") !== "entityType,geometryType,token" ||
       typeof match["token"] !== "string" ||
       !match["token"] ||
       match["entityType"] !== "adsk::fusion::BRepEdge" ||
-      typeof match["geometryType"] !== "string" ||
-      match["occurrencePath"] !== null
+      typeof match["geometryType"] !== "string"
     )
       throw new Error("Entity.stats observation has an invalid edge shape.");
     if (!Object.hasOwn(geometryProfiles, String(match["geometryType"])))
@@ -1310,6 +2084,127 @@ const decodeBodyShapeObservation = (
   return rows;
 };
 
+const decodeNamedProfileQueryObservation = (
+  result: JsonValue,
+  root: CadObservedRoot,
+  binding: string,
+  kind: NamedProfileKind
+): NamedObservedQuery => {
+  const decoded = decodeObservationEnvelope(
+    result,
+    root,
+    binding,
+    "component-query-observation",
+    "binding,buildId,candidateCount,document,matches,query,rejected,stage,version"
+  );
+  const expectedObjectType = {
+    component: "adsk::fusion::Component",
+    occurrence: "adsk::fusion::Occurrence",
+    parameter: "adsk::fusion::UserParameter",
+  }[kind];
+  if (
+    !Array.isArray(decoded["matches"]) ||
+    !Number.isInteger(decoded["candidateCount"]) ||
+    (decoded["candidateCount"] as number) < 0 ||
+    !isRecord(decoded["query"]) ||
+    Object.keys(decoded["query"]).sort().join(",") !==
+      "candidateCount,count,expect,status,success" ||
+    decoded["query"]["candidateCount"] !== decoded["candidateCount"] ||
+    !Number.isInteger(decoded["query"]["count"]) ||
+    decoded["query"]["count"] !== decoded["matches"].length ||
+    typeof decoded["query"]["success"] !== "boolean" ||
+    !["pass", "fail"].includes(String(decoded["query"]["status"])) ||
+    !Array.isArray(decoded["rejected"])
+  )
+    throw new Error(
+      "Entity.stats component observation has an invalid query shape."
+    );
+  const expect = decoded["query"]["expect"];
+  if (
+    !isRecord(expect) ||
+    Object.keys(expect).sort().join(",") !== "max,min,passed" ||
+    (expect["min"] !== null && !Number.isInteger(expect["min"])) ||
+    (expect["max"] !== null && !Number.isInteger(expect["max"])) ||
+    typeof expect["passed"] !== "boolean" ||
+    expect["passed"] !== decoded["query"]["success"]
+  )
+    throw new Error(
+      "Entity.stats component observation has an invalid expectation."
+    );
+  for (const match of decoded["matches"]) {
+    const expectedMatchKeys =
+      kind === "occurrence"
+        ? "boundingBoxType,isValid,name,objectType,reference,transformType"
+        : kind === "parameter"
+          ? "isValid,name,objectType,reference,valueType"
+          : "isValid,name,objectType,reference";
+    if (
+      !isRecord(match) ||
+      Object.keys(match).sort().join(",") !== expectedMatchKeys ||
+      typeof match["name"] !== "string" ||
+      match["objectType"] !== expectedObjectType ||
+      typeof match["isValid"] !== "boolean" ||
+      (kind === "occurrence" &&
+        (match["boundingBoxType"] !== "adsk::core::BoundingBox3D" ||
+          match["transformType"] !== "adsk::core::Matrix3D")) ||
+      (kind === "parameter" &&
+        match["valueType"] !== "numeric" &&
+        match["valueType"] !== "text") ||
+      !isRecord(match["reference"])
+    )
+      throw new Error(
+        `Entity.stats ${kind} observation has an invalid match shape.`
+      );
+    const reference = match["reference"];
+    const refKeys = Object.keys(reference).sort().join(",");
+    const validReference =
+      kind === "component"
+        ? ["kind,name", "kind,name,token"].includes(refKeys)
+        : kind === "occurrence"
+          ? refKeys === "component,kind,name,path,token" &&
+            isRecord(reference["component"]) &&
+            typeof reference["path"] === "string"
+          : refKeys === "kind,name,token";
+    if (
+      !validReference ||
+      reference["kind"] !== kind ||
+      reference["name"] !== match["name"] ||
+      (typeof reference["token"] === "string" && !reference["token"]) ||
+      (typeof reference["token"] !== "string" &&
+        !(kind === "component" && reference["name"] === "root"))
+    )
+      throw new Error(
+        `Entity.stats ${kind} observation has an invalid reference.`
+      );
+  }
+  for (const item of decoded["rejected"]) {
+    if (
+      !isRecord(item) ||
+      Object.keys(item).sort().join(",") !== "reasons,ref" ||
+      !isRecord(item["ref"]) ||
+      !Array.isArray(item["reasons"]) ||
+      item["reasons"].some((reason) => typeof reason !== "string")
+    )
+      throw new Error(
+        `Entity.stats ${kind} rejection observation has an invalid shape.`
+      );
+  }
+  return {
+    candidateCount: decoded["candidateCount"] as number,
+    matches: decoded["matches"],
+    query: decoded["query"],
+    rejected: decoded["rejected"],
+    expect: {
+      min: expect["min"] as number | null,
+      max: expect["max"] as number | null,
+      passed: expect["passed"],
+    },
+    ambiguous:
+      expect["max"] !== null &&
+      decoded["query"]["count"] > (expect["max"] as number),
+  };
+};
+
 export interface CadEntityStatsObservedPlannerOptions {
   readonly sourceRoot: string;
   readonly build: CadObservedBuildFence;
@@ -1420,6 +2315,92 @@ const nextBody = (
   };
 };
 
+const nextNamedProfile = (
+  options: CadEntityStatsObservedPlannerOptions,
+  root: CadObservedRoot,
+  kind: NamedProfileKind,
+  observations: readonly JsonValue[]
+): CadObservedStep => {
+  const query =
+    kind === "component"
+      ? componentQueryInputFor(root)
+      : namedProfileQueryInputFor(root, kind);
+  const originalData = root.input.data as JsonRecord;
+  const binding = createHash("sha256")
+    .update(
+      canonical({
+        buildId: root.buildId,
+        document: root.input.document,
+        input: root.input.data,
+      })
+    )
+    .digest("hex");
+  const plan = cadReferenceQueryPlan(query, kind);
+  const projection = contextPlanFor(plan);
+  if (observations.length === 0) {
+    const wrapper = buildComponentWrapper({
+      kind,
+      root,
+      data: originalData,
+      query,
+      binding,
+      plan,
+      projection,
+      stage: "component-query-observation",
+    });
+    return {
+      kind: "observe",
+      prepared: prepareNamedProfileStep(
+        options.sourceRoot,
+        root,
+        kind,
+        0,
+        wrapper,
+        plan,
+        projection,
+        "component-query-observation",
+        false
+      ),
+    };
+  }
+  if (observations.length !== 1)
+    throw new Error(
+      `Observed entity.stats ${kind} planner received an unexpected observation suffix.`
+    );
+  const observedQuery = decodeNamedProfileQueryObservation(
+    observations[0]!,
+    root,
+    binding,
+    kind
+  );
+  const wrapper = buildComponentWrapper({
+    kind,
+    root,
+    data: originalData,
+    query,
+    binding,
+    plan,
+    projection,
+    stage: "component-execute",
+    observedQuery,
+  });
+  return {
+    kind: "execute",
+    prepared: prepareNamedProfileStep(
+      options.sourceRoot,
+      root,
+      kind,
+      1,
+      wrapper,
+      plan,
+      projection,
+      "component-execute",
+      observedQuery.matches.length > 0,
+      observedQuery
+    ),
+  };
+};
+
 /** Public method-owned observed continuation for the supported body and edge subsets. */
 export const createCadObservedEntityStatsPlanner = (
   options: CadEntityStatsObservedPlannerOptions
@@ -1429,6 +2410,19 @@ export const createCadObservedEntityStatsPlanner = (
   next: (root, observations) => {
     if (isRecord(root.input.data) && root.input.data["kind"] === "body")
       return nextBody(options, root, observations);
+    if (isRecord(root.input.data) && root.input.data["kind"] === "component")
+      return nextNamedProfile(options, root, "component", observations);
+    if (
+      isRecord(root.input.data) &&
+      (root.input.data["kind"] === "occurrence" ||
+        root.input.data["kind"] === "parameter")
+    )
+      return nextNamedProfile(
+        options,
+        root,
+        root.input.data["kind"],
+        observations
+      );
     const data = root.input.data;
     const query = queryInputFor(root);
     const binding = createHash("sha256")
