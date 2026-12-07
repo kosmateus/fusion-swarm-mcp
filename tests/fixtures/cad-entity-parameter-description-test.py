@@ -18,7 +18,7 @@ def cast(_annotation, value):
 
 MODULE = {
     "_CAD_TYPE_CHECKING": False,
-    "_cad_cast": cast,
+    "_cad_document_cast": cast,
     "enum": enum,
     "json": json,
     "math": math,
