@@ -432,7 +432,8 @@ const requiresReferenceResolution = (
 
 const planForQuery = (
   queryValue: unknown,
-  expectedKind?: string
+  expectedKind?: string,
+  includeReferenceResolver = true
 ): CadReferenceQueryPlan => {
   const query = isRecord(queryValue) ? queryValue : {};
   const filters = query["filters"];
@@ -453,6 +454,10 @@ const planForQuery = (
   const steps = componentSelection
     ? (componentSelection.filterSteps as readonly CadComponentFilterStep[])
     : referenceSteps;
+  const includeResolverRoot =
+    includeReferenceResolver ||
+    (componentSelection?.requiresReferenceResolution ??
+      requiresReferenceResolution(query, referenceSteps));
   const filterKeys = (componentSelection?.filterKeys ??
     referenceSteps.map(
       ({ key }) => key
@@ -514,9 +519,9 @@ const planForQuery = (
   if (!componentSelection) {
     if (directRootSketchCandidate) roots.push("_cad_context_proxy");
     else roots.push(candidateSymbol);
+    roots.push(scopeSymbol);
+    if (includeResolverRoot) roots.push("_entity_resolve_reference_impl");
     roots.push(
-      scopeSymbol,
-      "_entity_resolve_reference_impl",
       "_entity_input_keys",
       "_entity_in",
       "_entity_json_object",
@@ -573,7 +578,8 @@ const planForQuery = (
     ? componentSelection.expectSymbol
     : entityCountIntervalSourceSymbol(expected);
   roots.push(expectSymbol);
-  if (componentSelection) roots.push("_entity_resolve_reference_impl");
+  if (componentSelection && includeResolverRoot)
+    roots.push("_entity_resolve_reference_impl");
   return {
     roots: [...new Set(roots)],
     resolverSymbol: "_entity_resolve_reference_impl",
@@ -1120,7 +1126,8 @@ const componentFilterReason = (
 
 const componentReferenceQuerySource = (
   plan: CadReferenceQueryPlan,
-  selection: CadComponentSelectionPlan
+  selection: CadComponentSelectionPlan,
+  includeReferenceResolver: boolean
 ): string => {
   const lines = [
     cadReferenceQueryCandidateResolverSource(plan).trimEnd(),
@@ -1213,11 +1220,14 @@ const componentReferenceQuerySource = (
     "        'candidateCount': len(candidates),",
     "        'expect': {'min': expected[0], 'max': expected[1], 'passed': passed},",
     "    }",
-    "    return matches, result",
-    "",
-    'def _reference_query_resolve_for_plan(ctx: object, ref: "JsonObject", kind: "str | None" = None) -> "adsk.core.Base":',
-    "    return _entity_resolve_reference_impl(ctx, ref, kind, _reference_query_query_for_plan)"
+    "    return matches, result"
   );
+  if (includeReferenceResolver)
+    lines.push(
+      "",
+      'def _reference_query_resolve_for_plan(ctx: object, ref: "JsonObject", kind: "str | None" = None) -> "adsk.core.Base":',
+      "    return _entity_resolve_reference_impl(ctx, ref, kind, _reference_query_query_for_plan)"
+    );
   return lines.join("\n") + "\n";
 };
 
@@ -1226,7 +1236,11 @@ export const cadReferenceQueryResolverSource = (
   includeReferenceResolver = true
 ): string => {
   if (plan.componentSelection)
-    return componentReferenceQuerySource(plan, plan.componentSelection);
+    return componentReferenceQuerySource(
+      plan,
+      plan.componentSelection,
+      includeReferenceResolver
+    );
   const lines = [
     cadReferenceQueryCandidateResolverSource(plan).trimEnd(),
     cadReferenceQueryFilterCallbacksSource(plan).trimEnd(),
@@ -1477,8 +1491,10 @@ export const cadReferenceQueryCandidateResolverSource = (
  */
 export const cadReferenceQueryPlan = (
   queryValue: unknown,
-  expectedKind?: string
-): CadReferenceQueryPlan => planForQuery(queryValue, expectedKind);
+  expectedKind?: string,
+  includeReferenceResolver = true
+): CadReferenceQueryPlan =>
+  planForQuery(queryValue, expectedKind, includeReferenceResolver);
 
 /**
  * Build plans only after the alias values referenced by this reference have
@@ -1487,7 +1503,8 @@ export const cadReferenceQueryPlan = (
 export const cadObservedReferenceQueryPlans = (
   reference: JsonValue,
   snapshot: CadAliasSnapshot,
-  expectedKind?: string
+  expectedKind?: string,
+  includeReferenceResolver = true
 ): readonly CadReferenceQueryPlan[] => {
   const discovered = discoverCadReferenceObservations(
     reference,
@@ -1499,5 +1516,7 @@ export const cadObservedReferenceQueryPlans = (
       "Reference query plan requires observed aliases: " +
         discovered.missing.join(", ")
     );
-  return discovered.queries.map((query) => planForQuery(query));
+  return discovered.queries.map((query) =>
+    planForQuery(query, expectedKind, includeReferenceResolver)
+  );
 };

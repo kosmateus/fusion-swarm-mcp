@@ -41,6 +41,46 @@ const preparePlan = (
 const prepare = (query: unknown, extraRoots: readonly string[] = []) =>
   preparePlan(cadReferenceQueryPlan(query), extraRoots);
 
+test("query-only component emission omits the wrapper but preserves scope resolution", async () => {
+  for (const scoped of [false, true]) {
+    const query = {
+      kind: "component",
+      filters: { name: "Parent" },
+      ...(scoped ? { scope: { component: { name: "Parent" } } } : {}),
+    };
+    const plan = cadReferenceQueryPlan(query, undefined, false);
+    assert.equal(plan.requiresReferenceResolution, scoped);
+    assert.equal(plan.roots.includes(plan.resolverSymbol), scoped);
+    const method: CadMethodModule = {
+      operation: "fixture.query-only-component",
+      roots: plan.roots,
+      conditions: {},
+      definitions: plan.definitions,
+      sources: plan.sources,
+      typingSources: plan.typingSources,
+      buildWrapper: () =>
+        `${cadReferenceQueryResolverSource(plan, false)}pass\n`,
+    };
+    const prepared = createCadRuntime({
+      sourceRoot,
+      methods: [method],
+    }).prepare({
+      operation: method.operation,
+      data: {},
+      document,
+    });
+    assert.doesNotMatch(
+      prepared.request.code,
+      /def _reference_query_resolve_for_plan/
+    );
+    assert.equal(
+      prepared.request.code.includes("def _entity_resolve_reference_impl"),
+      scoped
+    );
+    await admission.check(admission.prepare(prepared.request.code));
+  }
+});
+
 const runPayload = (code: string, harness: string) => {
   const result = spawnSync(
     "python3",
