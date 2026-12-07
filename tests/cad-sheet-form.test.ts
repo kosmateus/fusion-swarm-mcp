@@ -446,7 +446,7 @@ test("sheet.form emits only recipe and geometry code required by each legal inpu
   );
 });
 
-test("sheet.form qualified Caller and Native payloads omit fixed-input parser and unreachable error geometry", () => {
+test("sheet.form qualified Caller and Native payloads omit code unreachable for each fixed input", () => {
   const missingAllowance = oracle.invalidCases.find(
     (oracleCase) => oracleCase.name === "bend-allowance-not-guessed"
   );
@@ -463,8 +463,29 @@ test("sheet.form qualified Caller and Native payloads omit fixed-input parser an
     },
     { name: missingAllowance.name, input: missingAllowance.input },
     { name: oracle.blockedCase.name, input: oracle.blockedCase.input },
+    {
+      name: "zero-thickness",
+      input: {
+        thickness: "0 mm",
+        segments: [{ type: "flat", length: "30 mm" }],
+      } as JsonValue,
+    },
+    {
+      name: "negative-thickness",
+      input: {
+        thickness: "-1 mm",
+        segments: [{ type: "flat", length: "30 mm" }],
+      } as JsonValue,
+    },
+    {
+      name: "nonliteral-dimensional-expression",
+      input: {
+        thickness: "SheetGauge",
+        segments: [{ type: "flat", length: "30 mm" }],
+      } as JsonValue,
+    },
   ];
-  assert.equal(cases.length, 6);
+  assert.equal(cases.length, 9);
 
   const violations: string[] = [];
   for (const { name, input } of cases) {
@@ -498,11 +519,44 @@ test("sheet.form qualified Caller and Native payloads omit fixed-input parser an
       ["Native", native.code],
     ] as const) {
       if (
-        /def _sheet_recipe_expression\(|_sheet_recipe_re|_SHEET_RECIPE_UNITLESS|constants = \{|Dimensionless expression cannot implicitly acquire units/.test(
+        /def _sheet_recipe_expression\(|_sheet_recipe_re|_SHEET_RECIPE_UNITLESS|constants = \{/.test(
           payload
         )
       )
         violations.push(`${name} ${payloadName}: generic expression parser`);
+
+      if (
+        name !==
+          "native-representation-reports-blocked-without-faking-geometry" &&
+        /not isinstance\(expression, str\)|not expression\.strip\(\)|expression = expression\.strip\(\)/.test(
+          payload
+        )
+      )
+        violations.push(`${name} ${payloadName}: runtime literal checks`);
+
+      if (
+        name === "mixed-k-factor-and-explicit-allowance" &&
+        /_sheet_recipe_bend_allowance\(/.test(payload)
+      )
+        violations.push(`${name} ${payloadName}: runtime allowance dispatcher`);
+
+      if (
+        name === "nonliteral-dimensional-expression" &&
+        /def _sheet_recipe_expression\(|_sheet_recipe_re|_SHEET_RECIPE_UNITLESS|constants = \{|_sheet_recipe_length/.test(
+          payload
+        )
+      )
+        violations.push(`${name} ${payloadName}: generic parameter parser`);
+
+      if (
+        (name === "zero-thickness" || name === "negative-thickness") &&
+        /units_manager|def (?:length|angle)\(|isValidExpression|evaluateExpression|_sheet_recipe_/.test(
+          payload
+        )
+      )
+        violations.push(
+          `${name} ${payloadName}: dimension parser or recipe code`
+        );
 
       if (
         name === "bend-allowance-not-guessed" &&
@@ -515,6 +569,17 @@ test("sheet.form qualified Caller and Native payloads omit fixed-input parser an
   }
 
   assert.deepEqual(violations, []);
+
+  for (const { name, input } of cases.filter(
+    ({ name }) => name === "zero-thickness" || name === "negative-thickness"
+  )) {
+    const caller = prepare(input).request.code;
+    const designGuard = caller.indexOf("design = _cad_document_design(doc)");
+    const thicknessError = caller.indexOf(
+      'raise ValueError("thickness must be positive")'
+    );
+    assert.ok(designGuard >= 0 && designGuard < thicknessError, name);
+  }
 
   const missingPrepared = prepare(missingAllowance.input);
   const missingAllowanceCaller = missingPrepared.request.code;
@@ -605,7 +670,7 @@ test("sheet.form rejects literal nonpositive thickness before emitting recipe ge
       assert.match(payload, /thickness must be positive/);
       assert.doesNotMatch(
         payload,
-        /_sheet_recipe_(?:flat_segment|bend_segment)/
+        /_sheet_recipe_|units_manager|isValidExpression|evaluateExpression|import math/
       );
       assert.doesNotMatch(
         payload,
@@ -613,8 +678,6 @@ test("sheet.form rejects literal nonpositive thickness before emitting recipe ge
       );
     }
     assert.deepEqual(emittedRecipeFunctions(caller), []);
-    assert.match(caller, /units_manager\.isValidExpression/);
-    assert.match(caller, /import math as _sheet_recipe_math/);
     const outcome = runPython(caller);
     assert.equal(outcome.activeIsPeer, true, thickness);
     assert.equal(outcome.errorType, "ValueError", thickness);
@@ -622,7 +685,7 @@ test("sheet.form rejects literal nonpositive thickness before emitting recipe ge
   }
 });
 
-test("sheet.form retains the general expression parser only for nonliteral expressions", () => {
+test("sheet.form emits a narrow parameter-reference path for SheetGauge", () => {
   const prepared = prepare({
     thickness: "SheetGauge",
     segments: [{ type: "flat", length: "30 mm" }],
@@ -636,14 +699,30 @@ test("sheet.form retains the general expression parser only for nonliteral expre
   const nativeCaller = inspectNativeCaller(native.code);
 
   for (const payload of [caller, nativeCaller]) {
-    assert.match(payload, /def _sheet_recipe_expression\(/);
-    assert.match(
+    assert.doesNotMatch(
       payload,
-      /Dimensionless expression cannot implicitly acquire units/
+      /def _sheet_recipe_expression\(|_sheet_recipe_re|_SHEET_RECIPE_UNITLESS|constants = \{|_sheet_recipe_length/
+    );
+    assert.doesNotMatch(
+      payload,
+      /not isinstance\(expression, str\)|not expression\.strip\(\)|expression = expression\.strip\(\)/
     );
     assert.match(
       payload,
-      /return _sheet_recipe_length\(units_manager, expression\)/
+      /units_manager\.isValidExpression\(expression, "cm"\)/
+    );
+    assert.match(
+      payload,
+      /units_manager\.isValidExpression\(expression, "cm\/cm"\)/
+    );
+    assert.match(
+      payload,
+      /units_manager\.evaluateExpression\(expression, "cm"\)/
+    );
+    assert.match(payload, /_sheet_recipe_math\.isfinite\(value\)/);
+    assert.match(
+      payload,
+      /Dimensionless expression cannot implicitly acquire units/
     );
   }
   assert.equal(nativeCaller, caller);
@@ -698,7 +777,7 @@ test("sheet.form omits the general parser for compact and case-insensitive liter
   );
 });
 
-test("sheet.form dispatches mixed K-factor and explicit-allowance bends", () => {
+test("sheet.form statically selects each mixed K-factor and explicit-allowance bend", () => {
   const expected = mixedRecipe.cases.mixed;
   const prepared = prepare(expected.input);
   const caller = prepared.request.code;
@@ -718,9 +797,17 @@ test("sheet.form dispatches mixed K-factor and explicit-allowance bends", () => 
     createHash("sha256").update(native.code).digest("hex")
   );
   assert.equal(nativeCaller, caller);
-  assert.match(caller, /def _sheet_recipe_bend_allowance\(/);
+  assert.doesNotMatch(caller, /def _sheet_recipe_bend_allowance\(/);
   assert.match(caller, /def _sheet_recipe_bend_k\(/);
   assert.match(caller, /def _sheet_recipe_bend_explicit_allowance\(/);
+  assert.match(
+    caller,
+    /neutral_radius_1, developed_length_1 = _sheet_recipe_bend_k\(thickness, segments\[1\]\)/
+  );
+  assert.match(
+    caller,
+    /neutral_radius_2, developed_length_2 = _sheet_recipe_bend_explicit_allowance\(length, segments\[2\]\)/
+  );
   assert.doesNotMatch(
     caller,
     /def _sheet_recipe_(?:bend_table|developed_lengths|flat_walk|formed_walk|neutral_radii|parse_segments)\(/
