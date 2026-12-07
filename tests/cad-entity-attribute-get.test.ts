@@ -247,6 +247,139 @@ test("registered method compiles its pinned projected basic-reference payload", 
   assert.deepEqual(checked.report.diagnostics, []);
 });
 
+test("typed root final-kind method payload validates kind without unused resolver data", async () => {
+  const data = {
+    ref: { kind: "plane", name: "root" },
+    group: "coverage",
+    name: "source",
+  };
+  const runtime = createCadRuntime({
+    sourceRoot: root,
+    methods: [cadMethod],
+    detachTypeCheckSources: true,
+  });
+  const prepared = runtime.prepare({
+    operation: "entity.attribute.get",
+    data,
+    document,
+  });
+
+  assert.equal(entityAttributeGetReferencePlan(data.ref), "basic");
+  assert.match(
+    prepared.request.code,
+    /if required_kind and reference_kind and required_kind != reference_kind:/
+  );
+  assert.match(
+    prepared.request.code,
+    /_, kind = _cad_basic_reference_data\(ref, required_kind\)/
+  );
+  assert.doesNotMatch(
+    prepared.request.code,
+    /^\s*data,\s*kind = _cad_basic_reference_data\(ref, required_kind\)/m
+  );
+  assert.match(prepared.request.code, /if _cad_kind\(entity\) != kind:/);
+  assert.doesNotMatch(
+    prepared.request.code,
+    /if kind and _cad_kind\(entity\) != kind:/
+  );
+  assert.match(prepared.request.code, /ctx\.assert_identity\(\)/);
+
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding,
+    [],
+    prepared.typeCheckPrelude
+  );
+  assert.match(
+    native.code,
+    /_, kind = _cad_basic_reference_data\(ref, required_kind\)/
+  );
+  assert.doesNotMatch(
+    native.code,
+    /^\s*data,\s*kind = _cad_basic_reference_data\(ref, required_kind\)/m
+  );
+  assert.match(native.code, /if _cad_kind\(entity\) != kind:/);
+  assert.doesNotMatch(native.code, /if kind and _cad_kind\(entity\) != kind:/);
+
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+  const checked = await admission.check(
+    admission.prepare(native.admissionCode)
+  );
+  assert.equal(checked.report.status, "passed", JSON.stringify(checked.report));
+  assert.deepEqual(checked.report.diagnostics, []);
+
+  const negative = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      `
+import ast, json, sys
+request = json.load(sys.stdin)
+required = {
+    "_cad_basic_reference_data",
+    "_cad_basic_reference_root",
+    "_cad_basic_reference_resolver",
+}
+class Component:
+    kind = "component"
+class Context:
+    root = Component()
+for label, source in request["sources"].items():
+    tree = ast.parse(source)
+    embedded_sources = [
+        node.args[0].value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "compile"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    ]
+    if embedded_sources:
+        assert len(embedded_sources) == 1, (label, len(embedded_sources))
+        tree = ast.parse(embedded_sources[0])
+    functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in required]
+    assert {node.name for node in functions} == required, (label, functions)
+    namespace = {
+        "_cad_cast": lambda _type, value: value,
+        "_cad_kind": lambda entity: entity.kind,
+    }
+    exec(compile(ast.Module(body=functions, type_ignores=[]), "<typed-root-resolver>", "exec"), namespace)
+    resolver = namespace["_cad_basic_reference_resolver"]
+    try:
+        resolver(Context(), {"kind": "plane", "name": "root"}, None)
+    except ValueError as error:
+        assert str(error) == "Expected plane, got component", (label, error)
+    else:
+        raise AssertionError(f"{label}: expected final-kind rejection")
+    try:
+        resolver(Context(), {"kind": "plane", "name": "root"}, "body")
+    except ValueError as error:
+        assert str(error) == "Reference kind conflicts with required kind", (label, error)
+    else:
+        raise AssertionError(f"{label}: expected input-kind rejection")
+`,
+    ],
+    {
+      input: JSON.stringify({
+        sources: { Caller: prepared.request.code, Native: native.code },
+      }),
+      encoding: "utf8",
+    }
+  );
+  assert.equal(negative.error, undefined, negative.error?.message);
+  assert.equal(negative.status, 0, negative.stdout + negative.stderr);
+});
+
 test("direct and nested alias query scenarios compile the exact pinned query wire", async () => {
   const runtime = createCadRuntime({
     sourceRoot: root,

@@ -439,8 +439,8 @@ const tokenVariantCondition = (
 const pythonBasicReferenceResolver = (
   branches: readonly CadBasicReferenceBranch[],
   snapshot: CadAliasSnapshot,
-  needsScope: boolean,
-  needsInputNormalizer: boolean,
+  needsReferenceData: boolean,
+  rootFinalKindOnly: boolean,
   nameCandidatePlansByName: Readonly<
     Record<string, CadBasicReferenceNameCandidatePlan>
   >,
@@ -699,16 +699,18 @@ const pythonBasicReferenceResolver = (
     : "";
   const finalKind = branches.includes("final-kind")
     ? [
-        "    if kind and _cad_kind(entity) != kind:",
+        rootFinalKindOnly
+          ? "    if _cad_kind(entity) != kind:"
+          : "    if kind and _cad_kind(entity) != kind:",
         "        raise ValueError('Expected %s, got %s' % (kind, _cad_kind(entity)))",
       ].join("\n")
     : "";
   return [
     "def _cad_basic_reference_resolver(ctx: 'CadContext', ref: object, required_kind: str | None) -> 'CadEntity':",
-    ...(needsInputNormalizer
+    ...(needsReferenceData
       ? [
-          needsScope
-            ? "    data, kind, component, occurrence = _cad_basic_reference_input(ctx, ref, required_kind)"
+          rootFinalKindOnly
+            ? "    _, kind = _cad_basic_reference_data(ref, required_kind)"
             : "    data, kind = _cad_basic_reference_data(ref, required_kind)",
         ]
       : []),
@@ -773,13 +775,20 @@ export const cadObservedBasicReferenceSourcePlan = (
         branch !== "root" &&
         branch !== "invalid" &&
         branch !== "kind-conflict" &&
+        branch !== "final-kind" &&
         branch !== "token"
     );
+  const rootFinalKindOnly =
+    graph.references.length === 1 &&
+    !needsScope &&
+    branches.length === 2 &&
+    branches.includes("root") &&
+    branches.includes("final-kind");
   const rootOnly =
     expectedKind === undefined &&
     branches.length === 1 &&
     branches[0] === "root";
-  const needsInputNormalizer = needsScope || !rootOnly;
+  const needsReferenceData = needsScope || !rootOnly;
   const nameCandidatePlan = nameCandidatePlansFor(
     reference,
     snapshot,
@@ -792,7 +801,9 @@ export const cadObservedBasicReferenceSourcePlan = (
     referenceSerializerKind === undefined
       ? (Array.isArray(reference) ? reference : [reference]).map((item) => {
           const data = record(item) ? item : undefined;
-          const kind = pythonTruthy(expectedKind) ? expectedKind : data?.["kind"];
+          const kind = pythonTruthy(expectedKind)
+            ? expectedKind
+            : data?.["kind"];
           return pythonTruthy(kind) ? kind : undefined;
         })
       : [referenceSerializerKind];
@@ -896,10 +907,7 @@ export const cadObservedBasicReferenceSourcePlan = (
   const roots = [...projection.roots, ...handlerRoots];
   if (referenceSerializerSymbol !== undefined)
     roots.push(referenceSerializerSymbol);
-  if (needsInputNormalizer)
-    roots.push(
-      needsScope ? "_cad_basic_reference_input" : "_cad_basic_reference_data"
-    );
+  if (needsReferenceData) roots.push("_cad_basic_reference_data");
   planPayloadDependencies([...definitions.values()], roots, {});
   const aliasSnapshotExpression = pythonAliasSnapshot(branches, snapshot);
   return {
@@ -918,8 +926,8 @@ export const cadObservedBasicReferenceSourcePlan = (
     resolverSource: pythonBasicReferenceResolver(
       branches,
       snapshot,
-      needsScope,
-      needsInputNormalizer,
+      needsReferenceData,
+      rootFinalKindOnly,
       nameCandidatePlan,
       tokenVariants,
       hasExplicitScope

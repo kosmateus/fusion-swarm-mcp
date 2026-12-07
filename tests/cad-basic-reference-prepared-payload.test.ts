@@ -353,6 +353,66 @@ test(
 );
 
 test(
+  "prepared typed root references omit scope-only normalization",
+  { timeout: 30_000 },
+  async () => {
+    const prepared = prepareFor({ name: "root" }, {}, "body");
+    const code = prepared.request.code;
+    const payloadSymbols = new Set(symbols(code));
+
+    assert.ok(payloadSymbols.has("_cad_basic_reference_data"));
+    assert.ok(payloadSymbols.has("_cad_basic_reference_root"));
+    assert.ok(payloadSymbols.has("_cad_kind"));
+    assert.equal(payloadSymbols.has("_cad_basic_reference_input"), false);
+    assert.equal(payloadSymbols.has("_cad_basic_reference_scope"), false);
+    assert.doesNotMatch(code, /self\.(?:component|occurrence)/);
+    assert.match(
+      functionSource(code, "_cad_basic_reference_resolver"),
+      /_, kind = _cad_basic_reference_data\(ref, required_kind\)/
+    );
+    assert.doesNotMatch(
+      functionSource(code, "_cad_basic_reference_resolver"),
+      /^\s*data,\s*kind = _cad_basic_reference_data\(ref, required_kind\)/m
+    );
+    assert.match(code, /if _cad_kind\(entity\) != kind/);
+    assert.doesNotMatch(code, /if kind and _cad_kind\(entity\) != kind/);
+    assert.match(code, /required_kind and reference_kind/);
+    assert.match(code, /ctx\.assert_identity\(\)/);
+
+    const native = preparePinnedPython(
+      code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding,
+      [],
+      prepared.typeCheckPrelude
+    );
+    assert.match(
+      native.code,
+      /_, kind = _cad_basic_reference_data\(ref, required_kind\)/
+    );
+    assert.doesNotMatch(
+      native.code,
+      /^\s*data,\s*kind = _cad_basic_reference_data\(ref, required_kind\)/m
+    );
+    assert.match(native.code, /if _cad_kind\(entity\) != kind:/);
+    assert.doesNotMatch(
+      native.code,
+      /if kind and _cad_kind\(entity\) != kind:/
+    );
+    const admission = createPythonAdmission({
+      typingRoot: resolve("runtime/python/typing"),
+    });
+    const checked = await admission.check(
+      admission.prepare(native.admissionCode)
+    );
+    assert.equal(checked.report.status, "passed");
+    assert.deepEqual(checked.report.diagnostics, []);
+  }
+);
+
+test(
   "prepared root-reference serializer keeps only its root identity guard",
   { timeout: 30_000 },
   async () => {
