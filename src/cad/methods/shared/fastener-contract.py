@@ -24,13 +24,7 @@ def _fastener_contract(
             'creationId': getattr(doc, 'creationId', None),
             'name': doc.name,
         }
-    component = None
-    try:
-        component = ctx.ref(ctx.root)
-    except Exception:
-        component = None
-    result_values = dict(result)
-    affected = result_values.pop('affected', [])
+    component = ctx.ref(ctx.root)
     out: 'JsonObject' = {
         'schemaVersion': 1,
         'operation': operation,
@@ -48,7 +42,7 @@ def _fastener_contract(
             'Analytical evaluations; geometry does not certify strength, fatigue or assembly feasibility.',
         ] + list(limitations or []),
         'provenance': {'requirement': 'GM16', 'source': 'docs/FASTENERS.md'},
-        'affected': affected,
+        'affected': [],
     }
-    out.update(result_values)
+    out.update(result)
     return out
