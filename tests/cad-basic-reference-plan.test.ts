@@ -248,16 +248,31 @@ test("keeps kind and input validation for root-like references that require it",
 
   const finalKind = observedSourcePlan({ name: "root" }, {}, "body");
   assert.deepEqual(finalKind.branches, ["root", "final-kind"]);
-  assert.ok(finalKind.roots.includes("_cad_basic_reference_input"));
+  assert.ok(finalKind.roots.includes("_cad_basic_reference_data"));
+  assert.ok(!finalKind.roots.includes("_cad_basic_reference_input"));
+  assert.ok(!finalKind.roots.includes("_cad_basic_reference_scope"));
   assert.match(
     finalKind.resolverSource,
-    /data, kind, component, occurrence = _cad_basic_reference_input\(ctx, ref, required_kind\)/
+    /_, kind = _cad_basic_reference_data\(ref, required_kind\)/
   );
   assert.ok(
     finalKind.resolverSource.indexOf(
-      "_cad_basic_reference_input(ctx, ref, required_kind)"
-    ) <
-      finalKind.resolverSource.indexOf("if kind and _cad_kind(entity) != kind")
+      "_cad_basic_reference_data(ref, required_kind)"
+    ) < finalKind.resolverSource.indexOf("if _cad_kind(entity) != kind")
+  );
+
+  const typedRoot = observedSourcePlan({ kind: "plane", name: "root" }, {});
+  assert.deepEqual(typedRoot.branches, ["root", "final-kind"]);
+  assert.ok(typedRoot.roots.includes("_cad_basic_reference_data"));
+  assert.ok(!typedRoot.roots.includes("_cad_basic_reference_input"));
+  assert.match(
+    typedRoot.resolverSource,
+    /_, kind = _cad_basic_reference_data\(ref, required_kind\)/
+  );
+  assert.match(typedRoot.resolverSource, /if _cad_kind\(entity\) != kind:/);
+  assert.doesNotMatch(
+    typedRoot.resolverSource,
+    /\bdata\b(?!\(ref)|if kind and/
   );
 
   const explicitExpectedKind = observedSourcePlan(
