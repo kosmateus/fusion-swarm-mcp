@@ -524,6 +524,47 @@ test("application document discovery requires the private owner proof and binds 
   }
 });
 
+test("cloud file inspection binds exact input and source to the application runtime", (t) => {
+  const f = fixture(t);
+  const authorization = createPhysicalGenerationAuthorization(f.options);
+  const input = {
+    physicalRequestId: "physical-cloud-inspect-turn",
+    brokerNonce: f.expected.brokerOwner.nonce,
+    brokerInstanceId: "c4491b5b-1c9a-4f4b-9f66-45f1ed2b4550",
+    clientId: "trusted-mcp-client",
+    requestId: "cloud-inspect-request",
+    inputHash: "a".repeat(64),
+    sourceHash: "b".repeat(64),
+    wireHash: "c".repeat(64),
+  };
+  const binding = authorization.bindCloudFileInspectTurn(input);
+  const target = JSON.parse(binding.target) as Record<string, unknown>;
+  assert.deepEqual(target, {
+    scope: "application",
+    command: "cloud-file-inspect-v1",
+    brokerInstanceId: input.brokerInstanceId,
+    brokerOwner: f.expected.brokerOwner,
+    clientId: input.clientId,
+    requestId: input.requestId,
+    inputHash: input.inputHash,
+    sourceHash: input.sourceHash,
+    wireHash: input.wireHash,
+  });
+  assert.equal("document" in target, false);
+  for (const invalid of [
+    { ...input, brokerNonce: "foreign-owner" },
+    { ...input, inputHash: "bad" },
+    { ...input, sourceHash: "bad" },
+    { ...input, wireHash: "bad" },
+    { ...input, code: "pass" },
+  ]) {
+    assert.throws(
+      () => authorization.bindCloudFileInspectTurn(invalid as typeof input),
+      { code: "PHYSICAL_GENERATION_REJECTED" }
+    );
+  }
+});
+
 for (const state of [
   "released",
   "released-before-sdk",

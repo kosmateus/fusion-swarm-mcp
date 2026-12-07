@@ -301,6 +301,8 @@ const createFixture = async (
           return broker.control();
         case "discover-open-documents":
           return assert.fail("Unexpected document discovery");
+        case "cloud-file-inspect":
+          return assert.fail("Unexpected cloud file inspection");
       }
     },
     { assertOwner: () => {} }

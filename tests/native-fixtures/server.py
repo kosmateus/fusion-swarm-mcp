@@ -14,9 +14,37 @@ turns = {}
 
 
 class DataFile:
-    def __init__(self, file_id):
+    def __init__(self, file_id, version=1, project_id="project-1", name=None):
         self.id = file_id
-        self.versionNumber = 1
+        self.versionNumber = version
+        self.versionId = f"version-{version}"
+        self.name = name or file_id
+        self.isComplete = True
+        self.isValid = True
+        self.parentFolder = types.SimpleNamespace(
+            id="folder-1",
+            parentProject=types.SimpleNamespace(id=project_id),
+        )
+        self.versions = DataFiles([])
+        self.parentReferences = DataFiles([])
+        self.childReferences = DataFiles([])
+        self.latestVersion = self
+
+
+class DataFiles:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+
+    def item(self, index):
+        return self.values[index]
+
+
+class Data:
+    def findFileById(self, file_id):
+        if file_id != "file-1":
+            return None
+        return DataFile(file_id, name="Cloud fixture")
 
 
 class Document:
@@ -46,11 +74,17 @@ class Application:
         return app
 
 
-app = types.SimpleNamespace(documents=Documents(), activeDocument=None)
+app = types.SimpleNamespace(
+    documents=Documents(),
+    activeDocument=None,
+    data=Data(),
+)
 adsk = types.ModuleType("adsk")
+adsk.__path__ = []
 adsk.core = types.ModuleType("adsk.core")
 adsk.core.Application = Application
 adsk.core.DataFile = DataFile
+adsk.core.DataFiles = DataFiles
 sys.modules["adsk"] = adsk
 sys.modules["adsk.core"] = adsk.core
 

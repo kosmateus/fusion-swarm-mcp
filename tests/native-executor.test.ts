@@ -8,6 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { createCadRuntime } from "../src/cad";
 import { prepareApplicationDocumentsDiscovery } from "../src/cad/application-documents-discovery";
+import { prepareCloudFileInspect } from "../src/cad/cloud-file-inspect";
 import { createNativeExecutor } from "../src/runtime/native-executor";
 import { createNativeMcpClient } from "../src/native/mcp-client";
 import { prepareBrokerPhysicalGeneration } from "../src/native/physical-generation-broker";
@@ -192,6 +193,8 @@ test("real checker → private journal → Native protocol → Python → bound 
     assertOwner: () => {},
     brokerNonce: "fixture",
     prepareApplicationDocumentsDiscovery,
+    prepareCloudFileInspect: ({ input }) =>
+      prepareCloudFileInspect({ sourceRoot: process.cwd(), input }),
   });
   const code =
     'import adsk.core\nprint(adsk.core.Application.get().activeDocument.name)\nglobals()["_mcp_" + "result"] = "caller-value"\n';
@@ -828,4 +831,74 @@ test("real checker → private journal → Native protocol → Python → bound 
     discoveryWire,
     /\bexec\s*\(|\bcompile\s*\(|\.activate\s*\(|documents\.add|\.save\s*\(|\.close\s*\(/
   );
+
+  const cloudInput = {
+    requestId: "cloud-inspection-native",
+    fileId: "file-1",
+    projectId: "project-1",
+    fields: [],
+    maxReferences: 256,
+  } as const;
+  const cloudPrepared = prepareCloudFileInspect({
+    sourceRoot: process.cwd(),
+    input: cloudInput,
+  });
+  const cloudOutcome = await executor.inspectCloudFile({
+    jobId: `system:cloud-file-inspect:${createHash("sha256")
+      .update(JSON.stringify(["cloud-client", cloudInput.requestId]))
+      .digest("hex")}`,
+    clientId: "cloud-client",
+    input: cloudInput,
+    brokerInstanceId: randomUUID(),
+    attemptId: randomUUID(),
+  });
+  assert.equal(cloudOutcome.kind, "completed", errors);
+  if (cloudOutcome.kind === "completed")
+    assert.deepEqual(cloudOutcome.result, {
+      fileId: "file-1",
+      projectId: "project-1",
+      version: 1,
+      versionId: "version-1",
+      name: "Cloud fixture",
+      isComplete: true,
+      folderId: "folder-1",
+      versionSelection: "observed",
+      observedAt: (cloudOutcome.result as Record<string, unknown>)[
+        "observedAt"
+      ],
+      complete: true,
+      errors: [],
+    });
+  const cloudWire = nativePayloads.at(-1)!;
+  assert.equal(cloudWire, cloudPrepared.code);
+  assert.match(cloudWire, /cloud-file-inspect\.v1/);
+  const cloudRecord = JSON.parse(
+    fs.readFileSync(
+      path.join(
+        directory,
+        "native-execution",
+        `${createHash("sha256")
+          .update(
+            `system:cloud-file-inspect:${createHash("sha256")
+              .update(JSON.stringify(["cloud-client", cloudInput.requestId]))
+              .digest("hex")}`
+          )
+          .digest("hex")}.json`
+      ),
+      "utf8"
+    )
+  );
+  assert.equal(cloudRecord.inputHash, cloudPrepared.inputHash);
+  assert.equal(cloudRecord.sourceHash, cloudPrepared.sourceHash);
+  assert.equal(
+    cloudRecord.wireHash,
+    createHash("sha256").update(cloudWire).digest("hex")
+  );
+  const cloudBinding = JSON.parse(cloudRecord.binding.target) as Record<
+    string,
+    unknown
+  >;
+  assert.equal(cloudBinding["inputHash"], cloudPrepared.inputHash);
+  assert.equal(cloudBinding["sourceHash"], cloudPrepared.sourceHash);
+  assert.equal("document" in cloudBinding, false);
 });

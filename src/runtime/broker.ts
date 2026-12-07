@@ -17,6 +17,7 @@ import {
   loadPackagedCadMethodModules,
 } from "../cad/compiler";
 import { prepareApplicationDocumentsDiscovery } from "../cad/application-documents-discovery";
+import { prepareCloudFileInspect } from "../cad/cloud-file-inspect";
 import { createCadObservationJournal } from "../cad/observed-journal";
 import { createObservedCadAdmission } from "./observed-cad-admission";
 import { claimBrokerLifetime } from "../lifecycle";
@@ -210,6 +211,8 @@ export const startBrokerRuntime = async (options: {
       assertOwner,
       brokerNonce: physicalOwner.owner.nonce,
       prepareApplicationDocumentsDiscovery,
+      prepareCloudFileInspect: ({ input }) =>
+        prepareCloudFileInspect({ sourceRoot: root, input }),
       resolveAdmissionContext: async (input) =>
         (await cadAdmission.resolve(input)) ??
         observedCad.resolveAdmissionContext(input),
@@ -229,6 +232,9 @@ export const startBrokerRuntime = async (options: {
       executor,
       applicationDocumentsDiscovery: {
         execute: executor.discoverOpenDocuments,
+      },
+      applicationCloudFileInspect: {
+        execute: executor.inspectCloudFile,
       },
       prepareConcurrency: options.prepareConcurrency ?? 10,
       startPaused: options.startPaused ?? false,
@@ -256,6 +262,8 @@ export const startBrokerRuntime = async (options: {
               message.clientId,
               message.input.requestId
             );
+          case "cloud-file-inspect":
+            return broker.inspectCloudFile(message.clientId, message.input);
           case "get":
             return observedCad.get(message.clientId, message.input.requestId);
           case "cancel":

@@ -127,6 +127,13 @@ export const prepareBrokerPhysicalGeneration = (options: {
         >["bindApplicationDiscoveryTurn"]
       >[0]
     ) => current().bindApplicationDiscoveryTurn(request),
+    bindCloudFileInspectTurn: (
+      request: Parameters<
+        ReturnType<
+          typeof createPhysicalGenerationAuthorization
+        >["bindCloudFileInspectTurn"]
+      >[0]
+    ) => current().bindCloudFileInspectTurn(request),
     withPhysicalTurn: <T>(
       binding: PhysicalTurnBinding,
       send: () => Promise<T>

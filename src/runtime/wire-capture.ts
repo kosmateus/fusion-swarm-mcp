@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   decodeApplicationDocumentsDiscoveryInput,
+  decodeCloudFileInspectInput,
   decodeOperationRequest,
 } from "../contracts";
 import { ensurePrivateDirectory } from "./paths";
@@ -25,6 +26,7 @@ export const createCallerIpcCapture = (target: string | undefined) => {
     if (
       !isRecord(request) ||
       (request["method"] !== "discover-open-documents" &&
+        request["method"] !== "cloud-file-inspect" &&
         request["method"] !== "cad-submit")
     )
       return;
@@ -42,6 +44,8 @@ export const createCallerIpcCapture = (target: string | undefined) => {
         throw new TypeError();
       if (request["method"] === "discover-open-documents")
         decodeApplicationDocumentsDiscoveryInput(request["input"]);
+      else if (request["method"] === "cloud-file-inspect")
+        decodeCloudFileInspectInput(request["input"]);
       else decodeOperationRequest(request["input"]);
     } catch {
       throw new Error(

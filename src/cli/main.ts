@@ -12,6 +12,7 @@ import { createBrokerSdkProbePort } from "../cad/capability-probe";
 import {
   decodeCoordinatorRequest,
   decodeApplicationDocumentsDiscoveryInput,
+  decodeCloudFileInspectInput,
   decodeExecuteRequest,
   decodeOperationRequest,
   type OperationPort,
@@ -42,6 +43,8 @@ const help = `Usage: fs-cli <command> [--directory PATH]
   get REQUEST_ID          Read this CLI client's request
   discover-open-documents REQUEST_ID
                            Read open Fusion document identities through the shared queue
+  cloud-file-inspect REQUEST.json
+                           Read exact Fusion cloud-file metadata through the shared queue
   cancel REQUEST_ID       Cancel without replaying execution
   status                  Read queue status
   pause REQUEST_ID        Pause dispatch, idempotently
@@ -217,6 +220,7 @@ export const main = async (source: SourceFence) => {
       "execute",
       "cad",
       "discover-open-documents",
+      "cloud-file-inspect",
       "get",
       "cancel",
       "status",
@@ -230,6 +234,7 @@ export const main = async (source: SourceFence) => {
     "execute",
     "cad",
     "discover-open-documents",
+    "cloud-file-inspect",
     "get",
     "cancel",
     "pause",
@@ -257,6 +262,12 @@ export const main = async (source: SourceFence) => {
   const discoveryRequest =
     command === "discover-open-documents"
       ? decodeApplicationDocumentsDiscoveryInput({ requestId: argument })
+      : undefined;
+  const cloudFileInspectRequest =
+    command === "cloud-file-inspect"
+      ? decodeCloudFileInspectInput(
+          JSON.parse(await fs.readFile(argument!, "utf8")) as unknown
+        )
       : undefined;
   let connection: ReturnType<typeof connectBroker> | undefined;
   const connect = () => (connection ??= connectBroker(directory));
@@ -320,6 +331,12 @@ export const main = async (source: SourceFence) => {
       result = await broker.discoverOpenDocuments(
         clientId,
         discoveryRequest!.requestId
+      );
+      break;
+    case "cloud-file-inspect":
+      result = await broker.inspectCloudFile(
+        clientId,
+        cloudFileInspectRequest!
       );
       break;
     case "get":

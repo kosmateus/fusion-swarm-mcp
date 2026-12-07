@@ -2,9 +2,11 @@ import type { DocumentPin } from "../contracts";
 import type { TerminalExecution } from "../broker/executor";
 import { decodeAdmissionJson } from "../native/admission-json";
 import {
+  decodeCloudFileInspectResult,
   decodeApplicationDocumentsDiscoveryResult,
   type JsonValue,
 } from "../contracts";
+import type { CloudFileInspectInput } from "../contracts";
 
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -150,6 +152,73 @@ export const decodeNativeApplicationDocuments = (
       documents: receipt["documents"],
     },
     expected.requestId
+  );
+  return {
+    kind: "completed",
+    result: decoded as unknown as JsonValue,
+  };
+};
+
+/** Receipt for the fixed, host-owned application cloud metadata command. */
+export const decodeNativeCloudFileInspect = (
+  result: Record<string, unknown>,
+  expected: {
+    readonly sourceHash: string;
+    readonly inputHash: string;
+    readonly input: CloudFileInspectInput;
+    readonly pid: number;
+  }
+): TerminalExecution => {
+  const content = result["content"];
+  if (
+    !Array.isArray(content) ||
+    content.length !== 1 ||
+    !object(content[0]) ||
+    content[0]["type"] !== "text" ||
+    typeof content[0]["text"] !== "string"
+  )
+    throw new Error(
+      "Native cloud file inspection response is not a single result"
+    );
+  const payload = decodeAdmissionJson(content[0]["text"]);
+  if (
+    !object(payload) ||
+    typeof payload["stdout"] !== "string" ||
+    typeof payload["stderr"] !== "string" ||
+    typeof payload["success"] !== "boolean"
+  )
+    throw new Error("Native cloud file inspection result is incomplete");
+  if (!payload["success"]) {
+    if (result["isError"] !== true || typeof payload["error"] !== "string")
+      throw new Error("Native cloud file inspection failure is inconsistent");
+    return {
+      kind: "failed",
+      error: {
+        code: "CLOUD_FILE_INSPECT_FAILED",
+        message: payload["error"].slice(0, 8192),
+      },
+    };
+  }
+  if (
+    result["isError"] !== false ||
+    typeof payload["return_value"] !== "string"
+  )
+    throw new Error("Native cloud file inspection has no bound receipt");
+  const receipt = decodeAdmissionJson(payload["return_value"]);
+  if (
+    !object(receipt) ||
+    Object.keys(receipt).sort().join(",") !==
+      "inputHash,pid,requestId,result,schema,sourceHash" ||
+    receipt["schema"] !== "fmcad.cloud-file-inspect.v1" ||
+    receipt["sourceHash"] !== expected.sourceHash ||
+    receipt["inputHash"] !== expected.inputHash ||
+    receipt["requestId"] !== expected.input.requestId ||
+    receipt["pid"] !== expected.pid
+  )
+    throw new Error("Native cloud file inspection receipt identity changed");
+  const decoded = decodeCloudFileInspectResult(
+    receipt["result"],
+    expected.input
   );
   return {
     kind: "completed",

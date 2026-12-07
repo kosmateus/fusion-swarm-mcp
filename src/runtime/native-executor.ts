@@ -4,6 +4,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type {
   ApplicationDocumentsDiscoveryInvocation,
+  CloudFileInspectInvocation,
   DispatchRequest,
   ExecutionOutcome,
   ExecutorPort,
@@ -12,6 +13,7 @@ import type {
   RecoveryRequest,
   TerminalExecution,
 } from "../broker/executor";
+import type { CloudFileInspectInput } from "../contracts";
 import { durable, readJson, syncDirectory } from "../broker/adapters/records";
 import type { PhysicalTurnBinding } from "../native/generation-contracts";
 import { createNativeMcpClient } from "../native/mcp-client";
@@ -23,6 +25,7 @@ import type {
 import { preparePinnedPython } from "./python";
 import {
   decodeNativeApplicationDocuments,
+  decodeNativeCloudFileInspect,
   decodeNativeExecution,
 } from "./execution-result";
 import { createWireCapture } from "./wire-capture";
@@ -60,8 +63,18 @@ interface ApplicationDocumentsDiscoveryRecord extends ExecutionRecordBase {
   sourceHash: string;
 }
 
+interface CloudFileInspectRecord extends ExecutionRecordBase {
+  kind: "cloud-file-inspect";
+  clientId: string;
+  brokerInstanceId: string;
+  inputHash: string;
+  sourceHash: string;
+}
+
 type ExecutionRecord =
-  DocumentExecutionRecord | ApplicationDocumentsDiscoveryRecord;
+  | DocumentExecutionRecord
+  | ApplicationDocumentsDiscoveryRecord
+  | CloudFileInspectRecord;
 
 const hash = (value: string | Uint8Array) =>
   createHash("sha256").update(value).digest("hex");
@@ -104,6 +117,15 @@ export const createNativeExecutor = (options: {
     readonly sourceHash: string;
     readonly wireHash: string;
   };
+  prepareCloudFileInspect?: (input: {
+    readonly input: CloudFileInspectInput;
+  }) => {
+    readonly code: string;
+    readonly typeCheckPrelude?: string;
+    readonly sourceHash: string;
+    readonly inputHash: string;
+    readonly wireHash: string;
+  };
   resolveAdmissionContext?: (input: PrepareRequest) => Promise<
     | {
         readonly buildId: string;
@@ -117,6 +139,9 @@ export const createNativeExecutor = (options: {
   needsPhysicalRefresh(): boolean;
   discoverOpenDocuments(
     input: ApplicationDocumentsDiscoveryInvocation
+  ): Promise<ExecutionOutcome>;
+  inspectCloudFile(
+    input: CloudFileInspectInvocation
   ): Promise<ExecutionOutcome>;
 } => {
   const directory = path.join(options.directory, "native-execution");
@@ -280,16 +305,49 @@ export const createNativeExecutor = (options: {
     return turn;
   };
 
-  const discoverOpenDocuments = async (
-    input: ApplicationDocumentsDiscoveryInvocation
+  const executeApplicationRead = async (
+    input:
+      | (ApplicationDocumentsDiscoveryInvocation & {
+          readonly kind: "application-documents-discovery";
+        })
+      | (CloudFileInspectInvocation & {
+          readonly kind: "cloud-file-inspect";
+        })
   ): Promise<ExecutionOutcome> => {
     const notStarted = (message: string): never => {
       throw Object.assign(new Error(message), { notStarted: true });
     };
     options.assertOwner();
-    const preparedSource = options.prepareApplicationDocumentsDiscovery?.({
-      requestId: input.requestId,
-    });
+    const requestId =
+      input.kind === "application-documents-discovery"
+        ? input.requestId
+        : input.input.requestId;
+    const preparedSource =
+      input.kind === "application-documents-discovery"
+        ? options.prepareApplicationDocumentsDiscovery?.({ requestId })
+        : options.prepareCloudFileInspect?.({ input: input.input });
+    const inputHash =
+      input.kind === "cloud-file-inspect" &&
+      preparedSource &&
+      "inputHash" in preparedSource
+        ? preparedSource.inputHash
+        : hash(JSON.stringify([input.kind, requestId]));
+    const applicationId =
+      input.kind === "application-documents-discovery"
+        ? `system:application-documents:${hash(
+            JSON.stringify([input.clientId, requestId])
+          )}`
+        : `system:cloud-file-inspect:${hash(
+            JSON.stringify([input.clientId, requestId])
+          )}`;
+    const label =
+      input.kind === "application-documents-discovery"
+        ? "Application document discovery"
+        : "Cloud file inspection";
+    const reuseCode =
+      input.kind === "application-documents-discovery"
+        ? "APPLICATION_DISCOVERY_REQUEST_REUSED"
+        : "CLOUD_FILE_INSPECT_REQUEST_REUSED";
     if (
       !preparedSource ||
       typeof preparedSource.typeCheckPrelude !== "string" ||
@@ -303,14 +361,14 @@ export const createNativeExecutor = (options: {
       !/^[a-f0-9-]{36}$/i.test(input.attemptId) ||
       typeof input.clientId !== "string" ||
       !/^[\x21-\x7e]{1,256}$/.test(input.clientId) ||
-      typeof input.requestId !== "string" ||
-      !/^[\x21-\x7e]{1,256}$/.test(input.requestId) ||
-      input.jobId !==
-        `system:application-documents:${hash(
-          JSON.stringify([input.clientId, input.requestId])
-        )}`
+      typeof requestId !== "string" ||
+      !/^[\x21-\x7e]{1,256}$/.test(requestId) ||
+      input.jobId !== applicationId ||
+      (input.kind === "cloud-file-inspect" &&
+        (!("inputHash" in preparedSource) ||
+          preparedSource.inputHash !== hash(JSON.stringify(input.input))))
     )
-      return notStarted("Application discovery host proof is invalid");
+      return notStarted(`${label} host proof is invalid`);
     if (dispatching)
       return notStarted("Native executor already owns an SDK dispatch");
 
@@ -318,20 +376,25 @@ export const createNativeExecutor = (options: {
     try {
       const previous = readRecord(input.jobId);
       if (previous) {
-        if (
-          previous.kind !== "application-documents-discovery" ||
-          previous.requestId !== input.requestId ||
-          previous.clientId !== input.clientId ||
-          previous.brokerInstanceId !== input.brokerInstanceId ||
-          previous.sourceHash !== preparedSource.sourceHash ||
-          previous.wireHash !== preparedSource.wireHash
-        )
+        const matches =
+          input.kind === "application-documents-discovery"
+            ? previous.kind === "application-documents-discovery" &&
+              previous.clientId === input.clientId &&
+              previous.brokerInstanceId === input.brokerInstanceId &&
+              previous.requestId === requestId &&
+              previous.sourceHash === preparedSource.sourceHash
+            : previous.kind === "cloud-file-inspect" &&
+              previous.clientId === input.clientId &&
+              previous.brokerInstanceId === input.brokerInstanceId &&
+              previous.requestId === requestId &&
+              previous.inputHash === inputHash &&
+              previous.sourceHash === preparedSource.sourceHash;
+        if (!matches || previous.wireHash !== preparedSource.wireHash)
           return {
             kind: "failed",
             error: {
-              code: "APPLICATION_DISCOVERY_REQUEST_REUSED",
-              message:
-                "The discovery request ID was already used by another runtime or source",
+              code: reuseCode,
+              message: `${label} request ID was already used by another input, runtime or source`,
             },
             turn: { kind: "released" },
           };
@@ -340,8 +403,11 @@ export const createNativeExecutor = (options: {
           return {
             kind: "failed",
             error: {
-              code: "APPLICATION_DISCOVERY_NOT_STARTED",
-              message: "The original discovery request was not started",
+              code:
+                input.kind === "application-documents-discovery"
+                  ? "APPLICATION_DISCOVERY_NOT_STARTED"
+                  : "CLOUD_FILE_INSPECT_NOT_STARTED",
+              message: `The original ${label.toLowerCase()} request was not started`,
             },
             turn: { kind: "released" },
           };
@@ -353,8 +419,7 @@ export const createNativeExecutor = (options: {
           return { ...previous.outcome, turn };
         return {
           kind: "unknown",
-          reason:
-            "The original application discovery has no verified terminal receipt",
+          reason: `The original ${label.toLowerCase()} has no verified terminal receipt`,
           turn,
         };
       }
@@ -368,7 +433,7 @@ export const createNativeExecutor = (options: {
         };
       const code = preparedSource.code;
       if (hash(code) !== preparedSource.wireHash)
-        return notStarted("Application discovery source changed");
+        return notStarted(`${label} source changed`);
       const admissionCode = `${preparedSource.typeCheckPrelude}\n${code}`;
       const certificate = await options.admission.check(
         options.admission.prepare(admissionCode)
@@ -376,32 +441,60 @@ export const createNativeExecutor = (options: {
       options.assertOwner();
       certificate.fence(admissionCode);
       const attemptId = input.attemptId;
-      const binding = runtime.physical.bindApplicationDiscoveryTurn({
-        physicalRequestId: attemptId,
-        brokerNonce: options.brokerNonce,
-        brokerInstanceId: input.brokerInstanceId,
-        clientId: input.clientId,
-        requestId: input.requestId,
-        sourceHash: preparedSource.sourceHash,
-        wireHash: preparedSource.wireHash,
-      });
-      const record: ApplicationDocumentsDiscoveryRecord = {
-        version: 1,
-        kind: "application-documents-discovery",
-        jobId: input.jobId,
-        requestId: input.requestId,
-        clientId: input.clientId,
-        brokerInstanceId: input.brokerInstanceId,
-        attempt: 1,
-        attemptId,
-        sourceHash: preparedSource.sourceHash,
-        wireHash: preparedSource.wireHash,
-        binding,
-      };
+      const binding =
+        input.kind === "application-documents-discovery"
+          ? runtime.physical.bindApplicationDiscoveryTurn({
+              physicalRequestId: attemptId,
+              brokerNonce: options.brokerNonce,
+              brokerInstanceId: input.brokerInstanceId,
+              clientId: input.clientId,
+              requestId,
+              sourceHash: preparedSource.sourceHash,
+              wireHash: preparedSource.wireHash,
+            })
+          : runtime.physical.bindCloudFileInspectTurn({
+              physicalRequestId: attemptId,
+              brokerNonce: options.brokerNonce,
+              brokerInstanceId: input.brokerInstanceId,
+              clientId: input.clientId,
+              requestId,
+              inputHash,
+              sourceHash: preparedSource.sourceHash,
+              wireHash: preparedSource.wireHash,
+            });
+      const record: ExecutionRecord =
+        input.kind === "application-documents-discovery"
+          ? {
+              version: 1,
+              kind: "application-documents-discovery",
+              jobId: input.jobId,
+              requestId,
+              clientId: input.clientId,
+              brokerInstanceId: input.brokerInstanceId,
+              attempt: 1,
+              attemptId,
+              sourceHash: preparedSource.sourceHash,
+              wireHash: preparedSource.wireHash,
+              binding,
+            }
+          : {
+              version: 1,
+              kind: "cloud-file-inspect",
+              jobId: input.jobId,
+              requestId,
+              clientId: input.clientId,
+              brokerInstanceId: input.brokerInstanceId,
+              attempt: 1,
+              attemptId,
+              inputHash,
+              sourceHash: preparedSource.sourceHash,
+              wireHash: preparedSource.wireHash,
+              binding,
+            };
       const fence = () => {
         certificate.fence(admissionCode);
         if (hash(code) !== preparedSource.wireHash)
-          throw new Error("Native application discovery wire bytes changed");
+          throw new Error(`Native ${label.toLowerCase()} wire bytes changed`);
         options.assertOwner();
       };
       let intentWritten = false;
@@ -420,13 +513,21 @@ export const createNativeExecutor = (options: {
         );
         if (!intentWritten)
           throw new Error(
-            "Native transport skipped its application-discovery dispatch fence"
+            `Native transport skipped its ${label.toLowerCase()} dispatch fence`
           );
-        const decoded = decodeNativeApplicationDocuments(response, {
-          sourceHash: preparedSource.sourceHash,
-          requestId: input.requestId,
-          pid: runtime.info().physicalRuntime.pid,
-        });
+        const decoded =
+          input.kind === "application-documents-discovery"
+            ? decodeNativeApplicationDocuments(response, {
+                sourceHash: preparedSource.sourceHash,
+                requestId,
+                pid: runtime.info().physicalRuntime.pid,
+              })
+            : decodeNativeCloudFileInspect(response, {
+                sourceHash: preparedSource.sourceHash,
+                inputHash,
+                input: input.input,
+                pid: runtime.info().physicalRuntime.pid,
+              });
         options.assertOwner();
         durable(recordFile(input.jobId), { ...record, outcome: decoded });
         outcome = decoded;
@@ -466,14 +567,26 @@ export const createNativeExecutor = (options: {
       if (outcome && turn.kind === "released") return { ...outcome, turn };
       return {
         kind: "unknown",
-        reason:
-          "Native application discovery lacks a bound terminal receipt or SDK release",
+        reason: `Native ${label.toLowerCase()} lacks a bound terminal receipt or SDK release`,
         turn,
       };
     } finally {
       dispatching = false;
     }
   };
+
+  const discoverOpenDocuments = (
+    input: ApplicationDocumentsDiscoveryInvocation
+  ): Promise<ExecutionOutcome> =>
+    executeApplicationRead({
+      ...input,
+      kind: "application-documents-discovery",
+    });
+
+  const inspectCloudFile = (
+    input: CloudFileInspectInvocation
+  ): Promise<ExecutionOutcome> =>
+    executeApplicationRead({ ...input, kind: "cloud-file-inspect" });
 
   return {
     targetExclusionGuard: "creation-id-v1",
@@ -693,6 +806,7 @@ export const createNativeExecutor = (options: {
       }
     },
     discoverOpenDocuments,
+    inspectCloudFile,
     recover,
     reconcile: async (input) => {
       options.assertOwner();
@@ -706,6 +820,7 @@ export const createNativeExecutor = (options: {
       if (
         !record ||
         record.kind === "application-documents-discovery" ||
+        record.kind === "cloud-file-inspect" ||
         record.requestId !== input.requestId ||
         record.attempt !== attempt.attempt ||
         record.attemptId !== attempt.attemptId ||

@@ -129,6 +129,31 @@ test("source-free public DTO detaches JSON and rejects code or typing context", 
       input: { requestId: "read-current-documents" },
     }
   );
+  assert.deepEqual(
+    decodeBrokerIpcRequest({
+      version: 1,
+      method: "cloud-file-inspect",
+      clientId: "trusted-client",
+      input: {
+        requestId: "inspect-cloud-file",
+        fileId: "file-1",
+        projectId: "project-1",
+        fields: ["children"],
+      },
+    }),
+    {
+      version: 1,
+      method: "cloud-file-inspect",
+      clientId: "trusted-client",
+      input: {
+        requestId: "inspect-cloud-file",
+        fileId: "file-1",
+        projectId: "project-1",
+        fields: ["children"],
+        maxReferences: 256,
+      },
+    }
+  );
   for (const input of [
     { requestId: "read", code: "pass" },
     { requestId: "read", scope: "document" },

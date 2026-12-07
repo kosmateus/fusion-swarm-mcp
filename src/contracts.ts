@@ -4,6 +4,10 @@ export {
   decodeApplicationDocumentsDiscoveryResult,
 } from "./contracts/application-documents-discovery";
 export {
+  decodeCloudFileInspectInput,
+  decodeCloudFileInspectResult,
+} from "./contracts/cloud-file-inspect";
+export {
   decodeCoordinatorJsonValue,
   decodeCoordinatorRequest,
 } from "./contracts/coordinator-request";

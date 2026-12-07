@@ -2,6 +2,8 @@ export type {
   BrokerHashes,
   ApplicationDocumentsDiscoveryExecutor,
   ApplicationDocumentsDiscoveryInvocation,
+  CloudFileInspectExecutor,
+  CloudFileInspectInvocation,
   DispatchRequest,
   ExecutionOutcome,
   ExecutorPort,

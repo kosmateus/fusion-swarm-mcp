@@ -28,6 +28,7 @@ test("public fs-cli help is available without a broker, SDK execution or queue c
   assert.match(result.stdout, /serve \[--start-paused\]/);
   assert.match(result.stdout, /execute REQUEST.json/);
   assert.match(result.stdout, /discover-open-documents REQUEST_ID/);
+  assert.match(result.stdout, /cloud-file-inspect REQUEST\.json/);
   assert.equal(result.stderr, "");
 });
 
@@ -161,6 +162,7 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
   const lifetime = claimBrokerLifetime({ dir: directory, store: records });
   let dispatches = 0;
   let discoveries = 0;
+  let cloudInspections = 0;
   let cadSubmissions = 0;
   const broker = await createBroker({
     snapshotStore: createSnapshotStore(directory),
@@ -202,6 +204,47 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
         };
       },
     },
+    applicationCloudFileInspect: {
+      execute: async ({ input }) => {
+        cloudInspections++;
+        const base = {
+          fileId: input.fileId,
+          projectId: input.projectId,
+          version: input.version ?? 2,
+          versionId: `version-${input.version ?? 2}`,
+          name: "Cloud fixture",
+          isComplete: true,
+          folderId: "folder-1",
+          versionSelection: input.version === undefined ? "observed" : "exact",
+          observedAt: "2026-12-08T01:00:00+00:00",
+          complete: true,
+          errors: [],
+        };
+        return {
+          kind: "completed",
+          result: {
+            ...base,
+            ...(input.fields.includes("latest")
+              ? {
+                  latest: {
+                    status: "available",
+                    value: {
+                      fileId: base.fileId,
+                      projectId: base.projectId,
+                      version: 3,
+                      versionId: "version-3",
+                      name: base.name,
+                      isComplete: true,
+                      folderId: base.folderId,
+                    },
+                  },
+                }
+              : {}),
+          },
+          turn: { kind: "released" },
+        };
+      },
+    },
   });
   const server = await listenBrokerIpc(
     resolveBrokerIpcEndpoint(directory),
@@ -231,6 +274,8 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
             message.clientId,
             message.input.requestId
           );
+        case "cloud-file-inspect":
+          return broker.inspectCloudFile(message.clientId, message.input);
         case "get":
           return broker.get(message.clientId, message.input.requestId);
         case "cancel":
@@ -279,6 +324,20 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
     ],
   });
   assert.equal(discoveries, 1);
+  const cloudRequestPath = path.join(directory, "cloud-inspection.json");
+  fs.writeFileSync(
+    cloudRequestPath,
+    JSON.stringify({
+      requestId: "cli-cloud-inspection",
+      fileId: "file-1",
+      projectId: "project-1",
+      fields: ["latest"],
+    })
+  );
+  const cliCloudResult = await run("cloud-file-inspect", cloudRequestPath);
+  assert.equal(cliCloudResult["fileId"], "file-1");
+  assert.equal(cliCloudResult["versionSelection"], "observed");
+  assert.equal(cloudInspections, 1);
   const operationPath = path.join(directory, "cad-request.json");
   fs.writeFileSync(
     operationPath,
@@ -335,6 +394,20 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
           arguments: mcpCadRequest,
         },
       }),
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: {
+          name: "cloud_file_inspect",
+          arguments: {
+            requestId: "cli-mcp-cloud-inspection",
+            fileId: "file-1",
+            projectId: "project-1",
+            fields: ["latest"],
+          },
+        },
+      }),
       "",
     ].join("\n")
   );
@@ -353,7 +426,7 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
           result: { structuredContent: Record<string, unknown> };
         }
     );
-  assert.equal(mcpReplies.length, 2);
+  assert.equal(mcpReplies.length, 3);
   const mcpReply = mcpReplies.find(({ id }) => id === 1);
   assert.ok(mcpReply);
   assert.equal(
@@ -366,7 +439,11 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
   const mcpCadReply = mcpReplies.find(({ id }) => id === 2);
   assert.ok(mcpCadReply);
   assert.equal(mcpCadReply.result.structuredContent["state"], "succeeded");
+  const mcpCloudReply = mcpReplies.find(({ id }) => id === 3);
+  assert.ok(mcpCloudReply);
+  assert.equal(mcpCloudReply.result.structuredContent["fileId"], "file-1");
   assert.equal(discoveries, 2);
+  assert.equal(cloudInspections, 2);
   assert.equal(cadSubmissions, 2);
   const request = path.join(directory, "request.json");
   fs.writeFileSync(
@@ -388,7 +465,7 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
   const callerFrames = fs
     .readdirSync(captureDirectory)
     .filter((name) => name.endsWith(".caller-ipc"));
-  assert.equal(callerFrames.length, 4);
+  assert.equal(callerFrames.length, 6);
   const capturedFrames = callerFrames.map((name) => {
     const bytes = fs.readFileSync(path.join(captureDirectory, name));
     const mode = fs.statSync(path.join(captureDirectory, name)).mode;
@@ -415,6 +492,20 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
       assert.deepEqual(Object.keys(frame.input), ["requestId"]);
       return { method: frame.method, requestId: frame.input.requestId };
     }
+    if (frame.method === "cloud-file-inspect") {
+      assert.deepEqual(Object.keys(frame.input), [
+        "requestId",
+        "fileId",
+        "projectId",
+        "fields",
+        "maxReferences",
+      ]);
+      assert.equal(frame.input["fileId"], "file-1");
+      assert.equal(frame.input["projectId"], "project-1");
+      assert.deepEqual(frame.input["fields"], ["latest"]);
+      assert.equal(frame.input["maxReferences"], 256);
+      return { method: frame.method, requestId: frame.input.requestId };
+    }
     assert.equal(frame.method, "cad-submit");
     assert.deepEqual(Object.keys(frame.input), [
       "requestId",
@@ -438,6 +529,8 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
     [
       "cad-submit:cli-cad",
       "cad-submit:mcp-cad",
+      "cloud-file-inspect:cli-cloud-inspection",
+      "cloud-file-inspect:cli-mcp-cloud-inspection",
       "discover-open-documents:cli-discovery",
       "discover-open-documents:cli-mcp-discovery",
     ]

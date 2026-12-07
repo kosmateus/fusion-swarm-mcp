@@ -2,6 +2,7 @@ import type {
   BrokerPort,
   BrokerSnapshot,
   ApplicationDocumentsDiscoveryPort,
+  CloudFileInspectPort,
   JobState,
   JobView,
   JsonValue,
@@ -10,6 +11,8 @@ import type {
 import {
   decodeApplicationDocumentsDiscoveryInput,
   decodeApplicationDocumentsDiscoveryResult,
+  decodeCloudFileInspectInput,
+  decodeCloudFileInspectResult,
   decodeExecuteRequest,
   decodeOperationRequest,
   hostOperationRequestId,
@@ -49,7 +52,8 @@ export interface BrokerIpcClientOptions {
 /** Typed client-side transport; it exposes no shell, path, or arbitrary RPC call. */
 export type BrokerIpcClient = BrokerPort &
   OperationPort &
-  ApplicationDocumentsDiscoveryPort;
+  ApplicationDocumentsDiscoveryPort &
+  CloudFileInspectPort;
 
 const fail = (code: string, message: string): WireError =>
   Object.assign(new Error(message), { code });
@@ -346,6 +350,12 @@ export const createBrokerIpcClient = (
       const input = decodeApplicationDocumentsDiscoveryInput({ requestId });
       return call(clientId, "discover-open-documents", input, (value) =>
         decodeApplicationDocumentsDiscoveryResult(value, input.requestId)
+      );
+    },
+    inspectCloudFile: (clientId, rawInput) => {
+      const input = decodeCloudFileInspectInput(rawInput);
+      return call(clientId, "cloud-file-inspect", input, (value) =>
+        decodeCloudFileInspectResult(value, input)
       );
     },
     get: (clientId, requestId) => {

@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
+  decodeCloudFileInspectInput,
+  decodeCloudFileInspectResult,
   decodeApplicationDocumentsDiscoveryInput,
   decodeApplicationDocumentsDiscoveryResult,
   decodeExecuteRequest,
@@ -8,6 +10,9 @@ import {
   type ApplicationDocumentsDiscoveryResult,
   type BrokerPort,
   type BrokerSnapshot,
+  type CloudFileInspectInput,
+  type CloudFileInspectPort,
+  type CloudFileInspectResult,
   type DocumentPin,
   type ExecuteRequest,
   type JobView,
@@ -26,6 +31,8 @@ import type {
   ApplicationDocumentsDiscoveryExecutor,
   ApplicationDocumentsDiscoveryInvocation,
   BrokerHashes,
+  CloudFileInspectExecutor,
+  CloudFileInspectInvocation,
   ExecutionOutcome,
   ExecutorPort,
   Reconciliation,
@@ -61,22 +68,31 @@ import type {
 type Grant = BrokerGrant<JobContext>;
 type Hold = BrokerHold<JobContext>;
 
-interface ApplicationDiscoveryTask {
+interface ApplicationTaskBase {
   readonly id: string;
   readonly clientId: string;
   readonly requestId: string;
   readonly queueOrder: number;
   readonly attemptId: string;
-  readonly resolve: (value: ApplicationDocumentsDiscoveryResult) => void;
   readonly reject: (reason: unknown) => void;
 }
 
+interface ApplicationDiscoveryTask extends ApplicationTaskBase {
+  readonly kind: "application-documents-discovery";
+  readonly resolve: (value: ApplicationDocumentsDiscoveryResult) => void;
+}
+
+interface CloudFileInspectTask extends ApplicationTaskBase {
+  readonly kind: "cloud-file-inspect";
+  readonly input: CloudFileInspectInput;
+  readonly resolve: (value: CloudFileInspectResult) => void;
+}
+
+type ApplicationTask = ApplicationDiscoveryTask | CloudFileInspectTask;
+
 type ScheduledTurn =
   | { readonly kind: "job"; readonly job: StoredJob }
-  | {
-      readonly kind: "application-discovery";
-      readonly task: ApplicationDiscoveryTask;
-    };
+  | { readonly kind: "application-command"; readonly task: ApplicationTask };
 
 export interface BrokerInternalPort {
   /** Fixed read-only host command; the request contains no source or scope. */
@@ -93,7 +109,7 @@ export interface BrokerInternalPort {
 }
 
 export interface BrokerEngine
-  extends BrokerPort, ApplicationDocumentsDiscoveryPort {
+  extends BrokerPort, ApplicationDocumentsDiscoveryPort, CloudFileInspectPort {
   readonly internal: BrokerInternalPort;
 }
 
@@ -102,6 +118,7 @@ export interface BrokerOptions {
   readonly evidenceStore: BrokerEvidenceStore;
   readonly executor: ExecutorPort;
   readonly applicationDocumentsDiscovery?: ApplicationDocumentsDiscoveryExecutor;
+  readonly applicationCloudFileInspect?: CloudFileInspectExecutor;
   readonly prepareConcurrency?: number;
   /** Hold dispatch and restored-job admission until an explicit resume. */
   readonly startPaused?: boolean;
@@ -142,10 +159,17 @@ export const createBroker = async (
   if (options.startPaused) state = { ...state, paused: true };
   const requests = new Map<string, ExecuteRequest>();
   const prepared = new Map<string, PreparedJob>();
-  const applicationDiscoveryTasks: ApplicationDiscoveryTask[] = [];
+  const applicationTasks: ApplicationTask[] = [];
   const applicationDiscoveryReplies = new Map<
     string,
     Promise<ApplicationDocumentsDiscoveryResult>
+  >();
+  const cloudFileInspectReplies = new Map<
+    string,
+    {
+      readonly inputHash: string;
+      readonly reply: Promise<CloudFileInspectResult>;
+    }
   >();
   const quarantined = new Map<
     string,
@@ -187,7 +211,7 @@ export const createBroker = async (
     if (shutdownPromise) return shutdownPromise;
     shuttingDown = true;
     shutdownPromise = (async () => {
-      for (const task of applicationDiscoveryTasks.splice(0)) {
+      for (const task of applicationTasks.splice(0)) {
         task.reject(
           Object.assign(
             new Error("The broker is shutting down before discovery started"),
@@ -764,16 +788,26 @@ export const createBroker = async (
     }
   };
 
-  const executeApplicationDiscovery = async (
-    task: ApplicationDiscoveryTask
+  const executeApplicationTask = async (
+    task: ApplicationTask
   ): Promise<void> => {
-    const port = options.applicationDocumentsDiscovery;
+    const port =
+      task.kind === "application-documents-discovery"
+        ? options.applicationDocumentsDiscovery
+        : options.applicationCloudFileInspect;
+    const label =
+      task.kind === "application-documents-discovery"
+        ? "Application document discovery"
+        : "Cloud file inspection";
+    const code =
+      task.kind === "application-documents-discovery"
+        ? "APPLICATION_DISCOVERY"
+        : "CLOUD_FILE_INSPECT";
     if (!port) {
       task.reject(
-        Object.assign(
-          new Error("Application document discovery is unavailable"),
-          { code: "APPLICATION_DISCOVERY_UNAVAILABLE" }
-        )
+        Object.assign(new Error(`${label} is unavailable`), {
+          code: `${code}_UNAVAILABLE`,
+        })
       );
       return;
     }
@@ -794,26 +828,32 @@ export const createBroker = async (
     const rejectUnknown = () =>
       task.reject(
         Object.assign(
-          new Error(
-            "Application document discovery outcome is unknown; no retry was attempted"
-          ),
-          { code: "APPLICATION_DISCOVERY_UNKNOWN" }
+          new Error(`${label} outcome is unknown; no retry was attempted`),
+          { code: `${code}_UNKNOWN` }
         )
       );
     try {
-      const invocation: ApplicationDocumentsDiscoveryInvocation = {
-        jobId: task.id,
-        clientId: task.clientId,
-        requestId: task.requestId,
-        brokerInstanceId: state.instanceId,
-        attemptId: task.attemptId,
-      };
-      const outcome = validateOutcome(await port.execute(invocation));
+      const outcome = validateOutcome(
+        task.kind === "application-documents-discovery"
+          ? await options.applicationDocumentsDiscovery!.execute({
+              jobId: task.id,
+              clientId: task.clientId,
+              requestId: task.requestId,
+              brokerInstanceId: state.instanceId,
+              attemptId: task.attemptId,
+            } satisfies ApplicationDocumentsDiscoveryInvocation)
+          : await options.applicationCloudFileInspect!.execute({
+              jobId: task.id,
+              clientId: task.clientId,
+              input: task.input,
+              brokerInstanceId: state.instanceId,
+              attemptId: task.attemptId,
+            } satisfies CloudFileInspectInvocation)
+      );
       if (outcome.turn.kind !== "released") {
         holdPhysical(
           grant,
-          outcome.turn.reason ??
-            "Application discovery physical-turn release is unverified",
+          outcome.turn.reason ?? `${label} physical-turn release is unverified`,
           settledState()
         );
         rejectUnknown();
@@ -833,18 +873,23 @@ export const createBroker = async (
         return;
       }
       try {
-        task.resolve(
-          decodeApplicationDocumentsDiscoveryResult(
-            outcome.result,
-            task.requestId
-          )
-        );
+        if (task.kind === "application-documents-discovery") {
+          task.resolve(
+            decodeApplicationDocumentsDiscoveryResult(
+              outcome.result,
+              task.requestId
+            )
+          );
+        } else {
+          task.resolve(
+            decodeCloudFileInspectResult(outcome.result, task.input)
+          );
+        }
       } catch {
         task.reject(
-          Object.assign(
-            new Error("Application document discovery receipt is invalid"),
-            { code: "APPLICATION_DISCOVERY_RECEIPT_INVALID" }
-          )
+          Object.assign(new Error(`${label} receipt is invalid`), {
+            code: `${code}_RECEIPT_INVALID`,
+          })
         );
       }
     } catch (error) {
@@ -861,10 +906,9 @@ export const createBroker = async (
           return;
         }
         task.reject(
-          Object.assign(
-            new Error("Application document discovery was not started"),
-            { code: "APPLICATION_DISCOVERY_NOT_STARTED" }
-          )
+          Object.assign(new Error(`${label} was not started`), {
+            code: `${code}_NOT_STARTED`,
+          })
         );
         return;
       }
@@ -872,7 +916,7 @@ export const createBroker = async (
         if (session.snapshot().active?.jobId === task.id)
           holdPhysical(
             grant,
-            "Application discovery did not prove the physical turn outcome",
+            `${label} did not prove the physical turn outcome`,
             settledState()
           );
       } catch {
@@ -895,20 +939,20 @@ export const createBroker = async (
       const job = Object.values(state.jobs)
         .filter((job) => job.state === "queued")
         .sort((left, right) => left.queueOrder - right.queueOrder)[0];
-      const task = applicationDiscoveryTasks
+      const task = applicationTasks
         .slice()
         .sort((left, right) => left.queueOrder - right.queueOrder)[0];
       if (task && (!job || task.queueOrder < job.queueOrder))
-        return { kind: "application-discovery", task };
+        return { kind: "application-command", task };
       return job ? { kind: "job", job } : null;
     },
     start: (selection) => {
       if (selection.kind === "job")
         return trackOperation(() => execution.execute(selection.job.id));
-      const index = applicationDiscoveryTasks.indexOf(selection.task);
+      const index = applicationTasks.indexOf(selection.task);
       if (index < 0) return Promise.resolve();
-      applicationDiscoveryTasks.splice(index, 1);
-      return trackOperation(() => executeApplicationDiscovery(selection.task));
+      applicationTasks.splice(index, 1);
+      return trackOperation(() => executeApplicationTask(selection.task));
     },
     defer: (wake) => {
       setImmediate(wake);
@@ -1106,6 +1150,7 @@ export const createBroker = async (
       nextQueueOrder: queueOrder + 1,
     });
     const task: ApplicationDiscoveryTask = {
+      kind: "application-documents-discovery",
       id: `system:application-documents:${hash(key)}`,
       clientId,
       requestId: input.requestId,
@@ -1115,7 +1160,71 @@ export const createBroker = async (
       reject,
     };
     applicationDiscoveryReplies.set(key, reply);
-    applicationDiscoveryTasks.push(task);
+    applicationTasks.push(task);
+    wakeScheduler();
+    return await reply;
+  };
+
+  const inspectCloudFile = async (
+    clientId: string,
+    rawInput: CloudFileInspectInput
+  ): Promise<CloudFileInspectResult> => {
+    assertOpen();
+    if (fatalStorage)
+      fail("STORAGE_UNAVAILABLE", "Broker storage is unavailable");
+    if (
+      typeof clientId !== "string" ||
+      !clientId.trim() ||
+      clientId.length > 256
+    )
+      fail(
+        "INVALID_CLIENT",
+        "Client identity must be a bounded nonempty string"
+      );
+    const input = decodeCloudFileInspectInput(rawInput);
+    if (!options.applicationCloudFileInspect)
+      fail(
+        "CLOUD_FILE_INSPECT_UNAVAILABLE",
+        "Cloud file inspection is unavailable"
+      );
+    const key = JSON.stringify([clientId, input.requestId]);
+    const inputHash = hash(JSON.stringify(input));
+    const prior = cloudFileInspectReplies.get(key);
+    if (prior) {
+      if (prior.inputHash !== inputHash)
+        fail(
+          "APPLICATION_REQUEST_REUSED",
+          "The cloud inspection request ID was already used with different input"
+        );
+      return await prior.reply;
+    }
+    let resolve!: (value: CloudFileInspectResult) => void;
+    let reject!: (reason: unknown) => void;
+    const reply = new Promise<CloudFileInspectResult>(
+      (resolveReply, rejectReply) => {
+        resolve = resolveReply;
+        reject = rejectReply;
+      }
+    );
+    const queueOrder = state.nextQueueOrder;
+    commit({
+      ...state,
+      generation: state.generation + 1,
+      nextQueueOrder: queueOrder + 1,
+    });
+    const task: CloudFileInspectTask = {
+      kind: "cloud-file-inspect",
+      id: `system:cloud-file-inspect:${hash(key)}`,
+      clientId,
+      requestId: input.requestId,
+      input,
+      queueOrder,
+      attemptId: randomUUID(),
+      resolve,
+      reject,
+    };
+    cloudFileInspectReplies.set(key, { inputHash, reply });
+    applicationTasks.push(task);
     wakeScheduler();
     return await reply;
   };
@@ -1174,6 +1283,7 @@ export const createBroker = async (
       return view(getJob(job.id));
     },
     discoverOpenDocuments,
+    inspectCloudFile,
     get: async (clientId: string, requestId: string): Promise<JobView> => {
       const job = findOwned(clientId, requestId);
       return view(job);

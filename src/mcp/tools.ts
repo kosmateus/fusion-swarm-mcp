@@ -48,6 +48,33 @@ export const tools = [
     annotations: { readOnlyHint: true },
   },
   {
+    name: "cloud_file_inspect",
+    description:
+      "Read exact cloud file identity, version and selected DataFile metadata through the shared Fusion application queue. This read-only command does not require the file to be open.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["requestId", "fileId", "projectId"],
+      properties: {
+        requestId: { type: "string", minLength: 1, maxLength: 256 },
+        fileId: { type: "string", minLength: 1, maxLength: 1024 },
+        projectId: { type: "string", minLength: 1, maxLength: 1024 },
+        version: { type: "integer", minimum: 1 },
+        fields: {
+          type: "array",
+          uniqueItems: true,
+          items: { type: "string", enum: ["latest", "parents", "children"] },
+        },
+        maxReferences: {
+          type: "integer",
+          minimum: 1,
+          maximum: 10000,
+        },
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "fmcad_cad_capabilities_probe",
     description:
       "Request one read-only Fusion SDK capability observation through the shared broker for a catalogued operation and exact document pin.",

@@ -215,6 +215,8 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
           return broker.submit(message.clientId, message.input);
         case "discover-open-documents":
           throw new Error(`Unexpected ${message.method} request`);
+        case "cloud-file-inspect":
+          throw new Error(`Unexpected ${message.method} request`);
         case "status":
           return broker.status();
         case "control":

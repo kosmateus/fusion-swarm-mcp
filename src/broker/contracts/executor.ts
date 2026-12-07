@@ -1,4 +1,9 @@
-import type { DocumentPin, ExecuteRequest, JsonValue } from "../../contracts";
+import type {
+  CloudFileInspectInput,
+  DocumentPin,
+  ExecuteRequest,
+  JsonValue,
+} from "../../contracts";
 
 export interface BrokerHashes {
   readonly inputHash: string;
@@ -71,6 +76,19 @@ export interface ApplicationDocumentsDiscoveryExecutor {
   execute(
     input: ApplicationDocumentsDiscoveryInvocation
   ): Promise<ExecutionOutcome>;
+}
+
+/** Fixed application-scoped cloud read; callers cannot supply CAD source. */
+export interface CloudFileInspectInvocation {
+  readonly jobId: string;
+  readonly clientId: string;
+  readonly input: CloudFileInspectInput;
+  readonly brokerInstanceId: string;
+  readonly attemptId: string;
+}
+
+export interface CloudFileInspectExecutor {
+  execute(input: CloudFileInspectInvocation): Promise<ExecutionOutcome>;
 }
 
 export type Reconciliation =

@@ -75,6 +75,65 @@ export interface ApplicationDocumentsDiscoveryPort {
   ): Promise<ApplicationDocumentsDiscoveryResult>;
 }
 
+export type CloudFileInspectField = "latest" | "parents" | "children";
+
+export interface CloudFileInspectInput {
+  readonly requestId: string;
+  readonly fileId: string;
+  readonly projectId: string;
+  readonly version?: number;
+  readonly fields: readonly CloudFileInspectField[];
+  readonly maxReferences: number;
+}
+
+export interface CloudFileSnapshot {
+  readonly fileId: string;
+  readonly projectId: string;
+  readonly version: number;
+  readonly versionId: string;
+  readonly name: string;
+  readonly isComplete: boolean;
+  readonly folderId: string;
+}
+
+export interface CloudFileInspectGroup<T> {
+  readonly status: "available" | "error";
+  readonly value?: T;
+  readonly error?: { readonly type: string; readonly message: string };
+  readonly truncated?: boolean;
+}
+
+export interface CloudFileInspectError {
+  readonly field: CloudFileInspectField;
+  readonly type: string;
+  readonly message: string;
+}
+
+export interface CloudFileInspectResult {
+  readonly fileId: string;
+  readonly projectId: string;
+  readonly version: number;
+  readonly versionId: string;
+  readonly name: string;
+  readonly isComplete: boolean;
+  readonly folderId: string;
+  readonly versionSelection: "observed" | "exact";
+  readonly observedAt: string;
+  readonly complete: boolean;
+  readonly errors: readonly CloudFileInspectError[];
+  readonly latest?: CloudFileInspectGroup<CloudFileSnapshot>;
+  readonly parents?: CloudFileInspectGroup<readonly CloudFileSnapshot[]>;
+  readonly children?: CloudFileInspectGroup<readonly CloudFileSnapshot[]>;
+}
+
+/** Fixed application-scoped cloud metadata read; it has no editor target. */
+export interface CloudFileInspectPort {
+  inspectCloudFile(
+    clientId: string,
+    input: CloudFileInspectInput
+  ): Promise<CloudFileInspectResult>;
+}
+
 export type JobState =
   | "preparing"
   | "queued"

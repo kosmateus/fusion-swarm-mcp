@@ -947,6 +947,7 @@ test(
       "control",
       "discoverOpenDocuments",
       "get",
+      "inspectCloudFile",
       "status",
       "submit",
       "submitOperation",
@@ -996,6 +997,55 @@ test(
       { code: "IPC_OUTCOME_UNKNOWN" }
     );
     assert.equal(received.length, 5);
+    const cloudInput = {
+      requestId: "cloud-inspection-1",
+      fileId: "file-1",
+      projectId: "project-1",
+      fields: ["latest"] as const,
+      maxReferences: 4,
+    };
+    const cloudResult = {
+      fileId: "file-1",
+      projectId: "project-1",
+      version: 2,
+      versionId: "version-2",
+      name: "Plate",
+      isComplete: true,
+      folderId: "folder-1",
+      versionSelection: "observed",
+      observedAt: "2026-12-08T01:00:00+00:00",
+      complete: true,
+      errors: [],
+      latest: {
+        status: "available",
+        value: {
+          fileId: "file-1",
+          projectId: "project-1",
+          version: 3,
+          versionId: "version-3",
+          name: "Plate",
+          isComplete: true,
+          folderId: "folder-1",
+        },
+      },
+    };
+    response = cloudResult;
+    assert.deepEqual(
+      await client.inspectCloudFile("trusted-host-client", cloudInput),
+      cloudResult
+    );
+    assert.deepEqual(received[5], {
+      version: 1,
+      method: "cloud-file-inspect",
+      clientId: "trusted-host-client",
+      input: cloudInput,
+    });
+    response = { ...cloudResult, fileId: "foreign-file" };
+    await assert.rejects(
+      client.inspectCloudFile("trusted-host-client", cloudInput),
+      { code: "IPC_OUTCOME_UNKNOWN" }
+    );
+    assert.equal(received.length, 7);
 
     const twoCalls = await sendFrame(
       endpoint,
@@ -1009,7 +1059,7 @@ test(
     );
     assert.equal(
       received.length,
-      6,
+      8,
       "the second frame on one socket is never dispatched"
     );
   }

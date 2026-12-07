@@ -1,10 +1,12 @@
 import {
   decodeApplicationDocumentsDiscoveryInput,
+  decodeCloudFileInspectInput,
   decodeExecuteRequest,
   decodeOperationRequest,
 } from "../contracts";
 import type {
   ApplicationDocumentsDiscoveryInput,
+  CloudFileInspectInput,
   ExecuteRequest,
   OperationRequest,
 } from "../contracts";
@@ -27,6 +29,12 @@ export type BrokerIpcRequest =
       readonly method: "discover-open-documents";
       readonly clientId: string;
       readonly input: ApplicationDocumentsDiscoveryInput;
+    }
+  | {
+      readonly version: 1;
+      readonly method: "cloud-file-inspect";
+      readonly clientId: string;
+      readonly input: CloudFileInspectInput;
     }
   | {
       readonly version: 1;
@@ -110,6 +118,18 @@ export const decodeBrokerIpcRequest = (input: unknown): BrokerIpcRequest => {
           method: "discover-open-documents",
           clientId: value["clientId"],
           input: decodeApplicationDocumentsDiscoveryInput(value["input"]),
+        });
+      } catch {
+        return fail();
+      }
+    case "cloud-file-inspect":
+      if (!text(value["clientId"]) || !("input" in value)) return fail();
+      try {
+        return Object.freeze({
+          version: 1,
+          method: "cloud-file-inspect",
+          clientId: value["clientId"],
+          input: decodeCloudFileInspectInput(value["input"]),
         });
       } catch {
         return fail();

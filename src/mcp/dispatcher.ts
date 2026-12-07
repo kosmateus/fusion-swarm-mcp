@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 import {
   decodeCoordinatorRequest,
   decodeApplicationDocumentsDiscoveryInput,
+  decodeCloudFileInspectInput,
   decodeExecuteRequest,
   decodeOperationRequest,
   hostOperationRequestId,
   type BrokerPort,
   type ApplicationDocumentsDiscoveryPort,
+  type CloudFileInspectPort,
   type CoordinatorPort,
   type ExecuteRequest,
   type JobView,
@@ -71,7 +73,9 @@ const terminalFailure = (job: JobView): boolean =>
  * it is never read from JSON-RPC or tool arguments.
  */
 export const createMcpDispatcher = (
-  broker: BrokerPort & Partial<ApplicationDocumentsDiscoveryPort>,
+  broker: BrokerPort &
+    Partial<ApplicationDocumentsDiscoveryPort> &
+    Partial<CloudFileInspectPort>,
   clientId: string,
   coordinators: CoordinatorPort,
   operations?: OperationPort,
@@ -174,6 +178,23 @@ export const createMcpDispatcher = (
                 clientId,
                 discoveryInput.requestId
               );
+              break;
+            }
+            case "cloud_file_inspect": {
+              let inspectInput;
+              try {
+                inspectInput = decodeCloudFileInspectInput(args);
+              } catch (error) {
+                return invalid(
+                  error instanceof Error
+                    ? error.message
+                    : "Invalid cloud file inspection request"
+                );
+              }
+              requestIdForFailure = inspectInput.requestId;
+              if (!broker.inspectCloudFile)
+                throw new Error("Cloud file inspection is unavailable");
+              value = await broker.inspectCloudFile(clientId, inspectInput);
               break;
             }
             case "execute_cad": {

@@ -4,6 +4,7 @@ import test from "node:test";
 import type {
   BrokerPort,
   BrokerSnapshot,
+  CloudFileInspectInput,
   ExecuteRequest,
   JobView,
 } from "../src/contracts";
@@ -21,6 +22,11 @@ type BrokerCall =
       method: "discover";
       clientId: string;
       requestId: string;
+    }
+  | {
+      method: "cloud-inspect";
+      clientId: string;
+      input: CloudFileInspectInput;
     }
   | { method: "get" | "cancel"; clientId: string; requestId: string }
   | { method: "control"; action: "pause" | "resume"; requestId: string };
@@ -67,6 +73,23 @@ class FakeBroker implements BrokerPort {
           version: 3,
         },
       ],
+    };
+  }
+
+  async inspectCloudFile(clientId: string, input: CloudFileInspectInput) {
+    this.calls.push({ method: "cloud-inspect", clientId, input });
+    return {
+      fileId: input.fileId,
+      projectId: input.projectId,
+      version: input.version ?? 2,
+      versionId: `version-${input.version ?? 2}`,
+      name: "Plate",
+      isComplete: true,
+      folderId: "folder-1",
+      versionSelection: input.version === undefined ? "observed" : "exact",
+      observedAt: "2026-12-07T22:00:00+00:00",
+      complete: true,
+      errors: [],
     };
   }
 
@@ -252,6 +275,7 @@ test("stdio exposes broker and local catalog tools and assigns one owner per tra
     ).map((tool) => field(tool, "name")),
     [
       "discover_open_documents",
+      "cloud_file_inspect",
       "fmcad_cad_capabilities_probe",
       "fmcad_cad_capabilities_inspect",
       "run_coordinator",
@@ -904,6 +928,20 @@ test("MCP exposes fixed read-only open-document discovery and rejects caller cod
         arguments: { requestId: "discover-mcp-1" },
       },
     },
+    {
+      jsonrpc: "2.0",
+      id: 6,
+      method: "tools/call",
+      params: {
+        name: "cloud_file_inspect",
+        arguments: {
+          requestId: "cloud-mcp-1",
+          fileId: "urn:adsk.wipprod:dm.lineage:file-1",
+          projectId: "project-1",
+          fields: ["latest"],
+        },
+      },
+    },
     ...[
       { requestId: "raw-code", code: "pass" },
       { requestId: "scope", scope: "document" },
@@ -913,6 +951,31 @@ test("MCP exposes fixed read-only open-document discovery and rejects caller cod
       id: 3 + index,
       method: "tools/call",
       params: { name: "discover_open_documents", arguments: arguments_ },
+    })),
+    ...[
+      {
+        requestId: "cloud-code",
+        fileId: "file-1",
+        projectId: "project-1",
+        code: "pass",
+      },
+      {
+        requestId: "cloud-duplicate-field",
+        fileId: "file-1",
+        projectId: "project-1",
+        fields: ["latest", "latest"],
+      },
+      {
+        requestId: "cloud-document-target",
+        fileId: "file-1",
+        projectId: "project-1",
+        document: { name: "target", creationId: "id" },
+      },
+    ].map((arguments_, index) => ({
+      jsonrpc: "2.0",
+      id: 7 + index,
+      method: "tools/call",
+      params: { name: "cloud_file_inspect", arguments: arguments_ },
     })),
   ];
   transport.input.end(
@@ -947,13 +1010,40 @@ test("MCP exposes fixed read-only open-document discovery and rejects caller cod
       },
     ],
   });
-  assert.equal(broker.calls.length, 1);
+  const cloudInspectionTool = listedTools.find(
+    (tool) => tool.name === "cloud_file_inspect"
+  );
+  assert.ok(cloudInspectionTool);
+  assert.equal(cloudInspectionTool.inputSchema["additionalProperties"], false);
+  assert.deepEqual(
+    field(
+      replies.find((reply) => reply["id"] === 6),
+      "result",
+      "structuredContent"
+    ),
+    {
+      fileId: "urn:adsk.wipprod:dm.lineage:file-1",
+      projectId: "project-1",
+      version: 2,
+      versionId: "version-2",
+      name: "Plate",
+      isComplete: true,
+      folderId: "folder-1",
+      versionSelection: "observed",
+      observedAt: "2026-12-07T22:00:00+00:00",
+      complete: true,
+      errors: [],
+    }
+  );
+  assert.equal(broker.calls.length, 2);
   const discoveryCall = broker.calls[0];
   assert.ok(discoveryCall && discoveryCall.method === "discover");
   assert.equal(discoveryCall.requestId, "discover-mcp-1");
   assert.match(discoveryCall.clientId, /^[0-9a-f-]{36}$/i);
   assert.deepEqual(
-    replies.slice(2).map((reply) => field(reply, "error", "code")),
-    [-32602, -32602, -32602]
+    replies
+      .filter((reply) => [3, 4, 5, 7, 8, 9].includes(Number(reply["id"])))
+      .map((reply) => field(reply, "error", "code")),
+    [-32602, -32602, -32602, -32602, -32602, -32602]
   );
 });
