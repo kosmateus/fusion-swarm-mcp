@@ -1195,7 +1195,7 @@ const componentReferenceQuerySource = (
       );
   }
   lines.push(
-    "    candidates = _reference_query_candidates_for_plan(ctx, data)"
+    `    candidates = _reference_query_candidates_for_plan(${selection.scopeSymbol === "_component_scope_root" ? "ctx" : "ctx, data"})`
   );
   if (selection.directNameMatch) {
     lines.push(
@@ -1373,7 +1373,7 @@ export const cadReferenceQueryCandidateResolverSource = (
   plan: CadReferenceQueryPlan
 ): string => {
   const lines = [
-    `def _reference_query_candidates_for_plan(${plan.componentSelection ? 'ctx: "_CadComponentSelectionContext"' : "ctx: object"}${plan.scopeSymbol === "_reference_query_scope_root" ? "" : ', data: "JsonObject"'}) -> "list[adsk.core.Base]":`,
+    `def _reference_query_candidates_for_plan(${plan.componentSelection ? 'ctx: "_CadComponentSelectionContext"' : "ctx: object"}${["_reference_query_scope_root", "_component_scope_root"].includes(plan.scopeSymbol) ? "" : ', data: "JsonObject"'}) -> "list[adsk.core.Base]":`,
   ];
   if (plan.componentSelection) {
     const selection = plan.componentSelection;

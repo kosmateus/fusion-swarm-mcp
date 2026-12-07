@@ -77,6 +77,16 @@ test("query-only component emission omits the wrapper but preserves scope resolu
       prepared.request.code.includes("def _entity_resolve_reference_impl"),
       scoped
     );
+    if (!scoped) {
+      assert.match(
+        prepared.request.code,
+        /def _reference_query_candidates_for_plan\(ctx: "_CadComponentSelectionContext"\)/
+      );
+      assert.doesNotMatch(
+        prepared.request.code,
+        /_reference_query_candidates_for_plan\(ctx, data\)/
+      );
+    }
     await admission.check(admission.prepare(prepared.request.code));
   }
 });

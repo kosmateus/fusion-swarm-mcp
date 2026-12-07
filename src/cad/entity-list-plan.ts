@@ -916,7 +916,7 @@ const componentReferenceQuerySource = (
     );
   lines.push(
     "    _component_query_identity(ctx)",
-    `    candidates = _reference_query_candidates_for_plan${suffix}(ctx, data)`
+    `    candidates = _reference_query_candidates_for_plan${suffix}(${selection.scopeSymbol === "_component_scope_root" ? "ctx" : "ctx, data"})`
   );
   if (selection.directNameMatch) {
     lines.push(
