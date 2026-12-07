@@ -359,6 +359,7 @@ const pythonBasicReferenceResolver = (
   snapshot: CadAliasSnapshot,
   needsScope: boolean,
   needsInputNormalizer: boolean,
+  rootFinalKindOnly: boolean,
   nameCandidatePlansByName: Readonly<
     Record<string, CadBasicReferenceNameCandidatePlan>
   >
@@ -536,7 +537,9 @@ const pythonBasicReferenceResolver = (
     : "";
   const finalKind = branches.includes("final-kind")
     ? [
-        "    if kind and _cad_kind(entity) != kind:",
+        rootFinalKindOnly
+          ? "    if _cad_kind(entity) != kind:"
+          : "    if kind and _cad_kind(entity) != kind:",
         "        raise ValueError('Expected %s, got %s' % (kind, _cad_kind(entity)))",
       ].join("\n")
     : "";
@@ -546,7 +549,9 @@ const pythonBasicReferenceResolver = (
       ? [
           needsScope
             ? "    data, kind, component, occurrence = _cad_basic_reference_input(ctx, ref, required_kind)"
-            : "    data, kind = _cad_basic_reference_data(ref, required_kind)",
+            : rootFinalKindOnly
+              ? "    _, kind = _cad_basic_reference_data(ref, required_kind)"
+              : "    data, kind = _cad_basic_reference_data(ref, required_kind)",
         ]
       : []),
     ...(needsMatchesType ? ["    matches: list[CadEntity]"] : []),
@@ -600,8 +605,17 @@ export const cadObservedBasicReferenceSourcePlan = (
     hasExplicitScope ||
     branches.some(
       (branch) =>
-        branch !== "root" && branch !== "invalid" && branch !== "kind-conflict"
+        branch !== "root" &&
+        branch !== "invalid" &&
+        branch !== "kind-conflict" &&
+        branch !== "final-kind"
     );
+  const rootFinalKindOnly =
+    graph.references.length === 1 &&
+    !needsScope &&
+    branches.length === 2 &&
+    branches.includes("root") &&
+    branches.includes("final-kind");
   const rootOnly =
     expectedKind === undefined &&
     branches.length === 1 &&
@@ -679,6 +693,7 @@ export const cadObservedBasicReferenceSourcePlan = (
       snapshot,
       needsScope,
       needsInputNormalizer,
+      rootFinalKindOnly,
       nameCandidatePlan
     ),
   };
