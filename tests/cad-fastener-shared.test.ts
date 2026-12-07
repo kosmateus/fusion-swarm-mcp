@@ -5,6 +5,11 @@ import test from "node:test";
 import { createCadRuntime } from "../src/cad";
 import { cadEntityContextTypingSources } from "../src/cad/methods/shared/entity-context";
 import {
+  cadFastenerContractDefinitions,
+  cadFastenerContractSources,
+  cadFastenerContractTypingSources,
+} from "../src/cad/methods/shared/fastener-contract";
+import {
   cadFastenerStackDefinitions,
   cadFastenerStackLegacyDefinitions,
   cadFastenerStackLegacySources,
@@ -86,6 +91,43 @@ const prepare = (data: JsonValue, legacy = false) => {
     data,
     document,
     requestId: "fastener-stack-shared-offline",
+  });
+};
+
+const prepareBareContract = () => {
+  const method: CadMethodModule = {
+    operation: "test.fastener.contract",
+    roots: ["_fastener_contract"],
+    conditions: {},
+    definitions: cadFastenerContractDefinitions,
+    sources: cadFastenerContractSources,
+    typeCheckSources: [
+      ...cadFastenerContractTypingSources,
+      ...cadEntityContextTypingSources,
+    ],
+    buildWrapper: () =>
+      [
+        "class _FastenerContractDocument:",
+        "    name = 'Fastener contract fixture'",
+        "    creationId = 'fastener-contract-creation'",
+        "",
+        "class _FastenerContractContext:",
+        "    def __init__(self):",
+        "        self.doc = _FastenerContractDocument()",
+        "        self.root = object()",
+        "    def ref(self, entity):",
+        "        raise RuntimeError('root reference failed')",
+        "",
+        "ctx = _FastenerContractContext()",
+        "result = _fastener_contract(ctx, 'fastener.stack', {'value': 1})",
+        "",
+      ].join("\n"),
+  };
+  return createCadRuntime({ sourceRoot, methods: [method] }).prepare({
+    operation: method.operation,
+    data: {},
+    document,
+    requestId: "fastener-contract-shared-offline",
   });
 };
 
@@ -322,4 +364,39 @@ test("shared fastener stack reports engagement failure and preserves ignored nut
     diameter: { value: 5, units: "mm" },
   });
   assert.deepEqual(result.lengthInputs, ["8 mm", "4 mm", "4 mm", "5 mm"]);
+});
+
+test("fastener contract preserves warnings and fails closed on root refs", () => {
+  const prepared = prepareBareContract();
+  const contractSource =
+    prepared.request.code.match(
+      /def _fastener_contract\([\s\S]*?(?=\n(?:def|class) |$)/
+    )?.[0] ?? "";
+
+  assert.deepEqual(pythonFunctions(prepared.request.code), [
+    "_fastener_contract",
+  ]);
+  assert.match(contractSource, /component = ctx\.ref\(ctx\.root\)/);
+  assert.match(contractSource, /'warnings': list\(warnings or \[\]\)/);
+  assert.match(contractSource, /'affected': \[\]/);
+  assert.doesNotMatch(contractSource, /try:|except |result_values|\.pop\(/);
+
+  const result = spawnSync(
+    process.env["FMCAD_PYTHON"] ?? process.env["PYTHON"] ?? "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      "import json,sys; request=json.load(sys.stdin); exec(compile(request['code'], '<fastener-contract-test>', 'exec'), {'__name__':'__main__'})",
+    ],
+    {
+      input: JSON.stringify({ code: prepared.request.code }),
+      encoding: "utf8",
+      timeout: 15_000,
+    }
+  );
+  assert.equal(result.error, undefined, result.error?.message);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /RuntimeError: root reference failed/);
 });
