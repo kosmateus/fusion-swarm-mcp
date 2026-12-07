@@ -252,13 +252,12 @@ test("keeps kind and input validation for root-like references that require it",
   assert.ok(!finalKind.roots.includes("_cad_basic_reference_input"));
   assert.match(
     finalKind.resolverSource,
-    /data, kind = _cad_basic_reference_data\(ref, required_kind\)/
+    /_, kind = _cad_basic_reference_data\(ref, required_kind\)/
   );
   assert.ok(
     finalKind.resolverSource.indexOf(
       "_cad_basic_reference_data(ref, required_kind)"
-    ) <
-      finalKind.resolverSource.indexOf("if kind and _cad_kind(entity) != kind")
+    ) < finalKind.resolverSource.indexOf("if _cad_kind(entity) != kind")
   );
 
   const explicitExpectedKind = observedSourcePlan(
@@ -272,6 +271,19 @@ test("keeps kind and input validation for root-like references that require it",
     explicitExpectedKind.resolverSource,
     /data, kind = _cad_basic_reference_data\(ref, required_kind\)/
   );
+});
+
+test("typed root final-kind keeps validation without unused data or optional-kind guard", () => {
+  const plan = observedSourcePlan({ kind: "plane", name: "root" }, {});
+  assert.deepEqual(plan.branches, ["root", "final-kind"]);
+  assert.ok(plan.roots.includes("_cad_basic_reference_data"));
+  assert.ok(!plan.roots.includes("_cad_basic_reference_input"));
+  assert.match(
+    plan.resolverSource,
+    /_, kind = _cad_basic_reference_data\(ref, required_kind\)/
+  );
+  assert.match(plan.resolverSource, /if _cad_kind\(entity\) != kind:/);
+  assert.doesNotMatch(plan.resolverSource, /\bdata\b(?!\(ref)|if kind and/);
 });
 
 test("a root reached through an observed alias retains alias normalization", () => {
