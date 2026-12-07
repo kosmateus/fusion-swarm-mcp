@@ -368,9 +368,16 @@ test(
     assert.doesNotMatch(code, /self\.(?:component|occurrence)/);
     assert.match(
       functionSource(code, "_cad_basic_reference_resolver"),
-      /data, kind = _cad_basic_reference_data\(ref, required_kind\)/
+      /_, kind = _cad_basic_reference_data\(ref, required_kind\)/
     );
-    assert.match(code, /if kind and _cad_kind\(entity\) != kind/);
+    assert.doesNotMatch(
+      functionSource(code, "_cad_basic_reference_resolver"),
+      /^\s*data,\s*kind = _cad_basic_reference_data\(ref, required_kind\)/m
+    );
+    assert.match(code, /if _cad_kind\(entity\) != kind/);
+    assert.doesNotMatch(code, /if kind and _cad_kind\(entity\) != kind/);
+    assert.match(code, /required_kind and reference_kind/);
+    assert.match(code, /ctx\.assert_identity\(\)/);
 
     const native = preparePinnedPython(
       code,
@@ -380,6 +387,19 @@ test(
       prepared.request.documentBinding,
       [],
       prepared.typeCheckPrelude
+    );
+    assert.match(
+      native.code,
+      /_, kind = _cad_basic_reference_data\(ref, required_kind\)/
+    );
+    assert.doesNotMatch(
+      native.code,
+      /^\s*data,\s*kind = _cad_basic_reference_data\(ref, required_kind\)/m
+    );
+    assert.match(native.code, /if _cad_kind\(entity\) != kind:/);
+    assert.doesNotMatch(
+      native.code,
+      /if kind and _cad_kind\(entity\) != kind:/
     );
     const admission = createPythonAdmission({
       typingRoot: resolve("runtime/python/typing"),

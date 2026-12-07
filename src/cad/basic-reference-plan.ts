@@ -440,6 +440,7 @@ const pythonBasicReferenceResolver = (
   branches: readonly CadBasicReferenceBranch[],
   snapshot: CadAliasSnapshot,
   needsReferenceData: boolean,
+  rootFinalKindOnly: boolean,
   nameCandidatePlansByName: Readonly<
     Record<string, CadBasicReferenceNameCandidatePlan>
   >,
@@ -698,14 +699,20 @@ const pythonBasicReferenceResolver = (
     : "";
   const finalKind = branches.includes("final-kind")
     ? [
-        "    if kind and _cad_kind(entity) != kind:",
+        rootFinalKindOnly
+          ? "    if _cad_kind(entity) != kind:"
+          : "    if kind and _cad_kind(entity) != kind:",
         "        raise ValueError('Expected %s, got %s' % (kind, _cad_kind(entity)))",
       ].join("\n")
     : "";
   return [
     "def _cad_basic_reference_resolver(ctx: 'CadContext', ref: object, required_kind: str | None) -> 'CadEntity':",
     ...(needsReferenceData
-      ? ["    data, kind = _cad_basic_reference_data(ref, required_kind)"]
+      ? [
+          rootFinalKindOnly
+            ? "    _, kind = _cad_basic_reference_data(ref, required_kind)"
+            : "    data, kind = _cad_basic_reference_data(ref, required_kind)",
+        ]
       : []),
     ...(needsMatchesType ? ["    matches: list[CadEntity]"] : []),
     ...(needsDispatch &&
@@ -771,6 +778,12 @@ export const cadObservedBasicReferenceSourcePlan = (
         branch !== "final-kind" &&
         branch !== "token"
     );
+  const rootFinalKindOnly =
+    graph.references.length === 1 &&
+    !needsScope &&
+    branches.length === 2 &&
+    branches.includes("root") &&
+    branches.includes("final-kind");
   const rootOnly =
     expectedKind === undefined &&
     branches.length === 1 &&
@@ -914,6 +927,7 @@ export const cadObservedBasicReferenceSourcePlan = (
       branches,
       snapshot,
       needsReferenceData,
+      rootFinalKindOnly,
       nameCandidatePlan,
       tokenVariants,
       hasExplicitScope

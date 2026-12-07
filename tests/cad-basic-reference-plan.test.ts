@@ -253,13 +253,56 @@ test("keeps kind and input validation for root-like references that require it",
   assert.ok(!finalKind.roots.includes("_cad_basic_reference_scope"));
   assert.match(
     finalKind.resolverSource,
-    /data, kind = _cad_basic_reference_data\(ref, required_kind\)/
+    /_, kind = _cad_basic_reference_data\(ref, required_kind\)/
+  );
+  assert.doesNotMatch(
+    finalKind.resolverSource,
+    /\bdata,\s*kind = _cad_basic_reference_data\(ref, required_kind\)/
+  );
+  assert.match(finalKind.resolverSource, /if _cad_kind\(entity\) != kind:/);
+  assert.doesNotMatch(
+    finalKind.resolverSource,
+    /if kind and _cad_kind\(entity\) != kind:/
   );
   assert.ok(
     finalKind.resolverSource.indexOf(
       "_cad_basic_reference_data(ref, required_kind)"
-    ) <
-      finalKind.resolverSource.indexOf("if kind and _cad_kind(entity) != kind")
+    ) < finalKind.resolverSource.indexOf("if _cad_kind(entity) != kind")
+  );
+
+  const scopedFinalKind = observedSourcePlan(
+    { kind: "plane", name: "root", component: "assembly" },
+    { assembly: null }
+  );
+  assert.ok(scopedFinalKind.branches.includes("root"));
+  assert.ok(scopedFinalKind.branches.includes("final-kind"));
+  assert.ok(scopedFinalKind.roots.includes("_cad_basic_reference_scope"));
+  assert.ok(scopedFinalKind.roots.includes("_cad_basic_reference_data"));
+  assert.match(
+    scopedFinalKind.resolverSource,
+    /data, kind = _cad_basic_reference_data\(ref, required_kind\)/
+  );
+  assert.match(
+    scopedFinalKind.resolverSource,
+    /_cad_basic_reference_scope\(ctx, data\)/
+  );
+  assert.match(
+    scopedFinalKind.resolverSource,
+    /if kind and _cad_kind\(entity\) != kind:/
+  );
+
+  const mixedRootArray = observedSourcePlan(
+    [{ kind: "plane", name: "root" }, { name: "root" }],
+    {}
+  );
+  assert.deepEqual(mixedRootArray.branches, ["root", "final-kind"]);
+  assert.match(
+    mixedRootArray.resolverSource,
+    /data, kind = _cad_basic_reference_data\(ref, required_kind\)/
+  );
+  assert.match(
+    mixedRootArray.resolverSource,
+    /if kind and _cad_kind\(entity\) != kind:/
   );
 
   const explicitExpectedKind = observedSourcePlan(
@@ -297,6 +340,29 @@ test("a root reached through an observed alias retains alias normalization", () 
   assert.equal(
     plan.aliasSnapshotExpression,
     `{"rootAlias": ${JSON.stringify(JSON.stringify({ kind: "component", name: "root" }))}}`
+  );
+});
+
+test("a typed root reached through an observed alias keeps dynamic kind validation", () => {
+  const plan = observedSourcePlan("typedRootAlias", {
+    typedRootAlias: JSON.stringify({ kind: "plane", name: "root" }),
+  });
+
+  assert.deepEqual(plan.branches, [
+    "name:typedRootAlias",
+    "root",
+    "final-kind",
+  ]);
+  assert.ok(plan.roots.includes("_cad_basic_reference_scope"));
+  assert.ok(plan.roots.includes("_cad_basic_reference_data"));
+  assert.match(
+    plan.resolverSource,
+    /data, kind = _cad_basic_reference_data\(ref, required_kind\)/
+  );
+  assert.match(plan.resolverSource, /if kind and _cad_kind\(entity\) != kind:/);
+  assert.doesNotMatch(
+    plan.resolverSource,
+    /_, kind = _cad_basic_reference_data\(ref, required_kind\)/
   );
 });
 
