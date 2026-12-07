@@ -1031,6 +1031,77 @@ test("the entity.list factory resolves minimal basic, query, and combined scopes
   }
 });
 
+test("entity.list omits the unused kind validator for component scopes and keeps it for other query kinds", async () => {
+  const runtime = createCadRuntime({
+    sourceRoot: process.cwd(),
+    detachTypeCheckSources: true,
+    methods: [cadEntityListProfileMethodForSnapshot({})],
+  });
+  const cases = [
+    {
+      name: "name-only component query scope",
+      data: {
+        kind: "body",
+        component: {
+          query: {
+            kind: "component",
+            filters: { name: "Qualification Component" },
+          },
+        },
+      },
+      kindValidator: false,
+    },
+    {
+      name: "occurrence query scope",
+      data: {
+        kind: "body",
+        occurrence: {
+          query: { kind: "occurrence", filters: { name: "Part:1" } },
+        },
+      },
+      kindValidator: true,
+    },
+  ] as const;
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve("runtime/python/typing"),
+  });
+
+  for (const { name, data, kindValidator } of cases) {
+    const prepared = runtime.prepare({
+      operation: "entity.list",
+      data,
+      document,
+    });
+    const code = prepared.request.code;
+    assert.equal(
+      code.includes("def _reference_query_validate_kind("),
+      kindValidator,
+      `${name} validator definition`
+    );
+    assert.equal(
+      code.includes("_reference_query_validate_kind(data.get("),
+      kindValidator,
+      `${name} validator call`
+    );
+
+    const native = preparePinnedPython(
+      code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding,
+      [],
+      prepared.typeCheckPrelude
+    );
+    assert.equal(native.sourceHash, prepared.sourceHash, name);
+    const checked = await admission.check(
+      admission.prepare(native.admissionCode)
+    );
+    assert.equal(checked.report.status, "passed", name);
+    assert.deepEqual(checked.report.diagnostics, [], name);
+  }
+});
+
 test("the entity.list factory prepares minimal Caller and Native payloads for every kind", async () => {
   const runtime = createCadRuntime({
     sourceRoot: process.cwd(),

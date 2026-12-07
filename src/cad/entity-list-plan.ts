@@ -474,7 +474,14 @@ export const cadEntityListScopeSourcePlan = (
   const roots = [
     ...(basic?.roots ?? []),
     ...scopeReferenceRoots,
-    ...queries.flatMap(({ roots: queryRoots }) => queryRoots),
+    // The entity.list component-query emitter does not call this validator.
+    ...queries.flatMap(({ roots: queryRoots, componentSelection }) =>
+      componentSelection
+        ? queryRoots.filter(
+            (symbol) => symbol !== "_reference_query_validate_kind"
+          )
+        : queryRoots
+    ),
     ...(queries.length > 0 ? ["_entity_resolve_reference_impl"] : []),
     ...queries.flatMap(
       ({ componentSelection }) => componentSelection?.roots ?? []
