@@ -474,7 +474,32 @@ export const cadEntityListScopeSourcePlan = (
   const roots = [
     ...(basic?.roots ?? []),
     ...scopeReferenceRoots,
-    ...queries.flatMap(({ roots: queryRoots }) => queryRoots),
+    ...queries.flatMap(({ roots: queryRoots, componentSelection }) =>
+      componentSelection
+        ? [
+            ...queryRoots.filter(
+              (symbol) =>
+                ![
+                  "_component_query_fields",
+                  "_ENTITY_QUERY_FIELDS",
+                  "_component_filter_fields",
+                  "_component_filter_values",
+                  "_component_matches",
+                  "_reference_query_validate_kind",
+                  ...componentSelection.filterSteps.flatMap((step) => [
+                    step.geometrySymbol,
+                    ...(step.nested ?? []).map(
+                      (nested) => nested.geometrySymbol
+                    ),
+                  ]),
+                ].includes(symbol)
+            ),
+            "_entity_input_keys",
+            "_entity_json_object",
+            "_cad_cast",
+          ]
+        : queryRoots
+    ),
     ...(queries.length > 0 ? ["_entity_resolve_reference_impl"] : []),
     ...queries.flatMap(
       ({ componentSelection }) => componentSelection?.roots ?? []
