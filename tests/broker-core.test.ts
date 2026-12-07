@@ -897,6 +897,22 @@ test("cancel only settles work that has not crossed dispatch", async (t) => {
   );
 });
 
+test("cancel leaves a succeeded job and its result unchanged", async (t) => {
+  const broker = await fileBackedBroker(directory(t), fakeExecutor());
+  await broker.submit("client", request("cancel-succeeded"));
+  const succeeded = await waitState(
+    broker,
+    "client",
+    "cancel-succeeded",
+    "succeeded"
+  );
+
+  const afterCancel = await broker.cancel("client", "cancel-succeeded");
+
+  assert.equal(afterCancel.state, "succeeded");
+  assert.deepEqual(afterCancel.result, succeeded.result);
+});
+
 test("startPaused gates fresh preparing and queued jobs until explicit resume", async (t) => {
   const dir = directory(t);
   const snapshotStore = createSnapshotStore(dir);

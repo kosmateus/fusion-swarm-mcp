@@ -23,8 +23,9 @@ a skip. `node --experimental-strip-types scripts/sdk/cli.mjs --verify
 <cache-directory>` checks a previously generated cache without network access.
 
 The versioned overlay records separate upstream source and correction hashes.
-Its joint contracts are supported by the pinned Autodesk definitions and the
-linked API documentation; the materializer does not run or probe Fusion.
+Its joint, document-type, and design-type contracts are supported by the pinned
+Autodesk definitions and the linked API documentation; the materializer does
+not run or probe Fusion.
 
 The pinned Autodesk repository includes upstream licensing terms whose
 redistribution rights are unresolved. Retain the generated `LICENSE.upstream`,

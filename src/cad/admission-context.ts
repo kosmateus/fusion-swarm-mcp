@@ -25,7 +25,11 @@ const conflict = (): never => {
 
 /** Raw Python submit cannot impersonate a host-compiled CAD intent. */
 export const assertRawCadAdmissionRequest = (request: ExecuteRequest): void => {
-  if (isHostOperationRequestId(request.requestId)) conflict();
+  if (
+    isHostOperationRequestId(request.requestId) ||
+    request.requestId.startsWith("cad-observed:")
+  )
+    conflict();
 };
 
 export interface CadAdmissionContext {

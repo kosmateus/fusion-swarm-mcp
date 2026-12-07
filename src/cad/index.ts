@@ -21,6 +21,14 @@ export type {
 } from "./observed-advance";
 export { createCadObservedAliasPlanner } from "./observed-alias-planner";
 export type { CadObservedAliasPreparation } from "./observed-alias-planner";
+export {
+  reduceCadObservedAliasPrefix,
+  reduceCadObservedAliasBatchPrefix,
+} from "./observed-alias-prefix";
+export type {
+  CadObservedAliasPrefix,
+  CadObservedAliasReference,
+} from "./observed-alias-prefix";
 export type {
   CadExecution,
   CadMethodBuildInput,

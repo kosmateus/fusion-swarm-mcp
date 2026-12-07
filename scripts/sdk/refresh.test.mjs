@@ -61,10 +61,52 @@ const fixtureFusion = () => {
     '        """',
     "        pass",
     "",
+    "class DesignTypes():",
+    '    """',
+    "    Fusion design types",
+    '    """',
+    "    def __init__(self):",
+    "        pass",
+    "    DirectDesignType = 0",
+    "    ParametricDesignType = 1",
+    "",
+    "class Design:",
+    "    @property",
+    "    def designType(self) -> DesignTypes:",
+    '        """',
+    "        Gets and sets the current design type (DirectDesignType or ParametricDesignType)",
+    '        """',
+    "        return DesignTypes()",
+    "    @designType.setter",
+    "    def designType(self, value: DesignTypes):",
+    '        """',
+    "        Gets and sets the current design type (DirectDesignType or ParametricDesignType)",
+    '        """',
+    "        pass",
+    "",
   ].join("\n");
 };
 
 const fixtureCore = [
+  "from __future__ import annotations",
+  "from collections.abc import Iterator",
+  "",
+  "class DocumentTypes():",
+  '    """',
+  "    The types of documents that can be created.",
+  '    """',
+  "    def __init__(self):",
+  "        pass",
+  "    FusionDesignDocumentType = 0",
+  "",
+  "class Documents:",
+  "    def add(self, documentType: DocumentTypes, visible: bool = True, options: NamedValues = None) -> Document:",
+  '        """',
+  "        Creates and opens a new document of the specified type.",
+  "        documentType : A value from the DocumentTypes enum that specifies the type of document to create.",
+  '        """',
+  "        return Document()",
+  "",
   "class Point3D(Base):",
   "    @staticmethod",
   "    def create(x: float = 0.0, y: float = 0.0, z: float = 0.0) -> Point3D:",
@@ -182,7 +224,7 @@ test("SDK overlay materialization is deterministic, pinned, and tamper-evident",
   const secondRoot = path.join(base, "second");
   const second = await refresh(secondRoot, pinnedLock, source);
   assert.deepEqual(first, second);
-  assert.equal(overlay, "point3d-joint-contracts-v2");
+  assert.equal(overlay, "point3d-joint-document-design-contracts-v3");
   assert.equal(
     (await verifyCache(firstRoot)).manifest.correctionHash,
     first.correctionHash
@@ -196,9 +238,20 @@ test("SDK overlay materialization is deterministic, pinned, and tamper-evident",
         }
       : undefined
   );
+  assert.deepEqual(
+    (await verifyCache(firstRoot)).manifest.overlayEvidence.upstreamCore,
+    {
+      path: `${prefix}core.py`,
+      ...first.source[`${prefix}core.py`],
+    }
+  );
   assert.notEqual(
     first.correctionHash,
     first.overlayEvidence.upstreamFusion.sha256
+  );
+  assert.notEqual(
+    first.correctionHash,
+    first.overlayEvidence.upstreamCore.sha256
   );
   assert.equal(
     fs
@@ -215,6 +268,29 @@ test("SDK overlay materialization is deterministic, pinned, and tamper-evident",
     path.join(firstRoot, "snapshots", snapshot, "adsk", "fusion.py"),
     "utf8"
   );
+  const manifest = (await verifyCache(firstRoot)).manifest;
+  const core = fs.readFileSync(
+    path.join(firstRoot, "snapshots", snapshot, "adsk", "core.py"),
+    "utf8"
+  );
+  assert.deepEqual(
+    manifest.overlayEvidence.claims.find(
+      ({ id }) => id === "document-types-literals"
+    ).documentation,
+    [
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_DocumentTypes.htm",
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_Documents_add.htm",
+    ]
+  );
+  assert.deepEqual(
+    manifest.overlayEvidence.claims.find(
+      ({ id }) => id === "design-types-literals"
+    ).documentation,
+    [
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_DesignTypes.htm",
+      "https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_Design_designType.htm",
+    ]
+  );
   assert.match(fusion, /JointDirection = Literal\[0, 1, 2, 3\]/);
   assert.match(fusion, /XAxisJointDirection: Literal\[0\] = 0/);
   assert.match(fusion, /YAxisJointDirection: Literal\[1\] = 1/);
@@ -223,6 +299,17 @@ test("SDK overlay materialization is deterministic, pinned, and tamper-evident",
   assert.match(
     fusion,
     /geometry: JointGeometry \| None\) -> AsBuiltJointInput/
+  );
+  assert.match(fusion, /DesignType = Literal\[0, 1\]/);
+  assert.match(fusion, /DirectDesignType: Literal\[0\] = 0/);
+  assert.match(fusion, /ParametricDesignType: Literal\[1\] = 1/);
+  assert.match(fusion, /def designType\(self\) -> DesignType:/);
+  assert.match(fusion, /def designType\(self, value: DesignType\):/);
+  assert.match(core, /DocumentType = Literal\[0\]/);
+  assert.match(core, /FusionDesignDocumentType: Literal\[0\] = 0/);
+  assert.match(
+    core,
+    /def add\(self, documentType: DocumentType, visible: bool = True, options: NamedValues = None\) -> Document:/
   );
 
   const pointerBeforeFence = fs.readFileSync(
@@ -263,6 +350,16 @@ test("SDK overlay materialization is deterministic, pinned, and tamper-evident",
   });
   await assert.rejects(
     verifyCache(provenanceRoot),
+    /Cache policy\/generator\/provenance mismatch/
+  );
+
+  const coreProvenanceRoot = path.join(base, "core-provenance");
+  await refresh(coreProvenanceRoot, pinnedLock, source);
+  relocateManifest(coreProvenanceRoot, (manifest) => {
+    manifest.overlayEvidence.upstreamCore.sha256 = "0".repeat(64);
+  });
+  await assert.rejects(
+    verifyCache(coreProvenanceRoot),
     /Cache policy\/generator\/provenance mismatch/
   );
 

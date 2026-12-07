@@ -369,6 +369,80 @@ test("formed and flat walks match the canonical mixed-recipe geometry", async ()
   await checkAdmission(prepared.request.code);
 });
 
+test("formed walk follows the signed analytic arc for positive and negative bends", () => {
+  const roots = [
+    "_sheet_recipe_length",
+    "_sheet_recipe_angle",
+    "_sheet_recipe_parse_segments",
+    "_sheet_recipe_neutral_radii",
+    "_sheet_recipe_developed_lengths",
+    "_sheet_recipe_formed_walk",
+    "_sheet_recipe_flat_walk",
+  ];
+  const startX = 3;
+  const radius = 2.5;
+
+  for (const degrees of [-135, -90, -30, 30, 90, 135]) {
+    const angle = (degrees * Math.PI) / 180;
+    const turn = Math.sign(angle);
+    const center = [startX, 0, -turn * radius];
+    const startRadial = [0, 0, turn * radius];
+    const expectedEndpoint = [
+      center[0]! + startRadial[2]! * Math.sin(angle),
+      0,
+      center[2]! + startRadial[2]! * Math.cos(angle),
+    ];
+    const expectedTangent = [Math.cos(angle), 0, -Math.sin(angle)];
+    const expectedEndRadial = [
+      expectedEndpoint[0]! - center[0]!,
+      0,
+      expectedEndpoint[2]! - center[2]!,
+    ];
+    assert.ok(
+      Math.abs(
+        Math.hypot(expectedEndRadial[0]!, expectedEndRadial[2]!) - radius
+      ) < 1e-12
+    );
+    assert.ok(
+      Math.abs(
+        expectedEndRadial[0]! * expectedTangent[0]! +
+          expectedEndRadial[2]! * expectedTangent[2]!
+      ) < 1e-12
+    );
+
+    const prepared = prepare(
+      makeMethod(
+        roots,
+        {
+          thickness: "1 cm",
+          segments: [
+            { type: "flat", length: `${startX} cm` },
+            {
+              type: "bend",
+              radius: "2 cm",
+              angle: `${degrees} deg`,
+              axis: "y",
+              K: 0.5,
+            },
+          ],
+        },
+        null
+      )
+    );
+    const result = runPython(prepared.request.code);
+    assert.deepEqual(
+      result["formedCenterline"],
+      [[0, 0, 0], [startX, 0, 0], expectedEndpoint],
+      `${degrees}° endpoint`
+    );
+    assert.deepEqual(
+      (result["formedMapping"] as Record<string, unknown>[])[1]?.["tangent"],
+      expectedTangent,
+      `${degrees}° tangent`
+    );
+  }
+});
+
 test("recipe parsing keeps historical validation order and exact recipe errors", () => {
   const parse = (segments: JsonValue) => {
     const data = { thickness: "1 cm", segments } satisfies JsonValue;
