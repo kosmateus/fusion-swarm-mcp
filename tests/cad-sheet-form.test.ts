@@ -810,6 +810,12 @@ test("sheet.form statically selects each mixed K-factor and explicit-allowance b
   );
   assert.doesNotMatch(
     caller,
+    /inward_1 = _sheet_recipe_vscale\(inward_1, -1\.0\)/
+  );
+  assert.match(caller, /inward_2 = _sheet_recipe_vscale\(inward_2, -1\.0\)/);
+  assert.doesNotMatch(caller, /if angle_2 < 0:/);
+  assert.doesNotMatch(
+    caller,
     /def _sheet_recipe_(?:bend_table|developed_lengths|flat_walk|formed_walk|neutral_radii|parse_segments)\(/
   );
   assert.deepEqual(
@@ -831,6 +837,20 @@ test("sheet.form statically selects each mixed K-factor and explicit-allowance b
   );
   for (const [key, value] of Object.entries(expected.geometry))
     compareOracle(value, outcome.result?.[key], `$.${key}`);
+});
+
+test("sheet.form keeps a runtime sign guard for an unresolved bend angle", () => {
+  const prepared = prepare({
+    thickness: "1 mm",
+    segments: [
+      { type: "flat", length: "20 mm" },
+      { type: "bend", radius: "2 mm", angle: "SheetAngle", K: 0.5 },
+    ],
+  });
+  assert.match(
+    prepared.request.code,
+    /if angle_1 < 0:\n {4}inward_1 = _sheet_recipe_vscale\(inward_1, -1\.0\)/
+  );
 });
 
 test("sheet.form keeps historical validation errors and blocks native before recipe work", () => {

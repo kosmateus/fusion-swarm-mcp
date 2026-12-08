@@ -253,8 +253,8 @@
         "formedCenterline": [
           [0, 0, 0],
           [1, 0, 0],
-          [0.75, 0, -0.25],
-          [0.75, 0, 0.75]
+          [1.25, 0, 0.25],
+          [1.25, 0, 1.25]
         ],
         "flatCenterline": [
           [0, 0, 0],
@@ -288,7 +288,7 @@
           {
             "index": 1,
             "type": "bend",
-            "position": [0.75, 0, -0.25],
+            "position": [1.25, 0, 0.25],
             "tangent": [0, 0, 1],
             "neutralRadius": 0.25,
             "angle": -1.5707963267948966
@@ -296,7 +296,7 @@
           {
             "index": 2,
             "type": "flat",
-            "position": [0.75, 0, 0.75],
+            "position": [1.25, 0, 1.25],
             "tangent": [0, 0, 1]
           }
         ],
@@ -329,12 +329,12 @@
           {
             "segment": 1,
             "flatPosition": [1.392699081698724, 0, 0],
-            "formedPosition": [0.75, 0, -0.25]
+            "formedPosition": [1.25, 0, 0.25]
           },
           {
             "segment": 2,
             "flatPosition": [2.392699081698724, 0, 0],
-            "formedPosition": [0.75, 0, 0.75]
+            "formedPosition": [1.25, 0, 1.25]
           }
         ],
         "association": "external recipe; no native flat-pattern associativity",
