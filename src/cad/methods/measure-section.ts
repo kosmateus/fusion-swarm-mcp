@@ -421,6 +421,7 @@ const sectionSymbols = [
   "_measure_section_plane_only_proxy_name_candidates",
   "_measure_section_face_proxy_name_candidates",
   "_measure_section_proxy",
+  "_measure_section_root_query_proxy",
   "_measure_section_component_name_candidates",
   "_measure_section_occurrence_name_candidates",
   "_measure_section_kind",
@@ -474,6 +475,7 @@ const sectionDependencies: Readonly<
     "_measure_section_proxy",
   ],
   _measure_section_proxy: ["_measure_section_require_result"],
+  _measure_section_root_query_proxy: [],
   _measure_section_component_name_candidates: ["_cad_items"],
   _measure_section_occurrence_name_candidates: ["_cad_items"],
   _measure_section_kind: [],
@@ -778,6 +780,70 @@ const queryHasDynamicScope = (query: JsonValue): boolean => {
   );
 };
 
+const isRootScopedNameQuery = (
+  profile: ReferenceProfile,
+  queries: readonly JsonValue[],
+  role: "body" | "plane"
+): boolean => {
+  if (profile.kind !== "query" || queries.length !== 1) return false;
+  const query = queries.at(0);
+  if (query === undefined) return false;
+  if (!isRecord(query)) return false;
+  if (
+    (role === "body" &&
+      query["kind"] !== undefined &&
+      query["kind"] !== "body") ||
+    (role === "plane" &&
+      query["kind"] !== undefined &&
+      query["kind"] !== "face" &&
+      query["kind"] !== "plane")
+  )
+    return false;
+  if (
+    ["scope", "component", "occurrence", "instances", "frame"].some((key) =>
+      Object.hasOwn(query, key)
+    )
+  )
+    return false;
+  const filters = query["filters"];
+  return (
+    filters === undefined ||
+    (isRecord(filters) && Object.keys(filters).every((key) => key === "name"))
+  );
+};
+
+const usesRootQueryContext = (
+  bodyProfile: ReferenceProfile,
+  bodyQueries: readonly JsonValue[],
+  planeProfile: ReferenceProfile,
+  planeQueries: readonly JsonValue[],
+  composition: CadReferenceQueryComposition
+): boolean => {
+  const querySlots = [
+    { profile: bodyProfile, queries: bodyQueries, role: "body" as const },
+    { profile: planeProfile, queries: planeQueries, role: "plane" as const },
+  ].filter(({ queries }) => queries.length > 0);
+  if (
+    querySlots.length === 0 ||
+    !querySlots.every(({ profile, queries, role }) =>
+      isRootScopedNameQuery(profile, queries, role)
+    )
+  )
+    return false;
+  if (!composition.roots.includes("_reference_query_scope_root")) return false;
+  return !composition.roots.some(
+    (symbol) =>
+      symbol === "_reference_query_scope" ||
+      symbol === "_reference_query_scope_body" ||
+      symbol === "_reference_query_scope_feature" ||
+      symbol === "_reference_query_context_resolve" ||
+      symbol === "_reference_query_candidates_instances" ||
+      symbol === "_reference_query_target_candidates_single" ||
+      symbol === "_reference_query_target_candidates_instances" ||
+      symbol.startsWith("_component_")
+  );
+};
+
 const queryPlaneGeometryResolver = (query: JsonValue): string => {
   const kind = isRecord(query) ? query["kind"] : undefined;
   if (kind === "plane") return "_measure_section_construction_plane_geometry";
@@ -793,6 +859,7 @@ const buildInputModule = (
   plane: ResolvedReference | undefined,
   aliases: Readonly<Record<string, string | null>>,
   queryComposition: CadReferenceQueryComposition | undefined,
+  rootQueryContext: boolean,
   bodyQueryUsesOccurrence: boolean,
   queryRequiresDynamicContext: boolean,
   planeQueryKind: "face" | "plane" | undefined,
@@ -826,8 +893,10 @@ const buildInputModule = (
     ...(queryComposition
       ? [
           ...queryComposition.roots,
-          "_cad_entity_query_context",
-          ...(queryRequiresDynamicContext
+          ...(rootQueryContext
+            ? ["_measure_section_root_query_proxy"]
+            : ["_cad_entity_query_context"]),
+          ...(!rootQueryContext && queryRequiresDynamicContext
             ? [
                 "_measure_section_space",
                 "_measure_section_owner",
@@ -933,19 +1002,37 @@ const buildInputModule = (
               ]
             : []),
         ];
+  const resolveQueryReference = (
+    reference: JsonValue,
+    kind: string
+  ): string => {
+    const literal = `json.loads(${JSON.stringify(JSON.stringify(reference))})`;
+    return rootQueryContext
+      ? `_reference_query_resolve_composed(query_ctx, _cad_document_cast("JsonObject", ${literal}), ${JSON.stringify(kind)})`
+      : `query_ctx.resolve(_cad_document_cast("str | JsonObject", ${literal}), ${JSON.stringify(kind)})`;
+  };
   const queryResolverLines = queryComposition
     ? [
-        "query_ctx = _cad_entity_query_context(_cad_document_cast('adsk.core.Document', doc), design, _reference_query_resolve_composed)",
-        `query_ctx.basic_reference_aliases = json.loads(${JSON.stringify(JSON.stringify(aliases))})`,
-        'setattr(query_ctx, "_proxy", query_ctx.proxy)',
+        ...(rootQueryContext
+          ? [
+              "query_ctx = guard_ctx",
+              "setattr(query_ctx, 'component', root)",
+              "setattr(query_ctx, 'occurrence', None)",
+              "setattr(query_ctx, '_proxy', _measure_section_root_query_proxy)",
+            ]
+          : [
+              "query_ctx = _cad_entity_query_context(_cad_document_cast('adsk.core.Document', doc), design, _reference_query_resolve_composed)",
+              `query_ctx.basic_reference_aliases = json.loads(${JSON.stringify(JSON.stringify(aliases))})`,
+              'setattr(query_ctx, "_proxy", query_ctx.proxy)',
+            ]),
         ...(body === undefined
           ? [
-              `body = _cad_document_cast("adsk.fusion.BRepBody", query_ctx.resolve(_cad_document_cast("str | JsonObject", json.loads(${JSON.stringify(JSON.stringify(section.body))})), "body"))`,
+              `body = _cad_document_cast("adsk.fusion.BRepBody", ${resolveQueryReference(section.body, "body")})`,
             ]
           : []),
         ...(plane === undefined
           ? [
-              `plane = query_ctx.resolve(_cad_document_cast("str | JsonObject", json.loads(${JSON.stringify(JSON.stringify(section.plane))})), ${JSON.stringify(planeQueryKind ?? "face")})`,
+              `plane = ${resolveQueryReference(section.plane, planeQueryKind ?? "face")}`,
             ]
           : []),
       ]
@@ -1005,7 +1092,7 @@ const buildInputModule = (
   ];
   let queryDefinitions = [...(queryComposition?.definitions ?? [])];
   let querySources = [...(queryComposition?.sources ?? [])];
-  if (queryComposition) {
+  if (queryComposition && !rootQueryContext) {
     const projection = cadEntityContextMethodProjection([
       "_scope",
       "proxy",
@@ -1217,6 +1304,15 @@ export const createMeasureSectionObservedPlanner = (options: {
               prefix.snapshot
             )
           : undefined;
+      const rootQueryContext =
+        queryComposition !== undefined &&
+        usesRootQueryContext(
+          bodyProfile,
+          bodyQueries,
+          planeProfile,
+          planeQueries,
+          queryComposition
+        );
       const body = bodyQueries.length
         ? undefined
         : resolveReference(bodyProfile, "body", prefix.snapshot);
@@ -1230,6 +1326,7 @@ export const createMeasureSectionObservedPlanner = (options: {
         plane,
         prefix.snapshot,
         queryComposition,
+        rootQueryContext,
         bodyQuery !== undefined &&
           isRecord(bodyQuery) &&
           bodyQuery["kind"] === "body" &&

@@ -123,6 +123,15 @@ def _measure_section_proxy(
     )
 
 
+def _measure_section_root_query_proxy(
+    entity: "adsk.core.Base",
+    occurrence: "adsk.fusion.Occurrence | None",
+) -> "adsk.core.Base":
+    if occurrence is not None:
+        raise ValueError("Root-scoped query unexpectedly supplied an occurrence")
+    return entity
+
+
 def _measure_section_component_name_candidates(
     design: "adsk.fusion.Design", name: str
 ) -> "list[adsk.fusion.Component]":

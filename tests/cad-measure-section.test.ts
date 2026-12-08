@@ -274,6 +274,60 @@ const runPython = (
   return JSON.parse(result.stdout) as Record<string, unknown>;
 };
 
+const pythonAstSymbols = (code: string) => {
+  const result = spawnSync(
+    process.env["PYTHON"] ?? "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      [
+        "import ast, json, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        "functions = sorted(node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))",
+        "classes = sorted(node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef))",
+        "methods = {node.name: sorted(child.name for child in node.body if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))) for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}",
+        "print(json.dumps({'functions': functions, 'classes': classes, 'methods': methods}))",
+      ].join("\n"),
+    ],
+    { encoding: "utf8", input: code, timeout: 15_000, maxBuffer: 1024 * 1024 }
+  );
+  assert.equal(result.error, undefined, result.error?.message);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  return JSON.parse(result.stdout) as {
+    readonly functions: readonly string[];
+    readonly classes: readonly string[];
+    readonly methods: Readonly<Record<string, readonly string[]>>;
+  };
+};
+
+const assertNoBasicReferenceContext = (code: string, label: string): void => {
+  const symbols = pythonAstSymbols(code);
+  for (const symbol of [
+    "_cad_entity_query_context",
+    "_cad_resolve_basic_reference_full",
+    "_cad_basic_reference_input",
+    "_cad_basic_reference_token",
+    "_cad_basic_reference_profile",
+    "_cad_basic_reference_name",
+    "_cad_basic_reference_ref_full",
+  ]) {
+    assert.ok(
+      !symbols.functions.includes(symbol),
+      `${label} must not define ${symbol}`
+    );
+  }
+  assert.ok(
+    !symbols.classes.includes("CadContext"),
+    `${label} must not define CadContext`
+  );
+  assert.ok(
+    !symbols.classes.includes("_CadQueryContext"),
+    `${label} must not define _CadQueryContext`
+  );
+};
+
 const checkAdmission = async (code: string): Promise<void> => {
   const admission = createPythonAdmission({
     typingRoot: path.resolve(sourceRoot, "runtime/python/typing"),
@@ -408,12 +462,36 @@ test("measure.section resolves a body query through the observed composed resolv
   assert.ok(step.prepared.typeCheckPrelude);
   const code = step.prepared.request.code;
 
-  assert.match(code, /_reference_query_resolve_composed/);
-  assert.match(code, /_reference_query_variant_0/);
-  assert.doesNotMatch(code, /def _entity_query\(/);
-  assert.doesNotMatch(code, /_reference_query_filter_radius_reasons/);
-  assert.doesNotMatch(code, /_reference_query_filter_adjacency_reasons/);
-  assert.doesNotMatch(code, /_CadComponentSelectionContext/);
+  assertNoBasicReferenceContext(code, "direct root body query");
+  const symbols = pythonAstSymbols(code);
+  assert.ok(symbols.functions.includes("_measure_section_root_query_proxy"));
+  assert.ok(
+    !Object.hasOwn(symbols.methods, "CadContext"),
+    "direct root body query must not emit CadContext methods"
+  );
+  assert.ok(
+    !symbols.functions.includes("_cad_resolve_basic_reference"),
+    "direct root body query must not emit the basic-reference dispatcher"
+  );
+  for (const required of [
+    "_reference_query_resolve_composed",
+    "_reference_query_variant_0",
+    "_reference_query_scope_root",
+    "_reference_query_candidates_body",
+  ]) {
+    assert.ok(symbols.functions.includes(required), `missing ${required}`);
+  }
+  for (const unnecessary of [
+    "_entity_query",
+    "_reference_query_filter_radius_reasons",
+    "_reference_query_filter_adjacency_reasons",
+  ]) {
+    assert.ok(
+      !symbols.functions.includes(unnecessary),
+      `direct root body query must not emit ${unnecessary}`
+    );
+  }
+  assert.ok(!symbols.classes.includes("_CadComponentSelectionContext"));
   assert.doesNotMatch(code, /TYPE_CHECKING/);
   await checkAdmission(`${step.prepared.typeCheckPrelude}\n${code}`);
 
@@ -473,14 +551,23 @@ test("measure.section composes independent body and plane query variants", async
   );
   assert.equal(step.kind, "execute");
   const code = step.prepared.request.code;
-  assert.match(code, /_reference_query_variant_0/);
-  assert.match(code, /_reference_query_variant_1/);
-  assert.match(code, /_reference_query_candidates_body/);
-  assert.match(code, /_reference_query_candidates_member/);
-  assert.doesNotMatch(code, /_reference_query_filter_radius_reasons/);
-  assert.doesNotMatch(code, /_reference_query_filter_adjacency_reasons/);
-  assert.doesNotMatch(code, /def _entity_query\(/);
-  assert.doesNotMatch(code, /_CadComponentSelectionContext/);
+  const symbols = pythonAstSymbols(code);
+  assert.ok(symbols.functions.includes("_reference_query_variant_0"));
+  assert.ok(symbols.functions.includes("_reference_query_variant_1"));
+  assert.ok(symbols.functions.includes("_reference_query_candidates_body"));
+  assert.ok(symbols.functions.includes("_reference_query_candidates_member"));
+  assertNoBasicReferenceContext(
+    code,
+    "independent root body and plane queries"
+  );
+  assert.ok(
+    !symbols.functions.includes("_reference_query_filter_radius_reasons")
+  );
+  assert.ok(
+    !symbols.functions.includes("_reference_query_filter_adjacency_reasons")
+  );
+  assert.ok(!symbols.functions.includes("_entity_query"));
+  assert.ok(!symbols.classes.includes("_CadComponentSelectionContext"));
   await checkAdmission(`${step.prepared.typeCheckPrelude}\n${code}`);
 
   const outcome = runPython(code);
@@ -523,15 +610,21 @@ test("measure.section resolves a body query through nested component selection",
   );
   assert.equal(step.kind, "execute");
   const code = step.prepared.request.code;
-  assert.match(code, /_component_global_candidates/);
-  assert.match(code, /_CadComponentSelectionContext/);
-  assert.doesNotMatch(code, /class _CadComponentSelectionContext/);
+  const symbols = pythonAstSymbols(code);
+  assert.ok(symbols.functions.includes("_component_global_candidates"));
+  assert.ok(symbols.classes.includes("_CadQueryContext"));
+  assert.ok(!symbols.classes.includes("_CadComponentSelectionContext"));
+  assert.ok(symbols.functions.includes("_cad_entity_query_context"));
+  assert.ok(symbols.functions.includes("_cad_resolve_basic_reference_full"));
+  assert.ok(symbols.classes.includes("CadContext"));
+  assert.ok(symbols.methods["CadContext"]?.includes("_scope"));
+  assert.ok(symbols.methods["CadContext"]?.includes("resolve"));
   assert.match(
     step.prepared.typeCheckPrelude!,
     /class _CadComponentSelectionContext/
   );
-  assert.match(code, /_measure_section_space/);
-  assert.doesNotMatch(code, /def _entity_query\(/);
+  assert.ok(symbols.functions.includes("_measure_section_space"));
+  assert.ok(!symbols.functions.includes("_entity_query"));
   await checkAdmission(`${step.prepared.typeCheckPrelude}\n${code}`);
 
   const outcome = runPython(code);
