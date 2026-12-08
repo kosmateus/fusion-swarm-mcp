@@ -69,7 +69,6 @@ const definitions: readonly CadSourceDefinition[] = [
     symbol: "_joint_inspect_base",
     sourceId: "joint.inspect.base",
     dependencies: [
-      { symbol: "_cad_joint_motion_read_target" },
       { symbol: "_cad_joint_motion_type_name" },
       { symbol: "_joint_inspect_describe" },
     ],
@@ -77,26 +76,17 @@ const definitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_joint_inspect_observe_motion_type",
     sourceId: "joint.inspect.observe-motion-type",
-    dependencies: [
-      { symbol: "_cad_joint_motion_read_target" },
-      { symbol: "_cad_joint_motion_type_name" },
-    ],
+    dependencies: [{ symbol: "_cad_joint_motion_type_name" }],
   },
   {
     symbol: "_joint_inspect_observe_rotation",
     sourceId: "joint.inspect.observe-rotation",
-    dependencies: [
-      { symbol: "_cad_joint_motion_read_target" },
-      { symbol: "_cad_joint_motion_type_name" },
-    ],
+    dependencies: [{ symbol: "_cad_joint_motion_type_name" }],
   },
   {
     symbol: "_joint_inspect_observe_slide",
     sourceId: "joint.inspect.observe-slide",
-    dependencies: [
-      { symbol: "_cad_joint_motion_read_target" },
-      { symbol: "_cad_joint_motion_type_name" },
-    ],
+    dependencies: [{ symbol: "_cad_joint_motion_type_name" }],
   },
   {
     symbol: "_joint_inspect_rotation_capabilities",
@@ -264,9 +254,10 @@ const buildWrapper = (
     'ctx = _cad_joint_motion_cast("_CadJointInspectContext", globals()["__joint_inspect_context__"])',
     `data: dict[str, object] = ${JSON.stringify({ joint: fixture.jointInput })}`,
     "joint_ref = _joint_inspect_validate(data)",
+    "joint = _cad_joint_motion_read_target(ctx, joint_ref)",
     `expected_motion_type = ${JSON.stringify(observation.motionType)}`,
     "joint, motion, joint_inspect_result = _joint_inspect_base(",
-    "    ctx, joint_ref, expected_motion_type",
+    "    ctx, joint, expected_motion_type",
     ")",
     ...axes.map(
       (axis) =>
@@ -317,11 +308,10 @@ const createObservationPrepared = (
     'ctx = _cad_joint_motion_cast("_CadJointMotionReadContext", globals()["__joint_inspect_context__"])',
     `data: dict[str, object] = ${JSON.stringify({ joint: fixture.jointInput })}`,
     "joint_ref = _joint_inspect_validate(data)",
+    "joint = _cad_joint_motion_read_target(ctx, joint_ref)",
     ...(stage === "motionType"
-      ? [`result = {"motionType": ${symbol}(ctx, joint_ref)}`]
-      : [
-          `result = ${symbol}(ctx, joint_ref, ${JSON.stringify(expectedMotionType)})`,
-        ]),
+      ? [`result = {"motionType": ${symbol}(joint)}`]
+      : [`result = ${symbol}(joint, ${JSON.stringify(expectedMotionType)})`]),
     "print(json.dumps(result, allow_nan=False))",
     "",
   ].join("\n");
@@ -329,7 +319,7 @@ const createObservationPrepared = (
     operation: "fixture.joint.inspect.observe",
     resultMode: "none" as const,
     activateDocument: false,
-    roots: ["_joint_inspect_validate", symbol],
+    roots: ["_joint_inspect_validate", "_cad_joint_motion_read_target", symbol],
     conditions: {},
     definitions: [...cadJointMotionDefinitions, ...definitions],
     sources: [...cadJointMotionSources, ...sources],
@@ -364,6 +354,7 @@ const createPrepared = (
     roots: [
       "_joint_inspect_validate",
       "_joint_inspect_base",
+      "_cad_joint_motion_read_target",
       ...axes.map((axis) => capabilitySymbols[axis]),
       ...withValues(observation).flatMap((axis) =>
         cadJointMotionReadRoots(observation, axis)

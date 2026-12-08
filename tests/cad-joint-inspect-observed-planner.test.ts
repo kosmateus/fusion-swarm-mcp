@@ -23,6 +23,7 @@ import { preparePinnedPython } from "../src/runtime/python";
 interface JointFixture {
   readonly name: string;
   readonly jointInput: Readonly<Record<string, unknown>>;
+  readonly jointType: string;
   readonly motion: Readonly<Record<string, unknown>> & {
     readonly type: string;
   };
@@ -276,9 +277,10 @@ const isRecord = (
 
 const assertTokenOnlyReferenceMinimum = (
   code: string,
-  includeReferenceSerializer: boolean
+  includeReferenceSerializer: boolean,
+  requireTargetTypeGuard: boolean
 ): void => {
-  for (const unnecessary of [
+  const unnecessary = [
     "class CadContext:",
     "_cad_basic_reference_resolver",
     "basic_reference_serializer",
@@ -308,10 +310,15 @@ const assertTokenOnlyReferenceMinimum = (
     'reference_object.get("kind")',
     "if reference_kind:",
     "_cad_basic_reference_token",
-  ])
-    if (typeof unnecessary === "string")
-      assert.equal(code.includes(unnecessary), false, unnecessary);
-    else assert.doesNotMatch(code, unnecessary);
+  ];
+  if (!requireTargetTypeGuard)
+    unnecessary.push("_cad_joint_motion_read_target");
+  for (const excluded of unnecessary)
+    if (typeof excluded === "string")
+      assert.equal(code.includes(excluded), false, excluded);
+    else assert.doesNotMatch(code, excluded);
+  if (requireTargetTypeGuard)
+    assert.match(code, /def _cad_joint_motion_read_target\(/);
   assert.match(code, /class _JointInspectTokenContext:/);
   assert.match(code, /def _joint_inspect_resolve_typed_joint_token\(/);
   assert.match(code, /findEntityByToken/);
@@ -470,8 +477,15 @@ test("joint.inspect plans from the independently read actual joint inputs and de
         !Object.hasOwn(reference, "path") &&
         !Object.hasOwn(reference, "component") &&
         !Object.hasOwn(reference, "occurrence")
-      )
-        assertTokenOnlyReferenceMinimum(step.prepared.request.code, false);
+      ) {
+        const requireTargetTypeGuard =
+          reference["kind"] !== "Joint" && reference["kind"] !== "AsBuiltJoint";
+        assertTokenOnlyReferenceMinimum(
+          step.prepared.request.code,
+          false,
+          requireTargetTypeGuard
+        );
+      }
       assert.equal(
         step.prepared.request.requestId,
         cadObservedChildRequestId(root, index)
@@ -503,8 +517,15 @@ test("joint.inspect plans from the independently read actual joint inputs and de
       !Object.hasOwn(reference, "path") &&
       !Object.hasOwn(reference, "component") &&
       !Object.hasOwn(reference, "occurrence")
-    )
-      assertTokenOnlyReferenceMinimum(step.prepared.request.code, true);
+    ) {
+      const requireTargetTypeGuard =
+        reference["kind"] !== "Joint" && reference["kind"] !== "AsBuiltJoint";
+      assertTokenOnlyReferenceMinimum(
+        step.prepared.request.code,
+        true,
+        requireTargetTypeGuard
+      );
+    }
     assert.equal(
       step.prepared.request.requestId,
       cadObservedChildRequestId(root, observationValues.length)
@@ -525,6 +546,64 @@ test("joint.inspect plans from the independently read actual joint inputs and de
     );
     assert.ok(step.prepared.typeCheckPrelude, fixture.jointKey);
     await checkPrepared(step.prepared);
+  }
+});
+
+test("joint.inspect retains the target type guard for non-joint token profiles", async () => {
+  const fixture = oracle.cases[0]!;
+  const token = fixture.jointInput["token"] as string;
+  const nonJointFixture: JointFixture = { ...fixture, jointType: "BRepBody" };
+  const document: DocumentPin = {
+    name: "joint.inspect non-joint token profile",
+    creationId: "joint-inspect-non-joint-token",
+  };
+  const planner = createPlanner();
+
+  for (const [index, reference] of [
+    { token, kind: "BRepBody" },
+    { token },
+  ].entries()) {
+    const root: CadObservedRoot = {
+      clientId: "joint-inspect-observed-test",
+      requestId: `non-joint-token-${index}`,
+      buildId: "joint-inspect-build",
+      input: {
+        operation: "joint.inspect",
+        document,
+        data: { joint: reference },
+      },
+    };
+    const step = planner.next(root, []);
+    assert.equal(step.kind, "observe");
+    const code = step.prepared.request.code;
+    assert.match(code, /def _cad_joint_motion_read_target\(/);
+    assert.match(
+      code,
+      /joint = _cad_joint_motion_read_target\(ctx, joint_ref\)/
+    );
+    await checkPrepared(step.prepared);
+
+    const result = spawnSync(
+      process.env["FMCAD_PYTHON"] ??
+        process.env["REFERENCE_TEST_PYTHON"] ??
+        process.env["PYTHON"] ??
+        "python3",
+      ["-I", "-S", "-B", fixtureRunner],
+      {
+        encoding: "utf8",
+        input: JSON.stringify({
+          case: nonJointFixture,
+          document,
+          code,
+          mode: "observation",
+        }),
+      }
+    );
+    assert.notEqual(result.status, 0);
+    assert.match(
+      result.stderr,
+      /joint must resolve to a Joint or AsBuiltJoint token reference/
+    );
   }
 });
 

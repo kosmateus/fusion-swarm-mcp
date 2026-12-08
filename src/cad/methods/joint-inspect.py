@@ -19,6 +19,8 @@ class _CadJointInspectTokenContext(Protocol):
     @property
     def design(self) -> "adsk.fusion.Design": ...
 
+    def resolve(self, reference: object, /) -> "CadEntity": ...
+
 
 class _CadJointInspectBasicResolver(Protocol):
     def __call__(
@@ -229,18 +231,15 @@ class _CadJointInspectSlideLimits(Protocol):
 
 
 def _joint_inspect_observe_motion_type(
-    ctx: "_CadJointMotionReadContext", joint_ref: object
+    joint: "_CadJointMotionReadJoint",
 ) -> str:
-    joint = _cad_joint_motion_read_target(ctx, joint_ref)
     return _cad_joint_motion_type_name(joint.jointMotion)
 
 
 def _joint_inspect_observe_rotation(
-    ctx: "_CadJointMotionReadContext",
-    joint_ref: object,
+    joint: "_CadJointMotionReadJoint",
     expected_motion_type: str,
 ) -> dict[str, bool]:
-    joint = _cad_joint_motion_read_target(ctx, joint_ref)
     motion = joint.jointMotion
     if _cad_joint_motion_type_name(motion) != expected_motion_type:
         raise RuntimeError("Joint motion changed after observation")
@@ -251,11 +250,9 @@ def _joint_inspect_observe_rotation(
 
 
 def _joint_inspect_observe_slide(
-    ctx: "_CadJointMotionReadContext",
-    joint_ref: object,
+    joint: "_CadJointMotionReadJoint",
     expected_motion_type: str,
 ) -> dict[str, bool]:
-    joint = _cad_joint_motion_read_target(ctx, joint_ref)
     motion = joint.jointMotion
     if _cad_joint_motion_type_name(motion) != expected_motion_type:
         raise RuntimeError("Joint motion changed after observation")
@@ -266,13 +263,11 @@ def _joint_inspect_observe_slide(
 
 
 def _joint_inspect_observe_slide_after_rotation(
-    ctx: "_CadJointMotionReadContext",
-    joint_ref: object,
+    joint: "_CadJointMotionReadJoint",
     expected_motion_type: str,
     has_rotation_value: bool,
     has_rotation_limits: bool,
 ) -> dict[str, bool]:
-    joint = _cad_joint_motion_read_target(ctx, joint_ref)
     motion = joint.jointMotion
     if _cad_joint_motion_type_name(motion) != expected_motion_type:
         raise RuntimeError("Joint motion changed after observation")
@@ -332,12 +327,10 @@ def _joint_inspect_describe(
 
 def _joint_inspect_base(
     ctx: "_CadJointInspectContext",
-    joint_ref: object,
+    joint: object,
     expected_motion_type: str,
 ) -> tuple["_CadJointInspectJoint", object, dict[str, object]]:
-    joint = _cad_joint_motion_cast(
-        "_CadJointInspectJoint", _cad_joint_motion_read_target(ctx, joint_ref)
-    )
+    joint = _cad_joint_motion_cast("_CadJointInspectJoint", joint)
     motion = joint.jointMotion
     description = _joint_inspect_describe(ctx, joint)
     motion_type = _cad_joint_motion_type_name(motion)

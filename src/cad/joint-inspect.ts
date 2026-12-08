@@ -103,6 +103,23 @@ const unscopedTokenReference = (
   };
 };
 
+const isTypedJointTokenReference = (reference: JsonValue): boolean => {
+  const tokenReference = unscopedTokenReference(reference);
+  return (
+    tokenReference?.kind === "Joint" || tokenReference?.kind === "AsBuiltJoint"
+  );
+};
+
+const jointTargetRoot = (reference: JsonValue): string =>
+  isTypedJointTokenReference(reference)
+    ? "_cad_joint_motion_cast"
+    : "_cad_joint_motion_read_target";
+
+const jointTargetLine = (reference: JsonValue): string =>
+  isTypedJointTokenReference(reference)
+    ? 'joint = _cad_joint_motion_cast("_CadJointMotionReadJoint", ctx.resolve(joint_ref))'
+    : "joint = _cad_joint_motion_read_target(ctx, joint_ref)";
+
 const decodeObservation = (
   result: JsonValue,
   document: DocumentIdentity,
@@ -217,7 +234,6 @@ const methodDefinitions: readonly CadSourceDefinition[] = [
     symbol: "_joint_inspect_base",
     sourceId: "joint.inspect.base",
     dependencies: [
-      { symbol: "_cad_joint_motion_read_target" },
       { symbol: "_cad_joint_motion_type_name" },
       { symbol: "_joint_inspect_describe" },
     ],
@@ -225,34 +241,22 @@ const methodDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_joint_inspect_observe_motion_type",
     sourceId: "joint.inspect.observe-motion-type",
-    dependencies: [
-      { symbol: "_cad_joint_motion_read_target" },
-      { symbol: "_cad_joint_motion_type_name" },
-    ],
+    dependencies: [{ symbol: "_cad_joint_motion_type_name" }],
   },
   {
     symbol: "_joint_inspect_observe_rotation",
     sourceId: "joint.inspect.observe-rotation",
-    dependencies: [
-      { symbol: "_cad_joint_motion_read_target" },
-      { symbol: "_cad_joint_motion_type_name" },
-    ],
+    dependencies: [{ symbol: "_cad_joint_motion_type_name" }],
   },
   {
     symbol: "_joint_inspect_observe_slide",
     sourceId: "joint.inspect.observe-slide",
-    dependencies: [
-      { symbol: "_cad_joint_motion_read_target" },
-      { symbol: "_cad_joint_motion_type_name" },
-    ],
+    dependencies: [{ symbol: "_cad_joint_motion_type_name" }],
   },
   {
     symbol: "_joint_inspect_observe_slide_after_rotation",
     sourceId: "joint.inspect.observe-slide-after-rotation",
-    dependencies: [
-      { symbol: "_cad_joint_motion_read_target" },
-      { symbol: "_cad_joint_motion_type_name" },
-    ],
+    dependencies: [{ symbol: "_cad_joint_motion_type_name" }],
   },
   {
     symbol: "_joint_inspect_rotation_capabilities",
@@ -593,10 +597,10 @@ const observationWrapper = (
         : `_joint_inspect_observe_${stage}`;
   const callArguments =
     stage === "motionType"
-      ? "ctx, joint_ref"
+      ? "joint"
       : stage === "slide" && priorRotation
-        ? `ctx, joint_ref, ${pythonString(motionType!)}, ${priorRotation.rotationValue ? "True" : "False"}, ${priorRotation.rotationLimits ? "True" : "False"}`
-        : `ctx, joint_ref, ${pythonString(motionType!)}`;
+        ? `joint, ${pythonString(motionType!)}, ${priorRotation.rotationValue ? "True" : "False"}, ${priorRotation.rotationLimits ? "True" : "False"}`
+        : `joint, ${pythonString(motionType!)}`;
   const observationValue =
     stage === "motionType"
       ? `{"motionType": ${method}(${callArguments})}`
@@ -615,6 +619,7 @@ const observationWrapper = (
     "ctx.assert_identity()",
     ...cadAliasObservationGuardLines(snapshot),
     `joint_ref: object = ${jointReferenceExpression(reference)}`,
+    jointTargetLine(reference),
     `observation = ${observationValue}`,
     "ctx.assert_identity()",
     "print(json.dumps({'document': {'name': doc.name, 'creationId': doc.creationId}, 'observation': observation}, allow_nan=False))",
@@ -688,8 +693,9 @@ const finalWrapper = (
     "ctx.assert_identity()",
     ...cadAliasObservationGuardLines(snapshot),
     `joint_ref: object = ${jointReferenceExpression(reference)}`,
+    jointTargetLine(reference),
     `expected_motion_type = ${pythonString(observation.motionType)}`,
-    "joint, motion, joint_inspect_result = _joint_inspect_base(ctx, joint_ref, expected_motion_type)",
+    "joint, motion, joint_inspect_result = _joint_inspect_base(ctx, joint, expected_motion_type)",
     ...axisGuards,
     ...limitsResultLines,
     ...limitLines,
@@ -875,6 +881,7 @@ export const createCadObservedJointInspectPlanner = (
         ...(queryPlans.plans.length ? ["_joint_inspect_resolve_query"] : []),
         "_joint_inspect_document_design",
         "json",
+        jointTargetRoot(reference),
       ];
       const childIndex = prefix.consumed;
 
@@ -931,13 +938,7 @@ export const createCadObservedJointInspectPlanner = (
             axis === "slide" && priorRotation
               ? "_joint_inspect_observe_slide_after_rotation"
               : `_joint_inspect_observe_${axis}`;
-          const roots = [
-            ...commonRoots,
-            symbol,
-            ...(priorRotation
-              ? ["_cad_joint_motion_read_target", "_cad_joint_motion_type_name"]
-              : []),
-          ];
+          const roots = [...commonRoots, symbol];
           const wrapper = observationWrapper(
             root,
             reference,
@@ -999,7 +1000,7 @@ export const createCadObservedJointInspectPlanner = (
         "json",
         "_joint_inspect_base",
         "_joint_inspect_describe",
-        "_cad_joint_motion_read_target",
+        jointTargetRoot(reference),
         "_cad_joint_motion_type_name",
         ...axes.map((axis) =>
           axis === "rotation"
