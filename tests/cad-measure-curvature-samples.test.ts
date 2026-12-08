@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path, { resolve } from "node:path";
 import { execFile, spawnSync } from "node:child_process";
 import test from "node:test";
@@ -1025,10 +1026,13 @@ test("public CLI completes an owned offline fixture through Caller IPC and Nativ
   ];
 
   const runId = randomUUID();
+  const fixtureParent = fs.existsSync("/tmp/opencode")
+    ? "/tmp/opencode"
+    : os.tmpdir();
   const ownedRoot = fs.mkdtempSync(
-    path.join("/tmp/opencode", "curvature-samples-offline-")
+    path.join(fixtureParent, "curvature-samples-offline-")
   );
-  assert.equal(path.dirname(ownedRoot), "/tmp/opencode");
+  assert.equal(path.dirname(ownedRoot), fixtureParent);
   const markerPath = path.join(ownedRoot, ".owned-fixture.json");
   fs.writeFileSync(
     markerPath,
