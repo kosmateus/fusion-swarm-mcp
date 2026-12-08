@@ -243,7 +243,7 @@ test("a registry-only helper is available without builder changes or unrelated h
   assert.equal(executed.stdout, "");
 });
 
-test("registered operation data may come from one local literal JSON binding", async () => {
+test("registered operation data drops its now-unused local literal binding", async () => {
   const runtime = createCadRuntime({
     sourceRoot,
     methods: [echoMethod],
@@ -251,8 +251,8 @@ test("registered operation data may come from one local literal JSON binding", a
   const prepared = runtime.prepareScript({
     source: [
       "def run(context: object) -> None:",
-      '    data = {"value": 7}',
-      '    result = FMCAD.call("test.echo", data)',
+      '    pose_data = {"value": 7}; preserved = True',
+      '    result = FMCAD.call("test.echo", pose_data)',
       "    FMCAD.emit(result)",
       "",
     ].join("\n"),
@@ -262,7 +262,8 @@ test("registered operation data may come from one local literal JSON binding", a
   });
 
   assert.deepEqual(prepared.callPlans[0]?.data, { value: 7 });
-  assert.match(prepared.artifact.script, /data = \{"value": 7\}/);
+  assert.doesNotMatch(prepared.request.code, /pose_data\s*=/);
+  assert.match(prepared.request.code, /preserved = True/);
   const executed = runPreparedSource(prepared.request.code);
   assert.equal(executed.status, 0, executed.stderr);
   assert.equal(executed.stdout, '{"echo": {"value": 7}}\n');

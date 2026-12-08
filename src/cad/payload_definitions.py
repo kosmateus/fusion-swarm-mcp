@@ -890,9 +890,75 @@ def analyze_cad_file(request):
         call['startByte'] = len(rewritten[:span[0]].encode('utf-8'))
         call['endByte'] = len(rewritten[:span[1]].encode('utf-8'))
 
+    lines = rewritten.splitlines(keepends=True)
+    line_offsets = []
+    offset = 0
+    for line in lines:
+        line_offsets.append(offset)
+        offset += len(line.encode('utf-8'))
+    removed_bindings = []
+    for binding in constant_json_bindings.values():
+        statement = parents[binding]
+        scope = parents[statement]
+        siblings = scope.body
+        index = siblings.index(statement)
+        previous = siblings[index - 1] if index > 0 else None
+        following = siblings[index + 1] if index + 1 < len(siblings) else None
+        if previous is not None and previous.end_lineno != statement.lineno:
+            previous = None
+        if following is not None and following.lineno != statement.end_lineno:
+            following = None
+        start_line = statement.lineno - 1
+        end_line = statement.end_lineno - 1
+        first = lines[start_line].encode('utf-8')
+        last = lines[end_line].encode('utf-8')
+        if previous is None and following is None:
+            prefix = first[:statement.col_offset].decode('utf-8')
+            suffix = last[statement.end_col_offset:].decode('utf-8')
+        else:
+            prefix = ''
+            suffix = ''
+        if previous is None and following is None and (
+                prefix.strip() or (suffix.strip() and not suffix.lstrip().startswith('#'))):
+            raise ValueError('File method data binding must be a standalone statement')
+        start = (line_offsets[start_line] + previous.end_col_offset
+                 if previous is not None else
+                 line_offsets[start_line] + statement.col_offset
+                 if following is not None else line_offsets[start_line])
+        end = (line_offsets[end_line] + statement.end_col_offset
+               if previous is not None else
+               line_offsets[end_line] + following.col_offset
+               if following is not None else
+               line_offsets[end_line] + len(last))
+        removed_bindings.append((start, end))
+
+    merged_bindings = []
+    for start, end in sorted(removed_bindings):
+        if merged_bindings and start <= merged_bindings[-1][1]:
+            merged_bindings[-1] = (merged_bindings[-1][0],
+                                   max(merged_bindings[-1][1], end))
+        else:
+            merged_bindings.append((start, end))
+
+    rewritten_bytes = rewritten.encode('utf-8')
+    for start, end in reversed(merged_bindings):
+        rewritten_bytes = rewritten_bytes[:start] + rewritten_bytes[end:]
+    for call in calls:
+        start = call['startByte']
+        end = call['endByte']
+        call['startByte'] = start - sum(
+            removed_end - removed_start
+            for removed_start, removed_end in merged_bindings
+            if removed_end <= start)
+        call['endByte'] = end - sum(
+            removed_end - removed_start
+            for removed_start, removed_end in merged_bindings
+            if removed_end <= end)
+    rewritten = rewritten_bytes.decode('utf-8')
+
     return {
         'header': header,
-        'body': ''.join(body_lines),
+        'body': rewritten[len(header):],
         'members': sorted(members),
         'calls': calls,
         'facadeAliases': sorted(aliases),
