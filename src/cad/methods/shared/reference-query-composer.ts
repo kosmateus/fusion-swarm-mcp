@@ -1,6 +1,9 @@
 import type { JsonValue } from "../../../contracts";
 import type { CadSourceDefinition, CadSourceReference } from "../../types";
-import { cadComponentReferenceQueryRunnerSource } from "./component-query-runner";
+import {
+  cadComponentReferenceQueryRunnerPlan,
+  cadComponentReferenceQueryRunnerSource,
+} from "./component-query-runner";
 import {
   discoverCadReferenceObservations,
   type CadAliasSnapshot,
@@ -86,7 +89,10 @@ export const cadReferenceQueryComposition = (
         ? { expect: 1 }
         : {}),
     };
-    const plan = cadReferenceQueryPlan(normalized);
+    const observedPlan = cadReferenceQueryPlan(normalized);
+    const plan = observedPlan.componentSelection
+      ? cadComponentReferenceQueryRunnerPlan(observedPlan)
+      : observedPlan;
     const component = plan.componentSelection !== undefined;
     const source = (
       component
