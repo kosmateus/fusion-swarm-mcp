@@ -87,6 +87,12 @@ definitions, 5,703 `adsk` imports and 146 `FMCAD.call` sites. Those counts
 describe syntax only; they do not imply that all inventoried files meet this
 route's admission rules or were executed in Fusion.
 
+The offline integration fixture at
+`tests/fixtures/cad-file-offline-mixed.py` exercises the public CLI with direct
+SDK imports, two registered methods, facade helpers, and isolated mock-SDK
+readback. It verifies caller top-level and `run(None)` behavior, but does not
+claim live Fusion execution or target-document validation.
+
 An execution request contains ready-to-run Python and an exact document pin:
 
 ```json

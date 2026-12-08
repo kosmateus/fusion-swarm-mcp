@@ -188,13 +188,30 @@ test("CAD file composition preserves caller code and emits only selected method/
 test("a registry-only helper is available without builder changes or unrelated helper payload", () => {
   const registry = {
     ...cadFileHelperRegistry,
+    definitions: [
+      ...cadFileHelperRegistry.definitions,
+      {
+        symbol: "_fixture_file_name",
+        sourceId: "test.cad-file.fixture-name",
+        dependencies: [],
+      },
+    ],
+    sources: [
+      ...cadFileHelperRegistry.sources,
+      {
+        id: "test.cad-file.fixture-name",
+        filename: "tests/fixtures/cad-file-helper.py",
+        symbol: "_fixture_file_name",
+      },
+    ],
     helpers: [
       ...cadFileHelperRegistry.helpers,
       {
-        name: "fixtureValue",
-        kind: "value" as const,
-        expression: '"registry-only"',
+        name: "fixtureName",
+        kind: "property" as const,
+        expression: "_fixture_file_name()",
         typeAnnotation: "str",
+        roots: ["_fixture_file_name"],
       },
     ],
   };
@@ -206,7 +223,7 @@ test("a registry-only helper is available without builder changes or unrelated h
   const prepared = runtime.prepareScript({
     source: [
       "def run(context):",
-      '    assert FMCAD.fixtureValue == "registry-only"',
+      '    assert FMCAD.fixtureName == "registry-only"',
       "",
     ].join("\n"),
     filename: "registry-fixture.py",
@@ -216,8 +233,9 @@ test("a registry-only helper is available without builder changes or unrelated h
 
   assert.match(
     prepared.artifact.script,
-    /fixtureValue: "str" = "registry-only"/
+    /fixtureName\(self\) -> "str":\n {8}return _fixture_file_name\(\)/
   );
+  assert.match(prepared.artifact.script, /def _fixture_file_name\(\) -> str:/);
   assert.doesNotMatch(prepared.artifact.script, /_cad_file_emit/);
   assert.doesNotMatch(prepared.artifact.script, /_cad_file_design/);
   const executed = runPreparedSource(prepared.request.code);
