@@ -15,7 +15,10 @@ const source = readFileSync(
   join(process.cwd(), "src/cad/methods/snap-evaluate.py"),
   "utf8"
 );
-const python = process.env["FMCAD_PYTHON"] ?? "python3";
+const python =
+  process.env["REFERENCE_TEST_PYTHON"] ??
+  process.env["FMCAD_PYTHON"] ??
+  "python3";
 const sourceRoot = resolve(__dirname, "../..");
 const packagedMethod = loadCadMethodModules(
   resolve(sourceRoot, "dist/cad/methods")
@@ -28,6 +31,23 @@ const runtime = createCadRuntime({
 const document: DocumentPin = {
   name: "Snap evaluate fixture",
   creationId: "snap-evaluate-creation",
+};
+
+const isJsonObject = (
+  value: JsonValue
+): value is { readonly [key: string]: JsonValue } =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const hasNestedInputField = (
+  data: JsonValue,
+  parent: string,
+  field: string
+): boolean => {
+  if (!isJsonObject(data)) return false;
+  const nested = data[parent];
+  return (
+    nested !== undefined && isJsonObject(nested) && Object.hasOwn(nested, field)
+  );
 };
 
 // Compatibility oracle transcribed from the pinned GM16 fastener helper
@@ -148,6 +168,9 @@ const methodWrapper = (data: JsonValue): string =>
 interface PythonPayloadShape {
   readonly functions: readonly string[];
   readonly functionBodies: Readonly<Record<string, string>>;
+  readonly functionReturnTupleLengths: Readonly<
+    Record<string, readonly number[]>
+  >;
   readonly classes: Readonly<Record<string, readonly string[]>>;
   readonly classMethods: Readonly<
     Record<string, Readonly<Record<string, string>>>
@@ -183,6 +206,15 @@ tree = ast.parse(payload)
 functions = sorted(node.name for node in tree.body if isinstance(node, ast.FunctionDef))
 function_bodies = {
     node.name: ast.unparse(node)
+    for node in tree.body
+    if isinstance(node, ast.FunctionDef)
+}
+function_return_tuple_lengths = {
+    node.name: [
+        len(child.value.elts)
+        for child in ast.walk(node)
+        if isinstance(child, ast.Return) and isinstance(child.value, ast.Tuple)
+    ]
     for node in tree.body
     if isinstance(node, ast.FunctionDef)
 }
@@ -228,6 +260,7 @@ typing_imports = sorted(
 print(json.dumps({
     "functions": functions,
     "functionBodies": function_bodies,
+    "functionReturnTupleLengths": function_return_tuple_lengths,
     "classes": classes,
     "classMethods": class_methods,
     "literalResultFields": literal_result_fields,
@@ -259,13 +292,310 @@ program = ast.Module(
     body=[node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef))],
     type_ignores=[],
 )
-namespace = {"re": re, "math": math}
+namespace = {"re": re, "math": math, "_cad_document_cast": lambda kind, value: value}
 exec(compile(program, "src/cad/methods/snap-evaluate.py", "exec"), namespace)
 ${program}
 `,
     ],
     { encoding: "utf8" }
   );
+
+interface PreparedPythonOutcome {
+  readonly result: Record<string, unknown>;
+  readonly unitCalls: readonly (readonly string[])[];
+  readonly activeIsTarget: boolean;
+  readonly activateCalls: number;
+}
+
+const runPreparedPython = (code: string): PreparedPythonOutcome => {
+  const execution = spawnSync(
+    python,
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      `
+import contextlib, io, json, sys, types
+
+adsk = types.ModuleType("adsk")
+adsk.__path__ = []
+adsk.core = types.ModuleType("adsk.core")
+adsk.fusion = types.ModuleType("adsk.fusion")
+sys.modules.update({"adsk": adsk, "adsk.core": adsk.core, "adsk.fusion": adsk.fusion})
+
+class Items:
+    def __init__(self, values):
+        self.values = values
+        self.count = len(values)
+    def item(self, index):
+        return self.values[index]
+
+class UnitsManager:
+    def __init__(self):
+        self.calls = []
+    def isValidExpression(self, expression, units):
+        self.calls.append(["isValidExpression", expression, units])
+        return units == "cm" and expression.endswith("mm")
+    def evaluateExpression(self, expression, units):
+        self.calls.append(["evaluateExpression", expression, units])
+        assert units == "cm" and expression.endswith("mm")
+        return float(expression[:-2].strip()) / 10.0
+
+class Design:
+    def __init__(self, document):
+        self.parentDocument = document
+        self.rootComponent = object()
+        self.unitsManager = UnitsManager()
+
+class DesignType:
+    @staticmethod
+    def cast(value):
+        return value if isinstance(value, Design) else None
+
+class Products:
+    def __init__(self, design):
+        self.design = design
+    def itemByProductType(self, product_type):
+        return self.design if product_type == "DesignProductType" else None
+
+class Document:
+    def __init__(self):
+        self.name = ${JSON.stringify(document.name)}
+        self.creationId = ${JSON.stringify(document.creationId)}
+        self.isValid = True
+        self.allDocumentReferences = types.SimpleNamespace(count=0)
+        self.activateCalls = 0
+        self.products = None
+    def activate(self):
+        self.activateCalls += 1
+
+target = Document()
+design = Design(target)
+target.products = Products(design)
+app = types.SimpleNamespace(activeDocument=target, documents=Items([target]))
+adsk.core.Document = Document
+adsk.core.Application = types.SimpleNamespace(get=lambda: app)
+adsk.fusion.Design = DesignType
+
+captured = io.StringIO()
+scope = {}
+with contextlib.redirect_stdout(captured):
+    exec(compile(${JSON.stringify(code)}, "<snap.evaluate-prepared>", "exec"), scope)
+outcome = {
+    "result": json.loads(captured.getvalue()),
+    "unitCalls": design.unitsManager.calls,
+    "activeIsTarget": app.activeDocument is target,
+    "activateCalls": target.activateCalls,
+}
+print(json.dumps(outcome, allow_nan=False))
+`,
+    ],
+    { encoding: "utf8", timeout: 15_000, maxBuffer: 1024 * 1024 }
+  );
+  assert.equal(execution.error, undefined, execution.error?.message);
+  assert.equal(execution.status, 0, execution.stdout + execution.stderr);
+  return JSON.parse(execution.stdout) as PreparedPythonOutcome;
+};
+
+const jsonObject = (
+  value: JsonValue
+): { readonly [key: string]: JsonValue } => {
+  assert.ok(isJsonObject(value));
+  return value;
+};
+
+const lengthMillimetres = (value: JsonValue): number => {
+  assert.equal(typeof value, "string");
+  if (typeof value !== "string") throw new Error("expected an mm literal");
+  const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*mm$/.exec(value);
+  assert.ok(match, value);
+  return Number(match[1]);
+};
+
+const pressureMegapascals = (value: JsonValue): number => {
+  if (typeof value === "number") return value;
+  if (typeof value !== "string") throw new Error("expected pressure value");
+  const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(Pa|kPa|MPa|GPa)$/.exec(
+    value
+  );
+  assert.ok(match, value);
+  const factor = { Pa: 1e-6, kPa: 1e-3, MPa: 1, GPa: 1e3 }[
+    match[2] as "Pa" | "kPa" | "MPa" | "GPa"
+  ];
+  return Number(match[1]) * factor;
+};
+
+const assertClose = (
+  actual: unknown,
+  expected: number,
+  label: string
+): void => {
+  assert.equal(typeof actual, "number", label);
+  assert.ok(
+    Math.abs((actual as number) - expected) <=
+      Math.max(1e-14, Math.abs(expected) * 1e-13),
+    `${label}: expected ${expected}, received ${actual}`
+  );
+};
+
+const assertGm16Oracle = (
+  input: JsonValue,
+  actualValue: Record<string, unknown>
+): void => {
+  const data = jsonObject(input);
+  const geometry = jsonObject(data["geometry"]!);
+  const material = jsonObject(data["material"]!);
+  const support = jsonObject(data["support"]!)["condition"];
+  assert.ok(support === "cantilever" || support === "fixed-fixed");
+  const length = lengthMillimetres(geometry["length"]!);
+  const width = lengthMillimetres(geometry["width"]!);
+  const thickness = lengthMillimetres(geometry["thickness"]!);
+  const engagement = lengthMillimetres(geometry["engagementDepth"]!);
+  const deflection = Object.hasOwn(geometry, "deflection")
+    ? lengthMillimetres(geometry["deflection"]!)
+    : engagement;
+  const modulus = pressureMegapascals(material["modulus"]!);
+  const hasYield = Object.hasOwn(material, "yieldStrength");
+  const yieldStrength = hasYield
+    ? pressureMegapascals(material["yieldStrength"]!)
+    : undefined;
+  const fixedFixed = support === "fixed-fixed";
+  const stiffnessFactor = fixedFixed ? 192 : 3;
+  const strainFactor = fixedFixed ? 12 : 1.5;
+  const inertia = (width * thickness ** 3) / 12;
+  const stiffness = (stiffnessFactor * modulus * inertia) / length ** 3;
+  const force = stiffness * deflection;
+  const strain = (strainFactor * thickness * deflection) / (length * length);
+  const stress = strain * modulus;
+  const status =
+    yieldStrength === undefined
+      ? "pass"
+      : stress >= yieldStrength
+        ? "fail"
+        : "pass";
+  const model = fixedFixed
+    ? "linear-elastic small-deflection fixed-fixed beam (both ends clamped, centered transverse point load): deflection = P L^3 / (192 E I), I = w t^3 / 12"
+    : "linear-elastic small-deflection cantilever with a tip point load: deflection = P L^3 / (3 E I), I = w t^3 / 12";
+
+  assert.deepEqual(
+    Object.keys(actualValue).sort(),
+    [
+      "affected",
+      "associativity",
+      "checks",
+      "deflection",
+      "documentIdentity",
+      "engagementForce",
+      "frame",
+      "limitations",
+      "method",
+      "model",
+      "operation",
+      "provenance",
+      "schemaVersion",
+      "scope",
+      "stiffness",
+      "status",
+      "strain",
+      "stress",
+      "success",
+      "support",
+      "units",
+      "warnings",
+    ].sort()
+  );
+  for (const [field, expected] of Object.entries(expectedGm16Envelope))
+    assert.deepEqual(actualValue[field], expected, field);
+  assert.equal(actualValue["schemaVersion"], 1);
+  assert.equal(actualValue["operation"], "snap.evaluate");
+  assert.equal(actualValue["status"], status);
+  assert.equal(actualValue["success"], status === "pass");
+  assert.deepEqual(actualValue["documentIdentity"], {
+    creationId: document.creationId,
+    name: document.name,
+  });
+  assert.deepEqual(actualValue["units"], expectedGm16Envelope.units);
+  assert.deepEqual(actualValue["frame"], {
+    space: "component",
+    component: { kind: "component", name: "root" },
+  });
+  assert.equal(actualValue["support"], support);
+  assert.equal(actualValue["model"], model);
+  assert.equal(
+    actualValue["scope"],
+    "no fatigue-life or large-deflection claim"
+  );
+  assertClose(
+    jsonObject(actualValue["stiffness"] as JsonValue)["value"],
+    stiffness,
+    "stiffness"
+  );
+  assert.equal(
+    jsonObject(actualValue["stiffness"] as JsonValue)["units"],
+    "N/mm"
+  );
+  assertClose(
+    jsonObject(actualValue["engagementForce"] as JsonValue)["value"],
+    force,
+    "engagementForce"
+  );
+  assert.equal(
+    jsonObject(actualValue["engagementForce"] as JsonValue)["units"],
+    "N"
+  );
+  assertClose(
+    jsonObject(actualValue["deflection"] as JsonValue)["value"],
+    deflection,
+    "deflection"
+  );
+  assert.equal(
+    jsonObject(actualValue["deflection"] as JsonValue)["units"],
+    "mm"
+  );
+  assertClose(actualValue["strain"], strain, "strain");
+  assertClose(
+    jsonObject(actualValue["stress"] as JsonValue)["value"],
+    stress,
+    "stress"
+  );
+  assert.equal(jsonObject(actualValue["stress"] as JsonValue)["units"], "MPa");
+
+  const checks = actualValue["checks"];
+  assert.ok(Array.isArray(checks));
+  assert.equal(checks.length, 1);
+  const check = jsonObject(checks[0] as JsonValue);
+  assert.equal(check["check"], "strain");
+  if (yieldStrength === undefined) {
+    assert.equal(check["status"], "notEvaluated");
+    assertClose(check["strain"], strain, "check strain");
+    assert.equal(
+      check["message"],
+      "no yield strength declared; strain cannot be judged"
+    );
+    assert.deepEqual(Object.keys(check).sort(), [
+      "check",
+      "message",
+      "status",
+      "strain",
+    ]);
+  } else {
+    assert.equal(check["status"], status);
+    assertClose(check["strain"], strain, "check strain");
+    assert.deepEqual(check["stress"], { value: stress, units: "MPa" });
+    assert.deepEqual(check["yieldStrength"], {
+      value: yieldStrength,
+      units: "MPa",
+    });
+    if (stress === 0) assert.equal(check["safetyFactor"], null);
+    else
+      assertClose(
+        check["safetyFactor"],
+        yieldStrength / stress,
+        "safetyFactor"
+      );
+  }
+};
 
 test("snap.evaluate source is an isolated beam evaluator", () => {
   const result = runPython(`
@@ -428,6 +758,47 @@ test("snap.evaluate retains generic expression semantics only for unclassified u
   assert.ok(mixedShape.functions.includes("_snap_evaluate_length_expression"));
   assert.ok(mixedShape.functions.includes("_snap_evaluate_length_literal"));
 
+  const explicitGenericEngagement: JsonValue = {
+    schemaVersion: 1,
+    frame: "component",
+    geometry: {
+      length: "beamLength / 2",
+      width: "4 mm",
+      thickness: "1 mm",
+      engagementDepth: "engagementDepth / 2",
+      deflection: "0.6 mm",
+    },
+    material: { name: "ABS", modulus: 2100 },
+    support: { condition: "cantilever" },
+  };
+  const explicitGenericPrepared = runtime.prepare({
+    operation: "snap.evaluate",
+    data: explicitGenericEngagement,
+    document,
+    requestId: "snap-evaluate-explicit-generic-engagement",
+  });
+  const explicitGenericShape = payloadShape(
+    explicitGenericPrepared.request.code
+  );
+  const engagementValidation = explicitGenericShape.moduleStatements.findIndex(
+    (statement) => statement.startsWith("_snap_evaluate_length_expression(ctx,")
+  );
+  const explicitDeflection = explicitGenericShape.moduleStatements.findIndex(
+    (statement) => statement.startsWith("deflection = ")
+  );
+  assert.ok(
+    explicitGenericShape.functions.includes("_snap_evaluate_length_expression")
+  );
+  assert.ok(
+    !explicitGenericShape.moduleStatements.some((statement) =>
+      statement.startsWith("engagement = ")
+    )
+  );
+  assert.ok(
+    engagementValidation >= 0 && engagementValidation < explicitDeflection,
+    "generic engagement expressions remain validated before explicit deflection"
+  );
+
   const compact: JsonValue = {
     schemaVersion: 1,
     frame: "component",
@@ -491,7 +862,7 @@ test("snap.evaluate wrapper preserves validation order and omits ignored inputs"
     'yield_strength = float(_cad_document_cast("int | float", json.loads("40")))'
   );
   const metricCalculation = withYield.indexOf(
-    "metrics, strain, stress = _snap_evaluate_metrics"
+    "metrics, strain = _snap_evaluate_metrics"
   );
   assert.ok(dimensionGuard >= 0);
   assert.ok(dimensionGuard < modulusValue);
@@ -959,6 +1330,37 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
     assert.deepEqual(preparedShape.classes, expectedClasses);
     assert.deepEqual(preparedShape.imports, expectedImports);
     assert.deepEqual(preparedShape.typingImports, expectedTypingImports);
+    if (hasNestedInputField(data, "geometry", "deflection")) {
+      const engagementValidation = preparedShape.moduleStatements.findIndex(
+        (statement) =>
+          statement.startsWith("_snap_evaluate_length_literal(ctx,") ||
+          statement.startsWith("_snap_evaluate_length_expression(ctx,")
+      );
+      const explicitDeflection = preparedShape.moduleStatements.findIndex(
+        (statement) => statement.startsWith("deflection = ")
+      );
+      assert.ok(
+        !preparedShape.moduleStatements.some((statement) =>
+          statement.startsWith("engagement = ")
+        ),
+        "explicit-deflection payloads must not store an unused engagement conversion"
+      );
+      assert.ok(
+        engagementValidation >= 0 && engagementValidation < explicitDeflection,
+        "engagementDepth validation remains before explicit deflection"
+      );
+    } else {
+      assert.ok(
+        preparedShape.moduleStatements.some((statement) =>
+          statement.startsWith("engagement = ")
+        ),
+        "implicit-deflection payloads retain the converted engagement value"
+      );
+      assert.ok(
+        preparedShape.moduleStatements.includes("deflection = engagement"),
+        "implicit deflection still uses engagement"
+      );
+    }
     for (const [field, expected] of Object.entries(expectedGm16Envelope))
       assert.deepEqual(
         preparedShape.literalResultFields[field],
@@ -975,6 +1377,17 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
     assert.ok(!rootReference.includes("except"));
     const metricFunction =
       preparedShape.functionBodies["_snap_evaluate_metrics"]!;
+    assert.deepEqual(
+      preparedShape.functionReturnTupleLengths["_snap_evaluate_metrics"],
+      [2],
+      "the prepared metrics helper returns only metrics and strain"
+    );
+    assert.ok(
+      preparedShape.moduleStatements.some((statement) =>
+        statement.startsWith("metrics, strain = _snap_evaluate_metrics(")
+      ),
+      "the prepared call does not destructure a separate stress value"
+    );
     assert.ok(
       metricFunction.includes(
         "strain = strain_factor * thickness * deflection / (length * length)"
@@ -985,7 +1398,26 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
         "'scope': 'no fatigue-life or large-deflection claim'"
       )
     );
+    assert.ok(
+      metricFunction.includes("'stress': {'value': stress, 'units': 'MPa'}"),
+      "stress remains in the output metrics object"
+    );
     assert.ok(!metricFunction.includes("if support"));
+    if (hasNestedInputField(data, "material", "yieldStrength")) {
+      assert.ok(
+        preparedShape.functionBodies["_snap_evaluate_with_yield"]!.includes(
+          "metrics['stress']"
+        ),
+        "yield evaluation reads the stress already present in metrics"
+      );
+    } else {
+      assert.ok(
+        !prepared.request.code.includes(
+          "metrics, strain, _ = _snap_evaluate_metrics"
+        ),
+        "no-yield payloads do not carry the ignored third result"
+      );
+    }
     assert.equal(
       createHash("sha256").update(prepared.request.code).digest("hex"),
       prepared.sourceHash
@@ -1004,6 +1436,27 @@ test("snap.evaluate public payloads have exact concrete closures and pass strict
       native.wireHash
     );
     assert.deepEqual(payloadShape(native.code), preparedShape);
+    const execution = runPreparedPython(prepared.request.code);
+    assertGm16Oracle(data, execution.result);
+    const expressions = [
+      "10 mm",
+      "4 mm",
+      "1 mm",
+      "0.6 mm",
+      ...(hasNestedInputField(data, "geometry", "deflection")
+        ? ["0.6 mm"]
+        : []),
+    ];
+    assert.deepEqual(
+      execution.unitCalls,
+      expressions.flatMap((expression) => [
+        ["isValidExpression", expression, "cm"],
+        ["evaluateExpression", expression, "cm"],
+      ]),
+      "the input preserves declared length validation order"
+    );
+    assert.equal(execution.activeIsTarget, true);
+    assert.equal(execution.activateCalls, 0);
   }
 
   const genericPrepared = runtime.prepare({
@@ -1078,11 +1531,11 @@ modulus = 2100.0
 # selects the applicable strain equation.
 cantilever_model = "linear-elastic small-deflection cantilever with a tip point load: deflection = P L^3 / (3 E I), I = w t^3 / 12"
 fixed_fixed_model = "linear-elastic small-deflection fixed-fixed beam (both ends clamped, centered transverse point load): deflection = P L^3 / (192 E I), I = w t^3 / 12"
-cantilever, cantilever_strain, cantilever_stress = metrics(
+cantilever, cantilever_strain = metrics(
     10.0, 4.0, 1.0, 0.6, modulus, 3.0, 1.5, cantilever_model
 )
 cantilever_result, cantilever_status = with_yield(
-    cantilever, "cantilever", cantilever_strain, cantilever_stress, 40.0
+    cantilever, "cantilever", cantilever_strain, 40.0
 )
 assert cantilever["stiffness"] == {"value": 2.1, "units": "N/mm"}
 assert cantilever["engagementForce"] == {"value": 1.26, "units": "N"}
@@ -1092,11 +1545,11 @@ assert cantilever["model"] == cantilever_model
 assert cantilever_status == "pass"
 assert cantilever_result["checks"][0]["status"] == "pass"
 
-fixed, fixed_strain, fixed_stress = metrics(
+fixed, fixed_strain = metrics(
     10.0, 4.0, 1.0, 0.6, modulus, 192.0, 12.0, fixed_fixed_model
 )
 fixed_result, fixed_status = with_yield(
-    fixed, "fixed-fixed", fixed_strain, fixed_stress, 40.0
+    fixed, "fixed-fixed", fixed_strain, 40.0
 )
 assert fixed["stiffness"] == {"value": 134.4, "units": "N/mm"}
 assert fixed["engagementForce"] == {"value": 80.64, "units": "N"}
@@ -1111,7 +1564,7 @@ assert fixed_result["support"] == "fixed-fixed"
 
 # A different span/thickness/deflection verifies that the central-load beam
 # equation scales with its inputs instead of copying an 8x result multiplier.
-scaled_fixed, scaled_fixed_strain, scaled_fixed_stress = metrics(
+scaled_fixed, scaled_fixed_strain = metrics(
     20.0,
     2.0,
     1.5,
@@ -1122,7 +1575,7 @@ scaled_fixed, scaled_fixed_strain, scaled_fixed_stress = metrics(
     "linear-elastic small-deflection fixed-fixed beam (both ends clamped, centered transverse point load): deflection = P L^3 / (192 E I), I = w t^3 / 12",
 )
 scaled_fixed_result, scaled_fixed_status = with_yield(
-    scaled_fixed, "fixed-fixed", scaled_fixed_strain, scaled_fixed_stress, 40.0
+    scaled_fixed, "fixed-fixed", scaled_fixed_strain, 40.0
 )
 assert math.isclose(scaled_fixed["strain"], 0.018, rel_tol=0.0, abs_tol=1e-15)
 assert math.isclose(scaled_fixed["stress"]["value"], 37.8, rel_tol=0.0, abs_tol=1e-12)
@@ -1141,11 +1594,11 @@ assert no_yield_result["checks"] == [{
     "message": "no yield strength declared; strain cannot be judged",
 }]
 
-failed_metrics, failed_strain, failed_stress = metrics(
+failed_metrics, failed_strain = metrics(
     10.0, 4.0, 1.0, 2.0, modulus, 3.0, 1.5, cantilever_model
 )
 failed, failed_status = with_yield(
-    failed_metrics, "cantilever", failed_strain, failed_stress, 10.0
+    failed_metrics, "cantilever", failed_strain, 10.0
 )
 assert failed_status == "fail"
 assert failed["checks"][0]["status"] == "fail"
@@ -1155,17 +1608,16 @@ equal_limit, equal_limit_status = with_yield(
     cantilever,
     "cantilever",
     cantilever_strain,
-    cantilever_stress,
     18.9,
 )
 assert equal_limit_status == "fail"
 assert equal_limit["checks"][0]["safetyFactor"] <= 1.0
 
-zero_metrics, zero_strain, zero_stress = metrics(
+zero_metrics, zero_strain = metrics(
     10.0, 4.0, 1.0, 0.0, modulus, 3.0, 1.5, cantilever_model
 )
 zero, zero_status = with_yield(
-    zero_metrics, "cantilever", zero_strain, zero_stress, 40.0
+    zero_metrics, "cantilever", zero_strain, 40.0
 )
 assert zero_status == "pass"
 assert zero["checks"][0]["safetyFactor"] is None

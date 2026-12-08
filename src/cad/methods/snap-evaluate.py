@@ -112,7 +112,7 @@ def _snap_evaluate_metrics(
     stiffness_factor: float,
     strain_factor: float,
     model: str,
-) -> tuple["JsonObject", float, float]:
+) -> tuple["JsonObject", float]:
     inertia = width * thickness**3 / 12.0
     stiffness = stiffness_factor * modulus * inertia / length**3
     force = stiffness * deflection
@@ -129,7 +129,6 @@ def _snap_evaluate_metrics(
             "scope": "no fatigue-life or large-deflection claim",
         },
         strain,
-        stress,
     )
 
 
@@ -157,9 +156,10 @@ def _snap_evaluate_with_yield(
     metrics: "JsonObject",
     support: str,
     strain: float,
-    stress: float,
     yield_strength: float,
 ) -> tuple["JsonObject", str]:
+    stress_metrics = _cad_document_cast("JsonObject", metrics["stress"])
+    stress = _cad_document_cast("float", stress_metrics["value"])
     status = "fail" if stress >= yield_strength else "pass"
     return (
         {

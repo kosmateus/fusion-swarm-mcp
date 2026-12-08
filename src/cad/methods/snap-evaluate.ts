@@ -272,6 +272,7 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
       : "_snap_evaluate_length_expression";
     return `${helper}(ctx, ${pythonJsonValue(value, literal ? "str" : "object")})`;
   };
+  const engagementCall = lengthCall(input.engagementDepth);
   const beamModel =
     input.support === "cantilever"
       ? {
@@ -289,11 +290,7 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
   const resultCall =
     input.yieldStrength === undefined
       ? `_snap_evaluate_without_yield(metrics, ${JSON.stringify(input.support)}, strain)`
-      : `_snap_evaluate_with_yield(metrics, ${JSON.stringify(input.support)}, strain, stress, yield_strength)`;
-  const metricOutputs =
-    input.yieldStrength === undefined
-      ? "metrics, strain, _"
-      : "metrics, strain, stress";
+      : `_snap_evaluate_with_yield(metrics, ${JSON.stringify(input.support)}, strain, yield_strength)`;
 
   return [
     `pin: dict[str, object] = ${pin}`,
@@ -307,17 +304,19 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
     `length = ${lengthCall(input.length)} * 10.0`,
     `width = ${lengthCall(input.width)} * 10.0`,
     `thickness = ${lengthCall(input.thickness)} * 10.0`,
-    `engagement = ${lengthCall(input.engagementDepth)} * 10.0`,
     ...(input.deflection === undefined
-      ? ["deflection = engagement"]
-      : [`deflection = ${lengthCall(input.deflection)} * 10.0`]),
+      ? [`engagement = ${engagementCall} * 10.0`, "deflection = engagement"]
+      : [
+          engagementCall,
+          `deflection = ${lengthCall(input.deflection)} * 10.0`,
+        ]),
     "if length <= 0 or width <= 0 or thickness <= 0 or deflection < 0:",
     '    raise ValueError("snap dimensions must be positive and deflection nonnegative")',
     `modulus = ${pythonPressureValue(input.modulus)}`,
     ...(input.yieldStrength === undefined
       ? []
       : [`yield_strength = ${pythonPressureValue(input.yieldStrength)}`]),
-    `${metricOutputs} = _snap_evaluate_metrics(length, width, thickness, deflection, modulus, ${beamModel.stiffnessFactor}, ${beamModel.strainFactor}, ${JSON.stringify(beamModel.description)})`,
+    `metrics, strain = _snap_evaluate_metrics(length, width, thickness, deflection, modulus, ${beamModel.stiffnessFactor}, ${beamModel.strainFactor}, ${JSON.stringify(beamModel.description)})`,
     `result_values, status = ${resultCall}`,
     "result = {",
     '    "schemaVersion": 1,',
