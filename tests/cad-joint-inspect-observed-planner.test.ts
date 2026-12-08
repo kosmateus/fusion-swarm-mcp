@@ -236,7 +236,8 @@ const assertPayloadMinimum = (
     return;
   }
 
-  assert.match(code, /def _joint_inspect_base\(/);
+  assert.match(code, /def _joint_inspect_base_resolved\(/);
+  assert.equal(code.includes("def _joint_inspect_base("), false);
   assert.match(code, /def _joint_inspect_describe\(/);
   assert.match(code, /^\s{4}def ref\(/m);
   assert.equal(code.includes("_cad_joint_motion_inspect_rotation"), false);

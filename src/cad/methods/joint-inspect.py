@@ -327,6 +327,15 @@ def _joint_inspect_describe(
 
 def _joint_inspect_base(
     ctx: "_CadJointInspectContext",
+    joint_ref: object,
+    expected_motion_type: str,
+) -> tuple["_CadJointInspectJoint", object, dict[str, object]]:
+    joint = _cad_joint_motion_read_target(ctx, joint_ref)
+    return _joint_inspect_base_resolved(ctx, joint, expected_motion_type)
+
+
+def _joint_inspect_base_resolved(
+    ctx: "_CadJointInspectContext",
     joint: object,
     expected_motion_type: str,
 ) -> tuple["_CadJointInspectJoint", object, dict[str, object]]:

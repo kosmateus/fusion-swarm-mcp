@@ -271,7 +271,7 @@ test("public joint.inspect dispatches through the registered observed planner", 
       executionRequest.requestId,
       cadObservedChildRequestId({ clientId, requestId: rootId }, 1)
     );
-    assert.match(executionRequest.code, /def _joint_inspect_base\(/);
+    assert.match(executionRequest.code, /def _joint_inspect_base_resolved\(/);
     assert.doesNotMatch(
       executionRequest.code,
       /rotationValue|slideValue|rotationLimits|slideLimits/
