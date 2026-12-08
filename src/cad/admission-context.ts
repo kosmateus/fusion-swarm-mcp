@@ -140,7 +140,8 @@ export const createCadAdmissionContext = (options: {
     const original = decodeExecuteRequest(compiled.request);
     if (
       original.requestId !== operationInput.requestId ||
-      !isDeepStrictEqual(original.document, operationInput.document)
+      !isDeepStrictEqual(original.document, operationInput.document) ||
+      original.timeoutMs !== operationInput.timeoutMs
     )
       conflict();
     const request = decodeExecuteRequest({

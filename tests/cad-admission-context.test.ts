@@ -137,6 +137,8 @@ test("CAD file source is bound to the host-compiled intent and rejects foreign c
       hostOperationRequestId("client", file.requestId)
     );
     assert.equal(request.code, "print('compiled by the host file compiler')");
+    assert.equal(Object.hasOwn(file, "timeoutMs"), false);
+    assert.equal(Object.hasOwn(request, "timeoutMs"), false);
     assert.equal(Object.hasOwn(request, "typeCheckPrelude"), false);
     const context = await authority.resolve(prepareInput(request));
     assert.equal(context?.typeCheckPrelude, "class InternalFileTyping: pass\n");
@@ -186,6 +188,87 @@ test("CAD file source is bound to the host-compiled intent and rejects foreign c
     assert.equal(f.requests.length, 1, "Rejected contexts submit no new work");
   } finally {
     f.cleanup();
+  }
+});
+
+test("CAD file timeout and execution options survive host admission", async () => {
+  const f = fixture();
+  const file: CadFileSubmission = {
+    requestId: "cad-file-options",
+    source: "pass\n",
+    filename: "fixture.py",
+    document: { name: "Owned", creationId: "owned" },
+    timeoutMs: 750,
+  };
+  let compilerTimeoutMs: number | undefined;
+  const options = {
+    ...f.options,
+    compileCadFile: (input: CadFileSubmission) => {
+      compilerTimeoutMs = input.timeoutMs;
+      return {
+        request: decodeExecuteRequest({
+          requestId: input.requestId,
+          code: "print('compiled file')",
+          document: input.document,
+          timeoutMs: input.timeoutMs,
+          resultMode: "none",
+          activateDocument: false,
+          documentBinding: "__swarm_document__",
+        }),
+      };
+    },
+  };
+  try {
+    await createCadAdmissionContext(options).submitCadFile("client", file);
+    const request = f.requests[0]!;
+    assert.equal(compilerTimeoutMs, 750);
+    assert.equal(request.timeoutMs, 750);
+    assert.equal(request.resultMode, "none");
+    assert.equal(request.activateDocument, false);
+    assert.equal(request.documentBinding, "__swarm_document__");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("CAD file compilation cannot drop or change the caller timeout", async () => {
+  for (const compiledTimeoutMs of [undefined, 251]) {
+    const f = fixture();
+    const file: CadFileSubmission = {
+      requestId: "cad-file-timeout",
+      source: "pass\n",
+      filename: "fixture.py",
+      document: { name: "Owned", creationId: "owned" },
+      timeoutMs: 250,
+    };
+    const options = {
+      ...f.options,
+      compileCadFile: (input: CadFileSubmission) => ({
+        request: decodeExecuteRequest({
+          requestId: input.requestId,
+          code: "print('compiled file')",
+          document: input.document,
+          ...(compiledTimeoutMs === undefined
+            ? {}
+            : { timeoutMs: compiledTimeoutMs }),
+        }),
+      }),
+    };
+    try {
+      const authority = createCadAdmissionContext(options);
+      await assert.rejects(authority.submitCadFile("client", file), {
+        code: "CAD_ADMISSION_CONFLICT",
+      });
+      assert.equal(f.requests.length, 0);
+      assert.equal(
+        await options.journal.read(
+          hostOperationRequestId("client", file.requestId)
+        ),
+        undefined
+      );
+    } finally {
+      f.cleanup();
+    }
   }
 });
 
