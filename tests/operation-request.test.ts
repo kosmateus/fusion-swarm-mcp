@@ -7,6 +7,7 @@ import test from "node:test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
+  decodeCadFileSubmission,
   decodeOperationRequest,
   hostOperationRequestId,
 } from "../src/contracts";
@@ -142,6 +143,49 @@ test("source-free public DTO detaches JSON and rejects code or typing context", 
         clientId: "trusted-client",
         input,
       })
+    );
+  }
+});
+
+test("typed CAD-file input exposes literal source but rejects admission metadata", () => {
+  const file = {
+    requestId: "file-request",
+    source: "def run(context):\n    pass\n",
+    filename: "fixture.py",
+    document: input.document,
+  };
+  assert.deepEqual(decodeCadFileSubmission(file), file);
+  assert.deepEqual(
+    decodeBrokerIpcRequest({
+      version: 1,
+      method: "cad-file-submit",
+      clientId: "client",
+      input: file,
+    }),
+    {
+      version: 1,
+      method: "cad-file-submit",
+      clientId: "client",
+      input: file,
+    }
+  );
+  for (const field of [
+    "typeCheckPrelude",
+    "contextHash",
+    "buildId",
+    "admissionCode",
+  ]) {
+    const forged = { ...file, [field]: "client supplied" };
+    assert.throws(() => decodeCadFileSubmission(forged), field);
+    assert.throws(
+      () =>
+        decodeBrokerIpcRequest({
+          version: 1,
+          method: "cad-file-submit",
+          clientId: "client",
+          input: forged,
+        }),
+      field
     );
   }
 });

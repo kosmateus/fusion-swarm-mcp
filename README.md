@@ -48,6 +48,51 @@ Use the returned job's `requestId` for subsequent reads in the same client sessi
 Client-supplied Python, preludes and admission metadata are rejected on this route;
 raw execution also rejects private admission fields.
 
+For an existing local Python script, `cad-file` composes only the registered
+helpers and methods referenced by that file, then submits the composed script
+through the broker:
+
+```json
+{
+  "requestId": "recipe-run-001",
+  "sourceFile": "/path/to/recipe.py",
+  "document": { "name": "Target", "creationId": "actual-document-creation-id" }
+}
+```
+
+```sh
+npm exec --offline -- fs-cli cad-file recipe-request.json
+```
+
+The script must define exactly one undecorated top-level `run(context)` function
+with one positional argument, and must not read `context` (the host calls
+`run(None)`). Direct `adsk` imports and ordinary script helpers remain caller
+code. A standalone top-level `import fmcad` (optionally aliased) is replaced by
+the registry-backed facade. `FMCAD.call` requires a literal operation name; its
+call has exactly two positional arguments and no keywords. Its data may be JSON
+literals or one direct local assignment of literal JSON before the call, without
+reassignment or other uses. The current facade registry exposes `doc`, `design`,
+`root`, `emit` and `call`. Direct SDK calls and SDK `getattr` use remain ordinary
+caller code and do not pull in additional registry helpers. Only helpers and
+operation payloads selected by the source are composed; there is no whole-library
+fallback.
+
+Unsupported facade aliases or dynamic lookup, unknown operations, non-literal
+operation names or data, and scripts that read the unavailable host context
+fail locally before broker submission. The analyzer also rejects direct
+`exec`, `eval` and `__import__` calls, plus `runpy.run_path` and `exec_module`
+calls. This is a static composition path, not a general Python minimizer. An
+offline AST inventory of 6,043 local scripts found 5,887 `run(context)`
+definitions, 5,703 `adsk` imports and 146 `FMCAD.call` sites. Those counts
+describe syntax only; they do not imply that all inventoried files meet this
+route's admission rules or were executed in Fusion.
+
+The offline integration fixture at
+`tests/fixtures/cad-file-offline-mixed.py` exercises the public CLI with direct
+SDK imports, two registered methods, facade helpers, and isolated mock-SDK
+readback. It verifies caller top-level and `run(None)` behavior, but does not
+claim live Fusion execution or target-document validation.
+
 An execution request contains ready-to-run Python and an exact document pin:
 
 ```json

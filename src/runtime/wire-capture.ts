@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   decodeApplicationDocumentsDiscoveryInput,
+  decodeCadFileSubmission,
   decodeOperationRequest,
 } from "../contracts";
 import { ensurePrivateDirectory } from "./paths";
@@ -10,7 +11,7 @@ import { ensurePrivateDirectory } from "./paths";
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** Captures only the typed source-free IPC calls needed by public-path tests. */
+/** Captures typed public IPC calls needed by public-path tests. */
 export const createCallerIpcCapture = (target: string | undefined) => {
   if (target === undefined) return undefined;
   const directory = path.resolve(target);
@@ -25,7 +26,8 @@ export const createCallerIpcCapture = (target: string | undefined) => {
     if (
       !isRecord(request) ||
       (request["method"] !== "discover-open-documents" &&
-        request["method"] !== "cad-submit")
+        request["method"] !== "cad-submit" &&
+        request["method"] !== "cad-file-submit")
     )
       return;
     try {
@@ -42,10 +44,12 @@ export const createCallerIpcCapture = (target: string | undefined) => {
         throw new TypeError();
       if (request["method"] === "discover-open-documents")
         decodeApplicationDocumentsDiscoveryInput(request["input"]);
-      else decodeOperationRequest(request["input"]);
+      else if (request["method"] === "cad-submit")
+        decodeOperationRequest(request["input"]);
+      else decodeCadFileSubmission(request["input"]);
     } catch {
       throw new Error(
-        "Caller IPC capture received an invalid source-free frame"
+        "Caller IPC capture received an invalid typed public frame"
       );
     }
     const bytes = Buffer.from(frame);

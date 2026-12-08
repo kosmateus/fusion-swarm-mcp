@@ -1,6 +1,7 @@
 """Offline extraction of exact canonical definitions, never source execution."""
 import ast
 import json
+import math
 import sys
 import textwrap
 
@@ -509,8 +510,816 @@ def specialize_annotations(source, plan, canonical_source):
     return ast.unparse(tree) + '\n'
 
 
+def json_literal(node):
+    """Resolve only a Python literal whose value is exactly JSON data."""
+    try:
+        value = ast.literal_eval(node)
+    except (ValueError, TypeError, SyntaxError):
+        raise ValueError('File method operation and data must be literal JSON') from None
+
+    def validate(item):
+        if item is None or isinstance(item, (str, bool)):
+            return
+        if isinstance(item, int):
+            if abs(item) > 9007199254740991:
+                raise ValueError('File method integers must be exactly representable in JSON')
+            return
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                raise ValueError('File method data must be finite JSON data')
+            return
+        if isinstance(item, list):
+            for child in item:
+                validate(child)
+            return
+        if isinstance(item, dict):
+            if any(not isinstance(key, str) for key in item):
+                raise ValueError('File method data object keys must be strings')
+            for child in item.values():
+                validate(child)
+            return
+        raise ValueError('File method data must be JSON data')
+
+    validate(value)
+    return value
+
+
+def local_json_binding(name, call, tree, parents):
+    scope_types = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    scope = parents.get(call)
+    while scope is not None and not isinstance(scope, scope_types):
+        scope = parents.get(scope)
+    if scope is None:
+        raise ValueError('File method data must be literal JSON or a local literal binding')
+
+    def in_scope(node):
+        yield node
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, scope_types) and child is not scope:
+                yield child
+                continue
+            yield from in_scope(child)
+
+    def simple_assignment(statement):
+        if (isinstance(statement, ast.Assign) and len(statement.targets) == 1
+                and isinstance(statement.targets[0], ast.Name)
+                and statement.targets[0].id == name):
+            return statement.targets[0], statement.value
+        if (isinstance(statement, ast.AnnAssign)
+                and isinstance(statement.target, ast.Name)
+                and statement.target.id == name and statement.value is not None):
+            return statement.target, statement.value
+        return None
+
+    body = getattr(scope, 'body', None)
+    if not isinstance(body, list):
+        raise ValueError('File method data requires a direct local JSON assignment')
+    candidates = [
+        (statement, *assignment)
+        for statement in body
+        if (assignment := simple_assignment(statement)) is not None
+    ]
+    if not candidates:
+        raise ValueError('File method data requires one direct local JSON assignment')
+    if len(candidates) > 1:
+        raise ValueError('File method data binding may not be reassigned or deleted')
+    statement, target, value_node = candidates[0]
+
+    scope_nodes = [node for child in body for node in in_scope(child)]
+    stores = [
+        node for node in scope_nodes
+        if isinstance(node, ast.Name) and node.id == name
+        and isinstance(node.ctx, (ast.Store, ast.Del))
+    ]
+    if stores != [target]:
+        raise ValueError('File method data binding may not be reassigned or deleted')
+    arguments = getattr(scope, 'args', None)
+    if (arguments is not None and any(
+            isinstance(node, ast.arg) and node.arg == name
+            for node in arguments.posonlyargs + arguments.args
+            + arguments.kwonlyargs)):
+        raise ValueError('File method data may not come from a function argument')
+    if any(isinstance(node, (ast.Global, ast.Nonlocal)) and name in node.names
+           for node in scope_nodes):
+        raise ValueError('File method data binding may not be global or nonlocal')
+
+    def statement_in_scope(node):
+        current = node
+        while current in parents and parents[current] is not scope:
+            current = parents[current]
+        return current if current in body else None
+
+    call_statement = statement_in_scope(call)
+    if (call_statement is None or body.index(statement) >= body.index(call_statement)):
+        raise ValueError('File method data must be assigned before its call')
+    try:
+        return json_literal(value_node), target
+    except ValueError:
+        raise ValueError(
+            'File method data binding must contain literal JSON data'
+        ) from None
+
+
+def analyze_cad_file(request):
+    source = request.get('source')
+    facade_name = request.get('facadeName')
+    module_name = request.get('moduleName')
+    helpers = request.get('helpers')
+    reserved_names = request.get('reservedNames')
+    reserved_prefix = request.get('reservedPrefix')
+    if (not isinstance(source, str) or not source.strip()
+            or not isinstance(facade_name, str) or not facade_name.isidentifier()
+            or not isinstance(module_name, str) or not module_name.isidentifier()
+            or not isinstance(helpers, list)
+            or any(not isinstance(helper, dict)
+                   or set(helper) != {'name', 'kind'}
+                   or not isinstance(helper['name'], str)
+                   or not helper['name'].isidentifier()
+                   or helper['kind'] not in ('value', 'property', 'callable', 'dispatch')
+                   for helper in helpers)
+            or not isinstance(reserved_names, list)
+            or any(not isinstance(name, str) or not name.isidentifier()
+                   for name in reserved_names)
+            or not isinstance(reserved_prefix, str)
+            or not reserved_prefix.isidentifier()):
+        raise ValueError('Invalid registered CAD file analysis request')
+    helper_names = [helper['name'] for helper in helpers]
+    if len(set(helper_names)) != len(helper_names):
+        raise ValueError('Duplicate registered CAD file helper')
+    helper_kinds = {helper['name']: helper['kind'] for helper in helpers}
+    dispatch_names = {name for name, kind in helper_kinds.items()
+                      if kind == 'dispatch'}
+
+    tree = ast.parse(source)
+    parents = {child: parent for parent in ast.walk(tree)
+               for child in ast.iter_child_nodes(parent)}
+    import_nodes = []
+    aliases = set()
+    for statement in tree.body:
+        if isinstance(statement, ast.ImportFrom) and statement.module == module_name:
+            raise ValueError('from fmcad imports are unsupported')
+        if not isinstance(statement, ast.Import):
+            continue
+        imports_facade = any(
+            alias.name == module_name or alias.name.startswith(module_name + '.')
+            for alias in statement.names)
+        if imports_facade:
+            if (len(statement.names) != 1
+                    or statement.names[0].name != module_name
+                    or statement.col_offset != 0
+                    or statement.end_lineno != statement.lineno):
+                raise ValueError('Only a standalone top-level fmcad import is supported')
+            alias = statement.names[0]
+            name = alias.asname or module_name
+            if name == facade_name:
+                raise ValueError('The fmcad import alias conflicts with the injected facade')
+            aliases.add(name)
+            import_nodes.append((statement, name))
+    for statement in ast.walk(tree):
+        if isinstance(statement, (ast.Import, ast.ImportFrom)):
+            for alias in statement.names:
+                if (alias.name == module_name or
+                        alias.name.startswith(module_name + '.')) and not (
+                        isinstance(statement, ast.Import)
+                        and statement in tree.body
+                        and len(statement.names) == 1
+                        and statement.names[0].name == module_name):
+                    raise ValueError('Nested fmcad imports are unsupported')
+                imported_name = alias.asname or (
+                    alias.name.split('.')[0]
+                    if isinstance(statement, ast.Import) else alias.name)
+                if imported_name in aliases | {facade_name} and not (
+                        isinstance(statement, ast.Import)
+                        and statement in tree.body
+                        and len(statement.names) == 1
+                        and statement.names[0].name == module_name):
+                    raise ValueError('The injected fmcad facade cannot be rebound')
+        if isinstance(statement, ast.Name):
+            if statement.id in aliases | {facade_name} and isinstance(statement.ctx, ast.Store):
+                raise ValueError('The injected fmcad facade cannot be rebound')
+        elif isinstance(statement, ast.arg) and statement.arg in aliases | {facade_name}:
+            raise ValueError('The injected fmcad facade cannot be shadowed')
+        elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if statement.name in aliases | {facade_name}:
+                raise ValueError('The injected fmcad facade cannot be shadowed')
+        elif isinstance(statement, (ast.Global, ast.Nonlocal)):
+            if set(statement.names) & (aliases | {facade_name}):
+                raise ValueError('The injected fmcad facade cannot be rebound')
+        elif isinstance(statement, ast.ExceptHandler) and statement.name in aliases | {facade_name}:
+            raise ValueError('The injected fmcad facade cannot be rebound')
+        elif isinstance(statement, (ast.MatchAs, ast.MatchStar)) and statement.name in aliases | {facade_name}:
+            raise ValueError('The injected fmcad facade cannot be rebound')
+        elif isinstance(statement, ast.MatchMapping) and statement.rest in aliases | {facade_name}:
+            raise ValueError('The injected fmcad facade cannot be rebound')
+
+    reserved = set(reserved_names) | {facade_name}
+    for statement in ast.walk(tree):
+        if isinstance(statement, ast.Name):
+            if ((isinstance(statement.ctx, ast.Store) and statement.id in reserved)
+                    or statement.id.startswith(reserved_prefix)):
+                raise ValueError('CAD file source rebinds a generated payload name')
+        elif isinstance(statement, ast.arg):
+            if statement.arg in reserved or statement.arg.startswith(reserved_prefix):
+                raise ValueError('CAD file source shadows a generated payload name')
+        elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if statement.name in reserved or statement.name.startswith(reserved_prefix):
+                raise ValueError('CAD file source shadows a generated payload name')
+        elif isinstance(statement, ast.alias):
+            name = statement.asname or statement.name.split('.')[0]
+            if name in reserved or name.startswith(reserved_prefix):
+                raise ValueError('CAD file source shadows a generated payload name')
+
+    facade_names = aliases | {facade_name}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Name) or node.id not in facade_names:
+            continue
+        if not isinstance(node.ctx, ast.Load):
+            continue
+        parent = parents.get(node)
+        if not isinstance(parent, ast.Attribute) or parent.value is not node:
+            raise ValueError('fmcad facade aliases and dynamic lookup are unsupported')
+
+    helper_names_set = set(helper_names)
+    members = set()
+    calls = []
+    constant_json_bindings = {}
+    constant_json_uses = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute) or not isinstance(node.value, ast.Name):
+            continue
+        if node.value.id not in facade_names:
+            continue
+        name = node.attr
+        if name not in helper_names_set:
+            raise ValueError('Unregistered fmcad helper: ' + name)
+        members.add(name)
+        parent = parents.get(node)
+        if (isinstance(parent, ast.Call) and parent.func is node
+                and helper_kinds[name] not in ('callable', 'dispatch')):
+            raise ValueError('FMCAD helper is not callable: ' + name)
+        if name in dispatch_names:
+            if not isinstance(parent, ast.Call) or parent.func is not node:
+                raise ValueError('Aliased fmcad operation dispatch is unsupported')
+            if parent.keywords or len(parent.args) != 2:
+                raise ValueError('FMCAD.call requires literal operation and data arguments')
+            operation = parent.args[0]
+            if not isinstance(operation, ast.Constant) or not isinstance(operation.value, str):
+                raise ValueError('FMCAD.call operation must be a literal registered name')
+            data_node = parent.args[1]
+            if isinstance(data_node, ast.Name):
+                data, binding = local_json_binding(
+                    data_node.id, parent, tree, parents)
+                previous = constant_json_bindings.get(data_node.id)
+                if previous is not None and previous is not binding:
+                    raise ValueError('File method data name has conflicting JSON bindings')
+                constant_json_bindings[data_node.id] = binding
+                constant_json_uses.setdefault(data_node.id, set()).add(data_node)
+            else:
+                data = json_literal(data_node)
+            calls.append({
+                'operation': operation.value,
+                'data': data,
+                'line': parent.lineno,
+                'column': parent.col_offset,
+            })
+
+    for name, binding in constant_json_bindings.items():
+        allowed = {binding, *constant_json_uses[name]}
+        scope = parents.get(binding)
+        while scope is not None and not isinstance(
+                scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            scope = parents.get(scope)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id == name and node not in allowed:
+                current = parents.get(node)
+                while current is not None and not isinstance(
+                        current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    current = parents.get(current)
+                ancestor = parents.get(node)
+                while ancestor is not None and ancestor is not scope:
+                    ancestor = parents.get(ancestor)
+                if current is scope or ancestor is scope:
+                    raise ValueError(
+                        'File method data binding may only be used as registered call data')
+
+    # Dynamic Python execution can hide unregistered helper calls. Preserve the
+    # source unchanged only when its API reachability is statically visible.
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id in ('exec', 'eval', '__import__'):
+                raise ValueError('Dynamic Python execution or import is unsupported')
+            if isinstance(node.func, ast.Name) and node.func.id in ('globals', 'locals', 'vars'):
+                raise ValueError('Runtime namespace inspection is unsupported')
+            if isinstance(node.func, ast.Attribute) and node.func.attr in ('run_path', 'exec_module'):
+                raise ValueError('Dynamic Python execution or import is unsupported')
+
+    run_functions = [node for node in ast.walk(tree)
+                     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and node.name == 'run']
+    if (len(run_functions) != 1 or run_functions[0] not in tree.body
+            or not isinstance(run_functions[0], ast.FunctionDef)
+            or run_functions[0].decorator_list
+            or len(run_functions[0].args.posonlyargs + run_functions[0].args.args) != 1
+            or run_functions[0].args.defaults
+            or run_functions[0].args.vararg or run_functions[0].args.kwarg
+            or run_functions[0].args.kwonlyargs):
+        raise ValueError('CAD file requires one undecorated run(context) entrypoint')
+    if any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+           and node.func.id == 'run' for node in ast.walk(tree)):
+        raise ValueError('CAD file must not invoke run(context) itself')
+    if any(isinstance(node, ast.Name) and node.id == 'context'
+           and isinstance(node.ctx, ast.Load)
+           for node in ast.walk(run_functions[0])):
+        raise ValueError('CAD file run(context) may not depend on an unavailable host context')
+
+    header_end = 0
+    if tree.body:
+        first = tree.body[0]
+        if (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)):
+            header_end = first.end_lineno
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and node.module == '__future__':
+            if node.col_offset != 0 or node.end_lineno != node.lineno:
+                raise ValueError('Multiline future imports are unsupported in CAD files')
+            header_end = max(header_end, node.end_lineno)
+    lines = source.splitlines(keepends=True)
+    header = ''.join(lines[:header_end])
+    body_lines = lines[header_end:]
+    for node, alias_name in import_nodes:
+        line_index = node.lineno - header_end - 1
+        if line_index < 0:
+            raise ValueError('fmcad import cannot appear in the file header')
+        line = body_lines[line_index]
+        if not line.startswith('import ' + module_name, node.col_offset):
+            raise ValueError('Could not bind the exact fmcad import')
+        end = node.end_col_offset
+        suffix = line[end:]
+        if suffix.strip() and not suffix.lstrip().startswith('#'):
+            raise ValueError('Compound fmcad import statements are unsupported')
+        body_lines[line_index] = (
+            ' ' * node.col_offset + alias_name + ' = ' + facade_name + suffix
+        )
+
+    rewritten = header + ''.join(body_lines)
+    rewritten_tree = ast.parse(rewritten)
+    rewritten_calls = []
+    for node in ast.walk(rewritten_tree):
+        if (not isinstance(node, ast.Call) or
+                not isinstance(node.func, ast.Attribute) or
+                node.func.attr not in dispatch_names or
+                not isinstance(node.func.value, ast.Name) or
+                node.func.value.id not in facade_names):
+            continue
+        prefix = rewritten.splitlines(keepends=True)
+        start = sum(len(line) for line in prefix[:node.lineno - 1])
+        end = sum(len(line) for line in prefix[:node.end_lineno - 1])
+        start_line = prefix[node.lineno - 1]
+        end_line = prefix[node.end_lineno - 1]
+        start += len(start_line.encode('utf-8')[:node.col_offset].decode('utf-8'))
+        end += len(end_line.encode('utf-8')[:node.end_col_offset].decode('utf-8'))
+        rewritten_calls.append((node.lineno, node.col_offset, start, end))
+    if len(rewritten_calls) != len(calls):
+        raise ValueError('Could not preserve statically resolved FMCAD.call sites')
+    call_spans = {(line, column): (start, end)
+                  for line, column, start, end in rewritten_calls}
+    for call in calls:
+        span = call_spans.get((call['line'], call['column']))
+        if span is None:
+            raise ValueError('Could not resolve a generated FMCAD.call source span')
+        call['startByte'] = len(rewritten[:span[0]].encode('utf-8'))
+        call['endByte'] = len(rewritten[:span[1]].encode('utf-8'))
+
+    lines = rewritten.splitlines(keepends=True)
+    line_offsets = []
+    offset = 0
+    for line in lines:
+        line_offsets.append(offset)
+        offset += len(line.encode('utf-8'))
+    removed_bindings = []
+    for binding in constant_json_bindings.values():
+        statement = parents[binding]
+        scope = parents[statement]
+        siblings = scope.body
+        index = siblings.index(statement)
+        previous = siblings[index - 1] if index > 0 else None
+        following = siblings[index + 1] if index + 1 < len(siblings) else None
+        if previous is not None and previous.end_lineno != statement.lineno:
+            previous = None
+        if following is not None and following.lineno != statement.end_lineno:
+            following = None
+        start_line = statement.lineno - 1
+        end_line = statement.end_lineno - 1
+        first = lines[start_line].encode('utf-8')
+        last = lines[end_line].encode('utf-8')
+        if previous is None and following is None:
+            prefix = first[:statement.col_offset].decode('utf-8')
+            suffix = last[statement.end_col_offset:].decode('utf-8')
+        else:
+            prefix = ''
+            suffix = ''
+        if previous is None and following is None and (
+                prefix.strip() or (suffix.strip() and not suffix.lstrip().startswith('#'))):
+            raise ValueError('File method data binding must be a standalone statement')
+        start = (line_offsets[start_line] + previous.end_col_offset
+                 if previous is not None else
+                 line_offsets[start_line] + statement.col_offset
+                 if following is not None else line_offsets[start_line])
+        end = (line_offsets[end_line] + statement.end_col_offset
+               if previous is not None else
+               line_offsets[end_line] + following.col_offset
+               if following is not None else
+               line_offsets[end_line] + len(last))
+        removed_bindings.append((start, end))
+
+    merged_bindings = []
+    for start, end in sorted(removed_bindings):
+        if merged_bindings and start <= merged_bindings[-1][1]:
+            merged_bindings[-1] = (merged_bindings[-1][0],
+                                   max(merged_bindings[-1][1], end))
+        else:
+            merged_bindings.append((start, end))
+
+    rewritten_bytes = rewritten.encode('utf-8')
+    for start, end in reversed(merged_bindings):
+        rewritten_bytes = rewritten_bytes[:start] + rewritten_bytes[end:]
+    for call in calls:
+        start = call['startByte']
+        end = call['endByte']
+        call['startByte'] = start - sum(
+            removed_end - removed_start
+            for removed_start, removed_end in merged_bindings
+            if removed_end <= start)
+        call['endByte'] = end - sum(
+            removed_end - removed_start
+            for removed_start, removed_end in merged_bindings
+            if removed_end <= end)
+    rewritten = rewritten_bytes.decode('utf-8')
+
+    return {
+        'header': header,
+        'body': rewritten[len(header):],
+        'members': sorted(members),
+        'calls': calls,
+        'facadeAliases': sorted(aliases),
+    }
+
+
+def merge_cad_file_type_check_preludes(request):
+    runtime_type_sources = request.get('runtimeTypeSources')
+    type_check_sources = request.get('typeCheckSources')
+    runtime_sources = request.get('runtimeSources')
+    wrapper_imports = request.get('wrapperImports')
+    if (not isinstance(runtime_type_sources, list)
+            or not isinstance(type_check_sources, list)
+            or not isinstance(runtime_sources, list)
+            or not isinstance(wrapper_imports, list)
+            or any(not isinstance(value, str) for value in
+                   runtime_type_sources + type_check_sources
+                   + runtime_sources + wrapper_imports)):
+        raise ValueError('Invalid CAD file type-check prelude request')
+
+    def import_key(statement, alias):
+        if isinstance(statement, ast.Import):
+            return ('import', alias.name, alias.asname)
+        return ('from', statement.level, statement.module, alias.name, alias.asname)
+
+    def imported_name(statement, alias):
+        return alias.asname or (
+            alias.name.split('.')[0]
+            if isinstance(statement, ast.Import) else alias.name)
+
+    def register_import(statement, alias, imports_by_name, label):
+        name = imported_name(statement, alias)
+        key = import_key(statement, alias)
+        previous = imports_by_name.get(name)
+        if previous is not None and previous != key:
+            raise ValueError('Conflicting CAD file ' + label + ' import: ' + name)
+        imports_by_name[name] = key
+        return previous is None
+
+    def module_imports(source):
+        result = {}
+        for statement in ast.parse(source).body:
+            if isinstance(statement, (ast.Import, ast.ImportFrom)):
+                for alias in statement.names:
+                    register_import(statement, alias, result, 'runtime')
+        return result
+
+    runtime_imports = {}
+    for source in runtime_sources:
+        for name, key in module_imports(source).items():
+            previous = runtime_imports.get(name)
+            if previous is not None and previous != key:
+                raise ValueError('Conflicting CAD file runtime import: ' + name)
+            runtime_imports[name] = key
+
+    selected_wrapper_imports = []
+    for source in wrapper_imports:
+        tree = ast.parse(source)
+        if (len(tree.body) != 1 or
+                not isinstance(tree.body[0], (ast.Import, ast.ImportFrom))):
+            raise ValueError('Invalid CAD wrapper import')
+        statement = tree.body[0]
+        for alias in statement.names:
+            if register_import(statement, alias, runtime_imports, 'wrapper'):
+                selected = (
+                    ast.Import(names=[alias]) if isinstance(statement, ast.Import)
+                    else ast.ImportFrom(
+                        module=statement.module,
+                        names=[alias],
+                        level=statement.level))
+                selected_wrapper_imports.append(ast.unparse(selected))
+
+    def merge(sources, available_imports, label, available_declarations=None):
+        declarations = []
+        declaration_bindings = dict(available_declarations or {})
+        imports_by_name = dict(available_imports)
+        seen_unbound = set()
+
+        def add_statement(statement):
+            if isinstance(statement, (ast.Import, ast.ImportFrom)):
+                for alias in statement.names:
+                    name = imported_name(statement, alias)
+                    if not register_import(statement, alias, imports_by_name, label):
+                        continue
+                    if isinstance(statement, ast.Import):
+                        declarations.append(ast.Import(names=[alias]))
+                    else:
+                        declarations.append(ast.ImportFrom(
+                            module=statement.module,
+                            names=[alias],
+                            level=statement.level))
+                return
+
+            names = bindings(statement)
+            value = ast.dump(statement, include_attributes=False)
+            if names:
+                previous = [declaration_bindings.get(name) for name in names]
+                if any(previous):
+                    if not all(item == value for item in previous):
+                        raise ValueError(
+                            'Conflicting CAD file ' + label + ' declaration: ' +
+                            names[0])
+                    return
+                for name in names:
+                    declaration_bindings[name] = value
+            elif value in seen_unbound:
+                return
+            else:
+                seen_unbound.add(value)
+            declarations.append(statement)
+
+        for source in sources:
+            tree = ast.parse(source)
+            if not tree.body:
+                continue
+            if (len(tree.body) != 2 or
+                    not isinstance(tree.body[0], ast.ImportFrom) or
+                    tree.body[0].module != 'typing' or tree.body[0].level != 0 or
+                    len(tree.body[0].names) != 1 or
+                    tree.body[0].names[0].name != 'TYPE_CHECKING' or
+                    tree.body[0].names[0].asname is not None or
+                    not isinstance(tree.body[1], ast.If) or
+                    not isinstance(tree.body[1].test, ast.Name) or
+                    tree.body[1].test.id != 'TYPE_CHECKING' or
+                    tree.body[1].orelse):
+                raise ValueError('Unexpected CAD type-check prelude shape')
+            for statement in tree.body[1].body:
+                add_statement(statement)
+
+        if not declarations:
+            return '', imports_by_name, declaration_bindings
+        type_checking_key = ('from', 0, 'typing', 'TYPE_CHECKING', None)
+        if ('TYPE_CHECKING' in imports_by_name
+                and imports_by_name['TYPE_CHECKING'] != type_checking_key):
+            raise ValueError('Conflicting CAD type-check TYPE_CHECKING import')
+        guarded_body = []
+        if 'TYPE_CHECKING' not in imports_by_name:
+            guarded_body.append(ast.ImportFrom(
+                module='typing',
+                names=[ast.alias(name='TYPE_CHECKING')],
+                level=0))
+            imports_by_name['TYPE_CHECKING'] = type_checking_key
+        guarded_body.append(ast.If(
+            test=ast.Name(id='TYPE_CHECKING', ctx=ast.Load()),
+            body=declarations,
+            orelse=[]))
+        source = ast.unparse(ast.fix_missing_locations(ast.Module(
+            body=guarded_body,
+            type_ignores=[]))) + '\n'
+        return source, imports_by_name, declaration_bindings
+
+    runtime_prelude, merged_runtime_imports, runtime_declarations = merge(
+        runtime_type_sources, runtime_imports, 'runtime type')
+    type_check_prelude, _, _ = merge(
+        type_check_sources, merged_runtime_imports, 'type-check',
+        runtime_declarations)
+    return {
+        'runtimePrelude': runtime_prelude,
+        'typeCheckPrelude': type_check_prelude,
+        'wrapperImports': selected_wrapper_imports,
+    }
+
+
+def compile_cad_file_call_wrappers(request):
+    wrappers = request.get('wrappers')
+    if not isinstance(wrappers, list):
+        raise ValueError('Invalid CAD file operation wrapper request')
+    result = []
+    names = set()
+    for item in wrappers:
+        if (not isinstance(item, dict) or set(item) != {'name', 'source'}
+                or not isinstance(item['name'], str) or not item['name'].isidentifier()
+                or not isinstance(item['source'], str) or not item['source'].strip()
+                or item['name'] in names):
+            raise ValueError('Invalid CAD file operation wrapper')
+        names.add(item['name'])
+        tree = ast.parse(item['source'])
+        if any(isinstance(node, ast.ImportFrom) and node.module == '__future__'
+               for node in tree.body):
+            raise ValueError('Operation wrappers with future imports are unsupported')
+        if (not tree.body or not isinstance(tree.body[-1], ast.Expr)
+                or not isinstance(tree.body[-1].value, ast.Call)
+                or not isinstance(tree.body[-1].value.func, ast.Name)
+                or tree.body[-1].value.func.id != 'print'
+                or len(tree.body[-1].value.args) != 1
+                or tree.body[-1].value.keywords):
+            raise ValueError('Registered operation wrapper must end in one JSON result print')
+        prints = [node for node in ast.walk(tree)
+                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                  and node.func.id == 'print']
+        if len(prints) != 1 or prints[0] is not tree.body[-1].value:
+            raise ValueError('Operation wrapper has unsupported output behavior')
+        serialized = tree.body[-1].value.args[0]
+        if (not isinstance(serialized, ast.Call)
+                or not isinstance(serialized.func, ast.Attribute)
+                or serialized.func.attr != 'dumps'
+                or not isinstance(serialized.func.value, ast.Name)
+                or len(serialized.args) != 1):
+            raise ValueError('Registered operation wrapper must JSON-serialize one result')
+        # Return the same JSON-compatible value exposed by a standalone method
+        # call, rather than its printed representation.
+        decoded = ast.Call(
+            func=ast.Attribute(
+                value=ast.Name(id=serialized.func.value.id, ctx=ast.Load()),
+                attr='loads',
+                ctx=ast.Load()),
+            args=[serialized],
+            keywords=[])
+        function = ast.FunctionDef(
+            name=item['name'],
+            args=ast.arguments(
+                posonlyargs=[], args=[], vararg=None, kwonlyargs=[],
+                kw_defaults=[], kwarg=None, defaults=[]),
+            body=[
+                ast.ImportFrom(
+                    module='typing',
+                    names=[ast.alias(name='cast', asname='_swarm_file_call_cast')],
+                    level=0),
+                *tree.body[:-1],
+                ast.Return(value=ast.Call(
+                    func=ast.Name(id='_swarm_file_call_cast', ctx=ast.Load()),
+                    args=[ast.Name(id='object', ctx=ast.Load()), decoded],
+                    keywords=[])),
+            ],
+            decorator_list=[])
+        function.returns = ast.Name(id='object', ctx=ast.Load())
+        imports = []
+        for statement in tree.body:
+            if not isinstance(statement, (ast.Import, ast.ImportFrom)):
+                continue
+            for alias in statement.names:
+                imported = (
+                    ast.Import(names=[alias]) if isinstance(statement, ast.Import)
+                    else ast.ImportFrom(
+                        module=statement.module,
+                        names=[alias],
+                        level=statement.level))
+                imports.append(ast.unparse(imported))
+        result.append({
+            'name': item['name'],
+            'source': ast.unparse(ast.fix_missing_locations(function)),
+            'imports': imports,
+        })
+    return result
+
+
+def validate_cad_file_bindings(request):
+    source = request.get('source')
+    generated_sources = request.get('generatedSources')
+    if (not isinstance(source, str) or not isinstance(generated_sources, list)
+            or any(not isinstance(item, str) for item in generated_sources)):
+        raise ValueError('Invalid CAD file binding validation request')
+    tree = ast.parse(source)
+    reserved = set()
+
+    def target_names(node):
+        if isinstance(node, ast.Name):
+            reserved.add(node.id)
+        elif isinstance(node, (ast.Tuple, ast.List)):
+            for item in node.elts:
+                target_names(item)
+        elif isinstance(node, ast.Starred):
+            target_names(node.value)
+
+    def module_bindings(node):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            reserved.add(node.name)
+            return
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                reserved.add(alias.asname or alias.name.split('.')[0])
+            return
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name != '*':
+                    reserved.add(alias.asname or alias.name)
+            return
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            for target in (node.targets if isinstance(node, ast.Assign)
+                           else [node.target]):
+                target_names(target)
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            target_names(node.target)
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                if item.optional_vars:
+                    target_names(item.optional_vars)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            reserved.add(node.name)
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.stmt):
+                module_bindings(child)
+            elif isinstance(child, ast.ExceptHandler):
+                module_bindings(child)
+            elif isinstance(child, ast.match_case):
+                if child.pattern:
+                    for pattern in ast.walk(child.pattern):
+                        if isinstance(pattern, ast.MatchAs) and pattern.name:
+                            reserved.add(pattern.name)
+                        elif isinstance(pattern, ast.MatchStar) and pattern.name:
+                            reserved.add(pattern.name)
+                        elif isinstance(pattern, ast.MatchMapping) and pattern.rest:
+                            reserved.add(pattern.rest)
+                for statement in child.body:
+                    module_bindings(statement)
+
+    for generated_source in generated_sources:
+        generated_tree = ast.parse(generated_source)
+        for statement in generated_tree.body:
+            module_bindings(statement)
+
+    bindings = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            bindings.add(node.id)
+        if isinstance(node, ast.arg):
+            bindings.add(node.arg)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bindings.add(node.name)
+        if isinstance(node, ast.alias):
+            name = node.asname or node.name.split('.')[0]
+            bindings.add(name)
+        if isinstance(node, (ast.Global, ast.Nonlocal)):
+            bindings.update(node.names)
+        if isinstance(node, ast.ExceptHandler) and node.name:
+            bindings.add(node.name)
+        if isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            bindings.add(node.name)
+        if isinstance(node, ast.MatchMapping) and node.rest:
+            bindings.add(node.rest)
+    conflicts = bindings & reserved
+    if conflicts:
+        raise ValueError('CAD file source shadows a generated payload name: ' +
+                         sorted(conflicts)[0])
+    return True
+
+
 def main():
     request = json.load(sys.stdin)
+    if 'cadFileAnalysis' in request:
+        if set(request) != {'cadFileAnalysis'} or not isinstance(request['cadFileAnalysis'], dict):
+            raise ValueError('Invalid CAD file analysis request')
+        json.dump(analyze_cad_file(request['cadFileAnalysis']), sys.stdout)
+        return
+    if 'cadFileCallWrappers' in request:
+        if set(request) != {'cadFileCallWrappers'} or not isinstance(request['cadFileCallWrappers'], dict):
+            raise ValueError('Invalid CAD file operation wrapper request')
+        json.dump(compile_cad_file_call_wrappers(request['cadFileCallWrappers']), sys.stdout)
+        return
+    if 'cadFileTypeCheckPreludes' in request:
+        if (set(request) != {'cadFileTypeCheckPreludes'}
+                or not isinstance(request['cadFileTypeCheckPreludes'], dict)):
+            raise ValueError('Invalid CAD file type-check prelude request')
+        json.dump(merge_cad_file_type_check_preludes(
+            request['cadFileTypeCheckPreludes']), sys.stdout)
+        return
+    if 'cadFileBindings' in request:
+        if set(request) != {'cadFileBindings'} or not isinstance(request['cadFileBindings'], dict):
+            raise ValueError('Invalid CAD file binding validation request')
+        json.dump(validate_cad_file_bindings(request['cadFileBindings']), sys.stdout)
+        return
     if request.get('typingClosure') is True:
         types = request['types']
         def references(src):

@@ -8,6 +8,7 @@ export {
   decodeCoordinatorRequest,
 } from "./contracts/coordinator-request";
 export { decodeExecuteRequest } from "./contracts/execute-request";
+export { decodeCadFileSubmission } from "./contracts/cad-file-request";
 export {
   decodeOperationRequest,
   hostOperationRequestId,

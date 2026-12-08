@@ -14,8 +14,10 @@ import {
   decodeApplicationDocumentsDiscoveryInput,
   decodeExecuteRequest,
   decodeOperationRequest,
+  type CadFilePort,
   type OperationPort,
 } from "../contracts";
+import { createPackagedCadRuntime } from "../cad/compiler";
 import { serveStdio } from "../mcp";
 import {
   createCoordinatorPort,
@@ -39,6 +41,7 @@ const help = `Usage: fs-cli <command> [--directory PATH]
   capabilities probe     Request one read-only Fusion SDK capability probe through the broker
   execute REQUEST.json    Submit pinned Python (code, requestId, document)
   cad REQUEST.json        Submit operation/data for host-side CAD compilation
+  cad-file REQUEST.json   Compile a local Python file against registered helpers and operations
   get REQUEST_ID          Read this CLI client's request
   discover-open-documents REQUEST_ID
                            Read open Fusion document identities through the shared queue
@@ -108,6 +111,35 @@ const coordinatorRequestFromCli = (args: readonly string[]) => {
     request: decodeCoordinatorRequest({ operationId, input }),
     outputFormat: operationId === "batch.summary" && !json ? "text" : "json",
   } as const;
+};
+
+const cadFileRequestFromCli = (input: unknown) => {
+  if (input === null || typeof input !== "object" || Array.isArray(input))
+    throw new TypeError("Invalid CAD file request");
+  const value = input as Record<string, unknown>;
+  const keys = ["requestId", "sourceFile", "document", "timeoutMs"];
+  if (
+    Object.keys(value).some((key) => !keys.includes(key)) ||
+    typeof value["sourceFile"] !== "string" ||
+    !value["sourceFile"].trim()
+  )
+    throw new TypeError("Invalid CAD file request");
+  const decoded = decodeExecuteRequest({
+    requestId: value["requestId"],
+    code: "pass\n",
+    document: value["document"],
+    ...(value["timeoutMs"] === undefined
+      ? {}
+      : { timeoutMs: value["timeoutMs"] }),
+  });
+  return {
+    requestId: decoded.requestId,
+    sourceFile: value["sourceFile"],
+    document: decoded.document,
+    ...(decoded.timeoutMs === undefined
+      ? {}
+      : { timeoutMs: decoded.timeoutMs }),
+  };
 };
 
 const writeCapabilityProbe = async (
@@ -216,6 +248,7 @@ export const main = async (source: SourceFence) => {
       "mcp",
       "execute",
       "cad",
+      "cad-file",
       "discover-open-documents",
       "get",
       "cancel",
@@ -229,6 +262,7 @@ export const main = async (source: SourceFence) => {
   const needsArgument = [
     "execute",
     "cad",
+    "cad-file",
     "discover-open-documents",
     "get",
     "cancel",
@@ -248,6 +282,18 @@ export const main = async (source: SourceFence) => {
           JSON.parse(await fs.readFile(argument!, "utf8")) as unknown
         )
       : undefined;
+  const cadFileInput =
+    command === "cad-file"
+      ? cadFileRequestFromCli(
+          JSON.parse(await fs.readFile(argument!, "utf8")) as unknown
+        )
+      : undefined;
+  const cadFileSource =
+    cadFileInput === undefined
+      ? undefined
+      : await fs.readFile(path.resolve(cadFileInput.sourceFile), "utf8");
+  if (cadFileSource !== undefined)
+    createPackagedCadRuntime().validateScriptSource(cadFileSource);
   const operation =
     command === "cad"
       ? decodeOperationRequest(
@@ -264,6 +310,10 @@ export const main = async (source: SourceFence) => {
   const operations: OperationPort = {
     submitOperation: async (clientId, input) =>
       (await connect()).submitOperation(clientId, input),
+  };
+  const cadFiles: CadFilePort = {
+    submitCadFile: async (clientId, input) =>
+      (await connect()).submitCadFile(clientId, input),
   };
   if (command === "mcp") {
     await serveStdio(broker, {
@@ -294,6 +344,22 @@ export const main = async (source: SourceFence) => {
     case "cad":
       result = await operations.submitOperation(clientId, operation!);
       break;
+    case "cad-file": {
+      const sourceRoot = path.resolve(__dirname, "../..");
+      source.assert();
+      if (source.root !== sourceRoot)
+        throw new Error("CAD file request belongs to another source root");
+      result = await cadFiles.submitCadFile(clientId, {
+        requestId: cadFileInput!.requestId,
+        source: cadFileSource!,
+        filename: path.resolve(cadFileInput!.sourceFile),
+        document: cadFileInput!.document,
+        ...(cadFileInput!.timeoutMs === undefined
+          ? {}
+          : { timeoutMs: cadFileInput!.timeoutMs }),
+      });
+      break;
+    }
     case "coordinator": {
       const summary = await coordinators!.execute(coordinatorRequest!.request);
       result = summary;

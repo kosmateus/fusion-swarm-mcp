@@ -219,6 +219,8 @@ const fixture = async (methods: readonly CadMethodModule[] = [method]) => {
           return broker.status();
         case "control":
           return broker.control();
+        default:
+          throw new Error(`Unexpected ${message.method} request`);
       }
     },
     { assertOwner: () => {} }

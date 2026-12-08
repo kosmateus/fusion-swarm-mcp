@@ -13,9 +13,24 @@ import {
   createSnapshotStore,
 } from "../src/broker/adapters/fs-store";
 import * as records from "../src/broker/adapters/records";
-import { decodeExecuteRequest, hostOperationRequestId } from "../src/contracts";
+import {
+  decodeExecuteRequest,
+  hostOperationRequestId,
+  type JsonValue,
+  type ExecuteRequest,
+} from "../src/contracts";
+import {
+  createCadRuntime,
+  loadPackagedCadMethodModules,
+} from "../src/cad/compiler";
+import { createCadAdmissionContext } from "../src/cad/admission-context";
 import { claimBrokerLifetime } from "../src/lifecycle";
 import { listenBrokerIpc, resolveBrokerIpcEndpoint } from "../src/ipc";
+import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
+
+const hash = (value: string) =>
+  createHash("sha256").update(value).digest("hex");
 
 test("public fs-cli help is available without a broker, SDK execution or queue creation", () => {
   const result = spawnSync(
@@ -27,6 +42,7 @@ test("public fs-cli help is available without a broker, SDK execution or queue c
   assert.match(result.stdout, /Usage: fs-cli/);
   assert.match(result.stdout, /serve \[--start-paused\]/);
   assert.match(result.stdout, /execute REQUEST.json/);
+  assert.match(result.stdout, /cad-file REQUEST.json/);
   assert.match(result.stdout, /discover-open-documents REQUEST_ID/);
   assert.equal(result.stderr, "");
 });
@@ -97,6 +113,101 @@ test("public CLI rejects invalid execution input before autostart or creating a 
   assert.equal(fs.existsSync(directory), false);
 });
 
+test("public CLI rejects unregistered CAD file operations before broker startup", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-cli-cad-file-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sourceFile = path.join(root, "unsupported.py");
+  const request = path.join(root, "request.json");
+  const directory = path.join(root, "queue");
+  fs.writeFileSync(
+    sourceFile,
+    'def run(context):\n    FMCAD.call("history.check", {})\n'
+  );
+  fs.writeFileSync(
+    request,
+    JSON.stringify({
+      requestId: "unsupported-cad-file",
+      sourceFile,
+      document: { name: "target", creationId: "creation-1" },
+    })
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      path.resolve(__dirname, "../../dist/cli/index.js"),
+      "cad-file",
+      request,
+      "--directory",
+      directory,
+    ],
+    { encoding: "utf8", timeout: 5000 }
+  );
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /Unknown CAD file operation: history\.check/);
+  assert.equal(fs.existsSync(directory), false);
+});
+
+test("public CLI rejects computed CAD file calls before broker or SDK startup", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-cli-cad-file-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sourceFile = path.join(root, "unsupported.py");
+  const request = path.join(root, "request.json");
+  const directory = path.join(root, "queue");
+  fs.writeFileSync(
+    request,
+    JSON.stringify({
+      requestId: "computed-cad-file",
+      sourceFile,
+      document: { name: "target", creationId: "creation-1" },
+    })
+  );
+  const run = (source: string) => {
+    fs.writeFileSync(sourceFile, source);
+    return spawnSync(
+      process.execPath,
+      [
+        path.resolve(__dirname, "../../dist/cli/index.js"),
+        "cad-file",
+        request,
+        "--directory",
+        directory,
+      ],
+      { encoding: "utf8", timeout: 5000 }
+    );
+  };
+
+  const computedOperation = run(
+    [
+      "import adsk.core",
+      "def run(context):",
+      '    operation = "history.recompute"',
+      "    FMCAD.call(operation, {})",
+      "",
+    ].join("\n")
+  );
+  assert.equal(computedOperation.status, 1);
+  assert.equal(computedOperation.stdout, "");
+  assert.match(computedOperation.stderr, /literal registered name/);
+  assert.equal(fs.existsSync(directory), false);
+
+  const computedData = run(
+    [
+      "import adsk.core",
+      "def make_data():",
+      '    return {"schemaVersion": 1, "frame": "component"}',
+      "def run(context):",
+      "    data = make_data()",
+      '    FMCAD.call("pose.list", data)',
+      "",
+    ].join("\n")
+  );
+  assert.equal(computedData.status, 1);
+  assert.equal(computedData.stdout, "");
+  assert.match(computedData.stderr, /literal JSON/);
+  assert.equal(fs.existsSync(directory), false);
+});
+
 test("public fs-cli MCP initialize and tools/list run to EOF without broker startup", (t) => {
   const project = path.resolve(__dirname, "../..");
   const dependencies = fs.realpathSync(path.join(project, "node_modules"));
@@ -162,11 +273,15 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
   let dispatches = 0;
   let discoveries = 0;
   let cadSubmissions = 0;
+  const submittedRequests: ExecuteRequest[] = [];
   const broker = await createBroker({
     snapshotStore: createSnapshotStore(directory),
     evidenceStore: createBrokerEvidenceStore(directory),
     executor: {
-      prepare: async ({ request }) => Buffer.from(request.code),
+      prepare: async ({ request }) => {
+        submittedRequests.push(request);
+        return Buffer.from(request.code);
+      },
       execute: async () => {
         dispatches++;
         return {
@@ -203,6 +318,30 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
       },
     },
   });
+  const project = path.resolve(__dirname, "../..");
+  const cadRuntime = createCadRuntime({
+    sourceRoot: project,
+    methods: loadPackagedCadMethodModules(),
+    detachTypeCheckSources: true,
+  });
+  const admissionIntents = new Map<string, JsonValue>();
+  const cadAdmission = createCadAdmissionContext({
+    buildId: hash("cli-startup-test-build"),
+    journal: {
+      read: async (key) => admissionIntents.get(key),
+      create: async (key, value) => {
+        if (admissionIntents.has(key)) return false;
+        admissionIntents.set(key, value);
+        return true;
+      },
+    },
+    compile: cadRuntime.prepare,
+    compileCadFile: cadRuntime.prepareScript,
+    assertOwner: lifetime.assertOwned,
+    broker: {
+      submit: (clientId, request) => broker.submit(clientId, request),
+    },
+  });
   const server = await listenBrokerIpc(
     resolveBrokerIpcEndpoint(directory),
     async (message) => {
@@ -219,6 +358,8 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
             sourceHash: "fixture-source",
             result: { operation: message.input.operation },
           };
+        case "cad-file-submit":
+          return cadAdmission.submitCadFile(message.clientId, message.input);
         case "status":
           return broker.status();
         case "submit":
@@ -452,4 +593,192 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
     false,
     "An available daemon is not restarted"
   );
+
+  const recipe = path.join(directory, "recipe.py");
+  const cadFileRequest = path.join(directory, "cad-file-request.json");
+  fs.copyFileSync(
+    path.resolve(project, "tests/fixtures/cad-file-offline-mixed.py"),
+    recipe
+  );
+  fs.writeFileSync(
+    cadFileRequest,
+    JSON.stringify({
+      requestId: "cli-file-offline-mixed",
+      sourceFile: recipe,
+      document: { name: "Open design", creationId: "creation-1" },
+    })
+  );
+  const cadFileResult = await run("cad-file", cadFileRequest);
+  assert.ok(
+    ["queued", "running", "succeeded"].includes(String(cadFileResult["state"]))
+  );
+  assert.equal(
+    cadFileResult["requestId"],
+    hostOperationRequestId(
+      `fs-cli:${process.getuid?.() ?? "local"}`,
+      "cli-file-offline-mixed"
+    )
+  );
+  const cadFileFrame = fs
+    .readdirSync(captureDirectory)
+    .filter((name) => name.endsWith(".caller-ipc"))
+    .map(
+      (name) =>
+        JSON.parse(
+          fs.readFileSync(path.join(captureDirectory, name), "utf8")
+        ) as {
+          method: string;
+          input: Record<string, unknown> & { requestId?: string };
+        }
+    )
+    .find(
+      ({ method, input }) =>
+        method === "cad-file-submit" &&
+        input.requestId === "cli-file-offline-mixed"
+    );
+  assert.ok(
+    cadFileFrame,
+    `cad-file must use its typed host-compilation route; captured ${fs
+      .readdirSync(captureDirectory)
+      .filter((name) => name.endsWith(".caller-ipc"))
+      .map((name) => {
+        const frame = JSON.parse(
+          fs.readFileSync(path.join(captureDirectory, name), "utf8")
+        ) as { method: string; input?: { requestId?: string } };
+        return `${frame.method}:${frame.input?.requestId ?? ""}`;
+      })
+      .join(", ")}`
+  );
+  assert.deepEqual(Object.keys(cadFileFrame.input), [
+    "requestId",
+    "source",
+    "filename",
+    "document",
+  ]);
+  assert.equal(
+    cadFileFrame.input["source"],
+    fs.readFileSync(recipe, "utf8"),
+    "Caller sends only the literal source needed by the host compiler"
+  );
+  assert.match(String(cadFileFrame.input["source"]), /\bpose_data\s*=/);
+  assert.equal(cadFileFrame.input["filename"], recipe);
+  assert.doesNotMatch(
+    JSON.stringify(cadFileFrame.input),
+    /TYPE_CHECKING|_CAD_PROTOCOL|_history_recompute|pose_list/
+  );
+  const submittedFile = submittedRequests.at(-1);
+  assert.ok(submittedFile);
+  assert.equal(
+    submittedFile.requestId,
+    hostOperationRequestId(
+      `fs-cli:${process.getuid?.() ?? "local"}`,
+      "cli-file-offline-mixed"
+    )
+  );
+  assert.deepEqual(submittedFile.document, {
+    name: "Open design",
+    creationId: "creation-1",
+  });
+  assert.equal(submittedFile.documentBinding, "__swarm_document__");
+  assert.equal(submittedFile.activateDocument, false);
+  assert.match(submittedFile.code, /import adsk\.core/);
+  assert.match(submittedFile.code, /cad = FMCAD/);
+  assert.match(submittedFile.code, /def run\(context: object\)/);
+  assert.match(submittedFile.code, /run\(None\)\n$/);
+  assert.match(submittedFile.code, /_swarm_file_call_0000\(\)/);
+  assert.match(submittedFile.code, /_swarm_file_call_0001\(\)/);
+  assert.match(submittedFile.code, /def _history_recompute\(/);
+  assert.match(submittedFile.code, /def pose_list\(/);
+  assert.match(submittedFile.code, /def _cad_file_root\(/);
+  assert.doesNotMatch(submittedFile.code, /import fmcad/);
+  assert.doesNotMatch(
+    submittedFile.code,
+    /\bTYPE_CHECKING\b|_CAD_PROTOCOL|class _CadProducts\b|from collections\.abc import Callable|import adsk\.core as _cad_file_core|import adsk\.fusion as _cad_file_type_fusion/
+  );
+  assert.doesNotMatch(submittedFile.code, /\bpose_data\b/);
+
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve(project, "runtime/python/typing"),
+    pythonExecutable: process.env["FMCAD_PYTHON"] ?? "python3",
+  });
+  const trustedContext = await cadAdmission.resolve({
+    request: submittedFile,
+    hashes: {
+      inputHash: hash(JSON.stringify(submittedFile)),
+      sourceHash: hash(submittedFile.code),
+    },
+  });
+  assert.ok(trustedContext?.typeCheckPrelude);
+  assert.match(trustedContext.typeCheckPrelude, /_CAD_PROTOCOL/);
+  assert.match(trustedContext.typeCheckPrelude, /class _CadProducts\b/);
+  assert.match(
+    trustedContext.typeCheckPrelude,
+    /from collections\.abc import Callable/
+  );
+  const nativePython = preparePinnedPython(
+    submittedFile.code,
+    submittedFile.document,
+    submittedFile.resultMode,
+    submittedFile.activateDocument,
+    submittedFile.documentBinding,
+    [],
+    trustedContext.typeCheckPrelude
+  );
+  assert.doesNotMatch(
+    nativePython.code,
+    /\bTYPE_CHECKING\b|_CAD_PROTOCOL|class _CadProducts\b|from collections\.abc import Callable/
+  );
+  await admission.check(admission.prepare(nativePython.admissionCode));
+
+  const payloadPath = path.join(directory, "prepared-cad-file.py");
+  fs.writeFileSync(payloadPath, submittedFile.code);
+  const readback = spawnSync(
+    process.env["FMCAD_PYTHON"] ?? "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      path.resolve(project, "tests/fixtures/cad-file-offline-readback.py"),
+      payloadPath,
+    ],
+    { cwd: project, encoding: "utf8", timeout: 10000 }
+  );
+  assert.equal(readback.status, 0, readback.stderr);
+  const offlineResult = JSON.parse(readback.stdout) as {
+    status: string;
+    computeCount: number;
+    payloadOutput: Record<string, unknown>[];
+  };
+  assert.equal(offlineResult.status, "offline-readback-passed");
+  assert.equal(offlineResult.computeCount, 1);
+  assert.equal(offlineResult.payloadOutput.length, 1);
+  const callerResult = offlineResult.payloadOutput[0]!;
+  const history = callerResult["history"] as Record<string, unknown>;
+  const poses = callerResult["poses"] as {
+    operation: string;
+    poses: { name: string }[];
+  };
+  assert.deepEqual(history, {
+    timeline: [],
+    markerPosition: 7,
+    recomputed: true,
+    healthy: true,
+    status: "pass",
+    recursive: true,
+    scope: { root: { kind: "component", name: "root" } },
+    allowSuppressed: [],
+    coverage: { visitedLeaves: 0, unknownLeaves: 0, unvisitedChildren: 0 },
+  });
+  assert.equal(poses.operation, "pose.list");
+  assert.deepEqual(
+    poses.poses.map(({ name }) => name),
+    ["Alpha", "Zulu"]
+  );
+  assert.deepEqual(callerResult, {
+    events: ["top-level", "run"],
+    history,
+    poses,
+    documentName: "Open design",
+    rootName: "root",
+  });
 });

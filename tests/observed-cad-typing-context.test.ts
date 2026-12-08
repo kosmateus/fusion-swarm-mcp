@@ -301,6 +301,8 @@ const createFixture = async (
           return broker.control();
         case "discover-open-documents":
           return assert.fail("Unexpected document discovery");
+        default:
+          throw new Error(`Unexpected ${message.method} request`);
       }
     },
     { assertOwner: () => {} }

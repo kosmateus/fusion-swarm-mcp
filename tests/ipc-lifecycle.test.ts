@@ -913,7 +913,7 @@ test(
 );
 
 test(
-  "client exposes only typed broker and source-free operation ports with host client identity",
+  "client exposes only typed broker, operation, and CAD-file ports with host client identity",
   { skip: process.platform === "win32", timeout: 10_000 },
   async (t) => {
     const dir = directory(t);
@@ -949,6 +949,7 @@ test(
       "get",
       "status",
       "submit",
+      "submitCadFile",
       "submitOperation",
     ]);
     await client.get("trusted-host-client", "request-1");
