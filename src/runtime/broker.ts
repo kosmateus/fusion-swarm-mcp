@@ -246,6 +246,8 @@ export const startBrokerRuntime = async (options: {
         switch (message.method) {
           case "cad-submit":
             return observedCad.submitOperation(message.clientId, message.input);
+          case "cad-file-submit":
+            return cadAdmission.submitCadFile(message.clientId, message.input);
           case "submit": {
             const request = decodeExecuteRequest(message.input);
             assertRawCadAdmissionRequest(request);

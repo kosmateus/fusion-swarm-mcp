@@ -7,6 +7,7 @@ import test from "node:test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
+  decodeCadFileSubmission,
   decodeOperationRequest,
   hostOperationRequestId,
 } from "../src/contracts";
@@ -146,6 +147,49 @@ test("source-free public DTO detaches JSON and rejects code or typing context", 
   }
 });
 
+test("typed CAD-file input exposes literal source but rejects admission metadata", () => {
+  const file = {
+    requestId: "file-request",
+    source: "def run(context):\n    pass\n",
+    filename: "fixture.py",
+    document: input.document,
+  };
+  assert.deepEqual(decodeCadFileSubmission(file), file);
+  assert.deepEqual(
+    decodeBrokerIpcRequest({
+      version: 1,
+      method: "cad-file-submit",
+      clientId: "client",
+      input: file,
+    }),
+    {
+      version: 1,
+      method: "cad-file-submit",
+      clientId: "client",
+      input: file,
+    }
+  );
+  for (const field of [
+    "typeCheckPrelude",
+    "contextHash",
+    "buildId",
+    "admissionCode",
+  ]) {
+    const forged = { ...file, [field]: "client supplied" };
+    assert.throws(() => decodeCadFileSubmission(forged), field);
+    assert.throws(
+      () =>
+        decodeBrokerIpcRequest({
+          version: 1,
+          method: "cad-file-submit",
+          clientId: "client",
+          input: forged,
+        }),
+      field
+    );
+  }
+});
+
 test("typed IPC chooses the host compiler and cannot submit a forged checked intent", async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "operation-port-"));
   const requests: ExecuteRequest[] = [];
@@ -170,6 +214,14 @@ test("typed IPC chooses the host compiler and cannot submit a forged checked int
         };
       },
     },
+    compileCadFile: (file) => ({
+      request: {
+        requestId: file.requestId,
+        code: "print('host-compiled file')",
+        document: file.document,
+      },
+      typeCheckPrelude: "class InternalFileTyping: pass\n",
+    }),
   });
   const endpoint = path.join(directory, "broker.sock");
   const server = await listenBrokerIpc(
@@ -185,6 +237,8 @@ test("typed IPC chooses the host compiler and cannot submit a forged checked int
         };
       if (message.method === "cad-submit")
         return authority.submit(message.clientId, message.input);
+      if (message.method === "cad-file-submit")
+        return authority.submitCadFile(message.clientId, message.input);
       if (message.method === "submit") {
         assertRawCadAdmissionRequest(message.input);
         throw new Error("Unexpected raw execution");
@@ -215,10 +269,36 @@ test("typed IPC chooses the host compiler and cannot submit a forged checked int
       /TYPE_CHECKING|class _ParameterAttribute/
     );
     assert.equal(Object.hasOwn(request, "typeCheckPrelude"), false);
+    const cadFile = {
+      requestId: "typed-file",
+      source: "pass\n",
+      filename: "fixture.py",
+      document: input.document,
+    };
+    const fileJob = await client.submitCadFile("client", cadFile);
+    assert.equal(
+      fileJob.requestId,
+      hostOperationRequestId("client", cadFile.requestId)
+    );
+    assert.equal(requests.length, 2);
+    const fileRequest = requests[1]!;
+    assert.equal(fileRequest.code, "print('host-compiled file')");
+    assert.equal(
+      (
+        await authority.resolve({
+          request: fileRequest,
+          hashes: {
+            inputHash: hash(JSON.stringify(fileRequest)),
+            sourceHash: hash(fileRequest.code),
+          },
+        })
+      )?.typeCheckPrelude,
+      "class InternalFileTyping: pass\n"
+    );
     await assert.rejects(client.submit("client", request), {
       code: "CAD_ADMISSION_CONFLICT",
     });
-    assert.equal(requests.length, 1);
+    assert.equal(requests.length, 2);
     const file = path.join(directory, "operation.json");
     fs.writeFileSync(file, JSON.stringify(input));
     const cli = await promisify(execFile)(
@@ -240,7 +320,7 @@ test("typed IPC chooses the host compiler and cannot submit a forged checked int
         input.requestId
       )
     );
-    assert.equal(requests.length, 2);
+    assert.equal(requests.length, 3);
     const unexpected = async (): Promise<never> =>
       assert.fail("Source-free MCP must only use the operation port");
     const dispatch = createMcpDispatcher(
@@ -271,7 +351,7 @@ test("typed IPC chooses the host compiler and cannot submit a forged checked int
       id: "job",
       requestId: hostOperationRequestId("mcp-fixture", input.requestId),
       state: "queued",
-      sourceHash: hash(requests[2]!.code),
+      sourceHash: hash(requests[3]!.code),
     };
     assert.deepEqual(response, {
       jsonrpc: "2.0",
@@ -281,7 +361,7 @@ test("typed IPC chooses the host compiler and cannot submit a forged checked int
         structuredContent: expected,
       },
     });
-    assert.equal(requests.length, 3);
+    assert.equal(requests.length, 4);
   } finally {
     await server.close();
     fs.rmSync(directory, { recursive: true });

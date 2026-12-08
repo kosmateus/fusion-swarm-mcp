@@ -75,6 +75,19 @@ export interface ApplicationDocumentsDiscoveryPort {
   ): Promise<ApplicationDocumentsDiscoveryResult>;
 }
 
+/** A literal CAD file for trusted host compilation; it is never Python submit. */
+export interface CadFileSubmission {
+  readonly requestId: string;
+  readonly source: string;
+  readonly filename: string;
+  readonly document: DocumentPin;
+  readonly timeoutMs?: number;
+}
+
+export interface CadFilePort {
+  submitCadFile(clientId: string, input: CadFileSubmission): Promise<JobView>;
+}
+
 export type JobState =
   | "preparing"
   | "queued"

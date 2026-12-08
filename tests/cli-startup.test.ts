@@ -237,6 +237,8 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
           return broker.cancel(message.clientId, message.input.requestId);
         case "control":
           return broker.control(message.input.action, message.input.requestId);
+        default:
+          throw new Error(`Unexpected broker method: ${message.method}`);
       }
     },
     { assertOwner: lifetime.assertOwned }
