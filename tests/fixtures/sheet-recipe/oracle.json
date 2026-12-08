@@ -4,7 +4,7 @@
     "catalogSha256": "e6e930b6323b13479d09277a81ed98c646a84caa2f0a30dafb5cf47da536d4da",
     "adapterSha256": "814c6fbc15b8445bbac8c1c7968027802770c64b706984a757a27979f47e7e38",
     "domainSha256": "f245d95375968a2642b8cd8f7d2d6a10c9a7d73b8856b50513bc7b387118a83a",
-    "oracle": "Exact read-only fmcad sheet.bends handler execution through tests/sheetmetal_test.py and fake Context; no Fusion SDK."
+    "oracle": "Bend-table and flat-walk values use exact read-only fmcad sheet.bends handler execution through tests/sheetmetal_test.py and fake Context; formed-walk geometry uses an independent signed-circle analytic oracle. No Fusion SDK."
   },
   "cases": {
     "k_only_negative": {
@@ -126,7 +126,7 @@
           [0, 0, 0],
           [2, 0, 0],
           [2.25, 0, -0.24999999999999997],
-          [2.25, 0.06895465411977905, -0.12377935227881548]
+          [2.25, -0.06895465411977905, -0.37622064772118446]
         ],
         "formedMapping": [
           {
@@ -146,7 +146,7 @@
           {
             "index": 2,
             "type": "bend",
-            "position": [2.25, 0.06895465411977905, -0.12377935227881548],
+            "position": [2.25, -0.06895465411977905, -0.37622064772118446],
             "tangent": [
               6.123233995736766e-17, -0.8414709848078965, -0.5403023058681398
             ],

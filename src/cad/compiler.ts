@@ -71,10 +71,11 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       typeof method.typeCheckSources === "function"
         ? method.typeCheckSources(buildInput)
         : method.typeCheckSources;
+    const selectedSourcePlan = method.selectSourcePlan?.(buildInput);
     const sourcePlan = {
       operation: method.operation,
-      definitions: method.definitions,
-      sources: method.sources,
+      definitions: [...(selectedSourcePlan?.definitions ?? method.definitions)],
+      sources: [...(selectedSourcePlan?.sources ?? method.sources)],
       buildWrapper: method.buildWrapper,
       roots: [...roots],
       conditions:
