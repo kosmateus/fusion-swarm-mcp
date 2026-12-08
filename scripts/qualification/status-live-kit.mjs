@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -300,66 +299,36 @@ const usage = `Usage:
   FMCAD_LIVE_STATUS_GRANT=1 node scripts/qualification/status-live-kit.mjs \\
     --confirm-live-status --directory PATH --seed-creation-id ID
 
-The live route requires an approved SDK grant and creates one unsaved Fusion
-design document. UNKNOWN is never replayed; an unresolved request leaves the
-owned fixture open for manual reconciliation.`;
-
-const runCli = (cli, directory, captureDirectory, args) => {
-  const result = spawnSync(
-    process.execPath,
-    [cli, ...args, "--directory", directory],
-    {
-      cwd: root,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        FS_CLI_TEST_WIRE_DIRECTORY: captureDirectory,
-      },
-      timeout: 120_000,
-      maxBuffer: 8 * 1024 * 1024,
-    }
-  );
-  if (result.error) throw result.error;
-  let value;
-  try {
-    value = JSON.parse(result.stdout);
-  } catch {
-    throw new Error(
-      `fs-cli returned no JSON result (exit ${result.status ?? "unknown"})`
-    );
-  }
-  return value;
-};
+The live route requires an approved SDK grant, explicit consent, and an
+already-running canonical queue. It never starts or creates a broker/queue.
+UNKNOWN is never replayed; an unresolved request leaves the owned fixture open
+for manual reconciliation.`;
 
 const isTerminal = (state) =>
   ["succeeded", "failed", "cancelled", "expired"].includes(state);
 
-const waitForJob = async (
-  cli,
-  directory,
-  captureDirectory,
-  command,
-  argument,
-  requestId
-) => {
+const waitForJob = async (client, clientId, lookupRequestId, submit) => {
   let job;
   try {
-    job = runCli(cli, directory, captureDirectory, [command, argument]);
-  } catch {
-    // The submit outcome may be unknown. Read by the same ID; never resubmit.
+    job = await submit();
+  } catch (error) {
+    if (error?.code !== "IPC_OUTCOME_UNKNOWN") throw error;
+    // The submit may have reached the broker. Read by its bound ID; never resubmit.
   }
+  const requestId = job?.requestId ?? lookupRequestId;
   const deadline = Date.now() + 180_000;
   while (Date.now() < deadline) {
-    if (job?.state === "needs_reconciliation") return { job, unknown: true };
-    if (job && isTerminal(job.state)) return { job, unknown: false };
+    if (job?.state === "needs_reconciliation")
+      return { job, unknown: true, requestId };
+    if (job && isTerminal(job.state)) return { job, unknown: false, requestId };
     await new Promise((resolve) => setTimeout(resolve, 750));
     try {
-      job = runCli(cli, directory, captureDirectory, ["get", requestId]);
+      job = await client.get(clientId, requestId);
     } catch {
       job = undefined;
     }
   }
-  return { job, unknown: true };
+  return { job, unknown: true, requestId };
 };
 
 const outputOf = (job) => {
@@ -386,9 +355,8 @@ const writeJson = (filename, value) =>
 
 const executePython = async ({
   admission,
-  cli,
-  directory,
-  captureDirectory,
+  client,
+  clientId,
   evidenceDirectory,
   requestId,
   code,
@@ -408,18 +376,18 @@ const executePython = async ({
   };
   const requestPath = path.join(evidenceDirectory, `${requestId}.request.json`);
   writeJson(requestPath, request);
-  const { job, unknown } = await waitForJob(
-    cli,
-    directory,
-    captureDirectory,
-    "execute",
-    requestPath,
-    requestId
+  const {
+    job,
+    unknown,
+    requestId: lookupRequestId,
+  } = await waitForJob(client, clientId, requestId, () =>
+    client.submit(clientId, request)
   );
-  if (unknown) return { job, unknown, wire };
+  if (unknown) return { job, unknown, requestId: lookupRequestId, wire };
   return {
     job,
     unknown: false,
+    requestId: lookupRequestId,
     wire,
     stdout: outputOf(job),
   };
@@ -438,6 +406,7 @@ const summarizeIssue = (row) => ({
 
 const verifyCaptures = (
   captureDirectory,
+  clientId,
   requestId,
   document,
   expectedWire,
@@ -474,11 +443,16 @@ const verifyCaptures = (
     "CallerIPC filename digest does not match the captured frame"
   );
   assert.equal(frame.method, "cad-submit");
-  assert.deepEqual(frame.input, {
-    requestId,
-    operation: "status",
-    data: {},
-    document,
+  assert.deepEqual(frame, {
+    version: 1,
+    method: "cad-submit",
+    clientId,
+    input: {
+      requestId,
+      operation: "status",
+      data: {},
+      document,
+    },
   });
   assert.ok(
     !JSON.stringify(frame).includes(expectedWire),
@@ -528,7 +502,6 @@ const runLive = async (options) => {
     throw new Error("--directory and --seed-creation-id are required");
 
   const directory = path.resolve(options.directory);
-  const cli = path.join(root, "dist/cli/index.js");
   const runId = randomUUID();
   const evidenceDirectory = fs.mkdtempSync(
     path.join("/tmp/opencode", `cad-status-live-${runId}-`)
@@ -557,6 +530,30 @@ const runLive = async (options) => {
     throw new Error(
       "Wire capture directory must be empty; it is never cleared"
     );
+  const { createBrokerIpcClient, resolveBrokerIpcEndpoint } = require(
+    path.join(root, "dist/ipc/index.js")
+  );
+  const { createCallerIpcCapture } = require(
+    path.join(root, "dist/runtime/wire-capture.js")
+  );
+  const { hostOperationRequestId } = require(
+    path.join(root, "dist/contracts.js")
+  );
+  const endpoint = resolveBrokerIpcEndpoint(directory);
+  let endpointStat;
+  try {
+    endpointStat = fs.lstatSync(endpoint);
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+  if (!endpointStat?.isSocket())
+    throw new Error(
+      "The supplied canonical queue has no existing broker socket; no broker will be started"
+    );
+  const client = createBrokerIpcClient(endpoint, {
+    captureRequestFrame: createCallerIpcCapture(captureDirectory),
+  });
+  const clientId = `fs-cli:${process.getuid?.() ?? "local"}`;
   const admission = createPythonAdmission({
     typingRoot: path.join(root, "runtime/python/typing"),
   });
@@ -572,10 +569,11 @@ const runLive = async (options) => {
 
   try {
     const discoveryId = `status-live-discovery-${runId}`;
-    const discovered = runCli(cli, directory, captureDirectory, [
-      "discover-open-documents",
-      discoveryId,
-    ]);
+    const discovered = await client.discoverOpenDocuments(
+      clientId,
+      discoveryId
+    );
+    writeJson(path.join(evidenceDirectory, "seed-discovery.json"), discovered);
     const documents = discovered?.documents;
     if (!Array.isArray(documents))
       throw new Error("Open-document discovery returned no document list");
@@ -590,9 +588,8 @@ const runLive = async (options) => {
     const setupId = `status-live-setup-${runId}`;
     const setup = await executePython({
       admission,
-      cli,
-      directory,
-      captureDirectory,
+      client,
+      clientId,
       evidenceDirectory,
       requestId: setupId,
       code: setupSource,
@@ -600,9 +597,10 @@ const runLive = async (options) => {
     });
     if (setup.unknown) {
       mayCleanup = false;
-      unresolvedRequest = setupId;
+      unresolvedRequest = setup.requestId;
       writeJson(path.join(evidenceDirectory, "unknown-setup.json"), {
-        requestId: setupId,
+        requestId: setup.requestId,
+        inputRequestId: setupId,
         job: setup.job ?? null,
       });
       throw new Error("Fixture setup is UNKNOWN; it was not replayed");
@@ -649,18 +647,17 @@ const runLive = async (options) => {
     );
     writeJson(operationPath, operation);
     const statusJob = await waitForJob(
-      cli,
-      directory,
-      captureDirectory,
-      "cad",
-      operationPath,
-      statusId
+      client,
+      clientId,
+      hostOperationRequestId(clientId, statusId),
+      () => client.submitOperation(clientId, operation)
     );
     if (statusJob.unknown) {
       mayCleanup = false;
-      unresolvedRequest = statusId;
+      unresolvedRequest = statusJob.requestId;
       writeJson(path.join(evidenceDirectory, "unknown-status.json"), {
-        requestId: statusId,
+        requestId: statusJob.requestId,
+        inputRequestId: statusId,
         job: statusJob.job ?? null,
       });
       throw new Error("status request is UNKNOWN; it was not replayed");
@@ -675,9 +672,8 @@ const runLive = async (options) => {
     const oracleId = `status-live-oracle-${runId}`;
     const oracle = await executePython({
       admission,
-      cli,
-      directory,
-      captureDirectory,
+      client,
+      clientId,
       evidenceDirectory,
       requestId: oracleId,
       code: oracleSource,
@@ -685,9 +681,10 @@ const runLive = async (options) => {
     });
     if (oracle.unknown) {
       mayCleanup = false;
-      unresolvedRequest = oracleId;
+      unresolvedRequest = oracle.requestId;
       writeJson(path.join(evidenceDirectory, "unknown-oracle.json"), {
-        requestId: oracleId,
+        requestId: oracle.requestId,
+        inputRequestId: oracleId,
         job: oracle.job ?? null,
       });
       throw new Error("SDK oracle is UNKNOWN; it was not replayed");
@@ -710,6 +707,7 @@ const runLive = async (options) => {
 
     const captureEvidence = verifyCaptures(
       captureDirectory,
+      clientId,
       statusId,
       fixture,
       wire.code,
@@ -721,7 +719,8 @@ const runLive = async (options) => {
       seed: seedPin,
       fixture,
       captureDirectory,
-      requestId: statusId,
+      requestId: statusJob.requestId,
+      inputRequestId: statusId,
       sourceHash: prepared.sourceHash,
       sourceBytes: Buffer.byteLength(prepared.request.code),
       callerIpcFrameHash: captureEvidence.callerIpcFrameHash,
@@ -745,9 +744,8 @@ const runLive = async (options) => {
         const cleanupId = `status-live-cleanup-${runId}`;
         const cleanup = await executePython({
           admission,
-          cli,
-          directory,
-          captureDirectory,
+          client,
+          clientId,
           evidenceDirectory,
           requestId: cleanupId,
           code: cleanupCode,
@@ -755,9 +753,10 @@ const runLive = async (options) => {
           bindDocument: false,
         });
         if (cleanup.unknown) {
-          unresolvedRequest = cleanupId;
+          unresolvedRequest = cleanup.requestId;
           writeJson(path.join(evidenceDirectory, "unknown-cleanup.json"), {
-            requestId: cleanupId,
+            requestId: cleanup.requestId,
+            inputRequestId: cleanupId,
             job: cleanup.job ?? null,
           });
         } else {
@@ -776,10 +775,10 @@ const runLive = async (options) => {
             setupResult.activeBefore,
             "Cleanup did not restore the pre-fixture active document"
           );
-          const absent = runCli(cli, directory, captureDirectory, [
-            "discover-open-documents",
-            `status-live-absence-${runId}`,
-          ]);
+          const absent = await client.discoverOpenDocuments(
+            clientId,
+            `status-live-absence-${runId}`
+          );
           writeJson(
             path.join(evidenceDirectory, "absence-readback.json"),
             absent
