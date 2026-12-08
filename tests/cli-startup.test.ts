@@ -97,6 +97,32 @@ test("public CLI rejects invalid execution input before autostart or creating a 
   assert.equal(fs.existsSync(directory), false);
 });
 
+test("public CLI existing-broker-only mode refuses to autostart or create a queue", (t) => {
+  const root = fs.mkdtempSync(
+    path.join(os.tmpdir(), "swarm-cli-existing-only-")
+  );
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const directory = path.join(root, "queue-must-not-be-created");
+  const result = spawnSync(
+    process.execPath,
+    [
+      path.resolve(__dirname, "../../dist/cli/index.js"),
+      "status",
+      "--directory",
+      directory,
+    ],
+    {
+      encoding: "utf8",
+      timeout: 5000,
+      env: { ...process.env, FS_CLI_NO_AUTOSTART: "1" },
+    }
+  );
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /existing broker|autostart/i);
+  assert.equal(fs.existsSync(directory), false);
+});
+
 test("public fs-cli MCP initialize and tools/list run to EOF without broker startup", (t) => {
   const project = path.resolve(__dirname, "../..");
   const dependencies = fs.realpathSync(path.join(project, "node_modules"));
