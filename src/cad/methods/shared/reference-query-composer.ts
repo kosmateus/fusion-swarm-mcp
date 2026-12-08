@@ -12,6 +12,7 @@ import {
   cadReferenceQueryLiteral,
   cadReferenceQueryPlan,
   cadReferenceQueryRunnerSource,
+  type CadReferenceQueryContext,
 } from "./reference-query-plan";
 
 export interface CadReferenceQueryComposition {
@@ -70,7 +71,8 @@ const normalizedQueryMatcherSource = [
  * every query not bound by the observed plan, before candidate enumeration.
  */
 export const cadReferenceQueryComposition = (
-  queries: readonly JsonValue[]
+  queries: readonly JsonValue[],
+  context?: CadReferenceQueryContext
 ): CadReferenceQueryComposition => {
   if (!queries.length)
     throw new Error("Reference query composition requires observed queries.");
@@ -89,7 +91,7 @@ export const cadReferenceQueryComposition = (
         ? { expect: 1 }
         : {}),
     };
-    const observedPlan = cadReferenceQueryPlan(normalized);
+    const observedPlan = cadReferenceQueryPlan(normalized, undefined, context);
     const plan = observedPlan.componentSelection
       ? cadComponentReferenceQueryRunnerPlan(observedPlan)
       : observedPlan;
@@ -172,7 +174,8 @@ export const cadObservedReferenceQueryComposition = (
     readonly reference: JsonValue;
     readonly expectedKind?: string;
   }[],
-  snapshot: CadAliasSnapshot
+  snapshot: CadAliasSnapshot,
+  context?: CadReferenceQueryContext
 ): CadReferenceQueryComposition => {
   const queries = references.flatMap(({ reference, expectedKind }) => {
     const discovered = discoverCadReferenceObservations(
@@ -187,5 +190,5 @@ export const cadObservedReferenceQueryComposition = (
       );
     return discovered.queries;
   });
-  return cadReferenceQueryComposition(queries);
+  return cadReferenceQueryComposition(queries, context);
 };

@@ -9,6 +9,7 @@ import {
   cadReferenceQueryComposition,
 } from "../src/cad/methods/shared/reference-query-composer";
 import type { CadMethodModule } from "../src/cad/types";
+import type { CadReferenceQueryContext } from "../src/cad/methods/shared/reference-query-plan";
 import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
 
@@ -17,9 +18,10 @@ const body = { kind: "body", filters: { name: "Body" } };
 const plane = { kind: "plane", filters: { name: "Plane" } };
 const prepare = (
   queries: readonly JsonValue[],
-  extraRoots: readonly string[] = []
+  extraRoots: readonly string[] = [],
+  context?: CadReferenceQueryContext
 ) => {
-  const composition = cadReferenceQueryComposition(queries);
+  const composition = cadReferenceQueryComposition(queries, context);
   const method: CadMethodModule = {
     operation: "fixture.reference-query-composition",
     ...composition,
@@ -51,6 +53,31 @@ const nativePayload = (prepared: ReturnType<typeof prepare>) =>
     [],
     prepared.typeCheckPrelude
   );
+
+test("a no-occurrence sketch composition omits proxy code from Caller and Native", async () => {
+  const query = { kind: "sketch", filters: { name: "Sketch" } };
+  const prepared = prepare([query], [], { occurrence: "none" });
+  const native = nativePayload(prepared);
+  for (const code of [prepared.request.code, native.code]) {
+    assert.ok(!code.includes("_cad_context_proxy"));
+    assert.ok(code.includes("Reference query context occurrence changed"));
+    assert.ok(code.includes("sketches.item(index)"));
+  }
+  const observed = cadObservedReferenceQueryComposition(
+    [{ reference: { query }, expectedKind: "sketch" }],
+    {},
+    { occurrence: "none" }
+  );
+  assert.ok(!observed.roots.includes("_cad_context_proxy"));
+  assert.ok(observed.resolverSource.includes("occurrence is not None"));
+  const admission = createPythonAdmission({
+    typingRoot: path.join(sourceRoot, "runtime/python/typing"),
+  });
+  const checked = await admission.check(
+    admission.prepare(native.admissionCode)
+  );
+  assert.equal(checked.report.status, "passed");
+});
 
 test("distinct body and plane queries retain their own candidates and dispatch", async () => {
   const prepared = prepare([body, plane]);
