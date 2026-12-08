@@ -181,6 +181,57 @@ test("background postguard runs after caller-result coercion, before publishing 
   }
 });
 
+test("a guarded close pins the unchanged anchor rather than the closed fixture", () => {
+  const caller = [
+    "import adsk.core",
+    "fixture = adsk.core.Application.get().documents.item(1)",
+    'assert fixture.creationId == "target"',
+    "assert fixture.close(False)",
+    'globals()["_mcp_result"] = \'{"phase":"guarded-close","closed":true}\'',
+    "",
+  ].join("\n");
+  const targetPin = {
+    name: "target",
+    creationId: "target",
+  };
+  const anchorPin = {
+    name: "peer",
+    creationId: "peer",
+  };
+  const wrongTarget = preparePinnedPython(
+    caller,
+    targetPin,
+    "capture",
+    false,
+    "__swarm_document__"
+  );
+  const wrongRun = spawnSync("python3", ["-I", "-c", sdk + wrongTarget.code], {
+    encoding: "utf8",
+  });
+
+  assert.notEqual(wrongRun.status, 0);
+  assert.match(wrongRun.stderr, /DOCUMENT_IDENTITY_MISMATCH/);
+  assert.equal(wrongRun.stdout, "");
+
+  const correctTarget = preparePinnedPython(
+    caller,
+    anchorPin,
+    "capture",
+    false,
+    "__swarm_document__"
+  );
+  const correctRun = spawnSync(
+    "python3",
+    ["-I", "-c", sdk + correctTarget.code + "\nprint(_mcp_result)\n"],
+    { encoding: "utf8" }
+  );
+
+  assert.equal(correctRun.status, 0, correctRun.stderr);
+  const receipt = JSON.parse(correctRun.stdout);
+  assert.deepEqual(receipt.document, anchorPin);
+  assert.equal(receipt.returnValue, '{"phase":"guarded-close","closed":true}');
+});
+
 test("background serialization callbacks cannot publish a receipt for an invalid target", async () => {
   const caller = [
     "from typing import TYPE_CHECKING, cast",

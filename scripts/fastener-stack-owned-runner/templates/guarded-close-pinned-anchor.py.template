@@ -1,0 +1,206 @@
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, cast
+
+import adsk.core
+import adsk.fusion
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    __swarm_document__ = cast(adsk.core.Document, None)
+
+_expected_inventory_json = "__INITIAL_PUBLIC_INVENTORY_JSON__"
+_setup_state_json = "__SETUP_STATE_JSON__"
+_expected_target_state_json = "__PREFLIGHT_TARGET_STATE_JSON__"
+_fixture_name = "__OWNED_FIXTURE_NAME__"
+_fixture_creation_id = "__OWNED_FIXTURE_CREATION_ID__"
+_owner_value = "__OWNER_MARKER__"
+_root_token = "__ROOT_COMPONENT_TOKEN__"
+_anchor_name = "__ANCHOR_NAME__"
+_anchor_creation_id = "__ANCHOR_CREATION_ID__"
+_owner_group = "fusion-swarm-qualification"
+_owner_name = "owner"
+
+_raw_inventory: object = cast(object, json.loads(_expected_inventory_json))
+_raw_setup: object = cast(object, json.loads(_setup_state_json))
+_raw_expected_target_state: object = cast(
+    object, json.loads(_expected_target_state_json)
+)
+if (
+    not isinstance(_raw_inventory, list)
+    or not isinstance(_raw_setup, dict)
+    or not isinstance(_raw_expected_target_state, dict)
+):
+    raise ValueError("CLEANUP_BINDING_INVALID")
+_expected_inventory = cast(list[dict[str, str]], _raw_inventory)
+_setup = cast(dict[str, object], _raw_setup)
+_expected_target_state = cast(
+    dict[str, object], _raw_expected_target_state
+)
+_app = adsk.core.Application.get()
+_documents = _app.documents
+_bound_document = __swarm_document__
+_anchor_matches = [
+    _documents.item(_index)
+    for _index in range(_documents.count)
+    if _documents.item(_index).creationId == _anchor_creation_id
+]
+if len(_anchor_matches) != 1 or _anchor_matches[0].name != _anchor_name:
+    raise ValueError("ANCHOR_IDENTITY_MISMATCH")
+_anchor = _anchor_matches[0]
+if (
+    not _anchor.isValid
+    or _bound_document != _anchor
+    or _bound_document.name != _anchor_name
+    or _bound_document.creationId != _anchor_creation_id
+):
+    raise ValueError("EXECUTION_ANCHOR_BINDING_MISMATCH")
+_fixture_matches = [
+    _documents.item(_index)
+    for _index in range(_documents.count)
+    if _documents.item(_index).creationId == _fixture_creation_id
+]
+if len(_fixture_matches) != 1:
+    raise ValueError("OWNED_FIXTURE_IDENTITY_MISSING_OR_AMBIGUOUS")
+_document = _fixture_matches[0]
+if _document.name != _fixture_name:
+    raise ValueError("OWNED_FIXTURE_IDENTITY_MISMATCH")
+_inventory_before: list[dict[str, str]] = []
+_documents_by_id: dict[str, adsk.core.Document] = {}
+for _index in range(_documents.count):
+    _candidate = _documents.item(_index)
+    _identity = {"name": _candidate.name, "creationId": _candidate.creationId}
+    _inventory_before.append(_identity)
+    _documents_by_id[_candidate.creationId] = _candidate
+_expected_full_inventory = [
+    *_expected_inventory,
+    {"name": _fixture_name, "creationId": _fixture_creation_id},
+]
+if sorted(_inventory_before, key=lambda item: (item["name"], item["creationId"])) != sorted(
+    _expected_full_inventory, key=lambda item: (item["name"], item["creationId"])
+):
+    raise ValueError("CLEANUP_INVENTORY_MISMATCH")
+if not _document.isValid or _document.isSaved or not _document.isModified:
+    raise ValueError("REFUSING_TO_CLOSE_NON_OWNED_OR_SAVED_DOCUMENT")
+_owner_attribute = cast(
+    adsk.core.Attribute | None,
+    _document.attributes.itemByName(_owner_group, _owner_name),
+)
+if _owner_attribute is None or _owner_attribute.value != _owner_value:
+    raise ValueError("OWNED_DOCUMENT_MARKER_MISMATCH")
+_design_cast: Callable[[object], adsk.fusion.Design | None] = cast(
+    "Callable[[object], adsk.fusion.Design | None]",
+    adsk.fusion.Design.cast,
+)
+_design = _design_cast(
+    _document.products.itemByProductType("DesignProductType")
+)
+if _design is None or _design.parentDocument != _document:
+    raise ValueError("OWNED_DOCUMENT_DESIGN_MISMATCH")
+_root = _design.rootComponent
+if not _root.isValid or _root.entityToken != _root_token:
+    raise ValueError("OWNED_ROOT_IDENTITY_MISMATCH")
+_geometry_counts = {
+    "bodies": _root.bRepBodies.count,
+    "sketches": _root.sketches.count,
+    "features": _root.features.count,
+}
+if any(_geometry_counts.values()):
+    raise ValueError("REFUSING_TO_CLOSE_NONBLANK_FIXTURE")
+
+_baseline = cast(list[dict[str, object]], _setup["baselineDocuments"])
+_baseline_states_before: list[dict[str, object]] = []
+for _expected in _baseline:
+    _candidate = _documents_by_id.get(cast(str, _expected["creationId"]))
+    if _candidate is None or _candidate.name != _expected["name"]:
+        raise ValueError("BASELINE_DOCUMENT_IDENTITY_CHANGED_BEFORE_CLEANUP")
+    _baseline_state_before_item: dict[str, object] = {
+        "name": _candidate.name,
+        "creationId": _candidate.creationId,
+        "isValid": _candidate.isValid,
+        "isSaved": _candidate.isSaved,
+        "isModified": _candidate.isModified,
+    }
+    if _baseline_state_before_item != _expected:
+        raise ValueError("BASELINE_DOCUMENT_STATE_CHANGED_BEFORE_CLEANUP")
+    _baseline_states_before.append(_baseline_state_before_item)
+_anchor_from_inventory = _documents_by_id.get(_anchor_creation_id)
+if _anchor_from_inventory != _anchor:
+    raise ValueError("ANCHOR_IDENTITY_MISMATCH")
+_current_target_state: dict[str, object] = {
+    "document": {
+        "name": _document.name,
+        "creationId": _document.creationId,
+        "isValid": _document.isValid,
+        "isSaved": _document.isSaved,
+        "isModified": _document.isModified,
+        "ownerValue": _owner_attribute.value,
+        "designParentMatches": _design.parentDocument == _document,
+    },
+    "root": {
+        "name": _root.name,
+        "isValid": _root.isValid,
+        "entityToken": _root.entityToken,
+        "geometryCounts": _geometry_counts,
+    },
+    "inventory": sorted(
+        _inventory_before, key=lambda item: (item["name"], item["creationId"])
+    ),
+    "baselineStates": _baseline_states_before,
+}
+if _current_target_state != _expected_target_state:
+    raise ValueError("OWNED_FIXTURE_CHANGED_SINCE_PREFLIGHT")
+
+# Exactly one close, only after the name/CID/owner/root/blank/unsaved guards.
+if not _document.close(False):
+    raise ValueError("OWNED_FIXTURE_CLOSE_WITHOUT_SAVING_FAILED")
+
+_inventory_after: list[dict[str, str]] = []
+_documents_after_by_id: dict[str, adsk.core.Document] = {}
+for _index in range(_documents.count):
+    _candidate = _documents.item(_index)
+    _identity = {"name": _candidate.name, "creationId": _candidate.creationId}
+    _inventory_after.append(_identity)
+    _documents_after_by_id[_candidate.creationId] = _candidate
+if sorted(_inventory_after, key=lambda item: (item["name"], item["creationId"])) != sorted(
+    _expected_inventory, key=lambda item: (item["name"], item["creationId"])
+):
+    raise ValueError("SDK_POST_CLOSE_INVENTORY_MISMATCH")
+if _fixture_creation_id in _documents_after_by_id:
+    raise ValueError("OWNED_FIXTURE_STILL_OPEN_AFTER_CLOSE")
+_baseline_states_after: list[dict[str, object]] = []
+for _expected in _baseline:
+    _candidate = _documents_after_by_id.get(cast(str, _expected["creationId"]))
+    if _candidate is None or _candidate.name != _expected["name"]:
+        raise ValueError("BASELINE_DOCUMENT_MISSING_AFTER_CLOSE")
+    _baseline_state_after_item: dict[str, object] = {
+        "name": _candidate.name,
+        "creationId": _candidate.creationId,
+        "isValid": _candidate.isValid,
+        "isSaved": _candidate.isSaved,
+        "isModified": _candidate.isModified,
+    }
+    if _baseline_state_after_item != _expected:
+        raise ValueError("BASELINE_DOCUMENT_STATE_CHANGED_DURING_CLEANUP")
+    _baseline_states_after.append(_baseline_state_after_item)
+
+_mcp_result = json.dumps({
+    "phase": "guarded-owned-design-close",
+    "closeInvokedOnce": True,
+    "closedWithoutSaving": True,
+    "ownedDocument": {
+        "name": _fixture_name,
+        "creationId": _fixture_creation_id,
+        "ownerValue": _owner_value,
+        "rootToken": _root_token,
+    },
+    "anchor": {
+        "name": _anchor.name,
+        "creationId": _anchor.creationId,
+        "isSaved": _anchor.isSaved,
+        "isModified": _anchor.isModified,
+    },
+    "sdkPostCloseInventory": _inventory_after,
+    "baselineStatesUnchanged": _baseline_states_before == _baseline_states_after,
+}, allow_nan=False)
