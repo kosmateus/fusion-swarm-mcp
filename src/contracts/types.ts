@@ -67,6 +67,17 @@ export interface ApplicationDocumentsDiscoveryResult {
   readonly documents: readonly DiscoveredApplicationDocument[];
 }
 
+export type CloudFileInspectField = "latest" | "parents" | "children";
+
+export interface CloudFileInspectInput {
+  readonly requestId: string;
+  readonly fileId: string;
+  readonly projectId: string;
+  readonly version?: number;
+  readonly fields: readonly CloudFileInspectField[];
+  readonly maxReferences: number;
+}
+
 /** Fixed, host-mediated read-only command; callers cannot supply CAD source or scope. */
 export interface ApplicationDocumentsDiscoveryPort {
   discoverOpenDocuments(
