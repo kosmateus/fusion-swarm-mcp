@@ -8,7 +8,7 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
   _cad_joint_motion_cast: [],
   math: [],
   adsk: [],
-  _cad_joint_motion_type_name: ["_cad_joint_motion_cast"],
+  _cad_joint_motion_type_name: [],
   _cad_joint_motion_read_target: [
     "_cad_joint_motion_cast",
     "_cad_joint_motion_type_name",
@@ -23,7 +23,7 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
     "_cad_joint_motion_read_target",
     "_cad_joint_motion_type_name",
   ],
-  _cad_joint_motion_limit_record: ["_cad_joint_motion_cast"],
+  _cad_joint_motion_limit_record: [],
   _cad_joint_motion_inspect_rotation: [
     "_cad_joint_motion_cast",
     "_cad_joint_motion_read_target",
