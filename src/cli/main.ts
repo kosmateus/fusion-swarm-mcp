@@ -14,6 +14,7 @@ import {
   decodeApplicationDocumentsDiscoveryInput,
   decodeExecuteRequest,
   decodeOperationRequest,
+  type CadFilePort,
   type OperationPort,
 } from "../contracts";
 import { createPackagedCadRuntime } from "../cad/compiler";
@@ -291,6 +292,8 @@ export const main = async (source: SourceFence) => {
     cadFileInput === undefined
       ? undefined
       : await fs.readFile(path.resolve(cadFileInput.sourceFile), "utf8");
+  if (cadFileSource !== undefined)
+    createPackagedCadRuntime().validateScriptSource(cadFileSource);
   const operation =
     command === "cad"
       ? decodeOperationRequest(
@@ -307,6 +310,10 @@ export const main = async (source: SourceFence) => {
   const operations: OperationPort = {
     submitOperation: async (clientId, input) =>
       (await connect()).submitOperation(clientId, input),
+  };
+  const cadFiles: CadFilePort = {
+    submitCadFile: async (clientId, input) =>
+      (await connect()).submitCadFile(clientId, input),
   };
   if (command === "mcp") {
     await serveStdio(broker, {
@@ -339,24 +346,18 @@ export const main = async (source: SourceFence) => {
       break;
     case "cad-file": {
       const sourceRoot = path.resolve(__dirname, "../..");
-      const runtime = createPackagedCadRuntime();
-      const prepared = runtime.prepareScript({
+      source.assert();
+      if (source.root !== sourceRoot)
+        throw new Error("CAD file request belongs to another source root");
+      result = await cadFiles.submitCadFile(clientId, {
+        requestId: cadFileInput!.requestId,
         source: cadFileSource!,
         filename: path.resolve(cadFileInput!.sourceFile),
         document: cadFileInput!.document,
-        requestId: cadFileInput!.requestId,
         ...(cadFileInput!.timeoutMs === undefined
           ? {}
           : { timeoutMs: cadFileInput!.timeoutMs }),
       });
-      if (prepared.typeCheckPrelude !== undefined)
-        throw new Error(
-          "This CAD file requires host-side compilation and admission."
-        );
-      source.assert();
-      if (source.root !== sourceRoot)
-        throw new Error("CAD file compiler belongs to another source root");
-      result = await broker.submit(clientId, prepared.request);
       break;
     }
     case "coordinator": {

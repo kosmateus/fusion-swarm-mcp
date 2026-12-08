@@ -305,21 +305,32 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
     });
   };
 
+  const inspectScriptSource = (source: string) => {
+    const analysis = analyzeCadFileSource(options.sourceRoot, source, {
+      facadeName: fileHelperRegistry.facadeName,
+      importedModuleName: fileHelperRegistry.importedModuleName,
+      helpers: fileHelperRegistry.helpers.map(({ name, kind }) => ({
+        name,
+        kind,
+      })),
+      reservedNames: [
+        fileHelperRegistry.runtimeFacadeName,
+        ...fileHelperRegistry.definitions.map(({ symbol }) => symbol),
+        ...fileHelperRegistry.sources.map(({ symbol }) => symbol),
+        ...(fileHelperRegistry.typingSources ?? []).map(({ symbol }) => symbol),
+      ],
+    });
+    for (const call of analysis.calls)
+      if (!methods.has(call.operation))
+        throw new Error(`Unknown CAD file operation: ${call.operation}`);
+    return analysis;
+  };
+
   const prepareScript = (input: CadScriptInput): PreparedCadScript => {
     if (!input.filename.trim())
       throw new Error("CAD file source filename must be nonempty");
     const helperRegistry = fileHelperRegistry;
-    const analysis = analyzeCadFileSource(options.sourceRoot, input.source, {
-      facadeName: helperRegistry.facadeName,
-      importedModuleName: helperRegistry.importedModuleName,
-      helpers: helperRegistry.helpers.map(({ name, kind }) => ({ name, kind })),
-      reservedNames: [
-        helperRegistry.runtimeFacadeName,
-        ...helperRegistry.definitions.map(({ symbol }) => symbol),
-        ...helperRegistry.sources.map(({ symbol }) => symbol),
-        ...(helperRegistry.typingSources ?? []).map(({ symbol }) => symbol),
-      ],
-    });
+    const analysis = inspectScriptSource(input.source);
 
     const orderedCalls = [...analysis.calls].sort(
       (left, right) => left.startByte - right.startByte
@@ -356,8 +367,6 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       callSiteCount: number;
     }[] = [];
     for (const call of uniqueCalls.values()) {
-      if (!methods.has(call.operation))
-        throw new Error(`Unknown CAD file operation: ${call.operation}`);
       const prepared = prepare({
         operation: call.operation,
         data: call.data,
@@ -393,7 +402,10 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
           unit.id === "cad.registered-types" ||
           unit.id.startsWith("cad.registered-types.")
         ) {
-          runtimeTypeSources.push(unit.source);
+          (options.detachTypeCheckSources
+            ? operationTypeCheckPreludes
+            : runtimeTypeSources
+          ).push(unit.source);
           continue;
         }
         appendSourceUnit(sourceUnits, sourceFilenames, unit, call.name);
@@ -460,7 +472,10 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
           unit.id === "cad.registered-types" ||
           unit.id.startsWith("cad.registered-types.")
         ) {
-          runtimeTypeSources.push(unit.source);
+          (options.detachTypeCheckSources
+            ? operationTypeCheckPreludes
+            : runtimeTypeSources
+          ).push(unit.source);
           continue;
         }
         appendSourceUnit(sourceUnits, sourceFilenames, unit, "file-helpers");
@@ -594,6 +609,9 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
 
   return Object.freeze({
     prepare,
+    validateScriptSource: (source: string) => {
+      inspectScriptSource(source);
+    },
     prepareScript,
     execute: async (
       broker: BrokerPort,

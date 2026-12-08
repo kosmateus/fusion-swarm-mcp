@@ -155,6 +155,8 @@ export interface CadExecution extends PreparedCadOperation {
 
 export interface CadRuntime {
   prepare(input: CadOperationInput): PreparedCadOperation;
+  /** Caller preflight only; the host repeats compilation and trusted admission. */
+  validateScriptSource(source: string): void;
   prepareScript(input: CadScriptInput): PreparedCadScript;
   execute(
     broker: BrokerPort,

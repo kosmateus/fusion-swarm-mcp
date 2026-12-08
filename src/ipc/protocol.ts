@@ -1,10 +1,12 @@
 import {
   decodeApplicationDocumentsDiscoveryInput,
+  decodeCadFileSubmission,
   decodeExecuteRequest,
   decodeOperationRequest,
 } from "../contracts";
 import type {
   ApplicationDocumentsDiscoveryInput,
+  CadFileSubmission,
   ExecuteRequest,
   OperationRequest,
 } from "../contracts";
@@ -15,6 +17,12 @@ export type BrokerIpcRequest =
       readonly method: "cad-submit";
       readonly clientId: string;
       readonly input: OperationRequest;
+    }
+  | {
+      readonly version: 1;
+      readonly method: "cad-file-submit";
+      readonly clientId: string;
+      readonly input: CadFileSubmission;
     }
   | {
       readonly version: 1;
@@ -73,7 +81,7 @@ const requestId = (input: unknown): { readonly requestId: string } => {
   return Object.freeze({ requestId: value["requestId"] });
 };
 
-/** Public frames carry raw execution or source-free operations, never context. */
+/** Public frames carry raw execution, source-free operations, or literal files, never trusted context. */
 export const decodeBrokerIpcRequest = (input: unknown): BrokerIpcRequest => {
   const value = record(input, ["version", "method", "clientId", "input"]);
   if (value["version"] !== 1) return fail();
@@ -86,6 +94,18 @@ export const decodeBrokerIpcRequest = (input: unknown): BrokerIpcRequest => {
           method: "cad-submit",
           clientId: value["clientId"],
           input: decodeOperationRequest(value["input"]),
+        });
+      } catch {
+        return fail();
+      }
+    case "cad-file-submit":
+      if (!text(value["clientId"]) || !("input" in value)) return fail();
+      try {
+        return Object.freeze({
+          version: 1,
+          method: "cad-file-submit",
+          clientId: value["clientId"],
+          input: decodeCadFileSubmission(value["input"]),
         });
       } catch {
         return fail();
