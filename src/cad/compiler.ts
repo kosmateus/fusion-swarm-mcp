@@ -10,6 +10,7 @@ import type {
   CadApplicationMethodPreparationOptions,
   CadExecution,
   CadMethodModule,
+  CadMethodTarget,
   CadOperationInput,
   CadRegisteredMethodModule,
   CadRuntime,
@@ -29,14 +30,31 @@ const wrapperUnit = (source: string) => ({
 
 const loadCompiledModule = createRequire(__filename);
 
+const getCadMethodTargetKind = (method: unknown): CadMethodTarget["kind"] => {
+  if (typeof method !== "object" || method === null)
+    throw new Error("Unsupported CAD method target");
+  if (!("target" in method)) return "document";
+
+  const target = method.target;
+  if (
+    typeof target === "object" &&
+    target !== null &&
+    "kind" in target &&
+    (target.kind === "document" || target.kind === "application")
+  )
+    return target.kind;
+
+  throw new Error("Unsupported CAD method target");
+};
+
 export const isCadApplicationMethodModule = (
   method: CadRegisteredMethodModule
 ): method is CadApplicationMethodModule =>
-  "target" in method && method.target.kind === "application";
+  getCadMethodTargetKind(method) === "application";
 
 export const isCadDocumentMethodModule = (
   method: CadRegisteredMethodModule
-): method is CadMethodModule => !isCadApplicationMethodModule(method);
+): method is CadMethodModule => getCadMethodTargetKind(method) === "document";
 
 export const loadRegisteredCadMethodModules = (
   directory: string
@@ -54,7 +72,9 @@ export const loadRegisteredCadMethodModules = (
         throw new Error(
           `CAD method module has no cadMethod export: ${filename}`
         );
-      return loaded.cadMethod as CadRegisteredMethodModule;
+      const method = loaded.cadMethod;
+      getCadMethodTargetKind(method);
+      return method as CadRegisteredMethodModule;
     });
 
 /** Backwards-compatible document runtime registry. */
@@ -162,7 +182,7 @@ export const prepareCadMethod = (
 export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
   const methods = new Map<string, CadMethodModule>();
   for (const method of options.methods) {
-    if (isCadApplicationMethodModule(method as CadRegisteredMethodModule))
+    if (getCadMethodTargetKind(method) === "application")
       throw new Error(
         `Application-target CAD method cannot enter the document runtime: ${method.operation}`
       );

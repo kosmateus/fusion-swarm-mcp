@@ -78,6 +78,11 @@ test("discovers and prepares application-target builders through the shared meth
   };
   assert.equal("document" in appInput, false);
 
+  const forgedVariable = { ...appInput, document: pin };
+  // @ts-expect-error Application targets cannot carry a document pin through a variable.
+  const assignedForgedInput: CadApplicationMethodBuildInput = forgedVariable;
+  assert.equal("document" in assignedForgedInput, true);
+
   const forgedInput: CadApplicationMethodBuildInput = {
     data: appInput.data,
     target: appInput.target,
@@ -115,6 +120,37 @@ test("discovers and prepares application-target builders through the shared meth
   );
   assert.equal(execution.status, 0, execution.stderr);
   assert.equal(execution.stdout.trim(), "application fixture");
+});
+
+test("rejects unknown target kinds during registry discovery", () => {
+  const directory = mkdtempSync(join(tmpdir(), "cad-method-target-"));
+  try {
+    writeFileSync(
+      join(directory, "invalid.js"),
+      'exports.cadMethod = { operation: "fixture.invalid-target", target: { kind: "applicaton" } };\n'
+    );
+    assert.throws(
+      () => loadRegisteredCadMethodModules(directory),
+      /Unsupported CAD method target/
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("rejects unknown targets during direct document runtime registration", () => {
+  const documentMethod = loadCadMethodModules(
+    resolve(__dirname, "fixtures/cad-methods")
+  ).find((method) => method.operation === "fixture.read");
+  assert.ok(documentMethod);
+  const malformedMethod = {
+    ...documentMethod,
+    target: { kind: "applicaton" },
+  } as unknown as CadMethodModule;
+  assert.throws(
+    () => createCadRuntime({ sourceRoot, methods: [malformedMethod] }),
+    /Unsupported CAD method target/
+  );
 });
 
 test("application-target methods cannot enter the document runtime or use a document build input", () => {

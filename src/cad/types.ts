@@ -66,6 +66,7 @@ export type CadMethodTarget =
 export interface CadApplicationMethodBuildInput {
   readonly data: JsonValue;
   readonly target: CadApplicationMethodTarget;
+  readonly document?: never;
 }
 
 interface CadMethodModuleDefinition<Input> {
