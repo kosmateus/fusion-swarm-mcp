@@ -782,7 +782,35 @@ test("joint.inspect prepares componentSelection query refs from canonical select
     spatialStep.prepared.request.code,
     /def _component_bbox_filter\(/
   );
+  assert.match(spatialStep.prepared.request.code, /ctx = _CadQueryContext\(/);
+  assert.match(
+    spatialStep.prepared.request.code,
+    /def length\(self, expression: object\) -> float:/
+  );
+  assert.match(
+    spatialStep.prepared.request.code,
+    /def point\(self, coordinates: object\) -> 'adsk\.core\.Point3D':/
+  );
+  assert.doesNotMatch(
+    spatialStep.prepared.request.code,
+    /def angle\(self, expression: object\) -> float:/
+  );
   await checkPrepared(spatialStep.prepared);
+  const actualSpatial = runPrepared(
+    oracle.cases[0]!,
+    spatialRoot,
+    spatialStep,
+    "observation"
+  );
+  const actualSpatialRecord = actualSpatial as Readonly<
+    Record<string, JsonValue>
+  >;
+  assert.equal(actualSpatialRecord["stderr"], "");
+  assert.equal(actualSpatialRecord["returnValue"], null);
+  assert.deepEqual(JSON.parse(String(actualSpatialRecord["stdout"])), {
+    document,
+    observation: { motionType: "RevoluteJointMotion" },
+  });
 
   const surplusRoot: CadObservedRoot = {
     ...root,

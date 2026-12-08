@@ -50,6 +50,7 @@ type DocumentIdentity = { readonly name: string; readonly creationId: string };
 const operation = "joint.inspect";
 const filename = "src/cad/methods/joint-inspect.py";
 const jointInspectReferenceSerializer = "_joint_inspect_reference";
+const queryRuntimeContextMembers = new Set(["length", "angle", "point"]);
 
 const isRecord = (value: JsonValue): value is JsonRecord =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -459,23 +460,49 @@ const contextConstructionLines = (
   args.push(
     ...optional.filter(([name]) => !bound.has(name)).map(([, value]) => value)
   );
+  const contextClass = basicPlan.roots.includes("_CadQueryContext")
+    ? "_CadQueryContext"
+    : "CadContext";
   return [
-    `ctx = CadContext(${args[0]}, ${args[1]},`,
+    `ctx = ${contextClass}(${args[0]}, ${args[1]},`,
     `    ${args[2]}, ${args[3]},`,
     ...args.slice(4).map((argument) => `    ${argument},`),
     ")",
   ];
 };
 
+const runtimeQueryContextMembers = (
+  queryPlans: ReturnType<typeof queryPlanSources>
+): readonly string[] => [
+  ...new Set(
+    queryPlans.plans.flatMap(({ typingSources }) =>
+      typingSources
+        .filter(({ symbol }) => symbol === "_CadComponentSelectionContext")
+        .flatMap(({ members }) => members ?? [])
+        .filter((member) => queryRuntimeContextMembers.has(member))
+    )
+  ),
+];
+
 const selectedContext = (
   reference: JsonValue,
   snapshot: CadAliasSnapshot,
-  includeReferenceSerializer: boolean
+  includeReferenceSerializer: boolean,
+  queryPlans: ReturnType<typeof queryPlanSources>
 ): CadBasicReferenceSourcePlan => {
+  const queryMembers = runtimeQueryContextMembers(queryPlans);
+  const projectContext = (
+    members: readonly string[],
+    constructorBindings?: Readonly<Record<string, null>>
+  ) =>
+    cadEntityContextMethodProjection(
+      [...new Set([...members, ...queryMembers])],
+      constructorBindings
+    );
   const plan = cadObservedBasicReferenceSourcePlan(
     reference,
     snapshot,
-    cadEntityContextMethodProjection,
+    projectContext,
     undefined,
     includeReferenceSerializer
   );
@@ -879,8 +906,13 @@ export const createCadObservedJointInspectPlanner = (
           ),
         };
       const suffix = observations.slice(prefix.consumed);
-      const basicPlan = selectedContext(reference, prefix.snapshot, false);
       const queryPlans = queryPlanSources(reference, prefix.snapshot);
+      const basicPlan = selectedContext(
+        reference,
+        prefix.snapshot,
+        false,
+        queryPlans
+      );
       const definitions = baseDefinitions(basicPlan, queryPlans);
       const sources = baseSources(basicPlan, queryPlans);
       const typingSources: readonly CadSourceReference[] = [];
@@ -995,7 +1027,12 @@ export const createCadObservedJointInspectPlanner = (
         slideValue: axisFacts["slide"]?.value ?? false,
         slideLimits: axisFacts["slide"]?.limits ?? false,
       };
-      const finalBasicPlan = selectedContext(reference, prefix.snapshot, true);
+      const finalBasicPlan = selectedContext(
+        reference,
+        prefix.snapshot,
+        true,
+        queryPlans
+      );
       const finalDefinitions = baseDefinitions(finalBasicPlan, queryPlans);
       const finalSources = baseSources(finalBasicPlan, queryPlans);
       const finalTypingSources = observedTypingSources(

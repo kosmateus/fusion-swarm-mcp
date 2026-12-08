@@ -11,6 +11,33 @@ class Base:
     pass
 
 
+class Point3D:
+    def __init__(self, x, y, z):
+        self.x = x
+        self.y = y
+        self.z = z
+
+    @staticmethod
+    def create(x, y, z):
+        return Point3D(x, y, z)
+
+
+class BoundingBox:
+    def __init__(self, minimum, maximum):
+        self.minPoint = Point3D(*minimum)
+        self.maxPoint = Point3D(*maximum)
+
+
+class UnitsManager:
+    def isValidExpression(self, expression, units):
+        parts = expression.split()
+        return len(parts) == 2 and units == "cm" and parts[1] in ("cm", "mm")
+
+    def evaluateExpression(self, expression, units):
+        value, source_units = expression.split()
+        return float(value) * (0.1 if source_units == "mm" else 1.0)
+
+
 class Limits:
     def __init__(self, values):
         for key, value in values.items():
@@ -36,6 +63,17 @@ class Component(Base):
         self.objectType = "adsk::fusion::Component"
         self.entityToken = token
         self.name = name
+        if token == "fixture-root":
+            minimum, maximum = (10, 10, 10), (11, 11, 11)
+        elif token == "component-base":
+            minimum, maximum = (-0.00005, -0.00005, -0.00005), (
+                0.00005,
+                0.00005,
+                0.00005,
+            )
+        else:
+            minimum, maximum = (20, 20, 20), (21, 21, 21)
+        self.boundingBox = BoundingBox(minimum, maximum)
         self.attributes = Attributes()
         self.allOccurrences = Collection()
 
@@ -105,6 +143,7 @@ class Design:
         self.parentDocument = document
         self.rootComponent = root
         self.entities = entities
+        self.unitsManager = UnitsManager()
         self.allComponents = Collection(
             [root, *(entity for entity in entities if isinstance(entity, Component))]
         )
@@ -148,6 +187,7 @@ def install_adsk():
     fusion.Design = DesignType
     fusion.FeatureHealthStates = FeatureHealthStates
     core.Base = Base
+    core.Point3D = Point3D
     adsk.fusion = fusion
     adsk.core = core
     sys.modules.update(
