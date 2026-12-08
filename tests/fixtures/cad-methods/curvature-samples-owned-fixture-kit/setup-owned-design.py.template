@@ -1,0 +1,263 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from typing import TYPE_CHECKING, cast
+
+import adsk.core
+import adsk.fusion
+
+if TYPE_CHECKING:
+    __swarm_document__ = cast(adsk.core.Document, None)
+
+_expected_inventory_json = "__EXPECTED_INVENTORY_JSON__"
+_anchor_name = "__ANCHOR_NAME__"
+_anchor_creation_id = "__ANCHOR_CREATION_ID__"
+_fixture_name = "__FIXTURE_NAME__"
+_owner_value = "__OWNER_VALUE__"
+_expected_inventory = cast(
+    list[dict[str, str]], json.loads(_expected_inventory_json)
+)
+_app = adsk.core.Application.get()
+_documents = _app.documents
+_bound_anchor = __swarm_document__
+_inventory_before: list[dict[str, str]] = []
+_baseline_states: list[dict[str, object]] = []
+for _index in range(_documents.count):
+    _candidate = _documents.item(_index)
+    if not _candidate.isValid:
+        raise ValueError("INVALID_DOCUMENT_IN_PUBLIC_INVENTORY")
+    _identity = {"name": _candidate.name, "creationId": _candidate.creationId}
+    _inventory_before.append(_identity)
+    _baseline_states.append({
+        **_identity,
+        "isValid": _candidate.isValid,
+        "isSaved": _candidate.isSaved,
+        "isModified": _candidate.isModified,
+    })
+if sorted(_inventory_before, key=lambda item: (item["name"], item["creationId"])) != sorted(
+    _expected_inventory, key=lambda item: (item["name"], item["creationId"])
+):
+    raise ValueError("PUBLIC_INVENTORY_CHANGED_BEFORE_SETUP")
+if any(item["name"].startswith("FMCAD-CURVATURE-SAMPLES-OWNED-") for item in _inventory_before):
+    raise ValueError("PRIOR_OWNED_FIXTURE_PRESENT_INSPECT_NOT_REPLAY")
+_anchor_matches = [
+    _documents.item(_index)
+    for _index in range(_documents.count)
+    if _documents.item(_index).name == _anchor_name
+    and _documents.item(_index).creationId == _anchor_creation_id
+]
+if len(_anchor_matches) != 1:
+    raise ValueError("ANCHOR_IDENTITY_MISMATCH")
+_anchor = _anchor_matches[0]
+if (
+    _bound_anchor != _anchor
+    or _bound_anchor.name != _anchor_name
+    or _bound_anchor.creationId != _anchor_creation_id
+    or _app.activeDocument != _anchor
+):
+    raise ValueError("EXECUTION_ANCHOR_BINDING_OR_ACTIVE_STATE_MISMATCH")
+_anchor_state = next(
+    item for item in _baseline_states if item["creationId"] == _anchor_creation_id
+)
+
+
+def _create_owned_design() -> str:
+    _document = None
+    try:
+        # Create exactly one visible, unsaved Design. The owner marker is written
+        # immediately so a later setup failure can be inspected without replaying it.
+        _document = cast(
+            adsk.core.Document | None,
+            _documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType, True),
+        )
+        if (
+            _document is None
+            or not _document.isValid
+            or not _document.creationId
+            or _document.creationId in {item["creationId"] for item in _inventory_before}
+        ):
+            raise ValueError("OWNED_DESIGN_CREATION_FAILED_INSPECT_NOT_REPLAY")
+        _document.name = _fixture_name
+        if _document.name != _fixture_name or _document.isSaved:
+            raise ValueError("OWNED_DESIGN_NAME_OR_SAVE_STATE_MISMATCH")
+        _owner = cast(
+            adsk.core.Attribute | None,
+            _document.attributes.add(
+                "fusion-swarm-qualification", "owner", _owner_value
+            ),
+        )
+        if _owner is None or _owner.value != _owner_value:
+            raise ValueError("OWNED_DESIGN_OWNER_TAG_FAILED_INSPECT_NOT_REPLAY")
+        _design_cast: Callable[[object], adsk.fusion.Design | None] = cast(
+            "Callable[[object], adsk.fusion.Design | None]", adsk.fusion.Design.cast
+        )
+        _design = _design_cast(
+            _document.products.itemByProductType("DesignProductType")
+        )
+        if _design is None or _design.parentDocument != _document:
+            raise ValueError("OWNED_DESIGN_PRODUCT_MISMATCH")
+        _root = _design.rootComponent
+        if not _root.isValid or not _root.entityToken:
+            raise ValueError("OWNED_ROOT_IDENTITY_MISSING")
+
+        def _point(x: float, y: float, z: float) -> adsk.core.Point3D:
+            _created = adsk.core.Point3D.create(x, y, z)
+            if _created is None:
+                raise ValueError("OWNED_FIXTURE_POINT_CREATION_FAILED")
+            return _created
+
+
+        _sketch = _root.sketches.add(_root.xYConstructionPlane)
+        _line = cast(
+            adsk.fusion.SketchLine | None,
+            _sketch.sketchCurves.sketchLines.addByTwoPoints(
+                _point(0.0, 0.0, 0.0),
+                _point(2.0, 0.0, 0.0),
+            ),
+        )
+        _circle = cast(
+            adsk.fusion.SketchCircle | None,
+            _sketch.sketchCurves.sketchCircles.addByCenterRadius(
+                _point(10.0, 0.0, 0.0), 1.0
+            ),
+        )
+        _spline_points: list[adsk.core.Base] = [
+            _point(0.0, 3.0, 0.0),
+            _point(1.0, 4.0, 0.0),
+            _point(2.0, 2.0, 0.0),
+            _point(3.0, 3.0, 0.0),
+        ]
+        _spline = cast(
+            adsk.fusion.SketchControlPointSpline | None,
+            _sketch.sketchCurves.sketchControlPointSplines.add(
+                _spline_points,
+                cast(
+                    adsk.fusion.SplineDegrees,
+                    adsk.fusion.SplineDegrees.SplineDegreeThree,
+                ),
+            ),
+        )
+        if _line is None or _circle is None or _spline is None:
+            raise ValueError("OWNED_FIXTURE_GEOMETRY_CREATION_FAILED_INSPECT_NOT_REPLAY")
+
+        if not _anchor.activate() or _app.activeDocument != _anchor:
+            raise ValueError("PROTECTED_ANCHOR_RESTORE_FAILED")
+        _geometry_counts = {
+            "bodies": _root.bRepBodies.count,
+            "sketches": _root.sketches.count,
+            "curves": _sketch.sketchCurves.count,
+        }
+        if _geometry_counts != {"bodies": 0, "sketches": 1, "curves": 3}:
+            raise ValueError("OWNED_FIXTURE_GEOMETRY_COUNTS_MISMATCH")
+        if _document.isSaved or not _document.isModified:
+            raise ValueError("OWNED_DESIGN_SAVE_STATE_MISMATCH")
+        _inventory_after: list[dict[str, str]] = []
+        for _index in range(_documents.count):
+            _candidate = _documents.item(_index)
+            _inventory_after.append({
+                "name": _candidate.name,
+                "creationId": _candidate.creationId,
+            })
+        if sorted(_inventory_after, key=lambda item: (item["name"], item["creationId"])) != sorted(
+            [*_expected_inventory, {"name": _fixture_name, "creationId": _document.creationId}],
+            key=lambda item: (item["name"], item["creationId"]),
+        ):
+            raise ValueError("POST_SETUP_INVENTORY_MISMATCH")
+        _anchor_state_after = {
+            "name": _anchor.name,
+            "creationId": _anchor.creationId,
+            "isValid": _anchor.isValid,
+            "isSaved": _anchor.isSaved,
+            "isModified": _anchor.isModified,
+        }
+        if _anchor_state_after != _anchor_state or _app.activeDocument != _anchor:
+            raise ValueError("PROTECTED_ANCHOR_CHANGED_DURING_SETUP")
+
+        return json.dumps(
+            {
+                "phase": "owned-design-setup",
+                "fixture": {
+                    "name": _document.name,
+                    "creationId": _document.creationId,
+                    "ownerValue": _owner.value,
+                    "isSaved": _document.isSaved,
+                    "isModified": _document.isModified,
+                    "rootToken": _root.entityToken,
+                    "geometryCounts": _geometry_counts,
+                    "curveTokens": {
+                        "line": _line.entityToken,
+                        "circle": _circle.entityToken,
+                        "spline": _spline.entityToken,
+                    },
+                },
+                "anchor": {
+                    "name": _anchor.name,
+                    "creationId": _anchor.creationId,
+                    "isSaved": _anchor.isSaved,
+                    "isModified": _anchor.isModified,
+                    "isActive": _app.activeDocument == _anchor,
+                },
+                "baselineStates": _baseline_states,
+                "inventoryAfter": _inventory_after,
+            },
+            allow_nan=False,
+        )
+    except Exception as _setup_error:
+        if _document is None:
+            raise RuntimeError(
+                "OWNED_SETUP_CREATION_OUTCOME_UNKNOWN_INSPECT_NOT_REPLAY"
+            ) from _setup_error
+        try:
+            if _document.isValid:
+                if _document.isSaved:
+                    raise ValueError("REFUSING_TO_ROLL_BACK_SAVED_SETUP_DOCUMENT")
+                if _app.activeDocument != _anchor:
+                    if not _anchor.activate() or _app.activeDocument != _anchor:
+                        raise ValueError("PROTECTED_ANCHOR_RESTORE_FAILED_DURING_SETUP_ROLLBACK")
+                if not _document.close(False):
+                    raise ValueError("OWNED_SETUP_ROLLBACK_CLOSE_FAILED")
+            _rollback_inventory: list[dict[str, str]] = []
+            _rollback_documents: dict[str, adsk.core.Document] = {}
+            for _index in range(_documents.count):
+                _candidate = _documents.item(_index)
+                _identity = {"name": _candidate.name, "creationId": _candidate.creationId}
+                _rollback_inventory.append(_identity)
+                _rollback_documents[_candidate.creationId] = _candidate
+            if sorted(_rollback_inventory, key=lambda item: (item["name"], item["creationId"])) != sorted(
+                _expected_inventory, key=lambda item: (item["name"], item["creationId"])
+            ):
+                raise ValueError("OWNED_SETUP_ROLLBACK_INVENTORY_MISMATCH")
+            for _expected in _baseline_states:
+                _candidate = _rollback_documents.get(
+                    cast(str, _expected["creationId"])
+                )
+                if _candidate is None:
+                    raise ValueError("BASELINE_DOCUMENT_MISSING_AFTER_SETUP_ROLLBACK")
+                _state = {
+                    "name": _candidate.name,
+                    "creationId": _candidate.creationId,
+                    "isValid": _candidate.isValid,
+                    "isSaved": _candidate.isSaved,
+                    "isModified": _candidate.isModified,
+                }
+                if _state != _expected:
+                    raise ValueError("BASELINE_DOCUMENT_CHANGED_DURING_SETUP_ROLLBACK")
+            _rollback_anchor = _rollback_documents.get(_anchor_creation_id)
+            if (
+                _rollback_anchor != _anchor
+                or not _anchor.isValid
+                or _anchor.name != _anchor_name
+                or _anchor.creationId != _anchor_creation_id
+                or _app.activeDocument != _anchor
+            ):
+                raise ValueError("PROTECTED_ANCHOR_CHANGED_DURING_SETUP_ROLLBACK")
+        except Exception as _cleanup_error:
+            raise RuntimeError(
+                "OWNED_SETUP_ROLLBACK_FAILED_INSPECT_NOT_REPLAY: "
+                + str(_cleanup_error)
+            ) from _setup_error
+        raise
+
+
+_mcp_result = _create_owned_design()

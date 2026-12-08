@@ -1,0 +1,10 @@
+{
+  "id": "fixture-fastener-close-job",
+  "requestId": "fixture-fastener-close-request",
+  "state": "failed",
+  "sourceHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "error": {
+    "code": "PYTHON_EXECUTION_FAILED",
+    "message": "The executor reported that the operation failed."
+  }
+}
