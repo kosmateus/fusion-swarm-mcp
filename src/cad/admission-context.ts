@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
+  decodeCadFileSubmission,
   decodeExecuteRequest,
   decodeOperationRequest,
   hostOperationRequestId,
@@ -8,6 +9,7 @@ import {
 } from "../contracts";
 import type {
   BrokerPort,
+  CadFileSubmission,
   ExecuteRequest,
   JsonValue,
   OperationRequest,
@@ -50,8 +52,8 @@ interface Intent extends CadAdmissionContext {
 }
 
 /**
- * Host-only seam: clients supply an operation, never Python typing context.
- * The compiler and journal are owned by composition, not supplied per request.
+ * Host-only seam: clients supply operations or literal files, never Python
+ * typing context. Compilation and the journal are owned by composition.
  * Durable registration precedes broker admission; a missing/replaced intent
  * for this namespace is an error, including after process restart.
  */
@@ -60,6 +62,10 @@ export const createCadAdmissionContext = (options: {
   readonly journal: CadObservationJournal;
   readonly broker: Pick<BrokerPort, "submit">;
   readonly compile: (input: CadOperationInput) => {
+    readonly request: ExecuteRequest;
+    readonly typeCheckPrelude?: string;
+  };
+  readonly compileCadFile?: (input: CadFileSubmission) => {
     readonly request: ExecuteRequest;
     readonly typeCheckPrelude?: string;
   };
@@ -119,50 +125,84 @@ export const createCadAdmissionContext = (options: {
       return conflict();
     return item;
   };
+  const admit = async (
+    clientId: string,
+    operationInput: OperationRequest,
+    compile: () => {
+      readonly request: ExecuteRequest;
+      readonly typeCheckPrelude?: string;
+    }
+  ) => {
+    options.assertOwner();
+    if (!clientId.trim() || clientId.length > 256) conflict();
+    // Compilation is synchronous. Detach and normalize before the first await.
+    const compiled = compile();
+    const original = decodeExecuteRequest(compiled.request);
+    if (
+      original.requestId !== operationInput.requestId ||
+      !isDeepStrictEqual(original.document, operationInput.document)
+    )
+      conflict();
+    const request = decodeExecuteRequest({
+      ...original,
+      requestId: hostOperationRequestId(clientId, original.requestId),
+    });
+    const prelude = compiled.typeCheckPrelude;
+    if (prelude !== undefined && !prelude.trim()) conflict();
+    const intent: Intent = {
+      version: 1,
+      buildId: options.buildId,
+      clientId,
+      originalRequestId: original.requestId,
+      request,
+      operationInput,
+      operationInputHash: hash(JSON.stringify(operationInput)),
+      inputHash: hash(JSON.stringify(request)),
+      sourceHash: hash(request.code),
+      contextHash: hash(prelude ?? ""),
+      ...(prelude === undefined ? {} : { typeCheckPrelude: prelude }),
+    };
+    options.assertOwner();
+    await options.journal.create(
+      request.requestId,
+      JSON.parse(JSON.stringify(intent)) as JsonValue
+    );
+    const registered = await read(request);
+    if (!isDeepStrictEqual(registered, intent)) conflict();
+    options.assertOwner();
+    return options.broker.submit(clientId, request);
+  };
   return {
     submit: async (clientId: string, input: CadOperationInput) => {
       options.assertOwner();
-      if (!clientId.trim() || clientId.length > 256) conflict();
-      // Compilation is synchronous. Detach and normalize before the first await.
       const operationInput = decodeOperationRequest({
         ...input,
         requestId: input.requestId ?? randomUUID(),
       });
-      const compiled = options.compile(operationInput);
-      const original = decodeExecuteRequest(compiled.request);
-      if (
-        original.requestId !== operationInput.requestId ||
-        !isDeepStrictEqual(original.document, operationInput.document)
-      )
-        conflict();
-      const request = decodeExecuteRequest({
-        ...original,
-        requestId: hostOperationRequestId(clientId, original.requestId),
-      });
-      const prelude = compiled.typeCheckPrelude;
-      if (prelude !== undefined && !prelude.trim()) conflict();
-      const intent: Intent = {
-        version: 1,
-        buildId: options.buildId,
-        clientId,
-        originalRequestId: original.requestId,
-        request,
-        operationInput,
-        operationInputHash: hash(JSON.stringify(operationInput)),
-        inputHash: hash(JSON.stringify(request)),
-        sourceHash: hash(request.code),
-        contextHash: hash(prelude ?? ""),
-        ...(prelude === undefined ? {} : { typeCheckPrelude: prelude }),
-      };
-      options.assertOwner();
-      await options.journal.create(
-        request.requestId,
-        JSON.parse(JSON.stringify(intent)) as JsonValue
+      return admit(clientId, operationInput, () =>
+        options.compile(operationInput)
       );
-      const registered = await read(request);
-      if (!isDeepStrictEqual(registered, intent)) conflict();
+    },
+    submitCadFile: async (clientId: string, supplied: CadFileSubmission) => {
       options.assertOwner();
-      return options.broker.submit(clientId, request);
+      const input = decodeCadFileSubmission(supplied);
+      const operationInput = decodeOperationRequest({
+        requestId: input.requestId,
+        operation: "cad.file",
+        data: {
+          filename: input.filename,
+          source: input.source,
+        },
+        document: input.document,
+        ...(input.timeoutMs === undefined
+          ? {}
+          : { timeoutMs: input.timeoutMs }),
+      });
+      return admit(clientId, operationInput, () => {
+        const compile = options.compileCadFile;
+        if (!compile) return conflict();
+        return compile(input);
+      });
     },
     resolve: async (input: {
       readonly request: ExecuteRequest;

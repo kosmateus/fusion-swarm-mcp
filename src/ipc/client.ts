@@ -2,6 +2,7 @@ import type {
   BrokerPort,
   BrokerSnapshot,
   ApplicationDocumentsDiscoveryPort,
+  CadFilePort,
   JobState,
   JobView,
   JsonValue,
@@ -10,6 +11,7 @@ import type {
 import {
   decodeApplicationDocumentsDiscoveryInput,
   decodeApplicationDocumentsDiscoveryResult,
+  decodeCadFileSubmission,
   decodeExecuteRequest,
   decodeOperationRequest,
   hostOperationRequestId,
@@ -49,7 +51,8 @@ export interface BrokerIpcClientOptions {
 /** Typed client-side transport; it exposes no shell, path, or arbitrary RPC call. */
 export type BrokerIpcClient = BrokerPort &
   OperationPort &
-  ApplicationDocumentsDiscoveryPort;
+  ApplicationDocumentsDiscoveryPort &
+  CadFilePort;
 
 const fail = (code: string, message: string): WireError =>
   Object.assign(new Error(message), { code });
@@ -330,6 +333,15 @@ export const createBrokerIpcClient = (
     submitOperation: (clientId, request) => {
       const decoded = decodeOperationRequest(request);
       return call(clientId, "cad-submit", decoded, (value) =>
+        decodeJobView(
+          value,
+          hostOperationRequestId(clientId, decoded.requestId)
+        )
+      );
+    },
+    submitCadFile: (clientId, request) => {
+      const decoded = decodeCadFileSubmission(request);
+      return call(clientId, "cad-file-submit", decoded, (value) =>
         decodeJobView(
           value,
           hostOperationRequestId(clientId, decoded.requestId)
