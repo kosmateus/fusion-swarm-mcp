@@ -39,6 +39,23 @@ export interface CadBasicReferenceSourcePlan extends CadBasicReferenceContextPro
   readonly resolverSource: string;
 }
 
+/** Supported kinds of entities serialized by CadContext.ref. */
+export type CadBasicReferenceSerializerKind = "face" | "plane";
+
+export interface CadBasicReferenceSourcePlanOptions {
+  /** Use root-owned candidate collections unless the observed graph has a scope. */
+  readonly useRootCandidateSources?: boolean;
+  /** Exact kind passed to CadContext.ref; unsupported kinds fail during planning. */
+  readonly referenceSerializerKind?: CadBasicReferenceSerializerKind;
+}
+
+const referenceSerializerSymbols: Readonly<
+  Record<CadBasicReferenceSerializerKind, string>
+> = {
+  face: "_cad_basic_reference_ref_face",
+  plane: "_cad_basic_reference_ref_plane",
+};
+
 export type CadBasicReferenceContextProjector = (
   members: readonly string[],
   constructorBindings?: Readonly<Record<string, null>>
@@ -192,6 +209,7 @@ const handlerSymbols: Readonly<
 
 interface CadBasicReferenceNameCandidateSource {
   readonly symbol: string;
+  readonly rootSymbol?: string;
   readonly property?: string;
   readonly global?: boolean;
 }
@@ -219,35 +237,51 @@ const nameCandidateSources: Readonly<
     symbol: "_cad_basic_reference_name_candidates_parameters",
     global: true,
   },
-  body: { symbol: "_cad_basic_reference_name_candidates_bodies" },
+  body: {
+    symbol: "_cad_basic_reference_name_candidates_bodies",
+    rootSymbol: "_cad_basic_reference_name_candidates_bodies_root",
+  },
   sketch: {
     symbol: "_cad_basic_reference_name_candidates_collection",
+    rootSymbol: "_cad_basic_reference_name_candidates_collection_root",
     property: "sketches",
   },
   feature: {
     symbol: "_cad_basic_reference_name_candidates_collection",
+    rootSymbol: "_cad_basic_reference_name_candidates_collection_root",
     property: "features",
   },
   plane: {
     symbol: "_cad_basic_reference_name_candidates_collection",
+    rootSymbol: "_cad_basic_reference_name_candidates_collection_root",
     property: "constructionPlanes",
   },
   axis: {
     symbol: "_cad_basic_reference_name_candidates_collection",
+    rootSymbol: "_cad_basic_reference_name_candidates_collection_root",
     property: "constructionAxes",
   },
-  point: { symbol: "_cad_basic_reference_name_candidates_points" },
-  profile: { symbol: "_cad_basic_reference_name_candidates_profiles" },
+  point: {
+    symbol: "_cad_basic_reference_name_candidates_points",
+    rootSymbol: "_cad_basic_reference_name_candidates_points_root",
+  },
+  profile: {
+    symbol: "_cad_basic_reference_name_candidates_profiles",
+    rootSymbol: "_cad_basic_reference_name_candidates_profiles_root",
+  },
   face: {
     symbol: "_cad_basic_reference_name_candidates_body_subentities",
+    rootSymbol: "_cad_basic_reference_name_candidates_body_subentities_root",
     property: "faces",
   },
   edge: {
     symbol: "_cad_basic_reference_name_candidates_body_subentities",
+    rootSymbol: "_cad_basic_reference_name_candidates_body_subentities_root",
     property: "edges",
   },
   vertex: {
     symbol: "_cad_basic_reference_name_candidates_body_subentities",
+    rootSymbol: "_cad_basic_reference_name_candidates_body_subentities_root",
     property: "vertices",
   },
 };
@@ -357,12 +391,14 @@ const pythonAliasSnapshot = (
 const pythonBasicReferenceResolver = (
   branches: readonly CadBasicReferenceBranch[],
   snapshot: CadAliasSnapshot,
-  needsScope: boolean,
-  needsInputNormalizer: boolean,
+  needsReferenceData: boolean,
+  needsReferenceInput: boolean,
   rootFinalKindOnly: boolean,
   nameCandidatePlansByName: Readonly<
     Record<string, CadBasicReferenceNameCandidatePlan>
-  >
+  >,
+  useRootCandidateSources: boolean,
+  hasExplicitScope: boolean
 ): string => {
   const indent = (source: string, spaces: number) =>
     source
@@ -384,22 +420,36 @@ const pythonBasicReferenceResolver = (
   const candidateCall = (
     source: CadBasicReferenceNameCandidateSource,
     name: string
-  ): string =>
-    source.global
-      ? `${source.symbol}(ctx, ${name})`
-      : `${source.symbol}(${name}, component, occurrence${source.property === undefined ? "" : `, ${JSON.stringify(source.property)}`})`;
+  ): string => {
+    const rootSelected =
+      useRootCandidateSources &&
+      !hasExplicitScope &&
+      source.rootSymbol !== undefined;
+    const symbol = rootSelected ? source.rootSymbol! : source.symbol;
+    const occurrence = rootSelected ? "" : ", occurrence";
+    return source.global
+      ? `${symbol}(ctx, ${name})`
+      : `${symbol}(${name}, component${occurrence}${source.property === undefined ? "" : `, ${JSON.stringify(source.property)}`})`;
+  };
+  const useContextScope = useRootCandidateSources && !hasExplicitScope;
+  const rootScope = (source: string): string =>
+    useContextScope
+      ? `component, occurrence = ctx.component, ctx.occurrence\n${source}`
+      : source;
   const callHandler = (
     branch: CadBasicReferenceBranch,
     candidateMode?: NameCandidateMode
   ): string => {
     if (branch === "token")
-      return "entity = _cad_basic_reference_token(ctx, data, kind, component, occurrence)";
+      return rootScope(
+        "entity = _cad_basic_reference_token(ctx, data, kind, component, occurrence)"
+      );
     if (branch === "profile")
       return "entity = _cad_basic_reference_profile(ctx, data, ctx.resolve)";
     if (branch === "root") return "entity = _cad_basic_reference_root(ctx)";
     if (branch.startsWith("origin:")) {
       const symbol = handlerSymbolFor(branch, snapshot)!;
-      return `entity = ${symbol}(component, occurrence)`;
+      return rootScope(`entity = ${symbol}(component, occurrence)`);
     }
     if (branch.startsWith("name:")) {
       const name = branch.slice("name:".length);
@@ -427,6 +477,9 @@ const pythonBasicReferenceResolver = (
           ]
         : [`matches = ${candidateCall(mode.source!, nameArgument)}`];
       return [
+        ...(useContextScope
+          ? ["component, occurrence = ctx.component, ctx.occurrence"]
+          : []),
         ...candidateStatements,
         `entity = ${snapshot[name] === null ? `${symbol}(ctx, data, matches)` : `${symbol}(ctx, data, kind, component, occurrence, ctx.resolve, matches)`}`,
       ].join("\n");
@@ -545,9 +598,9 @@ const pythonBasicReferenceResolver = (
     : "";
   return [
     "def _cad_basic_reference_resolver(ctx: 'CadContext', ref: object, required_kind: str | None) -> 'CadEntity':",
-    ...(needsInputNormalizer
+    ...(needsReferenceData
       ? [
-          needsScope
+          needsReferenceInput
             ? "    data, kind, component, occurrence = _cad_basic_reference_input(ctx, ref, required_kind)"
             : rootFinalKindOnly
               ? "    _, kind = _cad_basic_reference_data(ref, required_kind)"
@@ -582,8 +635,29 @@ export const cadObservedBasicReferenceSourcePlan = (
   snapshot: CadAliasSnapshot,
   projectContext: CadBasicReferenceContextProjector,
   expectedKind?: string,
-  includeReferenceSerializer = false
+  includeReferenceSerializer = false,
+  options: CadBasicReferenceSourcePlanOptions = {}
 ): CadBasicReferenceSourcePlan => {
+  if (
+    options.useRootCandidateSources !== undefined &&
+    typeof options.useRootCandidateSources !== "boolean"
+  )
+    throw new Error("useRootCandidateSources must be a boolean");
+  const useRootCandidateSources = options.useRootCandidateSources === true;
+  const { referenceSerializerKind } = options;
+  const typedSerializerSymbol =
+    referenceSerializerKind === undefined
+      ? undefined
+      : Object.hasOwn(referenceSerializerSymbols, referenceSerializerKind)
+        ? referenceSerializerSymbols[referenceSerializerKind]
+        : undefined;
+  if (
+    referenceSerializerKind !== undefined &&
+    typedSerializerSymbol === undefined
+  )
+    throw new Error(
+      `Unsupported basic reference serializer kind: ${String(referenceSerializerKind)}`
+    );
   const branches = cadObservedBasicReferenceBranches(
     reference,
     snapshot,
@@ -610,17 +684,19 @@ export const cadObservedBasicReferenceSourcePlan = (
         branch !== "kind-conflict" &&
         branch !== "final-kind"
     );
+  const rootOnly =
+    expectedKind === undefined &&
+    branches.length === 1 &&
+    branches[0] === "root";
+  const needsReferenceData = !rootOnly;
+  const needsReferenceInput =
+    needsScope && (!useRootCandidateSources || hasExplicitScope);
   const rootFinalKindOnly =
     graph.references.length === 1 &&
     !needsScope &&
     branches.length === 2 &&
     branches.includes("root") &&
     branches.includes("final-kind");
-  const rootOnly =
-    expectedKind === undefined &&
-    branches.length === 1 &&
-    branches[0] === "root";
-  const needsInputNormalizer = needsScope || !rootOnly;
   const nameCandidatePlan = nameCandidatePlansFor(
     reference,
     snapshot,
@@ -629,11 +705,15 @@ export const cadObservedBasicReferenceSourcePlan = (
   const hasAliases = branches.some((branch) => branch.startsWith("name:"));
   const trackProfileSelections =
     branches.includes("profile") || branches.includes("profile-token-check");
-  const referenceSerializerSymbol = includeReferenceSerializer
-    ? branches.length === 1 && branches[0] === "root" && !hasExplicitScope
-      ? "_cad_basic_reference_ref_root"
-      : "_cad_basic_reference_ref_full"
-    : undefined;
+  const hasReferenceSerializer =
+    includeReferenceSerializer || referenceSerializerKind !== undefined;
+  const referenceSerializerSymbol =
+    typedSerializerSymbol ??
+    (includeReferenceSerializer
+      ? branches.length === 1 && branches[0] === "root" && !hasExplicitScope
+        ? "_cad_basic_reference_ref_root"
+        : "_cad_basic_reference_ref_full"
+      : undefined);
   const constructorBindings: Record<string, null> = {};
   if (!hasAliases) constructorBindings["basic_reference_aliases"] = null;
   if (!trackProfileSelections)
@@ -642,7 +722,7 @@ export const cadObservedBasicReferenceSourcePlan = (
   const members = new Set(["resolve"]);
   if (branches.includes("profile") || branches.includes("profile-token-check"))
     members.add("record_profile_selection");
-  if (includeReferenceSerializer) members.add("ref");
+  if (hasReferenceSerializer) members.add("ref");
   const projection = projectContext([...members], constructorBindings);
   const definitions = mergedBy(
     [...cadEntityContextDefinitions, ...projection.definitions],
@@ -656,22 +736,35 @@ export const cadObservedBasicReferenceSourcePlan = (
     const symbol = handlerSymbolFor(branch, snapshot);
     return symbol === undefined ? [] : [symbol];
   });
+  if (needsReferenceInput) handlerRoots.push("_cad_basic_reference_scope");
   for (const branch of branches) {
     if (!branch.startsWith("name:")) continue;
     const plan = nameCandidatePlan[branch.slice("name:".length)];
     for (const source of Object.values(plan?.byKind ?? {}))
-      handlerRoots.push(source.symbol);
+      handlerRoots.push(
+        useRootCandidateSources && !hasExplicitScope
+          ? (source.rootSymbol ?? source.symbol)
+          : source.symbol
+      );
     if (plan?.untyped)
-      for (const kind of untypedNameCandidateKinds)
-        handlerRoots.push(nameCandidateSources[kind]!.symbol);
+      for (const kind of untypedNameCandidateKinds) {
+        const source = nameCandidateSources[kind]!;
+        handlerRoots.push(
+          useRootCandidateSources && !hasExplicitScope
+            ? (source.rootSymbol ?? source.symbol)
+            : source.symbol
+        );
+      }
   }
   if (branches.includes("final-kind")) handlerRoots.push("_cad_kind");
   const roots = [...projection.roots, ...handlerRoots];
   if (referenceSerializerSymbol !== undefined)
     roots.push(referenceSerializerSymbol);
-  if (needsInputNormalizer)
+  if (needsReferenceData)
     roots.push(
-      needsScope ? "_cad_basic_reference_input" : "_cad_basic_reference_data"
+      needsReferenceInput
+        ? "_cad_basic_reference_input"
+        : "_cad_basic_reference_data"
     );
   planPayloadDependencies([...definitions.values()], roots, {});
   const aliasSnapshotExpression = pythonAliasSnapshot(branches, snapshot);
@@ -691,10 +784,12 @@ export const cadObservedBasicReferenceSourcePlan = (
     resolverSource: pythonBasicReferenceResolver(
       branches,
       snapshot,
-      needsScope,
-      needsInputNormalizer,
+      needsReferenceData,
+      needsReferenceInput,
       rootFinalKindOnly,
-      nameCandidatePlan
+      nameCandidatePlan,
+      useRootCandidateSources,
+      hasExplicitScope
     ),
   };
 };

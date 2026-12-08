@@ -29,13 +29,16 @@ const helperSource = (
 const observedSourcePlan = (
   reference: Parameters<typeof buildCadObservedBasicReferenceSourcePlan>[0],
   snapshot: Parameters<typeof buildCadObservedBasicReferenceSourcePlan>[1],
-  expectedKind?: string
+  expectedKind?: string,
+  options: Parameters<typeof buildCadObservedBasicReferenceSourcePlan>[5] = {}
 ) =>
   buildCadObservedBasicReferenceSourcePlan(
     reference,
     snapshot,
     cadEntityContextMethodProjection,
-    expectedKind
+    expectedKind,
+    false,
+    options
   );
 
 const runResolver = (
@@ -416,6 +419,155 @@ test("the same observed name dispatches only through its required kind", () => {
   assert.match(plan.resolverSource, /name == "Shared" and kind == "component"/);
   assert.match(plan.resolverSource, /name == "Shared" and kind == "body"/);
   assert.doesNotMatch(plan.resolverSource, /ctx\.entities/);
+});
+
+test("root candidate sources are opt-in and preserve explicit scopes", () => {
+  const reference = { kind: "sketch", name: "Section" };
+  const snapshot = { Section: null };
+  const standard = observedSourcePlan(reference, snapshot);
+  const rootCandidates = observedSourcePlan(reference, snapshot, undefined, {
+    useRootCandidateSources: true,
+  });
+  const scoped = observedSourcePlan(
+    { kind: "sketch", name: "Section", component: "Part" },
+    { Section: null, Part: null },
+    undefined,
+    { useRootCandidateSources: true }
+  );
+  const rootSymbols = planPayloadDependencies(
+    rootCandidates.definitions,
+    rootCandidates.roots,
+    {}
+  );
+  const scopedSymbols = planPayloadDependencies(
+    scoped.definitions,
+    scoped.roots,
+    {}
+  );
+
+  assert.ok(
+    rootSymbols.includes("_cad_basic_reference_name_candidates_collection_root")
+  );
+  assert.ok(
+    !rootSymbols.includes("_cad_basic_reference_name_candidates_collection")
+  );
+  assert.ok(!rootSymbols.includes("_cad_basic_reference_scope"));
+  assert.ok(!rootCandidates.roots.includes("_cad_basic_reference_input"));
+  assert.match(
+    rootCandidates.resolverSource,
+    /_cad_basic_reference_name_candidates_collection_root/
+  );
+  assert.match(
+    rootCandidates.resolverSource,
+    /component, occurrence = ctx\.component, ctx\.occurrence/
+  );
+
+  assert.ok(
+    planPayloadDependencies(standard.definitions, standard.roots, {}).includes(
+      "_cad_basic_reference_name_candidates_collection"
+    )
+  );
+  assert.ok(
+    !standard.roots.includes(
+      "_cad_basic_reference_name_candidates_collection_root"
+    )
+  );
+  assert.ok(
+    scopedSymbols.includes("_cad_basic_reference_name_candidates_collection")
+  );
+  assert.ok(
+    !scopedSymbols.includes(
+      "_cad_basic_reference_name_candidates_collection_root"
+    )
+  );
+  assert.ok(scopedSymbols.includes("_cad_basic_reference_scope"));
+  assert.ok(scoped.roots.includes("_cad_basic_reference_input"));
+  assert.match(
+    scoped.resolverSource,
+    /_cad_basic_reference_name_candidates_collection\(.*component, occurrence/
+  );
+});
+
+test("a requested serializer kind selects exactly its narrow serializer", () => {
+  const face = buildCadObservedBasicReferenceSourcePlan(
+    { kind: "face", token: "face-token" },
+    {},
+    cadEntityContextMethodProjection,
+    "face",
+    false,
+    { referenceSerializerKind: "face" }
+  );
+  const plane = buildCadObservedBasicReferenceSourcePlan(
+    { kind: "face", token: "face-token" },
+    {},
+    cadEntityContextMethodProjection,
+    "face",
+    false,
+    { referenceSerializerKind: "plane" }
+  );
+  const faceSymbols = planPayloadDependencies(face.definitions, face.roots, {});
+  const planeSymbols = planPayloadDependencies(
+    plane.definitions,
+    plane.roots,
+    {}
+  );
+
+  assert.equal(face.referenceSerializerSymbol, "_cad_basic_reference_ref_face");
+  assert.ok(faceSymbols.includes("_cad_basic_reference_ref_face"));
+  assert.ok(!faceSymbols.includes("_cad_basic_reference_ref_full"));
+  assert.equal(
+    plane.referenceSerializerSymbol,
+    "_cad_basic_reference_ref_plane"
+  );
+  assert.ok(planeSymbols.includes("_cad_basic_reference_ref_plane"));
+  assert.ok(!planeSymbols.includes("_cad_basic_reference_ref_full"));
+  assert.throws(
+    () =>
+      buildCadObservedBasicReferenceSourcePlan(
+        { kind: "face", token: "face-token" },
+        {},
+        cadEntityContextMethodProjection,
+        "face",
+        false,
+        { referenceSerializerKind: "body" as never }
+      ),
+    /Unsupported basic reference serializer kind: body/
+  );
+  assert.throws(
+    () =>
+      buildCadObservedBasicReferenceSourcePlan(
+        { kind: "face", token: "face-token" },
+        {},
+        cadEntityContextMethodProjection,
+        "face",
+        false,
+        { referenceSerializerKind: "toString" as never }
+      ),
+    /Unsupported basic reference serializer kind: toString/
+  );
+  assert.throws(
+    () =>
+      buildCadObservedBasicReferenceSourcePlan(
+        { kind: "face", token: "face-token" },
+        {},
+        cadEntityContextMethodProjection,
+        "face",
+        false,
+        { useRootCandidateSources: "yes" as never }
+      ),
+    /useRootCandidateSources must be a boolean/
+  );
+  const legacy = buildCadObservedBasicReferenceSourcePlan(
+    { kind: "face", token: "face-token" },
+    {},
+    cadEntityContextMethodProjection,
+    "face",
+    true
+  );
+  assert.equal(
+    legacy.referenceSerializerSymbol,
+    "_cad_basic_reference_ref_full"
+  );
 });
 
 test("emitted resolver executes token, root, typed-name, and kind guards", () => {
