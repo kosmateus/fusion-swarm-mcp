@@ -1,5 +1,6 @@
 import type { JsonValue } from "../../../contracts";
 import type { CadSourceDefinition, CadSourceReference } from "../../types";
+import { cadComponentReferenceQueryRunnerSource } from "./component-query-runner";
 import {
   discoverCadReferenceObservations,
   type CadAliasSnapshot,
@@ -70,7 +71,10 @@ export const cadReferenceQueryComposition = (
 ): CadReferenceQueryComposition => {
   if (!queries.length)
     throw new Error("Reference query composition requires observed queries.");
-  const groups = new Map<string, JsonValue[]>();
+  const groups = new Map<
+    string,
+    { readonly component: boolean; readonly values: JsonValue[] }
+  >();
   const plans = queries.map((query) => {
     if (!isQueryObject(query))
       throw new Error("Reference query composition requires query objects.");
@@ -83,15 +87,20 @@ export const cadReferenceQueryComposition = (
         : {}),
     };
     const plan = cadReferenceQueryPlan(normalized);
-    const source = cadReferenceQueryRunnerSource(plan).trimEnd();
-    const values = groups.get(source) ?? [];
+    const component = plan.componentSelection !== undefined;
+    const source = (
+      component
+        ? cadComponentReferenceQueryRunnerSource(plan)
+        : cadReferenceQueryRunnerSource(plan)
+    ).trimEnd();
+    const values = groups.get(source)?.values ?? [];
     if (
       !values.some(
         (value) => JSON.stringify(value) === JSON.stringify(normalized)
       )
     )
       values.push(normalized);
-    groups.set(source, values);
+    groups.set(source, { component, values });
     return plan;
   });
   const lines: string[] = [];
@@ -100,18 +109,18 @@ export const cadReferenceQueryComposition = (
       (query) =>
         discoverCadReferenceObservations({ query }, {}).queries.length > 1
     );
-  if ([...groups.values()].some(nested))
+  if ([...groups.values()].some(({ values }) => nested(values)))
     lines.push(normalizedQueryMatcherSource);
   const dispatch: string[] = [
     'def _reference_query_query_composed(ctx: object, data: "JsonObject") -> "tuple[list[adsk.core.Base], JsonRecord]":',
   ];
   let index = 0;
-  for (const [source, values] of groups) {
+  for (const [source, { component, values }] of groups) {
     const name = `_reference_query_variant_${index++}`;
     lines.push(
       `def ${name}(ctx: object, data: "JsonObject") -> "tuple[list[adsk.core.Base], JsonRecord]":`,
       ...source.split("\n").map((line) => (line ? "    " + line : "")),
-      "    return _reference_query_query_for_plan(ctx, data)",
+      `    return _reference_query_query_for_plan(${component ? "_cad_cast('_CadComponentSelectionContext', ctx)" : "ctx"}, data)`,
       ""
     );
     const candidates = values.map(cadReferenceQueryLiteral).join(", ");

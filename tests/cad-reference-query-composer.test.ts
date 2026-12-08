@@ -10,6 +10,7 @@ import {
 } from "../src/cad/methods/shared/reference-query-composer";
 import type { CadMethodModule } from "../src/cad/types";
 import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const sourceRoot = path.resolve(__dirname, "../..");
 const body = { kind: "body", filters: { name: "Body" } };
@@ -22,17 +23,34 @@ const prepare = (
   const method: CadMethodModule = {
     operation: "fixture.reference-query-composition",
     ...composition,
+    typingSources: [],
+    typeCheckSources: composition.typingSources,
     roots: [...composition.roots, ...extraRoots],
     conditions: {},
     buildWrapper: () => composition.resolverSource,
   };
-  return createCadRuntime({ sourceRoot, methods: [method] }).prepare({
+  return createCadRuntime({
+    sourceRoot,
+    methods: [method],
+    detachTypeCheckSources: true,
+  }).prepare({
     operation: method.operation,
     data: {},
     document: { name: "Offline query fixture", creationId: "OFFLINE-NOT-REAL" },
     requestId: "OFFLINE-NOT-SUBMITTED",
   });
 };
+
+const nativePayload = (prepared: ReturnType<typeof prepare>) =>
+  preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding,
+    [],
+    prepared.typeCheckPrelude
+  );
 
 test("distinct body and plane queries retain their own candidates and dispatch", async () => {
   const prepared = prepare([body, plane]);
@@ -96,7 +114,9 @@ print("PASS")
   const admission = createPythonAdmission({
     typingRoot: path.join(sourceRoot, "runtime/python/typing"),
   });
-  const checked = await admission.check(admission.prepare(code));
+  const checked = await admission.check(
+    admission.prepare(nativePayload(prepared).admissionCode)
+  );
   assert.equal(checked.report.status, "passed");
 });
 
@@ -223,7 +243,7 @@ print("PASS")
     typingRoot: path.join(sourceRoot, "runtime/python/typing"),
   });
   const checked = await admission.check(
-    admission.prepare(prepared.request.code)
+    admission.prepare(nativePayload(prepared).admissionCode)
   );
   assert.equal(checked.report.status, "passed");
 });
@@ -292,7 +312,90 @@ print("PASS")
     typingRoot: path.join(sourceRoot, "runtime/python/typing"),
   });
   const checked = await admission.check(
-    admission.prepare(prepared.request.code)
+    admission.prepare(nativePayload(prepared).admissionCode)
+  );
+  assert.equal(checked.report.status, "passed");
+});
+
+test("body and component queries dispatch independently with host-only component typing", async () => {
+  const componentQuery = { kind: "component", filters: { name: "Assembly" } };
+  const prepared = prepare([body, componentQuery]);
+  const code = prepared.request.code;
+  const native = nativePayload(prepared);
+  assert.doesNotMatch(code, /\b(?:TYPE_CHECKING|Protocol|_CAD_PROTOCOL)\b/);
+  assert.doesNotMatch(
+    native.code,
+    /\b(?:TYPE_CHECKING|Protocol|_CAD_PROTOCOL)\b/
+  );
+  assert.match(
+    prepared.typeCheckPrelude ?? "",
+    /_CadComponentSelectionContext/
+  );
+  for (const omitted of [
+    "_component_adjacency",
+    "_component_bbox",
+    "_component_level",
+    "_component_position",
+    "_component_nonnegative_interval",
+    "_component_matches",
+  ])
+    for (const payload of [code, native.code])
+      assert.ok(!payload.includes(omitted), omitted);
+  const executed = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      `${code}
+class Collection:
+    def __init__(self, value):
+        self.value = value
+        self.count = 1
+    def item(self, index):
+        assert index == 0
+        return self.value
+body = type("Body", (), {"name": "Body", "isValid": True})()
+component = type("Component", (), {
+    "name": "Assembly", "isValid": True,
+    "bRepBodies": Collection(body),
+})()
+class Context:
+    occurrence = None
+    def __init__(self):
+        self.component = component
+        self.root = component
+        self.design = type("Design", (), {"allComponents": Collection(component)})()
+        self.guards = 0
+    def assert_identity(self):
+        self.guards += 1
+    def _proxy(self, entity, occurrence):
+        return entity
+ctx = Context()
+assert _reference_query_resolve_composed(ctx, {"query": {"kind": "body", "filters": {"name": "Body"}}}, "body") is body
+assert _reference_query_resolve_composed(ctx, {"query": {"kind": "component", "filters": {"name": "Assembly"}}}, "component") is component
+before = ctx.guards
+try:
+    _reference_query_resolve_composed(ctx, {"query": {"kind": "component", "filters": {"name": "Changed"}}}, "component")
+except ValueError as error:
+    assert str(error) == "Reference query changed after observed planning"
+else:
+    raise AssertionError("Changed component query accepted")
+assert ctx.guards == before
+assert ctx._entity_reference_depth == 0
+print("PASS")
+`,
+    ],
+    { encoding: "utf8" }
+  );
+  assert.equal(executed.status, 0, executed.stderr);
+  assert.equal(executed.stdout.trim(), "PASS");
+  const admission = createPythonAdmission({
+    typingRoot: path.join(sourceRoot, "runtime/python/typing"),
+  });
+  const checked = await admission.check(
+    admission.prepare(native.admissionCode)
   );
   assert.equal(checked.report.status, "passed");
 });
