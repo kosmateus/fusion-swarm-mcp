@@ -1,0 +1,485 @@
+{
+  "canonical": {
+    "contract": "GM32 sheet.form",
+    "catalogSourceSHA": "c2cc5e6829d1bfae488d4dfe17c66fe2061f5563",
+    "runtimeSourceSHA": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+    "sourceFilesSHA256": {
+      "src/catalog/sheetmetal.json": "08c8926cf62d840ef1e1b78af7a6fa294c7965376b057344049d7aba0b4097c0",
+      "runtime/python/fmcad/adapters/fusion/sheetmetal.py": "c5d1b21f321c922ef6e82210d19cce0afdc58462dcbafdd9fe8e60439b585392",
+      "runtime/python/fmcad/domain/sheetmetal.py": "2a42df78cc660908a416c4d33a579e29662ce32233f30f344ee2d1ebe06cab27",
+      "runtime/python/fmcad/domain/values.py": "b8af1e0f987a3e0bec9c8cbefbc5a21249d04f0ea287f974fd6a41cc56201f7e",
+      "assets/cad/core.py": "35cd446efe4c9d7921972b88a84aa412673c87771291b79381165afba9197014",
+      "tests/sheetmetal_test.py": "0608e5b01a865d46533d119e60fd670e60649b353fa4196cfd715f8144180e10",
+      "tests/model_test.py": "be6b28852f04c01143cf49531c888b730d98b898e4ded11c4ef08414e30191ea",
+      "assets/cad/sheetmetal.py": "84eae1155ff1f5a502264f59c90e1c5ab28a56bd76dba0c2ee0af706852253e9",
+      "src/manual/sheetmetal.json": "c0c12d297e872cbda1e30468c29ae26d76f5eef9292c77bd85482ccb5d6ebf28",
+      "tests/sheetmetal.test.ts": "7ddb42a036e3288b7833f5b45f40d9c50633a6703a115632b51687cb08d44c6d",
+      "tests/integration/gm32-sheetmetal.test.js": "19c524fefec0e5ccbe6a4aebcaea0743be99a38bf3c5684be507cf5f011a9398"
+    },
+    "implementation": "fmcad/runtime/python/fmcad/adapters/fusion/sheetmetal.py::_sheet_form",
+    "geometry": "fmcad/runtime/python/fmcad/domain/sheetmetal.py::_formed_walk and _flat_walk",
+    "existingBehaviorTests": "fmcad/tests/sheetmetal_test.py",
+    "unitOracle": "fmcad/tests/model_test.py::Context.value/length/angle plus ValueInput; extracted from the pinned runtime commit. This is fakeCtx evidence, not Fusion SDK unit evidence.",
+    "analysisOnly": [
+      "Pinned src/manual/sheetmetal.json describes the same flat-bend-flat example as ending at [0, 0.25, 2.25] cm; pinned runtime and offline tests instead end at [2.25, 0, -2.25] cm. The fixture follows executed runtime/tests and does not use the manual endpoint as expected behavior.",
+      "Pinned runtime provenance names docs/SHEET_METAL.md, but that path is absent from the pinned source commit."
+    ]
+  },
+  "expectedEnvelope": {
+    "schemaVersion": 1,
+    "operation": "sheet.form",
+    "units": { "length": "cm", "angle": "deg" },
+    "associativity": "snapshot",
+    "documentIdentity": null,
+    "frame": {
+      "space": "component",
+      "component": { "token": "1", "kind": "Component", "name": "Selected" }
+    },
+    "warnings": [],
+    "method": "GM32 local external sheet-metal recipe evaluation",
+    "limitations": [
+      "Bend allowances are never guessed: every bend must declare a K-factor or an explicit allowance.",
+      "This is an explicit external recipe; the public native flat-pattern API is a gated availability and is reported blocked when requested, never faked as a static solid.",
+      "An arbitrary solid body is not unfolded as sheet metal; a folded PCB (FPC) is not sheet metal and is not unfolded here.",
+      "Flat-pattern export (DXF/SVG) is a documented gap and is not produced."
+    ],
+    "provenance": {
+      "requirement": "GM32",
+      "source": "docs/SHEET_METAL.md"
+    },
+    "affected": []
+  },
+  "legalCases": [
+    {
+      "name": "flat-only-form",
+      "dependencyCalls": ["sheet.bends"],
+      "input": {
+        "thickness": "1 mm",
+        "segments": [{ "type": "flat", "length": "30 mm" }]
+      },
+      "expected": {
+        "status": "pass",
+        "success": true,
+        "representation": "external",
+        "units": { "length": "cm", "angle": "deg" },
+        "thickness": 0.1,
+        "formedCenterline": [
+          [0, 0, 0],
+          [3, 0, 0]
+        ],
+        "flatCenterline": [
+          [0, 0, 0],
+          [3, 0, 0]
+        ],
+        "bendTable": [],
+        "totalDevelopedLength": 3,
+        "formedMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [3, 0, 0],
+            "tangent": [1, 0, 0]
+          }
+        ],
+        "flatMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [3, 0, 0],
+            "developedLength": null
+          }
+        ],
+        "correspondence": [
+          {
+            "segment": 0,
+            "flatPosition": [3, 0, 0],
+            "formedPosition": [3, 0, 0]
+          }
+        ],
+        "association": "external recipe; no native flat-pattern associativity",
+        "nativeFlatPattern": {
+          "available": false,
+          "reason": "The public native flat-pattern API is a gated availability; not faked."
+        }
+      }
+    },
+    {
+      "name": "positive-y-bend-from-k-factor",
+      "dependencyCalls": ["sheet.bends"],
+      "input": {
+        "schemaVersion": 1,
+        "thickness": "1 mm",
+        "segments": [
+          { "type": "flat", "length": "20 mm" },
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "90 deg",
+            "axis": "y",
+            "K": 0.5
+          },
+          { "type": "flat", "length": "20 mm" }
+        ],
+        "fixedFace": "inside",
+        "representation": "external",
+        "reliefs": [{ "type": "rectangular", "width": "0.2 mm" }],
+        "grain": "x",
+        "process": { "type": "press-brake" },
+        "frame": "component"
+      },
+      "expected": {
+        "status": "pass",
+        "success": true,
+        "representation": "external",
+        "units": { "length": "cm", "angle": "deg" },
+        "thickness": 0.1,
+        "formedCenterline": [
+          [0, 0, 0],
+          [2, 0, 0],
+          [2.25, 0, -0.25],
+          [2.25, 0, -2.25]
+        ],
+        "flatCenterline": [
+          [0, 0, 0],
+          [2, 0, 0],
+          [2.392699081698724, 0, 0],
+          [4.392699081698724, 0, 0]
+        ],
+        "bendTable": [
+          {
+            "index": 1,
+            "type": "bend",
+            "radius": 0.2,
+            "angle": 1.5707963267948966,
+            "angleDeg": 90,
+            "axis": "y",
+            "K": 0.5,
+            "allowance": 0.39269908169872414,
+            "neutralRadius": 0.25,
+            "developedLength": 0.39269908169872414,
+            "direction": "up"
+          }
+        ],
+        "totalDevelopedLength": 4.392699081698724,
+        "formedMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [2, 0, 0],
+            "tangent": [1, 0, 0]
+          },
+          {
+            "index": 1,
+            "type": "bend",
+            "position": [2.25, 0, -0.25],
+            "tangent": [0, 0, -1],
+            "neutralRadius": 0.25,
+            "angle": 1.5707963267948966
+          },
+          {
+            "index": 2,
+            "type": "flat",
+            "position": [2.25, 0, -2.25],
+            "tangent": [0, 0, -1]
+          }
+        ],
+        "flatMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [2, 0, 0],
+            "developedLength": null
+          },
+          {
+            "index": 1,
+            "type": "bend",
+            "position": [2.392699081698724, 0, 0],
+            "developedLength": 0.39269908169872414
+          },
+          {
+            "index": 2,
+            "type": "flat",
+            "position": [4.392699081698724, 0, 0],
+            "developedLength": null
+          }
+        ],
+        "correspondence": [
+          {
+            "segment": 0,
+            "flatPosition": [2, 0, 0],
+            "formedPosition": [2, 0, 0]
+          },
+          {
+            "segment": 1,
+            "flatPosition": [2.392699081698724, 0, 0],
+            "formedPosition": [2.25, 0, -0.25]
+          },
+          {
+            "segment": 2,
+            "flatPosition": [4.392699081698724, 0, 0],
+            "formedPosition": [2.25, 0, -2.25]
+          }
+        ],
+        "association": "external recipe; no native flat-pattern associativity",
+        "nativeFlatPattern": {
+          "available": false,
+          "reason": "The public native flat-pattern API is a gated availability; not faked."
+        }
+      }
+    },
+    {
+      "name": "negative-y-bend-from-explicit-allowance",
+      "dependencyCalls": ["sheet.bends"],
+      "input": {
+        "schemaVersion": 1,
+        "thickness": "1 mm",
+        "segments": [
+          { "type": "flat", "length": "10 mm" },
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "-90 deg",
+            "allowance": "3.9269908169872414 mm"
+          },
+          { "type": "flat", "length": "10 mm" }
+        ]
+      },
+      "expected": {
+        "status": "pass",
+        "success": true,
+        "representation": "external",
+        "units": { "length": "cm", "angle": "deg" },
+        "thickness": 0.1,
+        "formedCenterline": [
+          [0, 0, 0],
+          [1, 0, 0],
+          [1.25, 0, 0.25],
+          [1.25, 0, 1.25]
+        ],
+        "flatCenterline": [
+          [0, 0, 0],
+          [1, 0, 0],
+          [1.392699081698724, 0, 0],
+          [2.392699081698724, 0, 0]
+        ],
+        "bendTable": [
+          {
+            "index": 1,
+            "type": "bend",
+            "radius": 0.2,
+            "angle": -1.5707963267948966,
+            "angleDeg": -90,
+            "axis": "y",
+            "K": null,
+            "allowance": 0.39269908169872414,
+            "neutralRadius": 0.25,
+            "developedLength": 0.39269908169872414,
+            "direction": "down"
+          }
+        ],
+        "totalDevelopedLength": 2.392699081698724,
+        "formedMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [1, 0, 0],
+            "tangent": [1, 0, 0]
+          },
+          {
+            "index": 1,
+            "type": "bend",
+            "position": [1.25, 0, 0.25],
+            "tangent": [0, 0, 1],
+            "neutralRadius": 0.25,
+            "angle": -1.5707963267948966
+          },
+          {
+            "index": 2,
+            "type": "flat",
+            "position": [1.25, 0, 1.25],
+            "tangent": [0, 0, 1]
+          }
+        ],
+        "flatMapping": [
+          {
+            "index": 0,
+            "type": "flat",
+            "position": [1, 0, 0],
+            "developedLength": null
+          },
+          {
+            "index": 1,
+            "type": "bend",
+            "position": [1.392699081698724, 0, 0],
+            "developedLength": 0.39269908169872414
+          },
+          {
+            "index": 2,
+            "type": "flat",
+            "position": [2.392699081698724, 0, 0],
+            "developedLength": null
+          }
+        ],
+        "correspondence": [
+          {
+            "segment": 0,
+            "flatPosition": [1, 0, 0],
+            "formedPosition": [1, 0, 0]
+          },
+          {
+            "segment": 1,
+            "flatPosition": [1.392699081698724, 0, 0],
+            "formedPosition": [1.25, 0, 0.25]
+          },
+          {
+            "segment": 2,
+            "flatPosition": [2.392699081698724, 0, 0],
+            "formedPosition": [1.25, 0, 1.25]
+          }
+        ],
+        "association": "external recipe; no native flat-pattern associativity",
+        "nativeFlatPattern": {
+          "available": false,
+          "reason": "The public native flat-pattern API is a gated availability; not faked."
+        }
+      }
+    }
+  ],
+  "invalidCases": [
+    {
+      "name": "unsupported-schema",
+      "dependencyCalls": [],
+      "input": {
+        "schemaVersion": 2,
+        "thickness": "1 mm",
+        "segments": [{ "type": "flat", "length": "10 mm" }]
+      },
+      "errorContains": "sheet.form requires schemaVersion 1"
+    },
+    {
+      "name": "nonpositive-flat",
+      "dependencyCalls": [],
+      "input": {
+        "thickness": "1 mm",
+        "segments": [{ "type": "flat", "length": "0 mm" }]
+      },
+      "errorContains": "flat segment 0 length must be positive"
+    },
+    {
+      "name": "bend-allowance-not-guessed",
+      "dependencyCalls": ["sheet.bends"],
+      "input": {
+        "thickness": "1 mm",
+        "segments": [{ "type": "bend", "radius": "2 mm", "angle": "90 deg" }]
+      },
+      "errorContains": "requires exactly one of K (K-factor) or allowance"
+    },
+    {
+      "name": "k-factor-outside-range",
+      "dependencyCalls": ["sheet.bends"],
+      "input": {
+        "thickness": "1 mm",
+        "segments": [
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "90 deg",
+            "K": 1.5
+          }
+        ]
+      },
+      "errorContains": "K-factor must be a number within [0,1]"
+    },
+    {
+      "name": "unsupported-bend-axis",
+      "dependencyCalls": [],
+      "input": {
+        "thickness": "1 mm",
+        "segments": [
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "90 deg",
+            "axis": "q",
+            "K": 0.5
+          }
+        ]
+      },
+      "errorContains": "axis must be x, y or z"
+    },
+    {
+      "name": "zero-bend-angle",
+      "dependencyCalls": [],
+      "input": {
+        "thickness": "1 mm",
+        "segments": [
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "0 deg",
+            "axis": "y",
+            "K": 0.5
+          }
+        ]
+      },
+      "errorContains": "angle must be nonzero"
+    },
+    {
+      "name": "axis-parallel-to-initial-tangent-fails-the-formed-walk",
+      "dependencyCalls": ["sheet.bends"],
+      "input": {
+        "thickness": "1 mm",
+        "segments": [
+          {
+            "type": "bend",
+            "radius": "2 mm",
+            "angle": "90 deg",
+            "axis": "x",
+            "K": 0.5
+          }
+        ]
+      },
+      "errorContains": "Degenerate zero vector"
+    },
+    {
+      "name": "invalid-reliefs-propagate-through-bend-table",
+      "dependencyCalls": ["sheet.bends"],
+      "input": {
+        "thickness": "1 mm",
+        "segments": [{ "type": "flat", "length": "10 mm" }],
+        "reliefs": {}
+      },
+      "errorContains": "reliefs must be an array"
+    },
+    {
+      "name": "invalid-representation",
+      "dependencyCalls": [],
+      "input": {
+        "thickness": "1 mm",
+        "segments": [{ "type": "flat", "length": "10 mm" }],
+        "representation": "guessed"
+      },
+      "errorContains": "representation must be external or native"
+    }
+  ],
+  "blockedCase": {
+    "name": "native-representation-reports-blocked-without-faking-geometry",
+    "dependencyCalls": [],
+    "input": {
+      "schemaVersion": 1,
+      "thickness": "not a length",
+      "segments": [],
+      "representation": "native"
+    },
+    "expected": {
+      "status": "blocked",
+      "success": false,
+      "representation": "native",
+      "blocked": true,
+      "nativeFlatPattern": {
+        "available": false,
+        "reason": "The public native flat-pattern API is a gated availability; it is not faked as a static solid or guessed. Use representation: external for the local recipe."
+      }
+    }
+  }
+}
