@@ -450,7 +450,7 @@ def _cad_basic_reference_name_candidates_body_subentities_root(
         for index in range(collection.count)
         if _cad_cast(
             'str | None',
-            getattr((entity := collection.item(index)), 'name', None))]
+            getattr((entity := collection.item(index)), 'name', None)) == name]
 
 
 def _cad_basic_reference_name_candidates_profiles_root(

@@ -302,6 +302,29 @@ const runSerializerOracle = (
   return JSON.parse(result.stdout);
 };
 
+const runRootCandidateOracle = (
+  source: string,
+  collectionName: string,
+  requestedName: string,
+  candidateNames: readonly (string | null)[]
+): unknown => {
+  const result = spawnSync(
+    "python3",
+    [resolve("tests/fixtures/basic-reference-options-root-candidate-run.py")],
+    {
+      encoding: "utf8",
+      input: JSON.stringify({
+        source,
+        collectionName,
+        requestedName,
+        candidateNames,
+      }),
+    }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+};
+
 test(
   "prepared root-reference payload contains only the selected basic handler closure",
   { timeout: 30_000 },
@@ -786,6 +809,59 @@ test(
     assert.deepEqual(scopedChecked.report.diagnostics, []);
   }
 );
+
+for (const { kind, collectionName } of [
+  { kind: "face", collectionName: "faces" },
+  { kind: "edge", collectionName: "edges" },
+  { kind: "vertex", collectionName: "vertices" },
+]) {
+  test(
+    `prepared root-candidate ${kind} selection matches the requested name`,
+    { timeout: 120_000 },
+    async () => {
+      const prepared = prepareUnqualified(
+        { kind, name: "Requested" },
+        { Requested: null },
+        { useRootCandidateSources: true }
+      );
+      const native = preparePinnedPython(
+        prepared.request.code,
+        prepared.request.document,
+        prepared.request.resultMode,
+        prepared.request.activateDocument,
+        prepared.request.documentBinding,
+        [],
+        prepared.typeCheckPrelude
+      );
+      const admission = createPythonAdmission({
+        typingRoot: pythonTypingRoot,
+      });
+      const checked = await admission.check(
+        admission.prepare(native.admissionCode)
+      );
+      assert.equal(checked.report.status, "passed");
+      assert.deepEqual(checked.report.diagnostics, []);
+      const nativeCaller = embeddedCallerSource(native.code);
+      for (const payload of [prepared.request.code, nativeCaller]) {
+        assert.deepEqual(
+          runRootCandidateOracle(payload, collectionName, "Requested", [
+            "Unrelated",
+            null,
+            "Requested",
+            "Another",
+          ]),
+          ["Requested"]
+        );
+        assert.deepEqual(
+          runRootCandidateOracle(payload, collectionName, "Requested", [
+            "Only unrelated",
+          ]),
+          []
+        );
+      }
+    }
+  );
+}
 
 test(
   "prepared typed serializers select only face or plane code in Caller and Native",
