@@ -14,6 +14,11 @@ wire-capture directory, and the protected anchor. The private root grant must
 hash-bind that source pin, this exact OpenCode session, the owner, the six
 allowed actions, and a new private output directory.
 
+The only accepted anchor is `Bez nazwy`,
+`4d9949ef-2099-4c32-9b6d-49ae83c2776e`. Setup and cleanup never save or close
+the anchor. If setup rollback cannot prove the returned document handle has a
+new identity outside the baseline inventory, it refuses to close anything.
+
 The entrypoint never starts or restarts the broker and never contacts Fusion
 without both private files and the exact `--confirm-grant <grantId>` argument.
 It uses the frozen host's typed `createBrokerIpcClient`; it does not call the
@@ -40,12 +45,14 @@ The preflight and postflight compare target identity, owner, root and curve
 tokens, geometry counts, document save/modified state, protected-anchor state,
 and evaluator samples. Recovery after an earlier terminal readback failure
 repeats independent preflight/postflight reads with new request IDs before
-cleanup; unknown requests are only queried, never replayed. Cleanup is issued as `execute` pinned to the protected
-anchor, while its source verifies the exact owned fixture and calls
-`close(False)`. A fresh public document discovery and a separate anchor
-readback must then prove absence and preservation. An accepted unknown or
-nonterminal job is queried by its exact request ID and is never resubmitted;
-cleanup is withheld until every accepted job is terminal and reconciled.
+cleanup; unknown requests are only queried, never replayed. The cleanup
+`execute` request uses the protected anchor only as its unchanged broker
+post-check binding; the script selects the separately pinned, owner-marked
+fixture and closes that fixture with `close(False)`. A guard and negative test
+reject cleanup if the fixture identity is the anchor. A fresh public document
+discovery and a separate anchor readback must then prove fixture absence and
+anchor preservation. Cleanup is withheld until every accepted job is terminal
+and reconciled.
 
 For each method call, the runner preserves the actual Caller IPC frame, job
 view, prepared Caller, admission prelude and bytes, Native Python, Native
@@ -59,8 +66,9 @@ the Fastener fixture work. In that real protocol, `result.stdout` was empty and
 the JSON SDK receipt was in `result.returnValue`; decoding `stdout` produced an
 empty-input parse failure. The failed fixture-pinned close receipt is also
 represented. The curvature runner avoids that post-close pinned-target failure
-by pinning cleanup to the still-open protected anchor and separately verifying
-fixture absence.
+by retaining the anchor as an unchanged broker post-check binding, while the
+cleanup source targets only the exact owned fixture and separately verifies its
+absence.
 
 ## Offline checks
 

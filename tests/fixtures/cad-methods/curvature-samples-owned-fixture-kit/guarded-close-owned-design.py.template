@@ -10,10 +10,14 @@ import adsk.fusion
 if TYPE_CHECKING:
     __swarm_document__ = cast(adsk.core.Document, None)
 
-_anchor_name = "__ANCHOR_NAME__"
-_anchor_creation_id = "__ANCHOR_CREATION_ID__"
-_fixture_name = "__FIXTURE_NAME__"
-_fixture_creation_id = "__FIXTURE_CREATION_ID__"
+_anchor_name: str = "__ANCHOR_NAME__"
+_anchor_creation_id: str = "__ANCHOR_CREATION_ID__"
+_fixture_name: str = "__FIXTURE_NAME__"
+_fixture_creation_id: str = "__FIXTURE_CREATION_ID__"
+if str(_fixture_creation_id) == str(_anchor_creation_id) or str(
+    _fixture_name
+) == str(_anchor_name):
+    raise ValueError("REFUSING_TO_CLOSE_PROTECTED_ANCHOR")
 _owner_value = "__OWNER_VALUE__"
 _root_token = "__ROOT_TOKEN__"
 _expected_inventory_json = "__EXPECTED_INVENTORY_JSON__"

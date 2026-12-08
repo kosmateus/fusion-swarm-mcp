@@ -208,6 +208,16 @@ def _create_owned_design() -> str:
             raise RuntimeError(
                 "OWNED_SETUP_CREATION_OUTCOME_UNKNOWN_INSPECT_NOT_REPLAY"
             ) from _setup_error
+        if (
+            _document == _anchor
+            or not _document.creationId
+            or _document.creationId == _anchor_creation_id
+            or _document.creationId
+            in {item["creationId"] for item in _baseline_states}
+        ):
+            raise RuntimeError(
+                "REFUSING_TO_ROLL_BACK_PROTECTED_OR_UNPINNED_DOCUMENT"
+            ) from _setup_error
         try:
             if _document.isValid:
                 if _document.isSaved:

@@ -28,6 +28,8 @@ export declare const CASES: readonly {
 
 export declare const FUTURE_HOST_COMMIT: string;
 
+export declare const PROTECTED_ANCHOR: DocumentPin;
+
 export declare function assertMethodResult(
   result: unknown,
   fractions: readonly number[],
@@ -57,6 +59,7 @@ export declare function makeExecuteRequest(
 export declare function makeGuardedCloseRequest(
   requestId: string,
   code: string,
+  ownedFixture: DocumentPin,
   protectedAnchor: DocumentPin
 ): ReturnType<typeof makeExecuteRequest>;
 

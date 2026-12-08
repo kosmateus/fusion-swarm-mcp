@@ -42,8 +42,8 @@ const fakeSourcePin = () => ({
     generationFloor: 7,
   },
   protectedAnchor: {
-    name: "Protected anchor",
-    creationId: "protected-anchor-id",
+    name: fixtureKit.PROTECTED_ANCHOR.name,
+    creationId: fixtureKit.PROTECTED_ANCHOR.creationId,
   },
 });
 
@@ -109,8 +109,8 @@ test("a failed fixture-pinned close receipt cannot be mistaken for cleanup succe
   );
 
   const protectedAnchor: DocumentPin = {
-    name: "Protected anchor",
-    creationId: "protected-anchor-id",
+    name: fixtureKit.PROTECTED_ANCHOR.name,
+    creationId: fixtureKit.PROTECTED_ANCHOR.creationId,
   };
   const fixture: DocumentPin = {
     name: "Owned fixture",
@@ -119,10 +119,21 @@ test("a failed fixture-pinned close receipt cannot be mistaken for cleanup succe
   const closeRequest = fixtureKit.makeGuardedCloseRequest(
     "close-request",
     "document.close(False)",
+    fixture,
     protectedAnchor
   );
   assert.deepEqual(closeRequest.document, protectedAnchor);
   assert.notDeepEqual(closeRequest.document, fixture);
+  assert.throws(
+    () =>
+      fixtureKit.makeGuardedCloseRequest(
+        "anchor-close-request",
+        "document.close(False)",
+        protectedAnchor,
+        protectedAnchor
+      ),
+    /protected anchor/
+  );
   assert.equal(closeRequest.activateDocument, false);
   assert.equal(closeRequest.documentBinding, "__swarm_document__");
 });
@@ -194,6 +205,18 @@ test("root grant binding is exact to the b5b8119 host, session, source pin, scop
       ),
     /Root grant/
   );
+  assert.throws(
+    () =>
+      fixtureKit.validateRootGrantBinding(
+        {
+          ...sourcePin,
+          protectedAnchor: { name: "Different doc", creationId: "other-id" },
+        },
+        rootGrant,
+        options
+      ),
+    /Source pin/
+  );
 });
 
 test("all four owned-fixture SDK templates pass strict offline Python admission", async () => {
@@ -264,6 +287,17 @@ test("all four owned-fixture SDK templates pass strict offline Python admission"
   };
   for (const [name, bindings] of templates) {
     const code = fixtureKit.renderFixtureTemplate(name, bindings);
+    if (name === "setup-owned-design.py.template") {
+      assert.match(
+        code,
+        /REFUSING_TO_ROLL_BACK_PROTECTED_OR_UNPINNED_DOCUMENT/
+      );
+      assert.doesNotMatch(code, /_anchor\.(?:close|save)\s*\(/);
+    }
+    if (name === "guarded-close-owned-design.py.template") {
+      assert.match(code, /REFUSING_TO_CLOSE_PROTECTED_ANCHOR/);
+      assert.doesNotMatch(code, /_anchor\.(?:close|save)\s*\(/);
+    }
     const native = preparePinnedPython(
       code,
       document,

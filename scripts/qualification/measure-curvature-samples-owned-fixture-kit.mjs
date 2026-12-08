@@ -8,6 +8,10 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const FUTURE_HOST_COMMIT = "b5b8119bef91b456870a006c1285a0825be1e70b";
+const PROTECTED_ANCHOR = Object.freeze({
+  name: "Bez nazwy",
+  creationId: "4d9949ef-2099-4c32-9b6d-49ae83c2776e",
+});
 const METHOD_TS_SHA256 =
   "d1b2307fb8f61d34bf9ad0173bd136eaee7647a38c50fe20031f015f9ee65b34";
 const METHOD_PY_SHA256 =
@@ -145,10 +149,8 @@ const validateRootGrantBinding = (sourcePin, rootGrant, options) => {
     !Number.isSafeInteger(sourcePin.queue.generationFloor) ||
     sourcePin.queue.generationFloor < 0 ||
     !isRecord(sourcePin.protectedAnchor) ||
-    typeof sourcePin.protectedAnchor.name !== "string" ||
-    !sourcePin.protectedAnchor.name.trim() ||
-    typeof sourcePin.protectedAnchor.creationId !== "string" ||
-    !sourcePin.protectedAnchor.creationId.trim()
+    sourcePin.protectedAnchor.name !== PROTECTED_ANCHOR.name ||
+    sourcePin.protectedAnchor.creationId !== PROTECTED_ANCHOR.creationId
   )
     fail("Source pin does not match the frozen curvature host contract");
 
@@ -241,8 +243,22 @@ const makeExecuteRequest = (requestId, code, document) => ({
   documentBinding: "__swarm_document__",
 });
 
-const makeGuardedCloseRequest = (requestId, code, protectedAnchor) =>
-  makeExecuteRequest(requestId, code, protectedAnchor);
+const makeGuardedCloseRequest = (
+  requestId,
+  code,
+  ownedFixture,
+  protectedAnchor
+) => {
+  // Keep the post-check target open; the caller closes only the distinct fixture.
+  if (
+    ownedFixture.creationId === protectedAnchor.creationId ||
+    ownedFixture.name === protectedAnchor.name
+  )
+    fail(
+      "Refusing cleanup whose owned-fixture pin identifies the protected anchor"
+    );
+  return makeExecuteRequest(requestId, code, protectedAnchor);
+};
 
 const assertBrokerIdentity = (snapshot, expected, priorGeneration) => {
   if (
@@ -1109,7 +1125,7 @@ const main = async (args) => {
         }
       );
       const closeJob = await submitExecute(
-        makeGuardedCloseRequest(randomUUID(), closeCode, anchorPin),
+        makeGuardedCloseRequest(randomUUID(), closeCode, fixturePin, anchorPin),
         "07-owner-guarded-close-false"
       );
       const closeReceipt = decodeSdkReturnValue(
@@ -1224,6 +1240,7 @@ const main = async (args) => {
 export {
   CASES,
   FUTURE_HOST_COMMIT,
+  PROTECTED_ANCHOR,
   assertMethodResult,
   decodeSdkReturnValue,
   makeGuardedCloseRequest,
