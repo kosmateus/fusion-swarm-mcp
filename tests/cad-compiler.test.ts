@@ -14,7 +14,11 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import {
   createCadRuntime,
+  isCadApplicationMethodModule,
   loadCadMethodModules,
+  loadRegisteredCadMethodModules,
+  prepareCadMethod,
+  type CadApplicationMethodBuildInput,
   type CadMethodModule,
 } from "../src/cad";
 import type { BrokerPort, DocumentPin, ExecuteRequest } from "../src/contracts";
@@ -55,6 +59,134 @@ const input = {
   requestId: "fixture-request",
 };
 
+test("discovers and prepares application-target builders through the shared method registry", () => {
+  const methods = loadRegisteredCadMethodModules(
+    resolve(__dirname, "fixtures/cad-methods")
+  );
+  const method = methods.find(isCadApplicationMethodModule);
+  assert.ok(method);
+  assert.equal(method.operation, "fixture.application");
+  assert.ok(
+    loadCadMethodModules(resolve(__dirname, "fixtures/cad-methods")).every(
+      (registered) => registered.operation !== method.operation
+    )
+  );
+
+  const appInput: CadApplicationMethodBuildInput = {
+    data: { value: "application fixture" },
+    target: { kind: "application" },
+  };
+  assert.equal("document" in appInput, false);
+
+  const forgedVariable = { ...appInput, document: pin };
+  // @ts-expect-error Application targets cannot carry a document pin through a variable.
+  const assignedForgedInput: CadApplicationMethodBuildInput = forgedVariable;
+  assert.equal("document" in assignedForgedInput, true);
+
+  const forgedInput: CadApplicationMethodBuildInput = {
+    data: appInput.data,
+    target: appInput.target,
+    // @ts-expect-error Application targets have no DocumentPin.
+    document: pin,
+  };
+  assert.equal("document" in forgedInput, true);
+  assert.throws(
+    () =>
+      Reflect.apply(prepareCadMethod, undefined, [
+        {
+          sourceRoot,
+          method,
+          input: forgedInput,
+        },
+      ]),
+    /cannot include a document pin/
+  );
+
+  const prepared = prepareCadMethod({
+    sourceRoot,
+    method,
+    input: appInput,
+  });
+  assert.equal(prepared.operation, "fixture.application");
+  assert.match(prepared.artifact.script, /def _cad_helper/);
+  assert.doesNotMatch(
+    prepared.artifact.script,
+    /creationId|DocumentPin|_cad_root/
+  );
+  const execution = spawnSync(
+    "python3",
+    ["-I", "-S", "-B", "-c", prepared.artifact.script],
+    { encoding: "utf8" }
+  );
+  assert.equal(execution.status, 0, execution.stderr);
+  assert.equal(execution.stdout.trim(), "application fixture");
+});
+
+test("rejects unknown target kinds during registry discovery", () => {
+  const directory = mkdtempSync(join(tmpdir(), "cad-method-target-"));
+  try {
+    writeFileSync(
+      join(directory, "invalid.js"),
+      'exports.cadMethod = { operation: "fixture.invalid-target", target: { kind: "applicaton" } };\n'
+    );
+    assert.throws(
+      () => loadRegisteredCadMethodModules(directory),
+      /Unsupported CAD method target/
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("rejects unknown targets during direct document runtime registration", () => {
+  const documentMethod = loadCadMethodModules(
+    resolve(__dirname, "fixtures/cad-methods")
+  ).find((method) => method.operation === "fixture.read");
+  assert.ok(documentMethod);
+  const malformedMethod = {
+    ...documentMethod,
+    target: { kind: "applicaton" },
+  } as unknown as CadMethodModule;
+  assert.throws(
+    () => createCadRuntime({ sourceRoot, methods: [malformedMethod] }),
+    /Unsupported CAD method target/
+  );
+});
+
+test("application-target methods cannot enter the document runtime or use a document build input", () => {
+  const methods = loadRegisteredCadMethodModules(
+    resolve(__dirname, "fixtures/cad-methods")
+  );
+  const method = methods.find(isCadApplicationMethodModule);
+  assert.ok(method);
+
+  assert.throws(
+    () =>
+      Reflect.apply(createCadRuntime, undefined, [
+        {
+          sourceRoot,
+          methods: [method],
+        },
+      ]),
+    /Application-target CAD method/
+  );
+  assert.throws(
+    () =>
+      Reflect.apply(prepareCadMethod, undefined, [
+        {
+          sourceRoot,
+          method,
+          input: {
+            data: input.data,
+            document: pin,
+            target: { kind: "document" },
+          },
+        },
+      ]),
+    /target does not match/
+  );
+});
+
 test("prepares only the registered source and transitive type closure deterministically", () => {
   const first = runtime.prepare(input);
   const second = runtime.prepare(input);
@@ -64,6 +196,10 @@ test("prepares only the registered source and transitive type closure determinis
   assert.equal(
     first.artifact.sha256,
     createHash("sha256").update(first.request.code).digest("hex")
+  );
+  assert.equal(
+    first.artifact.sha256,
+    "bc7024b1168db11372876eb7d611f5d23db2383d99e64831dffc8da260eb0df9"
   );
   assert.deepEqual(first.request.document, pin);
   assert.match(first.request.code, /def _cad_helper/);

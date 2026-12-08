@@ -51,34 +51,55 @@ export interface CadMethodBuildInput {
   readonly document: DocumentPin;
 }
 
-/** One independently-owned CAD operation module and its exact Python source plan. */
-export interface CadMethodModule {
+export interface CadDocumentMethodTarget {
+  readonly kind: "document";
+}
+
+export interface CadApplicationMethodTarget {
+  readonly kind: "application";
+}
+
+export type CadMethodTarget =
+  CadDocumentMethodTarget | CadApplicationMethodTarget;
+
+/** Application builders receive application scope, never a synthetic document pin. */
+export interface CadApplicationMethodBuildInput {
+  readonly data: JsonValue;
+  readonly target: CadApplicationMethodTarget;
+  readonly document?: never;
+}
+
+interface CadMethodModuleDefinition<Input> {
   readonly operation: string;
+  readonly resultMode?: ResultMode;
+  readonly roots: readonly string[] | ((input: Input) => readonly string[]);
+  readonly conditions:
+    | Readonly<Record<string, boolean>>
+    | ((input: Input) => Readonly<Record<string, boolean>>);
+  readonly definitions: readonly CadSourceDefinition[];
+  readonly sources: readonly CadSourceReference[];
+  readonly selectSourcePlan?: (
+    input: Input
+  ) => Pick<CadSourcePlan, "definitions" | "sources">;
+  readonly typingSources?:
+    | readonly CadSourceReference[]
+    | ((input: Input) => readonly CadSourceReference[]);
+  readonly typeCheckSources?:
+    | readonly CadSourceReference[]
+    | ((input: Input) => readonly CadSourceReference[]);
+  readonly buildWrapper: (input: Input) => string;
+}
+
+/** One independently-owned document CAD operation module and its source plan. */
+export interface CadMethodModule extends CadMethodModuleDefinition<CadMethodBuildInput> {
+  readonly target?: CadDocumentMethodTarget;
   /** Host-only planner inputs; never accepted from an OperationRequest. */
   readonly createObservedPlanner?: (options: {
     readonly sourceRoot: string;
     readonly build: CadObservedBuildFence;
   }) => CadObservedPlanner;
-  readonly resultMode?: ResultMode;
   readonly activateDocument?: boolean;
   readonly documentBinding?: ExecuteRequest["documentBinding"];
-  readonly roots:
-    readonly string[] | ((input: CadMethodBuildInput) => readonly string[]);
-  readonly conditions:
-    | Readonly<Record<string, boolean>>
-    | ((input: CadMethodBuildInput) => Readonly<Record<string, boolean>>);
-  readonly definitions: readonly CadSourceDefinition[];
-  readonly sources: readonly CadSourceReference[];
-  readonly selectSourcePlan?: (
-    input: CadMethodBuildInput
-  ) => Pick<CadSourcePlan, "definitions" | "sources">;
-  readonly typingSources?:
-    | readonly CadSourceReference[]
-    | ((input: CadMethodBuildInput) => readonly CadSourceReference[]);
-  readonly typeCheckSources?:
-    | readonly CadSourceReference[]
-    | ((input: CadMethodBuildInput) => readonly CadSourceReference[]);
-  readonly buildWrapper: (input: CadMethodBuildInput) => string;
 }
 
 export interface CadFileHelper {
@@ -103,7 +124,15 @@ export interface CadFileHelperRegistry {
   readonly typingSources?: readonly CadSourceReference[];
 }
 
-/** A method whose request-dependent roots and conditions are already resolved. */
+/** Application modules use the same registry but never receive a document pin. */
+export interface CadApplicationMethodModule extends CadMethodModuleDefinition<CadApplicationMethodBuildInput> {
+  readonly target: CadApplicationMethodTarget;
+}
+
+export type CadRegisteredMethodModule =
+  CadMethodModule | CadApplicationMethodModule;
+
+/** A document method after method-specific source selection is resolved. */
 export type CadSourcePlan = Omit<
   CadMethodModule,
   | "conditions"
@@ -117,6 +146,14 @@ export type CadSourcePlan = Omit<
   readonly typingSources?: readonly CadSourceReference[];
   readonly typeCheckSources?: readonly CadSourceReference[];
 };
+
+export interface PreparedCadMethod {
+  readonly operation: string;
+  readonly artifact: PreparedPythonArtifact;
+  readonly sourceHash: string;
+  /** Host-only declarations; never a public ExecuteRequest field. */
+  readonly typeCheckPrelude?: string;
+}
 
 export interface PreparedCadOperation {
   readonly operation: string;
@@ -147,6 +184,13 @@ export interface PreparedCadScript extends PreparedCadOperation {
 
 export interface CadScriptExecution extends PreparedCadScript {
   readonly job: JobView;
+}
+
+export interface CadApplicationMethodPreparationOptions {
+  readonly sourceRoot: string;
+  readonly detachTypeCheckSources?: boolean;
+  readonly method: CadApplicationMethodModule;
+  readonly input: CadApplicationMethodBuildInput;
 }
 
 export interface CadExecution extends PreparedCadOperation {

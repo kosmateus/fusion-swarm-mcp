@@ -3,11 +3,17 @@ import { readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { JsonValue } from "../contracts";
 import type { SourceInput } from "../python/artifact";
-import type {
-  CadSourcePlan,
-  CadSourceDefinition,
-  CadSourceReference,
-} from "./types";
+import type { CadSourceDefinition, CadSourceReference } from "./types";
+
+interface CadSourceRegistryPlan {
+  readonly operation: string;
+  readonly roots: readonly string[];
+  readonly conditions: Readonly<Record<string, boolean>>;
+  readonly definitions: readonly CadSourceDefinition[];
+  readonly sources: readonly CadSourceReference[];
+  readonly typingSources?: readonly CadSourceReference[];
+  readonly typeCheckSources?: readonly CadSourceReference[];
+}
 
 export const planPayloadDependencies = (
   definitions: readonly CadSourceDefinition[],
@@ -312,9 +318,9 @@ export const loadCadSourceDefinitions = (
   });
 };
 
-export const resolveCadSourceClosure = (
+export const resolveCadSourceClosure = <Plan extends CadSourceRegistryPlan>(
   sourceRoot: string,
-  method: CadSourcePlan
+  method: Plan
 ): readonly SourceInput[] => {
   return resolveRegisteredCadSourceClosure(
     sourceRoot,
@@ -393,9 +399,9 @@ export const resolveRegisteredCadSourceClosure = (
   });
 };
 
-export const prepareRegisteredCadSources = (
+export const prepareRegisteredCadSources = <Plan extends CadSourceRegistryPlan>(
   sourceRoot: string,
-  method: CadSourcePlan,
+  method: Plan,
   wrapperSource: string,
   detachTypeCheckSources = false
 ): {

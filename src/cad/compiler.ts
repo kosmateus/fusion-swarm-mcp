@@ -10,13 +10,19 @@ import { cadFileHelperRegistry } from "./file-helper-registry";
 import type {
   CadFileHelper,
   CadFileHelperRegistry,
+  CadApplicationMethodModule,
+  CadApplicationMethodPreparationOptions,
   CadExecution,
   CadMethodModule,
+  CadMethodTarget,
   CadOperationInput,
+  CadRegisteredMethodModule,
   CadRuntime,
   CadRuntimeOptions,
   CadScriptExecution,
   CadScriptInput,
+  CadSourcePlan,
+  PreparedCadMethod,
   PreparedCadOperation,
   PreparedCadScript,
 } from "./types";
@@ -200,10 +206,36 @@ const removeUnusedFacadeImports = (
     .join("");
 };
 
-export const loadCadMethodModules = (
+const getCadMethodTargetKind = (method: unknown): CadMethodTarget["kind"] => {
+  if (typeof method !== "object" || method === null)
+    throw new Error("Unsupported CAD method target");
+  if (!("target" in method)) return "document";
+
+  const target = method.target;
+  if (
+    typeof target === "object" &&
+    target !== null &&
+    "kind" in target &&
+    (target.kind === "document" || target.kind === "application")
+  )
+    return target.kind;
+
+  throw new Error("Unsupported CAD method target");
+};
+
+export const isCadApplicationMethodModule = (
+  method: CadRegisteredMethodModule
+): method is CadApplicationMethodModule =>
+  getCadMethodTargetKind(method) === "application";
+
+export const isCadDocumentMethodModule = (
+  method: CadRegisteredMethodModule
+): method is CadMethodModule => getCadMethodTargetKind(method) === "document";
+
+export const loadRegisteredCadMethodModules = (
   directory: string
-): readonly CadMethodModule[] => {
-  return readdirSync(directory)
+): readonly CadRegisteredMethodModule[] =>
+  readdirSync(directory)
     .filter((filename) => filename.endsWith(".js") && filename !== "index.js")
     .sort()
     .map((filename) => {
@@ -216,13 +248,120 @@ export const loadCadMethodModules = (
         throw new Error(
           `CAD method module has no cadMethod export: ${filename}`
         );
-      return loaded.cadMethod as CadMethodModule;
+      const method = loaded.cadMethod;
+      getCadMethodTargetKind(method);
+      return method as CadRegisteredMethodModule;
     });
+
+/** Backwards-compatible document runtime registry. */
+export const loadCadMethodModules = (
+  directory: string
+): readonly CadMethodModule[] =>
+  loadRegisteredCadMethodModules(directory).filter(isCadDocumentMethodModule);
+
+interface CadCompilerMethod<Input> {
+  readonly operation: string;
+  readonly roots: readonly string[] | ((input: Input) => readonly string[]);
+  readonly conditions:
+    | Readonly<Record<string, boolean>>
+    | ((input: Input) => Readonly<Record<string, boolean>>);
+  readonly definitions: CadSourcePlan["definitions"];
+  readonly sources: CadSourcePlan["sources"];
+  readonly selectSourcePlan?: (
+    input: Input
+  ) => Pick<CadSourcePlan, "definitions" | "sources">;
+  readonly typingSources?:
+    | CadSourcePlan["typingSources"]
+    | ((input: Input) => NonNullable<CadSourcePlan["typingSources"]>);
+  readonly typeCheckSources?:
+    | CadSourcePlan["typeCheckSources"]
+    | ((input: Input) => NonNullable<CadSourcePlan["typeCheckSources"]>);
+  readonly buildWrapper: (input: Input) => string;
+}
+
+const prepareMethodArtifact = <Input>(
+  sourceRoot: string,
+  method: CadCompilerMethod<Input>,
+  input: Input,
+  detachTypeCheckSources = false
+): PreparedCadMethod => {
+  const roots =
+    typeof method.roots === "function" ? method.roots(input) : method.roots;
+  const typingSources =
+    typeof method.typingSources === "function"
+      ? method.typingSources(input)
+      : method.typingSources;
+  const typeCheckSources =
+    typeof method.typeCheckSources === "function"
+      ? method.typeCheckSources(input)
+      : method.typeCheckSources;
+  const selectedSourcePlan = method.selectSourcePlan?.(input);
+  const sourcePlan = {
+    operation: method.operation,
+    definitions: [...(selectedSourcePlan?.definitions ?? method.definitions)],
+    sources: [...(selectedSourcePlan?.sources ?? method.sources)],
+    roots: [...roots],
+    conditions:
+      typeof method.conditions === "function"
+        ? method.conditions(input)
+        : method.conditions,
+    ...(typingSources === undefined ? {} : { typingSources }),
+    ...(typeCheckSources === undefined ? {} : { typeCheckSources }),
+  };
+  const wrapperSource = method.buildWrapper(input);
+  if (typeof wrapperSource !== "string" || !wrapperSource.trim())
+    throw new Error(
+      `CAD method returned an empty wrapper: ${method.operation}`
+    );
+  const sources = prepareRegisteredCadSources(
+    sourceRoot,
+    sourcePlan,
+    wrapperSource,
+    detachTypeCheckSources
+  );
+  const artifact = preparePythonArtifact([
+    ...sources.sources,
+    wrapperUnit(wrapperSource),
+  ]);
+  return Object.freeze({
+    operation: method.operation,
+    artifact,
+    sourceHash: artifact.sha256,
+    ...(sources.typeCheckPrelude === undefined
+      ? {}
+      : { typeCheckPrelude: sources.typeCheckPrelude }),
+  });
+};
+
+/** Compile an application-target method through the shared registry and artifact compiler. */
+export const prepareCadMethod = (
+  options: CadApplicationMethodPreparationOptions
+): PreparedCadMethod => {
+  const { method, input } = options;
+  if (
+    method.target.kind !== "application" ||
+    input.target.kind !== "application"
+  )
+    throw new Error("CAD method target does not match application input");
+  if ("document" in input)
+    throw new Error(
+      "Application-target CAD input cannot include a document pin"
+    );
+  return prepareMethodArtifact(
+    options.sourceRoot,
+    method,
+    input,
+    options.detachTypeCheckSources
+  );
 };
 
 export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
   const methods = new Map<string, CadMethodModule>();
   for (const method of options.methods) {
+    if (getCadMethodTargetKind(method) === "application")
+      throw new Error(
+        `Application-target CAD method cannot enter the document runtime: ${method.operation}`
+      );
     if (!method.operation || methods.has(method.operation))
       throw new Error(`Duplicate or empty CAD operation: ${method.operation}`);
     methods.set(method.operation, method);
@@ -238,50 +377,15 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
       data: input.data,
       document: input.document,
     };
-    const roots =
-      typeof method.roots === "function"
-        ? method.roots(buildInput)
-        : method.roots;
-    const typingSources =
-      typeof method.typingSources === "function"
-        ? method.typingSources(buildInput)
-        : method.typingSources;
-    const typeCheckSources =
-      typeof method.typeCheckSources === "function"
-        ? method.typeCheckSources(buildInput)
-        : method.typeCheckSources;
-    const selectedSourcePlan = method.selectSourcePlan?.(buildInput);
-    const sourcePlan = {
-      operation: method.operation,
-      definitions: [...(selectedSourcePlan?.definitions ?? method.definitions)],
-      sources: [...(selectedSourcePlan?.sources ?? method.sources)],
-      buildWrapper: method.buildWrapper,
-      roots: [...roots],
-      conditions:
-        typeof method.conditions === "function"
-          ? method.conditions(buildInput)
-          : method.conditions,
-      ...(typingSources === undefined ? {} : { typingSources }),
-      ...(typeCheckSources === undefined ? {} : { typeCheckSources }),
-    };
-    const wrapperSource = method.buildWrapper(buildInput);
-    if (typeof wrapperSource !== "string" || !wrapperSource.trim())
-      throw new Error(
-        `CAD method returned an empty wrapper: ${input.operation}`
-      );
-    const sources = prepareRegisteredCadSources(
+    const preparedMethod = prepareMethodArtifact(
       options.sourceRoot,
-      sourcePlan,
-      wrapperSource,
+      method,
+      buildInput,
       options.detachTypeCheckSources
     );
-    const artifact = preparePythonArtifact([
-      ...sources.sources,
-      wrapperUnit(wrapperSource),
-    ]);
     const request = decodeExecuteRequest({
       requestId: input.requestId ?? randomUUID(),
-      code: artifact.script,
+      code: preparedMethod.artifact.script,
       document: input.document,
       ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
       ...(method.resultMode === undefined
@@ -297,11 +401,11 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
     return Object.freeze({
       operation: input.operation,
       request,
-      artifact,
-      sourceHash: artifact.sha256,
-      ...(sources.typeCheckPrelude === undefined
+      artifact: preparedMethod.artifact,
+      sourceHash: preparedMethod.sourceHash,
+      ...(preparedMethod.typeCheckPrelude === undefined
         ? {}
-        : { typeCheckPrelude: sources.typeCheckPrelude }),
+        : { typeCheckPrelude: preparedMethod.typeCheckPrelude }),
     });
   };
 
@@ -644,6 +748,10 @@ export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
 
 export const loadPackagedCadMethodModules = (): readonly CadMethodModule[] =>
   loadCadMethodModules(join(__dirname, "methods"));
+
+export const loadPackagedCadRegisteredMethodModules =
+  (): readonly CadRegisteredMethodModule[] =>
+    loadRegisteredCadMethodModules(join(__dirname, "methods"));
 
 export const createPackagedCadRuntime = (): CadRuntime =>
   createCadRuntime({
