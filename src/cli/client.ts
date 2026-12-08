@@ -21,8 +21,12 @@ export const connectBroker = async (directory: string) => {
   try {
     await probe.status();
     return client();
-  } catch {
+  } catch (error) {
     // Startup races are resolved by the daemon's exact PID/birth owner lock.
+    if (process.env["FS_CLI_NO_AUTOSTART"] === "1")
+      throw new Error("Existing broker is unavailable; refusing to autostart", {
+        cause: error,
+      });
   }
   ensurePrivateDirectory(directory);
   const log = fs.openSync(
