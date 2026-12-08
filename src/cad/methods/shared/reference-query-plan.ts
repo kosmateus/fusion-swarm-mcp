@@ -53,7 +53,12 @@ export interface CadReferenceQueryFilterStep {
 type CadReferenceSelectionStep =
   CadReferenceQueryFilterStep | CadComponentFilterStep;
 
+export interface CadReferenceQueryContext {
+  readonly occurrence?: "none";
+}
+
 export interface CadReferenceQueryPlan {
+  readonly contextOccurrence?: "none";
   readonly roots: readonly string[];
   readonly resolverSymbol: "_entity_resolve_reference_impl";
   readonly queryRunnerSymbol: "_reference_query_query_for_plan";
@@ -432,7 +437,8 @@ const requiresReferenceResolution = (
 
 const planForQuery = (
   queryValue: unknown,
-  expectedKind?: string
+  expectedKind?: string,
+  context?: CadReferenceQueryContext
 ): CadReferenceQueryPlan => {
   const query = isRecord(queryValue) ? queryValue : {};
   const filters = query["filters"];
@@ -512,8 +518,9 @@ const planForQuery = (
     scopeSymbol === "_reference_query_scope_root" &&
     candidateRunnerSymbol === "_reference_query_candidates_single";
   if (!componentSelection) {
-    if (directRootSketchCandidate) roots.push("_cad_context_proxy");
-    else roots.push(candidateSymbol);
+    if (directRootSketchCandidate) {
+      if (context?.occurrence !== "none") roots.push("_cad_context_proxy");
+    } else roots.push(candidateSymbol);
     roots.push(
       scopeSymbol,
       "_entity_resolve_reference_impl",
@@ -575,6 +582,9 @@ const planForQuery = (
   roots.push(expectSymbol);
   if (componentSelection) roots.push("_entity_resolve_reference_impl");
   return {
+    ...(context?.occurrence === "none"
+      ? { contextOccurrence: context.occurrence }
+      : {}),
     roots: [...new Set(roots)],
     resolverSymbol: "_entity_resolve_reference_impl",
     queryRunnerSymbol: "_reference_query_query_for_plan",
@@ -1180,10 +1190,18 @@ export const cadReferenceQueryCandidateResolverSource = (
     plan.scopeSymbol === "_reference_query_scope_root" &&
     plan.candidateRunnerSymbol === "_reference_query_candidates_single"
   ) {
+    if (plan.contextOccurrence === "none") {
+      lines.push(
+        "    if occurrence is not None:",
+        "        raise ValueError('Reference query context occurrence changed')"
+      );
+    }
     lines.push(
       "    sketches = component.sketches",
       "    return [",
-      "        _cad_context_proxy(ctx, sketches.item(index), occurrence)",
+      plan.contextOccurrence === "none"
+        ? "        sketches.item(index)"
+        : "        _cad_context_proxy(ctx, sketches.item(index), occurrence)",
       "        for index in range(sketches.count)",
       "    ]"
     );
@@ -1249,8 +1267,9 @@ export const cadReferenceQueryCandidateResolverSource = (
  */
 export const cadReferenceQueryPlan = (
   queryValue: unknown,
-  expectedKind?: string
-): CadReferenceQueryPlan => planForQuery(queryValue, expectedKind);
+  expectedKind?: string,
+  context?: CadReferenceQueryContext
+): CadReferenceQueryPlan => planForQuery(queryValue, expectedKind, context);
 
 /**
  * Build plans only after the alias values referenced by this reference have
