@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 import {
   cadObservedBasicReferenceBranches,
@@ -36,6 +37,72 @@ const observedSourcePlan = (
     cadEntityContextMethodProjection,
     expectedKind
   );
+
+const runResolver = (
+  reference: Parameters<typeof buildCadObservedBasicReferenceSourcePlan>[0],
+  snapshot: Parameters<typeof buildCadObservedBasicReferenceSourcePlan>[1],
+  expectedKind?: string
+) => {
+  const source = observedSourcePlan(
+    reference,
+    snapshot,
+    expectedKind
+  ).resolverSource;
+  const script = [
+    "import json, sys",
+    "request = json.loads(sys.stdin.read())",
+    "calls = []",
+    "def _cad_cast(_type, value): return value",
+    "def _cad_basic_reference_data(ref, required_kind):",
+    "    data = {'name': ref} if isinstance(ref, str) else dict(ref)",
+    "    reference_kind = data.get('kind')",
+    "    if required_kind and reference_kind and required_kind != reference_kind:",
+    "        raise ValueError('Reference kind conflicts with required kind')",
+    "    return data, required_kind or reference_kind",
+    "def _cad_basic_reference_scope(ctx, data):",
+    "    return ctx.component, ctx.occurrence",
+    "def _cad_basic_reference_input(ctx, ref, required_kind):",
+    "    data, kind = _cad_basic_reference_data(ref, required_kind)",
+    "    component, occurrence = _cad_basic_reference_scope(ctx, data)",
+    "    return data, kind, component, occurrence",
+    "def _cad_basic_reference_root(ctx):",
+    "    calls.append(['root'])",
+    "    return ctx.root",
+    "def _cad_basic_reference_token(ctx, data, kind, component, occurrence):",
+    "    calls.append(['token', data.get('token'), kind])",
+    "    return 'token:' + data['token']",
+    "def _cad_basic_reference_name_candidates_bodies(name, component, occurrence):",
+    "    calls.append(['body-candidate', name])",
+    "    return ['body:' + name]",
+    "def _cad_basic_reference_name_physical(ctx, data, matches):",
+    "    calls.append(['physical', data['name'], matches])",
+    "    return matches[0]",
+    "class Context:",
+    "    root = 'root-entity'",
+    "    component = 'root-component'",
+    "    occurrence = None",
+    "namespace = globals()",
+    "exec(request['source'], namespace)",
+    "try:",
+    "    result = namespace['_cad_basic_reference_resolver'](",
+    "        Context(), request['reference'], request.get('expectedKind'))",
+    "    output = {'result': result, 'calls': calls}",
+    "except Exception as error:",
+    "    output = {'errorType': type(error).__name__, 'error': str(error), 'calls': calls}",
+    "print(json.dumps(output))",
+  ].join("\n");
+  const result = spawnSync("python3", ["-I", "-S", "-B", "-c", script], {
+    encoding: "utf8",
+    input: JSON.stringify({ source, reference, expectedKind }),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout) as {
+    readonly result?: unknown;
+    readonly errorType?: string;
+    readonly error?: string;
+    readonly calls: readonly unknown[];
+  };
+};
 
 test("selects only the token branch for a token reference", () => {
   assert.deepEqual(
@@ -349,4 +416,40 @@ test("the same observed name dispatches only through its required kind", () => {
   assert.match(plan.resolverSource, /name == "Shared" and kind == "component"/);
   assert.match(plan.resolverSource, /name == "Shared" and kind == "body"/);
   assert.doesNotMatch(plan.resolverSource, /ctx\.entities/);
+});
+
+test("emitted resolver executes token, root, typed-name, and kind guards", () => {
+  assert.deepEqual(
+    runResolver(
+      { kind: "body", token: "body-token", name: "stale-name" },
+      {},
+      "body"
+    ),
+    {
+      result: "token:body-token",
+      calls: [["token", "body-token", "body"]],
+    }
+  );
+  assert.deepEqual(runResolver({ kind: "component", name: "root" }, {}), {
+    result: "root-entity",
+    calls: [["root"]],
+  });
+  assert.deepEqual(
+    runResolver({ kind: "body", name: "Body" }, { Body: null }, "body"),
+    {
+      result: "body:Body",
+      calls: [
+        ["body-candidate", "Body"],
+        ["physical", "Body", ["body:Body"]],
+      ],
+    }
+  );
+  assert.deepEqual(
+    runResolver({ kind: "face", name: "Body" }, { Body: null }, "body"),
+    {
+      errorType: "ValueError",
+      error: "Reference kind conflicts with required kind",
+      calls: [],
+    }
+  );
 });
