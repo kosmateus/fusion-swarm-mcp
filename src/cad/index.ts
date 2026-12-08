@@ -5,8 +5,13 @@ import type { CadOperationInput, CadRuntime } from "./types";
 export {
   createCadRuntime,
   createPackagedCadRuntime,
+  isCadApplicationMethodModule,
+  isCadDocumentMethodModule,
   loadCadMethodModules,
+  loadRegisteredCadMethodModules,
   loadPackagedCadMethodModules,
+  loadPackagedCadRegisteredMethodModules,
+  prepareCadMethod,
 } from "./compiler";
 export { planPayloadDependencies } from "./source-registry";
 export { advanceObservedCad } from "./observed-advance";
@@ -30,15 +35,24 @@ export type {
   CadObservedAliasReference,
 } from "./observed-alias-prefix";
 export type {
+  CadApplicationMethodBuildInput,
+  CadApplicationMethodModule,
+  CadApplicationMethodPreparationOptions,
+  CadApplicationMethodTarget,
   CadExecution,
+  CadDocumentMethodTarget,
   CadMethodBuildInput,
+  CadMethodTarget,
   CadMethodModule,
   CadOperationInput,
+  CadRegisteredMethodModule,
   CadRuntime,
   CadRuntimeOptions,
+  CadSourcePlan,
   CadSourceDefinition,
   CadSourceDependency,
   CadSourceReference,
+  PreparedCadMethod,
   PreparedCadOperation,
 } from "./types";
 
