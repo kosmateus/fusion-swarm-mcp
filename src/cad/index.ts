@@ -22,6 +22,10 @@ export type {
 export { createCadObservedAliasPlanner } from "./observed-alias-planner";
 export type { CadObservedAliasPreparation } from "./observed-alias-planner";
 export {
+  createCadObservedJointInspectPlanner,
+  type CadJointInspectPlannerOptions,
+} from "./joint-inspect";
+export {
   reduceCadObservedAliasPrefix,
   reduceCadObservedAliasBatchPrefix,
 } from "./observed-alias-prefix";
