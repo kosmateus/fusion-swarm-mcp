@@ -681,6 +681,8 @@ const pythonLiteral = (value: unknown): string => {
   throw new Error("Candidate selector argument is not a Python literal.");
 };
 
+export { pythonLiteral as cadReferenceQueryLiteral };
+
 const pythonTuple = (values: readonly unknown[]): string =>
   `(${values.map(pythonLiteral).join(", ")}${values.length === 1 ? "," : ""})`;
 
@@ -985,7 +987,7 @@ export const cadReferenceQueryFilterCallbacksSource = (
   return output.join("\n") + "\n";
 };
 
-export const cadReferenceQueryResolverSource = (
+export const cadReferenceQueryRunnerSource = (
   plan: CadReferenceQueryPlan
 ): string => {
   if (plan.componentSelection)
@@ -1084,13 +1086,21 @@ export const cadReferenceQueryResolverSource = (
     "        'candidateCount': len(candidates),",
     "        'expect': {'min': expected[0], 'max': expected[1], 'passed': passed},",
     "    }",
-    "    return matches, result",
-    "",
-    'def _reference_query_resolve_for_plan(ctx: object, ref: "JsonObject", kind: "str | None" = None) -> "adsk.core.Base":',
-    "    return _entity_resolve_reference_impl(ctx, ref, kind, _reference_query_query_for_plan)"
+    "    return matches, result"
   );
   return lines.join("\n") + "\n";
 };
+
+export const cadReferenceQueryResolverSource = (
+  plan: CadReferenceQueryPlan
+): string =>
+  [
+    cadReferenceQueryRunnerSource(plan).trimEnd(),
+    "",
+    'def _reference_query_resolve_for_plan(ctx: object, ref: "JsonObject", kind: "str | None" = None) -> "adsk.core.Base":',
+    "    return _entity_resolve_reference_impl(ctx, ref, kind, _reference_query_query_for_plan)",
+    "",
+  ].join("\n");
 
 const componentCandidateCall = (
   selection: CadComponentSelectionPlan

@@ -1205,8 +1205,11 @@ def _reference_query_scope_body(
         ctx, scope if 'scope' in data else data)
     target = _reference_query_context_resolve(
         ctx, _reference_query_target_reference(scope, 'body'), 'body')
+    component = _cad_owner(target)
+    if component is None:
+        raise ValueError('Target scope has no owning component')
     return (
-        _cad_owner(target),
+        component,
         _cad_cast(
             "adsk.fusion.Occurrence | None",
             getattr(target, 'assemblyContext', None)),
