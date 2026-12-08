@@ -1,19 +1,29 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
+  assertRuntimeSourceBuildId,
   buildDeriveCases,
   createRuntimeSnapshotGuard,
   renderFixtureTemplate,
   runAcceptedCad,
   verifyActualWireCapture,
+  verifySourceInventory,
 } from "./runner.mjs";
 
 const digest = (value) => createHash("sha256").update(value).digest("hex");
+const projectRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../.."
+);
+const sourceInventoryAlgorithm =
+  "SHA256 compact JSON UTF8 ordered [{path,sha256}] tracked files plus built dist and pinned typing";
 const clientId = `fs-cli:${typeof process.getuid === "function" ? process.getuid() : "local"}`;
 const hostRequestId = (requestId) =>
   `cad-checked:${digest(JSON.stringify([clientId, requestId]))}`;
@@ -228,6 +238,198 @@ test("runtime snapshot guard pins the initial generation and accepts only monoto
         unresolved: 0,
       }),
     /instance|generation/i
+  );
+});
+
+test("source inventory and admission build pins use separate canonical producers", (t) => {
+  const parent = fs.mkdtempSync(
+    path.join(os.tmpdir(), "model-derive-source-identities-")
+  );
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const root = path.join(parent, "runtime");
+  for (const directory of [
+    "dist/cli",
+    "dist/runtime",
+    "runtime/python/typing",
+    "src/cad",
+    "scripts/sdk",
+    "docs",
+  ])
+    fs.mkdirSync(path.join(root, directory), { recursive: true });
+  for (const [filename, contents] of [
+    ["package.json", "{}\n"],
+    ["package-lock.json", "{}\n"],
+    ["dist/cli/index.js", "process.exit(0);\n"],
+    ["dist/runtime/source.js", "fixture runtime source module\n"],
+    ["runtime/python/typing/README.md", "pinned typing input\n"],
+    ["src/cad/method.py", "print('runtime CAD source')\n"],
+    ["scripts/sdk/api-lock.json", "{}\n"],
+    ["docs/source-inventory-entry.md", "external inventory entry\n"],
+  ]) {
+    const destination = path.join(root, filename);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.writeFileSync(destination, contents);
+  }
+  const runGit = (args) => {
+    const result = spawnSync("git", ["-C", root, ...args], {
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  runGit(["init", "--quiet"]);
+  runGit(["config", "user.name", "model-derive fixture"]);
+  runGit(["config", "user.email", "model-derive-fixture@example.invalid"]);
+  runGit(["config", "commit.gpgsign", "false"]);
+  runGit(["add", "--all"]);
+  runGit(["commit", "--quiet", "-m", "fixture source inventory"]);
+  const commit = runGit(["rev-parse", "HEAD"]);
+  const entries = [
+    {
+      path: "docs/source-inventory-entry.md",
+      sha256: digest(
+        fs.readFileSync(path.join(root, "docs/source-inventory-entry.md"))
+      ),
+    },
+  ];
+  const inventorySha256 = digest(JSON.stringify(entries));
+  const manifestPath = path.join(parent, "candidate-source-fence.json");
+  const manifest = {
+    createdAt: "2026-12-08T00:00:00.000Z",
+    root,
+    commit,
+    sourceFence: inventorySha256,
+    algorithm: sourceInventoryAlgorithm,
+    entries,
+    state: "OFFLINE_FIXTURE",
+    verification: { capturedBy: "offline test" },
+  };
+  const manifestBytes = Buffer.from(JSON.stringify(manifest));
+  fs.writeFileSync(manifestPath, manifestBytes);
+  const inventoryPin = {
+    sha256: inventorySha256,
+    commit,
+    manifestPath,
+    manifestSha256: digest(manifestBytes),
+    entryCount: entries.length,
+  };
+
+  const inventory = verifySourceInventory({
+    root,
+    pin: inventoryPin,
+    expectedCommit: commit,
+  });
+  const { createSourceFence } = createRequire(import.meta.url)(
+    path.join(projectRoot, "dist/runtime/source.js")
+  );
+  const runtimeSource = createSourceFence(root);
+  runtimeSource.assert();
+  assert.notEqual(inventory.sha256, runtimeSource.hash);
+  assert.equal(
+    assertRuntimeSourceBuildId(runtimeSource.hash, runtimeSource.hash),
+    runtimeSource.hash
+  );
+  assert.throws(
+    () => assertRuntimeSourceBuildId(runtimeSource.hash, "b".repeat(64)),
+    /sourceBuildId/
+  );
+  const brokerSource = fs.readFileSync(
+    path.join(projectRoot, "src/runtime/broker.ts"),
+    "utf8"
+  );
+  assert.match(
+    brokerSource,
+    /createCadAdmissionContext\(\{\s*buildId: source\.hash/s
+  );
+  assert.match(
+    brokerSource,
+    /createObservedCadAdmission\(\{\s*sourceRoot: root,\s*buildId: source\.hash/s
+  );
+  const observedAdmission = fs.readFileSync(
+    path.join(projectRoot, "src/runtime/observed-cad-admission.ts"),
+    "utf8"
+  );
+  assert.match(
+    observedAdmission,
+    /createCadObservedBuildFence\(options\.buildId\)/
+  );
+  assert.match(
+    observedAdmission,
+    /currentBuildId:\s*\(\)\s*=>\s*build\.currentBuildId\(\)/
+  );
+  assert.throws(
+    () =>
+      verifySourceInventory({
+        root,
+        pin: { ...inventoryPin, manifestSha256: "e".repeat(64) },
+        expectedCommit: commit,
+      }),
+    /manifest byte hash/
+  );
+  assert.throws(
+    () =>
+      verifySourceInventory({
+        root,
+        pin: { ...inventoryPin, sha256: "c".repeat(64) },
+        expectedCommit: commit,
+      }),
+    /canonical pin/
+  );
+  assert.throws(
+    () =>
+      verifySourceInventory({
+        root,
+        pin: { ...inventoryPin, commit: "d".repeat(40) },
+        expectedCommit: commit,
+      }),
+    /commit/
+  );
+  const staleCommit = "f".repeat(40);
+  const staleManifestBytes = Buffer.from(
+    JSON.stringify({ ...manifest, commit: staleCommit })
+  );
+  const staleManifestPath = path.join(parent, "stale-source-fence.json");
+  fs.writeFileSync(staleManifestPath, staleManifestBytes);
+  assert.throws(
+    () =>
+      verifySourceInventory({
+        root,
+        pin: {
+          ...inventoryPin,
+          commit: staleCommit,
+          manifestPath: staleManifestPath,
+          manifestSha256: digest(staleManifestBytes),
+        },
+        expectedCommit: staleCommit,
+      }),
+    /Git HEAD/
+  );
+  assert.throws(
+    () =>
+      verifySourceInventory({
+        root,
+        pin: {
+          ...inventoryPin,
+          manifestPath: staleManifestPath,
+          manifestSha256: digest(staleManifestBytes),
+        },
+        expectedCommit: commit,
+      }),
+    /canonical pin/
+  );
+  fs.writeFileSync(
+    path.join(root, "docs/source-inventory-entry.md"),
+    "changed after inventory capture\n"
+  );
+  assert.throws(
+    () =>
+      verifySourceInventory({
+        root,
+        pin: inventoryPin,
+        expectedCommit: commit,
+      }),
+    /file changed/
   );
 });
 

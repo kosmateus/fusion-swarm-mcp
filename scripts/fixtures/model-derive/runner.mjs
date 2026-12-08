@@ -40,6 +40,12 @@ const exactIdentity = (value, label) => {
     throw new TypeError(`${label} must be an exact identity`);
   return result;
 };
+const exactSha256 = (value, label) => {
+  const result = exactIdentity(value, label);
+  if (!/^[a-f0-9]{64}$/.test(result))
+    throw new TypeError(`${label} must be a lowercase SHA-256`);
+  return result;
+};
 const exactPin = (value, label) => {
   if (!object(value)) throw new TypeError(`${label} must be an exact file pin`);
   const pin = {
@@ -51,6 +57,143 @@ const exactPin = (value, label) => {
   if (!Number.isSafeInteger(pin.version) || pin.version < 1)
     throw new TypeError(`${label}.version must be a positive integer`);
   return pin;
+};
+const sourceInventoryAlgorithm =
+  "SHA256 compact JSON UTF8 ordered [{path,sha256}] tracked files plus built dist and pinned typing";
+
+/** Verify the canonical full-source inventory; this reads, never generates, it. */
+export const verifySourceInventory = ({ root, pin, expectedCommit }) => {
+  if (
+    !hasExactKeys(pin, [
+      "sha256",
+      "commit",
+      "manifestPath",
+      "manifestSha256",
+      "entryCount",
+    ])
+  )
+    throw new Error("Source inventory pin has an invalid shape");
+  if (path.resolve(exactText(root, "sourceInventory.root")) !== root)
+    throw new Error("Source inventory root must be canonical");
+  if (fs.realpathSync(root) !== root)
+    throw new Error("Source inventory root must be canonical");
+  const inventorySha256 = exactSha256(pin.sha256, "sourceInventory.sha256");
+  const commit = exactIdentity(pin.commit, "sourceInventory.commit");
+  if (!/^[a-f0-9]{40}$/.test(commit) || commit !== expectedCommit)
+    throw new Error("Source inventory commit differs from the pinned Git head");
+  const git = spawnSync("git", ["-C", root, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  if (git.status !== 0 || git.stdout.trim() !== commit)
+    throw new Error(
+      "Source inventory commit differs from runtime.root Git HEAD"
+    );
+  const manifestPath = path.resolve(
+    exactText(pin.manifestPath, "sourceInventory.manifestPath")
+  );
+  const manifestStat = fs.lstatSync(manifestPath);
+  if (
+    !manifestStat.isFile() ||
+    manifestStat.isSymbolicLink() ||
+    manifestStat.size > 16 * 1024 * 1024 ||
+    fs.realpathSync(manifestPath) !== manifestPath
+  )
+    throw new Error(
+      "Source inventory manifest must be a canonical regular file"
+    );
+  const manifestBytes = fs.readFileSync(manifestPath);
+  const manifestSha256 = exactSha256(
+    pin.manifestSha256,
+    "sourceInventory.manifestSha256"
+  );
+  if (digest(manifestBytes) !== manifestSha256)
+    throw new Error("Source inventory manifest byte hash changed");
+  let manifest;
+  try {
+    manifest = JSON.parse(manifestBytes.toString("utf8"));
+  } catch {
+    throw new Error("Source inventory manifest is not valid JSON");
+  }
+  if (
+    !object(manifest) ||
+    ![
+      "createdAt",
+      "root",
+      "commit",
+      "sourceFence",
+      "algorithm",
+      "entries",
+    ].every((key) => Object.hasOwn(manifest, key)) ||
+    typeof manifest.createdAt !== "string" ||
+    manifest.root !== root ||
+    manifest.commit !== commit ||
+    manifest.sourceFence !== inventorySha256 ||
+    manifest.algorithm !== sourceInventoryAlgorithm ||
+    !Array.isArray(manifest.entries) ||
+    !Number.isSafeInteger(pin.entryCount) ||
+    pin.entryCount < 1 ||
+    pin.entryCount > 8192 ||
+    manifest.entries.length !== pin.entryCount ||
+    digest(JSON.stringify(manifest.entries)) !== inventorySha256
+  )
+    throw new Error("Source inventory manifest differs from its canonical pin");
+  const paths = new Set();
+  let inventoryBytes = 0;
+  for (const entry of manifest.entries) {
+    if (
+      !hasExactKeys(entry, ["path", "sha256"]) ||
+      typeof entry.path !== "string" ||
+      !entry.path ||
+      entry.path.length > 4096 ||
+      entry.path.includes("\\") ||
+      path.isAbsolute(entry.path) ||
+      paths.has(entry.path)
+    )
+      throw new Error("Source inventory contains an invalid or duplicate path");
+    const filePath = path.resolve(root, entry.path);
+    const relative = path.relative(root, filePath);
+    if (
+      !relative ||
+      relative === ".." ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative) ||
+      relative.split(path.sep).join("/") !== entry.path
+    )
+      throw new Error("Source inventory path escapes or aliases its root");
+    const stat = fs.lstatSync(filePath);
+    if (
+      !stat.isFile() ||
+      stat.isSymbolicLink() ||
+      stat.size > 32 * 1024 * 1024 ||
+      (inventoryBytes += stat.size) > 256 * 1024 * 1024 ||
+      fs.realpathSync(filePath) !== filePath
+    )
+      throw new Error("Source inventory entries must be regular files");
+    const expectedFileSha256 = exactSha256(
+      entry.sha256,
+      `sourceInventory.entries.${entry.path}.sha256`
+    );
+    if (digest(fs.readFileSync(filePath)) !== expectedFileSha256)
+      throw new Error(`Source inventory file changed: ${entry.path}`);
+    paths.add(entry.path);
+  }
+  return {
+    sha256: inventorySha256,
+    commit,
+    manifestPath,
+    manifestSha256,
+    entryCount: manifest.entries.length,
+  };
+};
+
+export const assertRuntimeSourceBuildId = (expected, actual) => {
+  const sourceBuildId = exactSha256(expected, "runtime.sourceBuildId");
+  if (actual !== sourceBuildId)
+    throw new Error(
+      "Runtime sourceBuildId differs from createSourceFence(root).hash"
+    );
+  return sourceBuildId;
 };
 const hostOperationRequestId = (clientId, requestId) =>
   `cad-checked:${digest(JSON.stringify([clientId, requestId]))}`;
@@ -622,33 +765,42 @@ export const createRuntimeSnapshotGuard = (instanceId, generation) => {
 
 const validateRuntime = (grant) => {
   const runtime = grant.runtime;
-  if (!object(runtime)) throw new TypeError("grant.runtime is required");
+  if (
+    !hasExactKeys(runtime, [
+      "root",
+      "sourceBuildId",
+      "instanceId",
+      "generation",
+      "queueDirectory",
+    ])
+  )
+    throw new TypeError("grant.runtime has an invalid shape");
   const root = path.resolve(exactText(runtime.root, "runtime.root"));
   if (fs.realpathSync(root) !== root)
     throw new Error("runtime.root must be canonical");
-  const expectedHead = exactIdentity(runtime.head, "runtime.head");
-  const expectedFence = exactIdentity(
-    runtime.sourceFence,
-    "runtime.sourceFence"
-  );
-  const expectedBuild = exactIdentity(
+  const expectedSourceBuildId = exactSha256(
     runtime.sourceBuildId,
     "runtime.sourceBuildId"
   );
-  const git = spawnSync("git", ["-C", root, "rev-parse", "HEAD"], {
-    encoding: "utf8",
-    timeout: 5000,
+  const sourceInventoryPin = grant.sourceInventory;
+  if (!object(sourceInventoryPin))
+    throw new TypeError("grant.sourceInventory is required");
+  const expectedCommit = exactIdentity(
+    sourceInventoryPin.commit,
+    "sourceInventory.commit"
+  );
+  if (!/^[a-f0-9]{40}$/.test(expectedCommit))
+    throw new TypeError("sourceInventory.commit must be a Git commit SHA");
+  const sourceInventory = verifySourceInventory({
+    root,
+    pin: sourceInventoryPin,
+    expectedCommit,
   });
-  if (git.status !== 0 || git.stdout.trim() !== expectedHead)
-    throw new Error("runtime.root HEAD differs from the explicit grant pin");
   const require = createRequire(import.meta.url);
   const sourceModule = require(path.join(root, "dist/runtime/source.js"));
   const source = sourceModule.createSourceFence(root);
   source.assert();
-  if (source.hash !== expectedFence || source.hash !== expectedBuild)
-    throw new Error(
-      "runtime source fence/build identity differs from the explicit grant pins"
-    );
+  assertRuntimeSourceBuildId(expectedSourceBuildId, source.hash);
   const queueDirectory = path.resolve(
     exactText(runtime.queueDirectory, "runtime.queueDirectory")
   );
@@ -659,25 +811,20 @@ const validateRuntime = (grant) => {
   const assertSnapshot = createRuntimeSnapshotGuard(instanceId, generation);
   const assertSourcePin = () => {
     source.assert();
-    const currentHead = spawnSync("git", ["-C", root, "rev-parse", "HEAD"], {
-      encoding: "utf8",
-      timeout: 5000,
-    });
-    if (
-      currentHead.status !== 0 ||
-      currentHead.stdout.trim() !== expectedHead ||
-      source.hash !== expectedFence ||
-      source.hash !== expectedBuild
-    )
+    if (source.hash !== expectedSourceBuildId)
       throw new Error(
-        "Pinned runtime source or Git head changed during fixture run"
+        "Pinned runtime sourceBuildId changed during fixture run"
       );
+    verifySourceInventory({
+      root,
+      pin: sourceInventoryPin,
+      expectedCommit,
+    });
   };
   return {
     root,
-    head: expectedHead,
-    sourceFence: expectedFence,
-    sourceBuildId: expectedBuild,
+    sourceInventory,
+    sourceBuildId: expectedSourceBuildId,
     instanceId,
     generation,
     queueDirectory,
@@ -845,7 +992,7 @@ export const runFixture = async ({
 }) => {
   if (
     !object(grant) ||
-    grant.schema !== "model-derive.fixture-grant.v1" ||
+    grant.schema !== "model-derive.fixture-grant.v2" ||
     grant.cleanupAuthorized !== true
   )
     throw new Error(
@@ -893,6 +1040,11 @@ export const runFixture = async ({
     parentFolderName,
     control,
   };
+  recordEvent(eventsPath, {
+    stage: "source-identities-verified",
+    sourceInventory: runtime.sourceInventory,
+    sourceBuildId: runtime.sourceBuildId,
+  });
   const initialSnapshot = await assertQueue(cli, runtime);
   recordEvent(eventsPath, {
     stage: "broker-runtime-initial",
@@ -1180,13 +1332,12 @@ export const runFixture = async ({
     runId,
     runtime: {
       root: runtime.root,
-      head: runtime.head,
-      sourceFence: runtime.sourceFence,
       sourceBuildId: runtime.sourceBuildId,
       instanceId: runtime.instanceId,
       generation: runtime.generation,
       queueDirectory: runtime.queueDirectory,
     },
+    sourceInventory: runtime.sourceInventory,
     evidenceDirectory: evidenceRoot,
     wireDirectory: captureRoot,
     provision: provisioned,
@@ -1216,8 +1367,9 @@ export const runFixture = async ({
 const usage = `Usage:
   node runner.mjs run --grant PATH --evidence-dir PATH --wire-dir PATH
 
-The grant must explicitly pin the runtime root/head/source fence/build, broker
-instance and generation, queue path, control document, project and parent folder.
+The v2 grant must explicitly pin a canonical source-inventory manifest SHA and
+commit, the distinct runtime sourceBuildId, broker instance and initial
+generation, queue path, control document, project and parent folder.
 The Native broker must already have been launched with
 FS_CLI_TEST_WIRE_DIRECTORY pointing at the same empty --wire-dir. The runner
 never starts a broker, retries a submit, selects a default folder, or uses SDK
