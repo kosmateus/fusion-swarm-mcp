@@ -44,7 +44,8 @@ const observedSourcePlan = (
 const runResolver = (
   reference: Parameters<typeof buildCadObservedBasicReferenceSourcePlan>[0],
   snapshot: Parameters<typeof buildCadObservedBasicReferenceSourcePlan>[1],
-  expectedKind?: string
+  expectedKind?: string,
+  candidateType = "BRepBody"
 ) => {
   const source = observedSourcePlan(
     reference,
@@ -71,9 +72,14 @@ const runResolver = (
     "def _cad_basic_reference_root(ctx):",
     "    calls.append(['root'])",
     "    return ctx.root",
-    "def _cad_basic_reference_token(ctx, data, kind, component, occurrence):",
-    "    calls.append(['token', data.get('token'), kind])",
-    "    return 'token:' + data['token']",
+    "def _cad_basic_reference_token_candidates(ctx, data):",
+    "    calls.append(['token-candidates', data.get('token')])",
+    "    return ['token:' + data['token']]",
+    "def _cad_type(entity): return request['candidateType']",
+    "def _cad_unique(entities, label):",
+    "    if len(entities) != 1:",
+    "        raise ValueError('%s: expected one match, found %d' % (label, len(entities)))",
+    "    return entities[0]",
     "def _cad_basic_reference_name_candidates_bodies(name, component, occurrence):",
     "    calls.append(['body-candidate', name])",
     "    return ['body:' + name]",
@@ -96,7 +102,7 @@ const runResolver = (
   ].join("\n");
   const result = spawnSync("python3", ["-I", "-S", "-B", "-c", script], {
     encoding: "utf8",
-    input: JSON.stringify({ source, reference, expectedKind }),
+    input: JSON.stringify({ source, reference, expectedKind, candidateType }),
   });
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout) as {
@@ -164,6 +170,32 @@ test("follows observed alias targets and fails closed for unobserved aliases", (
   );
   assert.throws(
     () => cadObservedBasicReferenceBranches("alias", {}),
+    /requires observed aliases: alias/
+  );
+});
+
+test("token variants keep observed alias identity and target contents guarded", () => {
+  const aliasTarget = JSON.stringify({ kind: "body", token: "body-token" });
+  const plan = observedSourcePlan(
+    { kind: "body", name: "alias" },
+    { alias: aliasTarget },
+    "body"
+  );
+  const source = helperSource(plan);
+
+  assert.deepEqual(plan.branches, ["name:alias", "token"]);
+  assert.equal(
+    plan.aliasSnapshotExpression,
+    `{"alias": ${JSON.stringify(aliasTarget)}}`
+  );
+  assert.ok(plan.roots.includes("_cad_basic_reference_name_alias"));
+  assert.match(source, /def _cad_basic_reference_name_present_snapshot\(/);
+  assert.match(source, /Entity alias changed after its reference snapshot/);
+  assert.match(source, /json\.loads\(alias_snapshot\)/);
+  assert.match(plan.resolverSource, /_cad_basic_reference_token_candidates/);
+  assert.doesNotMatch(plan.resolverSource, /_cad_basic_reference_token\(/);
+  assert.throws(
+    () => observedSourcePlan({ kind: "body", name: "alias" }, {}, "body"),
     /requires observed aliases: alias/
   );
 });
@@ -255,6 +287,41 @@ test("query roots are handled by the query plan, while their scopes stay basic",
     ),
     ["name:assembly"]
   );
+});
+
+test("token arrays retain kind-specific candidates without generic token helpers", () => {
+  const plan = observedSourcePlan(
+    [
+      { kind: "body", token: "body-token" },
+      { kind: "face", token: "face-token" },
+    ],
+    {}
+  );
+  const symbols = planPayloadDependencies(plan.definitions, plan.roots, {});
+
+  assert.deepEqual(plan.branches, ["token"]);
+  assert.ok(symbols.includes("_cad_basic_reference_token_candidates"));
+  assert.ok(symbols.includes("_cad_unique"));
+  assert.ok(symbols.includes("_cad_type"));
+  for (const unnecessary of [
+    "_cad_basic_reference_token",
+    "_cad_items",
+    "_cad_owner",
+    "_cad_entity_proxy",
+    "_cad_kind",
+    "_CAD_KINDS",
+  ])
+    assert.ok(!symbols.includes(unnecessary), unnecessary);
+  assert.match(plan.resolverSource, /kind == "body"/);
+  assert.match(plan.resolverSource, /kind == "face"/);
+  assert.match(plan.resolverSource, /_cad_type\(entity\) == "BRepBody"/);
+  assert.match(plan.resolverSource, /_cad_type\(entity\) == "BRepFace"/);
+  assert.equal(
+    (plan.resolverSource.match(/_cad_basic_reference_token_candidates/g) ?? [])
+      .length,
+    2
+  );
+  assert.doesNotMatch(plan.resolverSource, /_cad_basic_reference_token\(/);
 });
 
 test("source plan closes over only selected canonical handlers", () => {
@@ -579,7 +646,15 @@ test("emitted resolver executes token, root, typed-name, and kind guards", () =>
     ),
     {
       result: "token:body-token",
-      calls: [["token", "body-token", "body"]],
+      calls: [["token-candidates", "body-token"]],
+    }
+  );
+  assert.deepEqual(
+    runResolver({ kind: "body", token: "face-token" }, {}, "body", "BRepFace"),
+    {
+      errorType: "ValueError",
+      error: "Entity token: expected one match, found 0",
+      calls: [["token-candidates", "face-token"]],
     }
   );
   assert.deepEqual(runResolver({ kind: "component", name: "root" }, {}), {

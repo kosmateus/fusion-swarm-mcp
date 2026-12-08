@@ -156,6 +156,16 @@ def _cad_owner(entity: 'CadEntity') -> 'adsk.fusion.Component | None':
     return None
 
 
+def _cad_basic_reference_body_owner(
+        entity: 'CadEntity'
+        ) -> 'adsk.fusion.Component | None':
+    native = _cad_cast(
+        'adsk.core.Base', getattr(entity, 'nativeObject', None) or entity)
+    return _cad_cast(
+        'adsk.fusion.Component | None',
+        getattr(native, 'parentComponent', None))
+
+
 def _cad_unique(entities: 'list[_CadItem]', label: str) -> '_CadItem':
     unique: list[_CadItem] = []
     for entity in entities:
@@ -195,6 +205,49 @@ def _cad_basic_reference_ref_root(
     if entity != ctx.root:
         raise RuntimeError('Root reference resolved to a non-root entity')
     return {'kind': 'component', 'name': 'root'}
+
+
+def _cad_basic_reference_token_candidates(
+        ctx: 'CadContextTokenInterface', data: 'JsonObject'
+        ) -> 'list[CadEntity]':
+    return list(ctx.design.findEntityByToken(_cad_cast('str', data['token'])))
+
+
+def _cad_basic_reference_token_path(
+        ctx: 'CadContextTokenInterface', data: 'JsonObject',
+        candidates: 'list[CadEntity]'
+        ) -> 'list[CadEntity]':
+    natives = [getattr(entity, 'nativeObject', None) or entity for entity in candidates]
+    occurrences = ctx.root.allOccurrences
+    return [
+        entity for index in range(occurrences.count)
+        if (entity := occurrences.item(index)).fullPathName ==
+        _cad_cast('str', data['path']) and
+        (getattr(entity, 'nativeObject', None) or entity) in natives]
+
+
+def _cad_basic_reference_token_scope(
+        candidates: 'list[CadEntity]',
+        component: 'adsk.fusion.Component'
+        ) -> 'list[CadEntity]':
+    return [entity for entity in candidates if _cad_owner(entity) == component]
+
+
+def _cad_basic_reference_token_body_scope(
+        candidates: 'list[CadEntity]',
+        component: 'adsk.fusion.Component'
+        ) -> 'list[CadEntity]':
+    return [
+        entity for entity in candidates
+        if _cad_basic_reference_body_owner(entity) == component]
+
+
+def _cad_basic_reference_token_proxy(
+        entity: 'CadEntity', occurrence: 'adsk.fusion.Occurrence'
+        ) -> 'CadEntity':
+    if _cad_kind(entity) not in ('component', 'parameter', 'occurrence'):
+        return _cad_entity_proxy(entity, occurrence)
+    return entity
 
 
 def _cad_basic_reference_token(
@@ -332,15 +385,23 @@ def _cad_basic_reference_name_candidates(
 
 def _cad_basic_reference_name_candidates_components(
         ctx: 'CadContextDesignInterface', name: str) -> 'list[CadEntity]':
-    return [entity for entity in _cad_items(ctx.design.allComponents)
-            if _cad_cast('str | None', getattr(entity, 'name', None)) == name]
+    components = ctx.design.allComponents
+    return [
+        entity for index in range(components.count)
+        if _cad_cast(
+            'str | None',
+            getattr((entity := components.item(index)), 'name', None)) == name]
 
 
 def _cad_basic_reference_name_candidates_occurrences(
         ctx: 'CadContextRootInterface', name: str) -> 'list[CadEntity]':
-    return [entity for entity in _cad_items(ctx.root.allOccurrences)
-            if _cad_cast('str | None', getattr(entity, 'name', None)) == name or
-            entity.fullPathName == name]
+    occurrences = ctx.root.allOccurrences
+    return [
+        entity for index in range(occurrences.count)
+        if _cad_cast(
+            'str | None',
+            getattr((entity := occurrences.item(index)), 'name', None)) == name or
+        entity.fullPathName == name]
 
 
 def _cad_basic_reference_name_candidates_parameters(
