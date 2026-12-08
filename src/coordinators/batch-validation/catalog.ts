@@ -1174,6 +1174,11 @@ export const batchCatalog: BatchCatalog = {
     readOnly: false,
   },
   "assembly.parts": { required: [], inputKeys: [], readOnly: true },
+  "assembly.copy_bodies": {
+    required: ["sourceDocument", "selection"],
+    inputKeys: ["sourceDocument", "selection", "namePrefix", "maxBodies"],
+    readOnly: false,
+  },
   "feature.list": { required: [], inputKeys: [], readOnly: true },
   "feature.suppress": {
     required: ["feature"],
