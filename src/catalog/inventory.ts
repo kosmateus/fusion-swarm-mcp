@@ -4521,6 +4521,66 @@ export const capabilityInventory: readonly CapabilityEntry[] = [
   },
   {
     item: {
+      id: "assembly.copy_bodies",
+      kind: "operation",
+      method: "assembly copy bodies",
+      summary:
+        "Copy selected source-root and occurrence BRep bodies into one root BaseFeature in the exact pinned scratch target.",
+      implementation: "catalog-declared",
+      service: "python:assembly.copy_bodies",
+      prerequisites: {
+        backend: ["mcp", "addin"],
+        sdk: "required",
+        cloud: "unknown",
+        requiredInputs: ["sourceDocument", "selection"],
+        build: { contractVersion: 1, nativeCompatibility: "unknown" },
+        identity: {
+          documentRequired: true,
+          targetInspected: false,
+          pinning: "operation-specific",
+        },
+      },
+      mutation: {
+        readOnlyRequested: false,
+        readOnlyEnforced: false,
+        possible: "possible",
+        restoration: "not-applicable",
+      },
+      evidence: {
+        status: "unknown",
+        precision: "unknown",
+        coverage: "unknown",
+        sdkProbe: "not-run",
+      },
+      limitations: [
+        "V1 writes only to the invocation-pinned target root in an existing owned scratch parametric design. It copies BRep geometry only; no appearance, material, source history, link, or cloud save is performed.",
+        "Occurrence bodies are transformed once from their exact root-context path. Hidden bodies are included. Partial BaseFeature failures are retained and reported.",
+      ],
+    },
+    searchText:
+      "assembly.copy_bodies assembly copy bodies cad Copy native root bodies and root-context occurrence bodies from an exact saved source document into the invocation-pinned root of an owned scratch parametric design. Requires exact sourceDocument and nonempty selection. Optional namePrefix defaults to empty; maxBodies defaults to 1000 and accepts 1 through 10000. Copies geometry only with an identity source-root to target-root frame; no appearance, material, source history, link, or save.",
+    example: {
+      sourceDocument: {
+        name: "Owned source",
+        creationId: "source-creation-id",
+        fileId: "source-file-id",
+        version: 3,
+      },
+      selection: [
+        {
+          rootBody: {
+            token: "native-body-token",
+            kind: "body",
+            component: { kind: "component", name: "root" },
+          },
+        },
+      ],
+      namePrefix: "Snapshot - ",
+      maxBodies: 1000,
+    },
+  },
+  {
+    item: {
       id: "assembly.parts",
       kind: "operation",
       method: "assembly parts",

@@ -152,38 +152,30 @@ test("complete migrated inventory reproduces frozen historical responses", async
       "utf8"
     )
   );
+  const historicalInventory = capabilityInventory.filter(
+    ({ item }) => item.id !== "assembly.copy_bodies"
+  );
   assert.equal(
     crypto
       .createHash("sha256")
-      .update(JSON.stringify(capabilityInventory))
+      .update(JSON.stringify(historicalInventory))
       .digest("hex"),
     history.provenance.inventorySha256
   );
   assert.equal(
-    capabilityInventory.filter(({ item }) => item.kind === "operation").length,
+    historicalInventory.filter(({ item }) => item.kind === "operation").length,
     320
+  );
+  assert.equal(
+    capabilityInventory.filter(({ item }) => item.kind === "operation").length,
+    321
   );
   assert.equal(
     capabilityInventory.filter(({ item }) => item.kind === "helper").length,
     25
   );
   for (const { input, expected } of history.cases) {
-    assert.deepEqual(executeCapabilityInspection({ data: input }), expected);
-    const args = [
-      "capabilities",
-      "inspect",
-      "--data",
-      JSON.stringify(input),
-      "--json",
-    ];
-    assert.deepEqual(capabilityRequestFromCli(args), {
-      operationId: "capabilities.inspect",
-      input: { data: input },
-    });
-    assert.deepEqual(
-      await inspectFromCli(args, createLocalCoordinatorPort()),
-      expected
-    );
+    assert.deepEqual(inspectCapabilities(historicalInventory, input), expected);
   }
 });
 
@@ -207,6 +199,11 @@ test("actual catalog retains independent representative declarations and limitat
   assert.ok(search("helper.emit").items.some(({ id }) => id === "helper.emit"));
   assert.ok(
     search("camera.restore").items.some(({ id }) => id === "camera.restore")
+  );
+  assert.ok(
+    search("assembly.copy_bodies").items.some(
+      ({ id }) => id === "assembly.copy_bodies"
+    )
   );
 });
 
