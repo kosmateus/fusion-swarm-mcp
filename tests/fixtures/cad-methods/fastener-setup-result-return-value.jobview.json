@@ -1,0 +1,11 @@
+{
+  "id": "fixture-fastener-setup-job",
+  "requestId": "fixture-fastener-setup-request",
+  "state": "succeeded",
+  "sourceHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "result": {
+    "stdout": "",
+    "stderr": "",
+    "returnValue": "{\"phase\":\"owned-design-setup\",\"fixture\":{\"name\":\"FMCAD-OWNED-EXAMPLE\",\"creationId\":\"fixture-created-document\",\"ownerValue\":\"example-grant:example-owner\",\"isSaved\":false,\"isModified\":true,\"rootToken\":\"fixture-root-token\",\"geometryCounts\":{\"bodies\":0,\"sketches\":0,\"features\":0}},\"anchor\":{\"name\":\"Protected anchor\",\"creationId\":\"protected-anchor-id\",\"isValid\":true,\"isSaved\":false,\"isModified\":false},\"inventoryAfter\":[{\"name\":\"Protected anchor\",\"creationId\":\"protected-anchor-id\"},{\"name\":\"FMCAD-OWNED-EXAMPLE\",\"creationId\":\"fixture-created-document\"}]}"
+  }
+}

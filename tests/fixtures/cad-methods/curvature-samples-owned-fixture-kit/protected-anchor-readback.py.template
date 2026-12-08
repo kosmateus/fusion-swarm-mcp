@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, cast
+
+import adsk.core
+
+if TYPE_CHECKING:
+    __swarm_document__ = cast(adsk.core.Document, None)
+
+_anchor_name = "__ANCHOR_NAME__"
+_anchor_creation_id = "__ANCHOR_CREATION_ID__"
+_fixture_name = "__FIXTURE_NAME__"
+_fixture_creation_id = "__FIXTURE_CREATION_ID__"
+_expected_baseline_json = "__EXPECTED_BASELINE_JSON__"
+_expected_baseline = cast(
+    list[dict[str, object]], json.loads(_expected_baseline_json)
+)
+_anchor = __swarm_document__
+_app = adsk.core.Application.get()
+_documents = _app.documents
+if (
+    not _anchor.isValid
+    or _anchor.name != _anchor_name
+    or _anchor.creationId != _anchor_creation_id
+):
+    raise ValueError("PROTECTED_ANCHOR_IDENTITY_CHANGED")
+_documents_by_id: dict[str, adsk.core.Document] = {}
+_inventory: list[dict[str, str]] = []
+for _index in range(_documents.count):
+    _candidate = _documents.item(_index)
+    _identity = {"name": _candidate.name, "creationId": _candidate.creationId}
+    _inventory.append(_identity)
+    _documents_by_id[_candidate.creationId] = _candidate
+if _fixture_creation_id in _documents_by_id or any(
+    item["name"] == _fixture_name for item in _inventory
+):
+    raise ValueError("OWNED_FIXTURE_STILL_OPEN_AFTER_CLEANUP")
+_baseline_states: list[dict[str, object]] = []
+for _expected in _expected_baseline:
+    _candidate = _documents_by_id.get(cast(str, _expected["creationId"]))
+    if _candidate is None or _candidate.name != _expected["name"]:
+        raise ValueError("BASELINE_DOCUMENT_IDENTITY_CHANGED_AFTER_CLEANUP")
+    _state: dict[str, object] = {
+        "name": _candidate.name,
+        "creationId": _candidate.creationId,
+        "isValid": _candidate.isValid,
+        "isSaved": _candidate.isSaved,
+        "isModified": _candidate.isModified,
+    }
+    if _state != _expected:
+        raise ValueError("BASELINE_DOCUMENT_STATE_CHANGED_AFTER_CLEANUP")
+    _baseline_states.append(_state)
+if _app.activeDocument != _anchor:
+    raise ValueError("PROTECTED_ANCHOR_NOT_ACTIVE_AFTER_CLEANUP")
+_mcp_result = json.dumps({
+    "phase": "protected-anchor-post-cleanup",
+    "protectedAnchor": {
+        "name": _anchor.name,
+        "creationId": _anchor.creationId,
+        "isSaved": _anchor.isSaved,
+        "isModified": _anchor.isModified,
+        "isActive": _app.activeDocument == _anchor,
+    },
+    "inventory": sorted(
+        _inventory, key=lambda item: (item["name"], item["creationId"])
+    ),
+    "baselineStates": _baseline_states,
+    "ownedFixtureAbsent": True,
+}, allow_nan=False)

@@ -152,23 +152,33 @@ test("complete migrated inventory reproduces frozen historical responses", async
       "utf8"
     )
   );
+  const historicalInventory = capabilityInventory.filter(
+    ({ item }) => item.id !== "measure.curvature-samples"
+  );
   assert.equal(
     crypto
       .createHash("sha256")
-      .update(JSON.stringify(capabilityInventory))
+      .update(JSON.stringify(historicalInventory))
       .digest("hex"),
     history.provenance.inventorySha256
   );
   assert.equal(
-    capabilityInventory.filter(({ item }) => item.kind === "operation").length,
+    historicalInventory.filter(({ item }) => item.kind === "operation").length,
     320
   );
   assert.equal(
-    capabilityInventory.filter(({ item }) => item.kind === "helper").length,
+    historicalInventory.filter(({ item }) => item.kind === "helper").length,
     25
   );
   for (const { input, expected } of history.cases) {
-    assert.deepEqual(executeCapabilityInspection({ data: input }), expected);
+    const expectedWithCurrentMethod =
+      input.query === undefined
+        ? { ...expected, totalMatches: expected.totalMatches + 1 }
+        : expected;
+    assert.deepEqual(
+      executeCapabilityInspection({ data: input }),
+      expectedWithCurrentMethod
+    );
     const args = [
       "capabilities",
       "inspect",
@@ -182,7 +192,7 @@ test("complete migrated inventory reproduces frozen historical responses", async
     });
     assert.deepEqual(
       await inspectFromCli(args, createLocalCoordinatorPort()),
-      expected
+      expectedWithCurrentMethod
     );
   }
 });
@@ -205,6 +215,16 @@ test("actual catalog retains independent representative declarations and limitat
     )
   );
   assert.ok(search("helper.emit").items.some(({ id }) => id === "helper.emit"));
+  const curvatureSamples = search("measure.curvature-samples").items.find(
+    ({ id }) => id === "measure.curvature-samples"
+  );
+  assert.ok(curvatureSamples);
+  assert.equal(curvatureSamples.service, "python:measure.curvature-samples");
+  assert.deepEqual(curvatureSamples.prerequisites.requiredInputs, [
+    "source",
+    "samples",
+  ]);
+  assert.match(curvatureSamples.limitations.join("\n"), /samples only/);
   assert.ok(
     search("camera.restore").items.some(({ id }) => id === "camera.restore")
   );

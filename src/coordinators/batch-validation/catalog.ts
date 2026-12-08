@@ -2213,6 +2213,11 @@ export const batchCatalog: BatchCatalog = {
     inputKeys: ["ref", "units"],
     readOnly: true,
   },
+  "measure.curvature-samples": {
+    required: ["source", "samples"],
+    inputKeys: ["source", "samples", "units"],
+    readOnly: true,
+  },
   "measure.area": {
     required: ["ref"],
     inputKeys: ["ref", "units"],

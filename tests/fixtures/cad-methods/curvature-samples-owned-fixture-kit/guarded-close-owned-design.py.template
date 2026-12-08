@@ -1,0 +1,155 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from typing import TYPE_CHECKING, cast
+
+import adsk.core
+import adsk.fusion
+
+if TYPE_CHECKING:
+    __swarm_document__ = cast(adsk.core.Document, None)
+
+_anchor_name: str = "__ANCHOR_NAME__"
+_anchor_creation_id: str = "__ANCHOR_CREATION_ID__"
+_fixture_name: str = "__FIXTURE_NAME__"
+_fixture_creation_id: str = "__FIXTURE_CREATION_ID__"
+if str(_fixture_creation_id) == str(_anchor_creation_id) or str(
+    _fixture_name
+) == str(_anchor_name):
+    raise ValueError("REFUSING_TO_CLOSE_PROTECTED_ANCHOR")
+_owner_value = "__OWNER_VALUE__"
+_root_token = "__ROOT_TOKEN__"
+_expected_inventory_json = "__EXPECTED_INVENTORY_JSON__"
+_expected_baseline_json = "__EXPECTED_BASELINE_JSON__"
+_expected_target_state_json = "__EXPECTED_TARGET_STATE_JSON__"
+_expected_inventory = cast(
+    list[dict[str, str]], json.loads(_expected_inventory_json)
+)
+_expected_baseline = cast(
+    list[dict[str, object]], json.loads(_expected_baseline_json)
+)
+_expected_target_state = cast(
+    dict[str, object], json.loads(_expected_target_state_json)
+)
+_app = adsk.core.Application.get()
+_documents = _app.documents
+_anchor = __swarm_document__
+if (
+    not _anchor.isValid
+    or _anchor.name != _anchor_name
+    or _anchor.creationId != _anchor_creation_id
+    or _app.activeDocument != _anchor
+):
+    raise ValueError("PROTECTED_ANCHOR_IDENTITY_OR_ACTIVE_STATE_CHANGED")
+_inventory: list[dict[str, str]] = []
+_documents_by_id: dict[str, adsk.core.Document] = {}
+for _index in range(_documents.count):
+    _candidate = _documents.item(_index)
+    _identity = {"name": _candidate.name, "creationId": _candidate.creationId}
+    _inventory.append(_identity)
+    _documents_by_id[_candidate.creationId] = _candidate
+if sorted(_inventory, key=lambda item: (item["name"], item["creationId"])) != sorted(
+    [*_expected_inventory, {"name": _fixture_name, "creationId": _fixture_creation_id}],
+    key=lambda item: (item["name"], item["creationId"]),
+):
+    raise ValueError("CLEANUP_INVENTORY_MISMATCH")
+_document = _documents_by_id.get(_fixture_creation_id)
+if _document is None or _document.name != _fixture_name or not _document.isValid:
+    raise ValueError("OWNED_FIXTURE_IDENTITY_MISMATCH")
+if _document.isSaved:
+    raise ValueError("REFUSING_TO_CLOSE_SAVED_DOCUMENT")
+_owner = cast(
+    adsk.core.Attribute | None,
+    _document.attributes.itemByName("fusion-swarm-qualification", "owner"),
+)
+if _owner is None or _owner.value != _owner_value:
+    raise ValueError("OWNED_DOCUMENT_MARKER_MISMATCH")
+_design_cast: Callable[[object], adsk.fusion.Design | None] = cast(
+    "Callable[[object], adsk.fusion.Design | None]", adsk.fusion.Design.cast
+)
+_design = _design_cast(
+    _document.products.itemByProductType("DesignProductType")
+)
+if _design is None or _design.parentDocument != _document:
+    raise ValueError("OWNED_DOCUMENT_DESIGN_MISMATCH")
+_root = _design.rootComponent
+if not _root.isValid or _root.entityToken != _root_token:
+    raise ValueError("OWNED_ROOT_IDENTITY_MISMATCH")
+_sketches = _root.sketches
+if _sketches.count != 1 or _sketches.item(0).sketchCurves.count != 3:
+    raise ValueError("REFUSING_TO_CLOSE_UNEXPECTED_FIXTURE_GEOMETRY")
+_baseline_states: list[dict[str, object]] = []
+for _expected in _expected_baseline:
+    _candidate = _documents_by_id.get(cast(str, _expected["creationId"]))
+    if _candidate is None or _candidate.name != _expected["name"]:
+        raise ValueError("BASELINE_DOCUMENT_IDENTITY_CHANGED")
+    _state: dict[str, object] = {
+        "name": _candidate.name,
+        "creationId": _candidate.creationId,
+        "isValid": _candidate.isValid,
+        "isSaved": _candidate.isSaved,
+        "isModified": _candidate.isModified,
+    }
+    if _state != _expected:
+        raise ValueError("BASELINE_DOCUMENT_STATE_CHANGED")
+    _baseline_states.append(_state)
+_target_state = {
+    "document": {
+        "name": _document.name,
+        "creationId": _document.creationId,
+        "isValid": _document.isValid,
+        "isSaved": _document.isSaved,
+        "isModified": _document.isModified,
+        "ownerValue": _owner.value,
+    },
+    "root": {
+        "entityToken": _root.entityToken,
+        "geometryCounts": {
+            "bodies": _root.bRepBodies.count,
+            "sketches": _root.sketches.count,
+            "curves": _sketches.item(0).sketchCurves.count,
+        },
+    },
+    "curveTokens": {
+        "line": _sketches.item(0).sketchCurves.sketchLines.item(0).entityToken,
+        "circle": _sketches.item(0).sketchCurves.sketchCircles.item(0).entityToken,
+        "spline": _sketches.item(0).sketchCurves.sketchControlPointSplines.item(0).entityToken,
+    },
+    "inventory": sorted(
+        _inventory, key=lambda item: (item["name"], item["creationId"])
+    ),
+    "baselineStates": _baseline_states,
+    "activeDocument": {"name": _anchor.name, "creationId": _anchor.creationId},
+}
+if _target_state != _expected_target_state:
+    raise ValueError("OWNED_FIXTURE_CHANGED_SINCE_POST_READBACK")
+
+# The execution pin is the protected anchor, not the document being closed.
+# This keeps the broker's post-execution identity guard valid.
+if not _document.close(False):
+    raise ValueError("OWNED_FIXTURE_CLOSE_WITHOUT_SAVING_FAILED")
+if (
+    not _anchor.isValid
+    or _anchor.name != _anchor_name
+    or _anchor.creationId != _anchor_creation_id
+    or _app.activeDocument != _anchor
+):
+    raise ValueError("PROTECTED_ANCHOR_CHANGED_DURING_CLEANUP")
+_mcp_result = json.dumps({
+    "phase": "guarded-owned-design-close",
+    "closedWithoutSaving": True,
+    "ownedDocument": {
+        "name": _fixture_name,
+        "creationId": _fixture_creation_id,
+        "ownerValue": _owner_value,
+        "rootToken": _root_token,
+    },
+    "protectedAnchor": {
+        "name": _anchor.name,
+        "creationId": _anchor.creationId,
+        "isSaved": _anchor.isSaved,
+        "isModified": _anchor.isModified,
+        "isActive": _app.activeDocument == _anchor,
+    },
+}, allow_nan=False)

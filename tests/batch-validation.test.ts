@@ -50,10 +50,15 @@ test("batch.validate matches every independent historical public result and erro
 });
 
 test("batch metadata preserves private declarations and local-only operation names", () => {
-  assert.equal(Object.keys(batchCatalog).length, 321);
+  assert.equal(Object.keys(batchCatalog).length, 322);
   assert.equal(localBatchOperations.size, 15);
   assert.equal(batchCatalog["capabilities.inspect"]?.nodeOnly, true);
   assert.equal(batchCatalog["capabilities.inspect"]?.batchAllowed, false);
+  assert.deepEqual(batchCatalog["measure.curvature-samples"], {
+    required: ["source", "samples"],
+    inputKeys: ["source", "samples", "units"],
+    readOnly: true,
+  });
   assert.ok(localBatchOperations.has("thermal.contact-budget"));
   assert.ok(!Object.hasOwn(batchCatalog, "__proto__"));
 });
