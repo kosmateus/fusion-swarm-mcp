@@ -3,19 +3,32 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
-import type { DocumentPin, JsonValue } from "../src/contracts";
-import { createCadObservedBuildFence } from "../src/cad";
+import {
+  decodeExecuteRequest,
+  hostOperationRequestId,
+  type DocumentPin,
+  type ExecuteRequest,
+  type JobView,
+  type JsonValue,
+  type OperationRequest,
+} from "../src/contracts";
+import { createCadObservedBuildFence, loadCadMethodModules } from "../src/cad";
 import type { CadObservedRoot } from "../src/cad/observed-advance";
-import { createMeasureSectionObservedPlanner } from "../src/cad/methods/measure-section";
 import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
+import { createObservedCadAdmission } from "../src/runtime/observed-cad-admission";
 
 const sourceRoot = path.resolve(__dirname, "../..");
+const measureSectionModule = loadCadMethodModules(
+  path.resolve(__dirname, "../src/cad/methods")
+).find(({ operation }) => operation === "measure.section");
+if (!measureSectionModule?.createObservedPlanner)
+  throw new Error("measure.section is missing from source-host method loading");
 const document: DocumentPin = {
   name: "Measure section offline fixture",
   creationId: "measure-section-offline",
 };
-const planner = createMeasureSectionObservedPlanner({
+const planner = measureSectionModule.createObservedPlanner({
   sourceRoot,
   build: createCadObservedBuildFence("measure-section-build"),
 });
@@ -287,8 +300,15 @@ const pythonAstSymbols = (code: string) => {
         "tree = ast.parse(sys.stdin.read())",
         "functions = sorted(node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))",
         "classes = sorted(node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef))",
+        "top_level_functions = sorted(node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))",
+        "top_level_classes = sorted(node.name for node in tree.body if isinstance(node, ast.ClassDef))",
         "methods = {node.name: sorted(child.name for child in node.body if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))) for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}",
-        "print(json.dumps({'functions': functions, 'classes': classes, 'methods': methods}))",
+        "function_details = [{'name': node.name, 'source': ast.unparse(node), 'calls': sorted({call.func.id if isinstance(call.func, ast.Name) else call.func.attr if isinstance(call.func, ast.Attribute) else type(call.func).__name__ for call in ast.walk(node) if isinstance(call, ast.Call)}), 'ifCount': sum(isinstance(child, ast.If) for child in ast.walk(node))} for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]",
+        "class_methods = {node.name: {child.name: ast.unparse(child) for child in node.body if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))} for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}",
+        "imports = sorted(ast.unparse(node) for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom)))",
+        "module = ast.Module(body=[node for node in tree.body if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))], type_ignores=[])",
+        "module_calls = [ast.unparse(node) for node in ast.walk(module) if isinstance(node, ast.Call)]",
+        "print(json.dumps({'functions': functions, 'classes': classes, 'topLevelFunctions': top_level_functions, 'topLevelClasses': top_level_classes, 'methods': methods, 'functionDetails': function_details, 'classMethods': class_methods, 'imports': imports, 'moduleCalls': module_calls}))",
       ].join("\n"),
     ],
     { encoding: "utf8", input: code, timeout: 15_000, maxBuffer: 1024 * 1024 }
@@ -298,8 +318,79 @@ const pythonAstSymbols = (code: string) => {
   return JSON.parse(result.stdout) as {
     readonly functions: readonly string[];
     readonly classes: readonly string[];
+    readonly topLevelFunctions: readonly string[];
+    readonly topLevelClasses: readonly string[];
     readonly methods: Readonly<Record<string, readonly string[]>>;
+    readonly functionDetails: readonly {
+      readonly name: string;
+      readonly source: string;
+      readonly calls: readonly string[];
+      readonly ifCount: number;
+    }[];
+    readonly classMethods: Readonly<
+      Record<string, Readonly<Record<string, string>>>
+    >;
+    readonly imports: readonly string[];
+    readonly moduleCalls: readonly string[];
   };
+};
+
+const directRootQueryFunctions = [
+  "_cad_context_proxy",
+  "_cad_document_design",
+  "_cad_document_pin_fields",
+  "_cad_document_target_identity",
+  "_cad_entity_candidate_bodies",
+  "_cad_items",
+  "_cad_unique",
+  "_entity_count",
+  "_entity_count_interval_exact",
+  "_entity_in",
+  "_entity_input_keys",
+  "_entity_json_object",
+  "_entity_name_filter",
+  "_entity_name_matches",
+  "_entity_name_reasons",
+  "_entity_object",
+  "_entity_resolve_reference_impl",
+  "_measure_section_construction_plane_geometry",
+  "_measure_section_copy_local",
+  "_measure_section_curve_geometry",
+  "_measure_section_intersection",
+  "_measure_section_kind",
+  "_measure_section_length",
+  "_measure_section_require_result",
+  "_measure_section_root_query_proxy",
+  "_measure_section_xyz",
+  "_reference_query_assert_identity",
+  "_reference_query_candidates_body",
+  "_reference_query_candidates_single",
+  "_reference_query_entity_valid",
+  "_reference_query_query_composed",
+  "_reference_query_resolve_composed",
+  "_reference_query_scope_root",
+  "_reference_query_validate_kind",
+  "_reference_query_variant_0",
+];
+
+const rootQueryImports = [
+  "from typing import cast as _cad_cast",
+  "from typing import cast as _cad_document_cast",
+  "import adsk.core",
+  "import adsk.fusion as _cad_document_fusion",
+  "import json",
+  "import math",
+];
+
+const functionDetail = (
+  symbols: ReturnType<typeof pythonAstSymbols>,
+  name: string
+) => {
+  const detail = symbols.functionDetails.find(
+    (candidate) => candidate.name === name
+  );
+  assert.ok(detail, `missing function body for ${name}`);
+  return detail;
 };
 
 const assertNoBasicReferenceContext = (code: string, label: string): void => {
@@ -366,6 +457,120 @@ const prepareNative = async (step: ExecuteStep) => {
   await checkAdmission(native.admissionCode);
   return native;
 };
+
+test("source-host loads and submits a pinned measure.section child through its typed offline seam", async () => {
+  const journal = new Map<string, JsonValue>();
+  const jobs = new Map<string, JobView>();
+  const requests: ExecuteRequest[] = [];
+  const clientId = "measure-section-offline-source-host";
+  const buildId = "measure-section-build";
+  const key = (owner: string, requestId: string) =>
+    JSON.stringify([owner, requestId]);
+  const broker = {
+    submit: async (owner: string, supplied: ExecuteRequest) => {
+      const request = decodeExecuteRequest(supplied);
+      const context = await admission.resolveAdmissionContext({
+        jobId: `measure-section-offline-${requests.length + 1}`,
+        request,
+        hashes: {
+          inputHash: createHash("sha256")
+            .update(JSON.stringify(request))
+            .digest("hex"),
+          sourceHash: createHash("sha256")
+            .update(request.code, "utf8")
+            .digest("hex"),
+        },
+      });
+      assert.ok(
+        context,
+        "typed source-host child must recover its bound context"
+      );
+      const native = preparePinnedPython(
+        request.code,
+        request.document,
+        request.resultMode,
+        request.activateDocument,
+        request.documentBinding,
+        [],
+        context.typeCheckPrelude
+      );
+      assert.equal(native.sourceHash, context.sourceHash);
+      assert.equal(
+        native.wireHash,
+        createHash("sha256").update(native.code, "utf8").digest("hex")
+      );
+      await checkAdmission(native.admissionCode);
+      const outcome = runPython(native.code);
+      assert.equal(outcome["error"], undefined, JSON.stringify(outcome));
+      assert.equal(outcome["activeIsPeer"], true);
+      assert.equal(outcome["entityCountsUnchanged"], true);
+      assert.equal(
+        (outcome["result"] as Record<string, unknown>)["edgeCount"],
+        1
+      );
+      const receipt = outcome["receipt"] as Record<string, unknown>;
+      assert.equal(receipt["swarmSourceHash"], context.sourceHash);
+      assert.deepEqual(receipt["document"], request.document);
+      requests.push(request);
+      const job: JobView = {
+        id: `measure-section-offline-${requests.length}`,
+        requestId: request.requestId,
+        state: "queued",
+        sourceHash: context.sourceHash,
+      };
+      jobs.set(key(owner, request.requestId), job);
+      return job;
+    },
+    get: async (owner: string, requestId: string) => {
+      const job = jobs.get(key(owner, requestId));
+      if (!job) throw new Error("NOT_FOUND");
+      return job;
+    },
+    cancel: async (owner: string, requestId: string) => {
+      const job = jobs.get(key(owner, requestId));
+      if (!job) throw new Error("NOT_FOUND");
+      return { ...job, state: "cancelled" as const };
+    },
+  };
+  const admission = createObservedCadAdmission({
+    sourceRoot,
+    buildId,
+    methods: [measureSectionModule],
+    journal: {
+      read: async (recordKey) => journal.get(recordKey),
+      create: async (recordKey, value) => {
+        if (journal.has(recordKey)) return false;
+        journal.set(recordKey, structuredClone(value));
+        return true;
+      },
+    },
+    broker,
+    fallback: async () => {
+      throw new Error("measure.section unexpectedly used the generic fallback");
+    },
+    assertOwner: () => {},
+  });
+  const input: OperationRequest = {
+    requestId: "measure-section-offline-request",
+    operation: "measure.section",
+    data: {
+      body: { query: { kind: "body", filters: { name: "BodyA" } } },
+      plane: "XY",
+      units: "mm",
+    },
+    document,
+  };
+  const submitted = await admission.submitOperation(clientId, input);
+  assert.equal(
+    submitted.requestId,
+    hostOperationRequestId(clientId, input.requestId)
+  );
+  assert.equal(submitted.state, "queued");
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0]!.document, document);
+  assert.equal(requests[0]!.activateDocument, false);
+  assert.equal(requests[0]!.requestId.startsWith("cad-observed:"), true);
+});
 
 test("measure.section compiles the minimum token/origin profile and preserves intersection semantics", async () => {
   const step = planner.next(
@@ -464,6 +669,21 @@ test("measure.section resolves a body query through the observed composed resolv
 
   assertNoBasicReferenceContext(code, "direct root body query");
   const symbols = pythonAstSymbols(code);
+  assert.deepEqual(symbols.topLevelFunctions, directRootQueryFunctions);
+  assert.deepEqual(symbols.topLevelClasses, ["_CadDocumentContext"]);
+  assert.deepEqual(symbols.imports, rootQueryImports);
+  assert.deepEqual(
+    Object.keys(symbols.classMethods["_CadDocumentContext"]!).sort(),
+    ["__init__", "assert_identity"]
+  );
+  assert.match(
+    symbols.classMethods["_CadDocumentContext"]!["assert_identity"]!,
+    /self\.doc\.creationId != self\._document_creation_id/
+  );
+  assert.match(
+    symbols.classMethods["_CadDocumentContext"]!["assert_identity"]!,
+    /self\.design\.parentDocument != self\.doc/
+  );
   assert.ok(symbols.functions.includes("_measure_section_root_query_proxy"));
   assert.ok(
     !Object.hasOwn(symbols.methods, "CadContext"),
@@ -491,6 +711,53 @@ test("measure.section resolves a body query through the observed composed resolv
       `direct root body query must not emit ${unnecessary}`
     );
   }
+  const rootProxy = functionDetail(
+    symbols,
+    "_measure_section_root_query_proxy"
+  );
+  assert.equal(rootProxy.ifCount, 1);
+  assert.deepEqual(rootProxy.calls, ["ValueError"]);
+  assert.match(rootProxy.source, /if occurrence is not None/);
+  const rootScope = functionDetail(symbols, "_reference_query_scope_root");
+  assert.equal(rootScope.ifCount, 0);
+  assert.deepEqual(rootScope.calls, ["_cad_cast", "getattr"]);
+  assert.match(rootScope.source, /getattr\(ctx, 'component'\)/);
+  assert.match(rootScope.source, /getattr\(ctx, 'occurrence'\)/);
+  const bodyCandidates = functionDetail(
+    symbols,
+    "_reference_query_candidates_body"
+  );
+  assert.equal(bodyCandidates.ifCount, 0);
+  assert.deepEqual(bodyCandidates.calls, [
+    "_cad_context_proxy",
+    "_cad_entity_candidate_bodies",
+  ]);
+  const composed = functionDetail(symbols, "_reference_query_query_composed");
+  assert.equal(composed.ifCount, 1);
+  assert.deepEqual(composed.calls, [
+    "ValueError",
+    "_reference_query_variant_0",
+  ]);
+  assert.match(composed.source, /'kind': 'body'/);
+  assert.doesNotMatch(composed.source, /variant_1|radius|adjacency|occurrence/);
+  const bodyVariant = functionDetail(symbols, "_reference_query_variant_0");
+  assert.equal(bodyVariant.ifCount, 1);
+  assert.match(bodyVariant.source, /required=\('name',\)/);
+  assert.match(
+    bodyVariant.source,
+    /normalized\['name'\] = _entity_name_filter/
+  );
+  assert.match(bodyVariant.source, /_entity_name_reasons/);
+  assert.match(bodyVariant.source, /_reference_query_assert_identity\(ctx\)/);
+  assert.doesNotMatch(
+    bodyVariant.source,
+    /'radius'|'adjacency'|'axis'|'occurrence'|'component'/
+  );
+  const bodyQueryCalls = symbols.moduleCalls.filter((call) =>
+    call.startsWith("_reference_query_resolve_composed(")
+  );
+  assert.equal(bodyQueryCalls.length, 1);
+  assert.match(bodyQueryCalls[0]!, /'body'\)$/);
   assert.ok(!symbols.classes.includes("_CadComponentSelectionContext"));
   assert.doesNotMatch(code, /TYPE_CHECKING/);
   await checkAdmission(`${step.prepared.typeCheckPrelude}\n${code}`);
@@ -552,6 +819,16 @@ test("measure.section composes independent body and plane query variants", async
   assert.equal(step.kind, "execute");
   const code = step.prepared.request.code;
   const symbols = pythonAstSymbols(code);
+  assert.deepEqual(
+    symbols.topLevelFunctions,
+    [
+      ...directRootQueryFunctions,
+      "_reference_query_candidates_member",
+      "_reference_query_variant_1",
+    ].sort()
+  );
+  assert.deepEqual(symbols.topLevelClasses, ["_CadDocumentContext"]);
+  assert.deepEqual(symbols.imports, rootQueryImports);
   assert.ok(symbols.functions.includes("_reference_query_variant_0"));
   assert.ok(symbols.functions.includes("_reference_query_variant_1"));
   assert.ok(symbols.functions.includes("_reference_query_candidates_body"));
@@ -568,6 +845,36 @@ test("measure.section composes independent body and plane query variants", async
   );
   assert.ok(!symbols.functions.includes("_entity_query"));
   assert.ok(!symbols.classes.includes("_CadComponentSelectionContext"));
+  const composed = functionDetail(symbols, "_reference_query_query_composed");
+  assert.equal(composed.ifCount, 2);
+  assert.deepEqual(composed.calls, [
+    "ValueError",
+    "_reference_query_variant_0",
+    "_reference_query_variant_1",
+  ]);
+  assert.match(composed.source, /'kind': 'body'/);
+  assert.match(composed.source, /'kind': 'plane'/);
+  assert.doesNotMatch(composed.source, /radius|adjacency|occurrence/);
+  const bodyVariant = functionDetail(symbols, "_reference_query_variant_0");
+  const planeVariant = functionDetail(symbols, "_reference_query_variant_1");
+  assert.match(bodyVariant.source, /_reference_query_candidates_body/);
+  assert.match(planeVariant.source, /'constructionPlanes'/);
+  for (const variant of [bodyVariant, planeVariant]) {
+    assert.equal(variant.ifCount, 1);
+    assert.match(variant.source, /required=\('name',\)/);
+    assert.match(variant.source, /_entity_name_reasons/);
+    assert.match(variant.source, /_reference_query_assert_identity\(ctx\)/);
+    assert.doesNotMatch(
+      variant.source,
+      /'radius'|'adjacency'|'axis'|'occurrence'|'component'/
+    );
+  }
+  const queryCalls = symbols.moduleCalls.filter((call) =>
+    call.startsWith("_reference_query_resolve_composed(")
+  );
+  assert.equal(queryCalls.length, 2);
+  assert.ok(queryCalls.some((call) => /'body'\)$/.test(call)));
+  assert.ok(queryCalls.some((call) => /'plane'\)$/.test(call)));
   await checkAdmission(`${step.prepared.typeCheckPrelude}\n${code}`);
 
   const outcome = runPython(code);
@@ -617,8 +924,17 @@ test("measure.section resolves a body query through nested component selection",
   assert.ok(symbols.functions.includes("_cad_entity_query_context"));
   assert.ok(symbols.functions.includes("_cad_resolve_basic_reference_full"));
   assert.ok(symbols.classes.includes("CadContext"));
+  assert.ok(!symbols.functions.includes("_measure_section_root_query_proxy"));
   assert.ok(symbols.methods["CadContext"]?.includes("_scope"));
   assert.ok(symbols.methods["CadContext"]?.includes("resolve"));
+  const queryContext = symbols.classMethods["_CadQueryContext"];
+  assert.deepEqual(Object.keys(queryContext!).sort(), ["__init__", "resolve"]);
+  assert.match(queryContext!["resolve"]!, /'query' in ref/);
+  assert.match(queryContext!["resolve"]!, /self\._resolve_query/);
+  const cadContext = symbols.classMethods["CadContext"];
+  assert.match(cadContext!["resolve"]!, /self\._cad_resolve_basic_reference/);
+  assert.ok(symbols.topLevelFunctions.includes("_component_global_candidates"));
+  assert.ok(symbols.topLevelFunctions.includes("_reference_query_scope"));
   assert.match(
     step.prepared.typeCheckPrelude!,
     /class _CadComponentSelectionContext/
