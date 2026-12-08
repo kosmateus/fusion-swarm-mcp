@@ -412,6 +412,87 @@ def _cad_basic_reference_name_candidates_points(
             if _cad_cast('str | None', getattr(entity, 'name', None)) == name]
 
 
+def _cad_basic_reference_name_candidates_bodies_root(
+        name: str, component: 'adsk.fusion.Component'
+        ) -> 'list[CadEntity]':
+    bodies = component.bRepBodies
+    return [body for index in range(bodies.count)
+            if _cad_cast(
+                'str | None',
+                getattr((body := bodies.item(index)), 'name', None)) == name]
+
+
+def _cad_basic_reference_name_candidates_collection_root(
+        name: str, component: 'adsk.fusion.Component',
+        collection_name: str) -> 'list[CadEntity]':
+    collection = _cad_cast(
+        '_CadItemCollection[adsk.core.Base]',
+        getattr(component, collection_name))
+    return [entity for index in range(collection.count)
+            if _cad_cast(
+                'str | None',
+                getattr((entity := collection.item(index)), 'name', None)) == name]
+
+
+def _cad_basic_reference_name_candidates_body_subentities_root(
+        name: str, component: 'adsk.fusion.Component',
+        collection_name: str) -> 'list[CadEntity]':
+    bodies = component.bRepBodies
+    return [
+        entity
+        for body_index in range(bodies.count)
+        for body in (bodies.item(body_index),)
+        for collection in (
+            _cad_cast(
+                '_CadItemCollection[adsk.core.Base]',
+                getattr(body, collection_name)),
+        )
+        for index in range(collection.count)
+        if _cad_cast(
+            'str | None',
+            getattr((entity := collection.item(index)), 'name', None))]
+
+
+def _cad_basic_reference_name_candidates_profiles_root(
+        name: str, component: 'adsk.fusion.Component'
+        ) -> 'list[CadEntity]':
+    sketches = component.sketches
+    return [
+        profile
+        for sketch_index in range(sketches.count)
+        for sketch in (sketches.item(sketch_index),)
+        for profiles in (sketch.profiles,)
+        for profile_index in range(profiles.count)
+        if _cad_cast(
+            'str | None',
+            getattr((profile := profiles.item(profile_index)), 'name', None)) == name]
+
+
+def _cad_basic_reference_name_candidates_points_root(
+        name: str, component: 'adsk.fusion.Component'
+        ) -> 'list[CadEntity]':
+    construction_points = component.constructionPoints
+    sketches = component.sketches
+    return [
+        _cad_cast('CadEntity', point)
+        for point_index in range(construction_points.count)
+        if _cad_cast(
+            'str | None',
+            getattr(
+                (point := construction_points.item(point_index)),
+                'name',
+                None)) == name
+    ] + [
+        _cad_cast('CadEntity', point)
+        for sketch_index in range(sketches.count)
+        for sketch in (sketches.item(sketch_index),)
+        for sketch_points in (sketch.sketchPoints,)
+        for point_index in range(sketch_points.count)
+        if _cad_cast(
+            'str | None',
+            getattr((point := sketch_points.item(point_index)), 'name', None)) == name]
+
+
 def _cad_basic_reference_name_snapshot(ctx: 'CadContextRootInterface', name: str) -> 'str | None':
     alias_snapshot = _cad_alias_snapshot(ctx.root, name)
     observed_aliases = _cad_cast(
@@ -715,6 +796,126 @@ def _cad_basic_reference_ref_full(
             if selected == entity:
                 result['index'] = index
                 break
+    return result
+
+
+def _cad_basic_reference_ref_face(
+        ctx: 'CadContext', entity: 'adsk.core.Base'
+        ) -> 'JsonRecord':
+    if entity == ctx.root:
+        return _cad_basic_reference_ref_root(ctx, entity)
+    if _cad_type(entity) != 'BRepFace':
+        raise ValueError('Expected a face reference')
+
+    def component_reference(component: 'adsk.fusion.Component') -> 'JsonRecord':
+        if component == ctx.root:
+            return _cad_basic_reference_ref_root(ctx, component)
+        result: JsonRecord = {
+            'token': _cad_cast('str | None', getattr(component, 'entityToken', None)),
+            'kind': 'component',
+            'name': _cad_cast('str | None', getattr(component, 'name', None))}
+        occurrence = _cad_cast(
+            'adsk.fusion.Occurrence | None',
+            getattr(component, 'assemblyContext', None))
+        if occurrence is not None:
+            result['occurrence'] = occurrence_reference(occurrence)
+        return result
+
+    def occurrence_reference(
+            occurrence: 'adsk.fusion.Occurrence') -> 'JsonRecord':
+        result: JsonRecord = {
+            'token': _cad_cast('str | None', getattr(occurrence, 'entityToken', None)),
+            'kind': 'occurrence',
+            'name': _cad_cast('str | None', getattr(occurrence, 'name', None))}
+        native = _cad_cast(
+            'adsk.core.Base',
+            getattr(occurrence, 'nativeObject', None) or occurrence)
+        owner = _cad_cast(
+            'adsk.fusion.Component | None',
+            getattr(native, 'component', None))
+        if owner is not None:
+            result['component'] = component_reference(owner)
+        result['path'] = occurrence.fullPathName
+        return result
+
+    result: JsonRecord = {
+        'token': _cad_cast('str | None', getattr(entity, 'entityToken', None)),
+        'kind': 'face',
+        'name': _cad_cast('str | None', getattr(entity, 'name', None))}
+    native = _cad_cast(
+        'adsk.core.Base',
+        getattr(entity, 'nativeObject', None) or entity)
+    body = _cad_cast(
+        'adsk.fusion.BRepBody | None', getattr(native, 'body', None))
+    owner = _cad_cast(
+        'adsk.fusion.Component | None', getattr(body, 'parentComponent', None))
+    if owner is not None:
+        result['component'] = component_reference(owner)
+    occurrence = _cad_cast(
+        'adsk.fusion.Occurrence | None',
+        getattr(entity, 'assemblyContext', None))
+    if occurrence is not None:
+        result['occurrence'] = occurrence_reference(occurrence)
+    return result
+
+
+def _cad_basic_reference_ref_plane(
+        ctx: 'CadContext', entity: 'adsk.core.Base'
+        ) -> 'JsonRecord':
+    if entity == ctx.root:
+        return _cad_basic_reference_ref_root(ctx, entity)
+    if _cad_type(entity) != 'ConstructionPlane':
+        raise ValueError('Expected a construction plane reference')
+
+    def component_reference(component: 'adsk.fusion.Component') -> 'JsonRecord':
+        if component == ctx.root:
+            return _cad_basic_reference_ref_root(ctx, component)
+        result: JsonRecord = {
+            'token': _cad_cast('str | None', getattr(component, 'entityToken', None)),
+            'kind': 'component',
+            'name': _cad_cast('str | None', getattr(component, 'name', None))}
+        occurrence = _cad_cast(
+            'adsk.fusion.Occurrence | None',
+            getattr(component, 'assemblyContext', None))
+        if occurrence is not None:
+            result['occurrence'] = occurrence_reference(occurrence)
+        return result
+
+    def occurrence_reference(
+            occurrence: 'adsk.fusion.Occurrence') -> 'JsonRecord':
+        result: JsonRecord = {
+            'token': _cad_cast('str | None', getattr(occurrence, 'entityToken', None)),
+            'kind': 'occurrence',
+            'name': _cad_cast('str | None', getattr(occurrence, 'name', None))}
+        native = _cad_cast(
+            'adsk.core.Base',
+            getattr(occurrence, 'nativeObject', None) or occurrence)
+        owner = _cad_cast(
+            'adsk.fusion.Component | None',
+            getattr(native, 'component', None))
+        if owner is not None:
+            result['component'] = component_reference(owner)
+        result['path'] = occurrence.fullPathName
+        return result
+
+    result: JsonRecord = {
+        'token': _cad_cast('str | None', getattr(entity, 'entityToken', None)),
+        'kind': 'plane',
+        'name': _cad_cast('str | None', getattr(entity, 'name', None))}
+    native = _cad_cast(
+        'adsk.core.Base',
+        getattr(entity, 'nativeObject', None) or entity)
+    owner = _cad_cast(
+        'adsk.fusion.Component | None',
+        getattr(native, 'component', None) or
+        getattr(native, 'parentComponent', None))
+    if owner is not None:
+        result['component'] = component_reference(owner)
+    occurrence = _cad_cast(
+        'adsk.fusion.Occurrence | None',
+        getattr(entity, 'assemblyContext', None))
+    if occurrence is not None:
+        result['occurrence'] = occurrence_reference(occurrence)
     return result
 
 

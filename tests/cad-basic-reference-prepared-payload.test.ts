@@ -4,7 +4,10 @@ import { resolve } from "node:path";
 import test from "node:test";
 import type { JsonValue } from "../src/contracts";
 import { createCadRuntime } from "../src/cad";
-import { cadObservedBasicReferenceSourcePlan } from "../src/cad/basic-reference-plan";
+import {
+  cadObservedBasicReferenceSourcePlan,
+  type CadBasicReferenceSourcePlanOptions,
+} from "../src/cad/basic-reference-plan";
 import {
   cadEntityContextMethodProjection,
   cadEntityContextDefinitions,
@@ -18,35 +21,50 @@ import { preparePinnedPython } from "../src/runtime/python";
 
 const operation = "test.cad-basic-reference-prepared";
 const document = { creationId: "basic-reference-projection", name: "Context" };
+const pythonTypingRoot =
+  process.env["FMCAD_TEST_TYPING_ROOT"] ?? resolve("runtime/python/typing");
 
 const planFor = (
   reference: JsonValue,
   snapshot: CadAliasSnapshot,
   expectedKind?: string,
-  includeReferenceSerializer = false
+  includeReferenceSerializer = false,
+  options: CadBasicReferenceSourcePlanOptions = {}
 ) =>
   cadObservedBasicReferenceSourcePlan(
     reference,
     snapshot,
     cadEntityContextMethodProjection,
     expectedKind,
-    includeReferenceSerializer
+    includeReferenceSerializer,
+    options
   );
 
 const methodFor = (
   snapshot: CadAliasSnapshot,
   expectedKind: string | undefined,
-  includeReferenceSerializer = false
+  includeReferenceSerializer = false,
+  options: CadBasicReferenceSourcePlanOptions = {}
 ): CadMethodModule => ({
   operation,
   roots: (input) => [
-    ...planFor(input.data, snapshot, expectedKind, includeReferenceSerializer)
-      .roots,
+    ...planFor(
+      input.data,
+      snapshot,
+      expectedKind,
+      includeReferenceSerializer,
+      options
+    ).roots,
     "json",
   ],
   conditions: (input) =>
-    planFor(input.data, snapshot, expectedKind, includeReferenceSerializer)
-      .conditions,
+    planFor(
+      input.data,
+      snapshot,
+      expectedKind,
+      includeReferenceSerializer,
+      options
+    ).conditions,
   definitions: cadEntityContextDefinitions,
   sources: cadEntityContextSources,
   selectSourcePlan: (input) => {
@@ -54,19 +72,26 @@ const methodFor = (
       input.data,
       snapshot,
       expectedKind,
-      includeReferenceSerializer
+      includeReferenceSerializer,
+      options
     );
     return { definitions: plan.definitions, sources: plan.sources };
   },
   typeCheckSources: (input) =>
-    planFor(input.data, snapshot, expectedKind, includeReferenceSerializer)
-      .typeCheckSources,
+    planFor(
+      input.data,
+      snapshot,
+      expectedKind,
+      includeReferenceSerializer,
+      options
+    ).typeCheckSources,
   buildWrapper: (input: CadMethodBuildInput) => {
     const plan = planFor(
       input.data,
       snapshot,
       expectedKind,
-      includeReferenceSerializer
+      includeReferenceSerializer,
+      options
     );
     const dataType = Array.isArray(input.data)
       ? "list[JsonValue]"
@@ -93,7 +118,10 @@ const methodFor = (
       `ctx = CadContext(doc, design, ${constructorArguments.join(", ")})`,
       "ctx.assert_identity()",
       resolveSource,
-      ...(includeReferenceSerializer ? ["ctx.ref(ctx.root)"] : []),
+      ...(includeReferenceSerializer ||
+      options.referenceSerializerKind !== undefined
+        ? ["ctx.ref(ctx.root)"]
+        : []),
       "",
     ].join("\n");
   },
@@ -103,11 +131,14 @@ const prepareFor = (
   reference: JsonValue,
   snapshot: CadAliasSnapshot,
   expectedKind: string | undefined,
-  includeReferenceSerializer = false
+  includeReferenceSerializer = false,
+  options: CadBasicReferenceSourcePlanOptions = {}
 ) =>
   createCadRuntime({
     sourceRoot: process.cwd(),
-    methods: [methodFor(snapshot, expectedKind, includeReferenceSerializer)],
+    methods: [
+      methodFor(snapshot, expectedKind, includeReferenceSerializer, options),
+    ],
     detachTypeCheckSources: true,
   }).prepare({
     operation,
@@ -123,8 +154,9 @@ const prepare = (
 
 const prepareUnqualified = (
   reference: JsonValue,
-  snapshot: CadAliasSnapshot = {}
-) => prepareFor(reference, snapshot, undefined);
+  snapshot: CadAliasSnapshot = {},
+  options: CadBasicReferenceSourcePlanOptions = {}
+) => prepareFor(reference, snapshot, undefined, false, options);
 
 test("typed root final-kind payload excludes unrelated scope parsing", () => {
   const reference = { kind: "plane", name: "root" };
@@ -219,6 +251,57 @@ const functionBranches = (
   return JSON.parse(result.stdout) as string[];
 };
 
+const functionSource = (code: string, functionName: string): string => {
+  const script = [
+    "import ast, sys",
+    "source = sys.stdin.read()",
+    "tree = ast.parse(source)",
+    "fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == sys.argv[1])",
+    "print(ast.get_source_segment(source, fn))",
+  ].join("\n");
+  const result = spawnSync(
+    "python3",
+    ["-I", "-S", "-B", "-c", script, functionName],
+    {
+      encoding: "utf8",
+      input: code,
+    }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trimEnd();
+};
+
+const embeddedCallerSource = (nativeCode: string): string => {
+  const script = [
+    "import ast, json, sys",
+    "tree = ast.parse(sys.stdin.read())",
+    "compile_call = next(node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'compile')",
+    "print(json.dumps(ast.literal_eval(compile_call.args[0])))",
+  ].join("\n");
+  const result = spawnSync("python3", ["-I", "-S", "-B", "-c", script], {
+    encoding: "utf8",
+    input: nativeCode,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout) as string;
+};
+
+const runSerializerOracle = (
+  source: string,
+  kind: "face" | "plane"
+): unknown => {
+  const result = spawnSync(
+    "python3",
+    [resolve("tests/fixtures/basic-reference-options-serializer-run.py")],
+    {
+      encoding: "utf8",
+      input: JSON.stringify({ source, kind }),
+    }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+};
+
 test(
   "prepared root-reference payload contains only the selected basic handler closure",
   { timeout: 30_000 },
@@ -283,7 +366,7 @@ test(
     );
     assert.doesNotMatch(native.code, /\b_cad_basic_reference_data\b/);
     const admission = createPythonAdmission({
-      typingRoot: resolve("runtime/python/typing"),
+      typingRoot: pythonTypingRoot,
     });
     const checked = await admission.check(
       admission.prepare(native.admissionCode)
@@ -342,7 +425,7 @@ test(
       prepared.typeCheckPrelude
     );
     const admission = createPythonAdmission({
-      typingRoot: resolve("runtime/python/typing"),
+      typingRoot: pythonTypingRoot,
     });
     const checked = await admission.check(
       admission.prepare(native.admissionCode)
@@ -391,7 +474,7 @@ test(
       prepared.typeCheckPrelude
     );
     const admission = createPythonAdmission({
-      typingRoot: resolve("runtime/python/typing"),
+      typingRoot: pythonTypingRoot,
     });
     const checked = await admission.check(
       admission.prepare(native.admissionCode)
@@ -459,7 +542,7 @@ test(
       prepared.typeCheckPrelude
     );
     const admission = createPythonAdmission({
-      typingRoot: resolve("runtime/python/typing"),
+      typingRoot: pythonTypingRoot,
     });
     await admission.check(admission.prepare(native.admissionCode));
   }
@@ -548,7 +631,7 @@ test(
       },
     ] as const;
     const admission = createPythonAdmission({
-      typingRoot: resolve("runtime/python/typing"),
+      typingRoot: pythonTypingRoot,
     });
 
     for (const fixture of cases) {
@@ -585,6 +668,274 @@ test(
         prepared.typeCheckPrelude
       );
       await admission.check(admission.prepare(native.admissionCode));
+    }
+  }
+);
+
+test(
+  "prepared root-candidate Caller and Native omit scoped collection plumbing",
+  { timeout: 120_000 },
+  async () => {
+    const prepared = prepareUnqualified(
+      { kind: "sketch", name: "Section" },
+      { Section: null },
+      { useRootCandidateSources: true }
+    );
+    const code = prepared.request.code;
+    const expectedSource =
+      "_cad_basic_reference_name_candidates_collection_root";
+
+    assert.match(code, new RegExp(`def ${expectedSource}\\(`));
+    assert.doesNotMatch(
+      code,
+      /def _cad_basic_reference_name_candidates_collection\(/
+    );
+    assert.doesNotMatch(
+      code,
+      /def _cad_basic_reference_scope\(|def _cad_basic_reference_input\(/
+    );
+    assert.match(
+      functionSource(code, "_cad_basic_reference_resolver"),
+      /component, occurrence = ctx\.component, ctx\.occurrence/
+    );
+    assert.match(code, /ctx\.assert_identity\(\)/);
+
+    const scopedPrepared = prepareFor(
+      { kind: "sketch", name: "Section", component: "Part" },
+      { Section: null, Part: null },
+      undefined,
+      false,
+      { useRootCandidateSources: true }
+    );
+    const scoped = scopedPrepared.request.code;
+    assert.match(
+      scoped,
+      /def _cad_basic_reference_name_candidates_collection\(/
+    );
+    assert.doesNotMatch(
+      scoped,
+      /def _cad_basic_reference_name_candidates_collection_root\(/
+    );
+    assert.match(scoped, /def _cad_basic_reference_scope\(/);
+    assert.match(scoped, /def _cad_basic_reference_input\(/);
+
+    const native = preparePinnedPython(
+      code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding,
+      [],
+      prepared.typeCheckPrelude
+    );
+    const nativeCaller = embeddedCallerSource(native.code);
+    for (const payload of [code, nativeCaller]) {
+      const payloadSymbols = new Set(symbols(payload));
+      assert.ok(payloadSymbols.has(expectedSource));
+      assert.equal(
+        payloadSymbols.has("_cad_basic_reference_name_candidates_collection"),
+        false
+      );
+      assert.equal(payloadSymbols.has("_cad_basic_reference_scope"), false);
+      assert.equal(payloadSymbols.has("_cad_basic_reference_input"), false);
+      assert.equal(payloadSymbols.has("_cad_items"), false);
+      assert.equal(payloadSymbols.has("_cad_entity_proxy"), false);
+      assert.equal(payloadSymbols.has("_cad_entity_candidate_bodies"), false);
+      assert.match(payload, /ctx\.assert_identity\(\)/);
+    }
+
+    const admission = createPythonAdmission({
+      typingRoot: pythonTypingRoot,
+    });
+    const checked = await admission.check(
+      admission.prepare(native.admissionCode)
+    );
+    assert.equal(checked.report.status, "passed");
+    assert.deepEqual(checked.report.diagnostics, []);
+
+    const scopedNative = preparePinnedPython(
+      scoped,
+      scopedPrepared.request.document,
+      scopedPrepared.request.resultMode,
+      scopedPrepared.request.activateDocument,
+      scopedPrepared.request.documentBinding,
+      [],
+      scopedPrepared.typeCheckPrelude
+    );
+    const scopedNativeCaller = embeddedCallerSource(scopedNative.code);
+    for (const payload of [scoped, scopedNativeCaller]) {
+      const payloadSymbols = new Set(symbols(payload));
+      assert.equal(
+        payloadSymbols.has("_cad_basic_reference_name_candidates_collection"),
+        true
+      );
+      assert.equal(
+        payloadSymbols.has(
+          "_cad_basic_reference_name_candidates_collection_root"
+        ),
+        false
+      );
+      assert.equal(payloadSymbols.has("_cad_basic_reference_scope"), true);
+      assert.equal(payloadSymbols.has("_cad_basic_reference_input"), true);
+      assert.match(payload, /ctx\.assert_identity\(\)/);
+    }
+    const scopedChecked = await admission.check(
+      admission.prepare(scopedNative.admissionCode)
+    );
+    assert.equal(scopedChecked.report.status, "passed");
+    assert.deepEqual(scopedChecked.report.diagnostics, []);
+  }
+);
+
+test(
+  "prepared typed serializers select only face or plane code in Caller and Native",
+  { timeout: 120_000 },
+  async () => {
+    const cases = [
+      {
+        kind: "face",
+        expectedKind: "face",
+        reference: { kind: "face", token: "face-token" },
+        required: [
+          "_cad_basic_reference_ref_face",
+          "_cad_type(entity) != 'BRepFace'",
+          "getattr(body, 'parentComponent', None)",
+          "result['path'] = occurrence.fullPathName",
+        ],
+        excluded: [
+          "_cad_basic_reference_ref_full",
+          "_cad_basic_reference_ref_plane",
+          "_profile_selections",
+          "_cad_owner",
+          "_cad_kind",
+          "_CAD_KINDS",
+        ],
+      },
+      {
+        kind: "plane",
+        expectedKind: "face",
+        reference: { kind: "face", token: "face-token" },
+        required: [
+          "_cad_basic_reference_ref_plane",
+          "_cad_type(entity) != 'ConstructionPlane'",
+          "getattr(native, 'component', None)",
+          "result['path'] = occurrence.fullPathName",
+        ],
+        excluded: [
+          "_cad_basic_reference_ref_full",
+          "_cad_basic_reference_ref_face",
+          "_profile_selections",
+          "_cad_owner",
+          "_cad_kind",
+          "_CAD_KINDS",
+        ],
+      },
+    ] as const;
+    const admission = createPythonAdmission({
+      typingRoot: pythonTypingRoot,
+    });
+
+    for (const fixture of cases) {
+      const prepared = prepareFor(
+        fixture.reference,
+        {},
+        fixture.expectedKind,
+        false,
+        { referenceSerializerKind: fixture.kind }
+      );
+      const code = prepared.request.code;
+      const serializer = `_cad_basic_reference_ref_${fixture.kind}`;
+      const serializerCode = functionSource(code, serializer);
+
+      assert.ok(symbols(code).includes(serializer));
+      assert.equal(
+        symbols(code).includes("_cad_basic_reference_ref_full"),
+        false
+      );
+      assert.deepEqual(classMethods(code), [
+        "__init__",
+        "assert_identity",
+        "resolve",
+        "_cad_resolve_basic_reference",
+        "ref",
+      ]);
+      for (const required of fixture.required)
+        assert.ok(serializerCode.includes(required), required);
+      for (const excluded of fixture.excluded)
+        assert.equal(serializerCode.includes(excluded), false, excluded);
+      assert.match(code, /ctx\.assert_identity\(\)/);
+
+      const native = preparePinnedPython(
+        code,
+        prepared.request.document,
+        prepared.request.resultMode,
+        prepared.request.activateDocument,
+        prepared.request.documentBinding,
+        [],
+        prepared.typeCheckPrelude
+      );
+      const nativeCaller = embeddedCallerSource(native.code);
+      const nativeSerializer = functionSource(nativeCaller, serializer);
+      assert.equal(
+        symbols(nativeCaller).includes("_cad_basic_reference_ref_full"),
+        false
+      );
+      for (const required of fixture.required)
+        assert.ok(nativeSerializer.includes(required), required);
+
+      const checked = await admission.check(
+        admission.prepare(native.admissionCode)
+      );
+      assert.equal(checked.report.status, "passed");
+      assert.deepEqual(checked.report.diagnostics, []);
+      assert.deepEqual(runSerializerOracle(code, fixture.kind), {
+        root: { kind: "component", name: "root" },
+        native: {
+          token: `${fixture.kind}-token`,
+          kind: fixture.kind,
+          name: `${fixture.kind} target`,
+          component: {
+            token: "part-proxy-token",
+            kind: "component",
+            name: "Part proxy",
+            occurrence: {
+              token: "owner-occurrence-token",
+              kind: "occurrence",
+              name: "Owner occurrence",
+              component: {
+                token: "part-token",
+                kind: "component",
+                name: "Part",
+              },
+              path: "Assembly:1+Part:1",
+            },
+          },
+          occurrence: {
+            token: "entity-occurrence-token",
+            kind: "occurrence",
+            name: "Entity occurrence",
+            component: {
+              token: "part-token",
+              kind: "component",
+              name: "Part",
+            },
+            path: "Assembly:1+Part:2",
+          },
+        },
+        rootOwner: {
+          token: "root-owned-token",
+          kind: fixture.kind,
+          name: "Root-owned target",
+          component: { kind: "component", name: "root" },
+        },
+        invalid: {
+          name: "ValueError",
+          message:
+            fixture.kind === "face"
+              ? "Expected a face reference"
+              : "Expected a construction plane reference",
+        },
+      });
     }
   }
 );
@@ -669,7 +1020,7 @@ test(
       "_cad_basic_reference_name_candidates_points",
     ];
     const admission = createPythonAdmission({
-      typingRoot: resolve("runtime/python/typing"),
+      typingRoot: pythonTypingRoot,
     });
 
     for (const fixture of cases) {
@@ -752,7 +1103,7 @@ test(
       "_cad_basic_reference_name_candidates_body_subentities",
     ];
     const admission = createPythonAdmission({
-      typingRoot: resolve("runtime/python/typing"),
+      typingRoot: pythonTypingRoot,
     });
 
     for (const fixture of cases) {
