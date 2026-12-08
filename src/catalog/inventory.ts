@@ -9648,6 +9648,51 @@ export const capabilityInventory: readonly CapabilityEntry[] = [
   },
   {
     item: {
+      id: "measure.curvature-samples",
+      kind: "operation",
+      method: "measure curvature samples",
+      summary:
+        "Sample native curve curvature at explicit normalized evaluator parameters.",
+      implementation: "catalog-declared",
+      service: "python:measure.curvature-samples",
+      prerequisites: {
+        backend: ["mcp", "addin"],
+        sdk: "required",
+        cloud: "unknown",
+        requiredInputs: ["source", "samples"],
+        build: { contractVersion: 1, nativeCompatibility: "unknown" },
+        identity: {
+          documentRequired: true,
+          targetInspected: false,
+          pinning: "operation-specific",
+        },
+      },
+      mutation: {
+        readOnlyRequested: true,
+        readOnlyEnforced: false,
+        possible: "unknown",
+        restoration: "unknown",
+      },
+      evidence: {
+        status: "unknown",
+        precision: "unknown",
+        coverage: "unknown",
+        sdkProbe: "not-run",
+      },
+      limitations: [
+        "Fractions are normalized evaluator parameters, not arc-length fractions; the result covers samples only and does not prove a continuous minimum.",
+        "Accepts exact-token finite BRepEdge/sketch-curve references or nonrational, nonperiodic NURBS descriptors only.",
+      ],
+    },
+    searchText:
+      'measure.curvature-samples measure curvature samples cad measure curvature samples Sample native curve curvature at explicit normalized evaluator parameters. source samples units; mm (default), cm, m, in. source {"ref":{"kind":"edge","token":"edge-token"}} samples {"fractions":[0,0.5,1]} Fractions are normalized evaluator parameters, not arc-length fractions; output is sampled-only and does not prove a continuous minimum. Accepts exact-token finite BRepEdge/sketch-curve references or nonrational, nonperiodic NURBS descriptors only.',
+    example: {
+      source: { ref: { kind: "edge", token: "edge-token" } },
+      samples: { fractions: [0, 0.5, 1] },
+    },
+  },
+  {
+    item: {
       id: "measure.area",
       kind: "operation",
       method: "measure area",
