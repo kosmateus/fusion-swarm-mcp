@@ -1102,7 +1102,7 @@ test("reference cardinality selects the exact count helper and filters stay sepa
   ]);
 });
 
-test("component references reuse the component selector's concrete candidate and filter plan", () => {
+test("component references reuse the component selector's concrete candidate and filter plan", async () => {
   const query = {
     kind: "component",
     instances: true,
@@ -1130,6 +1130,10 @@ test("component references reuse the component selector's concrete candidate and
   );
 
   const prepared = preparePlan(plan);
+  assert.match(
+    prepared.request.code,
+    /def _reference_query_candidates_for_plan\(ctx: "_CadComponentSelectionContext", data: "JsonObject"\)/
+  );
   assertPayload(
     prepared.request.code,
     [
@@ -1145,6 +1149,7 @@ test("component references reuse the component selector's concrete candidate and
       "def _reference_query_filter_adjacency_reasons",
     ]
   );
+  await admission.check(admission.prepare(prepared.request.code));
 });
 
 test("observed alias queries add only discovered filter plans and missing snapshots fail closed", async () => {
