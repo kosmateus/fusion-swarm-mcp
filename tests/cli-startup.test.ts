@@ -13,7 +13,11 @@ import {
   createSnapshotStore,
 } from "../src/broker/adapters/fs-store";
 import * as records from "../src/broker/adapters/records";
-import { decodeExecuteRequest, hostOperationRequestId } from "../src/contracts";
+import {
+  decodeExecuteRequest,
+  hostOperationRequestId,
+  type ExecuteRequest,
+} from "../src/contracts";
 import { claimBrokerLifetime } from "../src/lifecycle";
 import { listenBrokerIpc, resolveBrokerIpcEndpoint } from "../src/ipc";
 
@@ -27,6 +31,7 @@ test("public fs-cli help is available without a broker, SDK execution or queue c
   assert.match(result.stdout, /Usage: fs-cli/);
   assert.match(result.stdout, /serve \[--start-paused\]/);
   assert.match(result.stdout, /execute REQUEST.json/);
+  assert.match(result.stdout, /cad-file REQUEST.json/);
   assert.match(result.stdout, /discover-open-documents REQUEST_ID/);
   assert.equal(result.stderr, "");
 });
@@ -97,6 +102,41 @@ test("public CLI rejects invalid execution input before autostart or creating a 
   assert.equal(fs.existsSync(directory), false);
 });
 
+test("public CLI rejects unregistered CAD file operations before broker startup", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-cli-cad-file-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sourceFile = path.join(root, "unsupported.py");
+  const request = path.join(root, "request.json");
+  const directory = path.join(root, "queue");
+  fs.writeFileSync(
+    sourceFile,
+    'def run(context):\n    FMCAD.call("history.check", {})\n'
+  );
+  fs.writeFileSync(
+    request,
+    JSON.stringify({
+      requestId: "unsupported-cad-file",
+      sourceFile,
+      document: { name: "target", creationId: "creation-1" },
+    })
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      path.resolve(__dirname, "../../dist/cli/index.js"),
+      "cad-file",
+      request,
+      "--directory",
+      directory,
+    ],
+    { encoding: "utf8", timeout: 5000 }
+  );
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /Unknown CAD file operation: history\.check/);
+  assert.equal(fs.existsSync(directory), false);
+});
+
 test("public fs-cli MCP initialize and tools/list run to EOF without broker startup", (t) => {
   const project = path.resolve(__dirname, "../..");
   const dependencies = fs.realpathSync(path.join(project, "node_modules"));
@@ -162,11 +202,15 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
   let dispatches = 0;
   let discoveries = 0;
   let cadSubmissions = 0;
+  const submittedRequests: ExecuteRequest[] = [];
   const broker = await createBroker({
     snapshotStore: createSnapshotStore(directory),
     evidenceStore: createBrokerEvidenceStore(directory),
     executor: {
-      prepare: async ({ request }) => Buffer.from(request.code),
+      prepare: async ({ request }) => {
+        submittedRequests.push(request);
+        return Buffer.from(request.code);
+      },
       execute: async () => {
         dispatches++;
         return {
@@ -452,4 +496,36 @@ test("separate fs-cli processes use the shared typed IPC and durable broker with
     false,
     "An available daemon is not restarted"
   );
+
+  const recipe = path.join(directory, "recipe.py");
+  const cadFileRequest = path.join(directory, "cad-file-request.json");
+  fs.writeFileSync(
+    recipe,
+    "def run(context: object) -> None:\n    FMCAD.emit('cli-file')\n"
+  );
+  fs.writeFileSync(
+    cadFileRequest,
+    JSON.stringify({
+      requestId: "cli-file",
+      sourceFile: recipe,
+      document: { name: "Open design", creationId: "creation-1" },
+    })
+  );
+  const cadFileResult = await run("cad-file", cadFileRequest);
+  assert.ok(
+    ["queued", "running", "succeeded"].includes(String(cadFileResult["state"]))
+  );
+  assert.equal(cadFileResult["requestId"], "cli-file");
+  const submittedFile = submittedRequests.at(-1);
+  assert.ok(submittedFile);
+  assert.equal(submittedFile.requestId, "cli-file");
+  assert.deepEqual(submittedFile.document, {
+    name: "Open design",
+    creationId: "creation-1",
+  });
+  assert.equal(submittedFile.documentBinding, "__swarm_document__");
+  assert.equal(submittedFile.activateDocument, false);
+  assert.match(submittedFile.code, /FMCAD\.emit/);
+  assert.match(submittedFile.code, /cli-file/);
+  assert.doesNotMatch(submittedFile.code, /import fmcad/);
 });

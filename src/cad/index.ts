@@ -8,7 +8,13 @@ export {
   loadCadMethodModules,
   loadPackagedCadMethodModules,
 } from "./compiler";
-export { planPayloadDependencies } from "./source-registry";
+export {
+  analyzeCadFileSource,
+  compileCadFileCallWrappers,
+  planPayloadDependencies,
+  resolveRegisteredCadSourceClosure,
+} from "./source-registry";
+export { cadFileHelperRegistry } from "./file-helper-registry";
 export { advanceObservedCad } from "./observed-advance";
 export { createCadObservedBuildFence } from "./observed-build";
 export type { CadObservedBuildFence } from "./observed-build";
@@ -30,6 +36,10 @@ export type {
   CadObservedAliasReference,
 } from "./observed-alias-prefix";
 export type {
+  CadFileHelper,
+  CadFileHelperRegistry,
+  CadScriptExecution,
+  CadScriptInput,
   CadExecution,
   CadMethodBuildInput,
   CadMethodModule,
@@ -40,6 +50,7 @@ export type {
   CadSourceDependency,
   CadSourceReference,
   PreparedCadOperation,
+  PreparedCadScript,
 } from "./types";
 
 const packagedRuntime: CadRuntime = createPackagedCadRuntime();

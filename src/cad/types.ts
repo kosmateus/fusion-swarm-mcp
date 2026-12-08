@@ -81,6 +81,28 @@ export interface CadMethodModule {
   readonly buildWrapper: (input: CadMethodBuildInput) => string;
 }
 
+export interface CadFileHelper {
+  /** Public member name below the registered file facade. */
+  readonly name: string;
+  /** Trusted generated expression used to bind this helper into the facade. */
+  readonly expression?: string;
+  /** Exact static type annotation for this generated facade member. */
+  readonly typeAnnotation?: string;
+  readonly roots?: readonly string[];
+  /** `dispatch` helpers require statically resolved operation calls. */
+  readonly kind: "value" | "property" | "callable" | "dispatch";
+}
+
+export interface CadFileHelperRegistry {
+  readonly facadeName: string;
+  readonly importedModuleName: string;
+  readonly runtimeFacadeName: string;
+  readonly helpers: readonly CadFileHelper[];
+  readonly definitions: readonly CadSourceDefinition[];
+  readonly sources: readonly CadSourceReference[];
+  readonly typingSources?: readonly CadSourceReference[];
+}
+
 /** A method whose request-dependent roots and conditions are already resolved. */
 export type CadSourcePlan = Omit<
   CadMethodModule,
@@ -105,22 +127,51 @@ export interface PreparedCadOperation {
   readonly typeCheckPrelude?: string;
 }
 
+export interface CadScriptInput {
+  readonly source: string;
+  readonly filename: string;
+  readonly document: DocumentPin;
+  readonly requestId: string;
+  readonly timeoutMs?: number;
+}
+
+export interface PreparedCadScript extends PreparedCadOperation {
+  readonly sourceFilename: string;
+  readonly callPlans: readonly {
+    readonly operation: string;
+    readonly data: JsonValue;
+    readonly operationSourceHash: string;
+    readonly callSiteCount: number;
+  }[];
+}
+
+export interface CadScriptExecution extends PreparedCadScript {
+  readonly job: JobView;
+}
+
 export interface CadExecution extends PreparedCadOperation {
   readonly job: JobView;
 }
 
 export interface CadRuntime {
   prepare(input: CadOperationInput): PreparedCadOperation;
+  prepareScript(input: CadScriptInput): PreparedCadScript;
   execute(
     broker: BrokerPort,
     clientId: string,
     input: CadOperationInput
   ): Promise<CadExecution>;
+  executeScript(
+    broker: BrokerPort,
+    clientId: string,
+    input: CadScriptInput
+  ): Promise<CadScriptExecution>;
 }
 
 export interface CadRuntimeOptions {
   readonly sourceRoot: string;
   readonly methods: readonly CadMethodModule[];
+  readonly fileHelperRegistry?: CadFileHelperRegistry;
   /** Host admission only; legacy callers retain self-contained typing guards. */
   readonly detachTypeCheckSources?: boolean;
 }

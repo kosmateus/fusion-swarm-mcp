@@ -13,6 +13,7 @@ export interface SourceInput {
   readonly filename: string;
   readonly source: string;
   readonly role: PythonSourceUnit["role"];
+  readonly sourceStartLine?: number;
   /** User code embedded in compile/exec is checked independently, not concatenated. */
   readonly embedded?: boolean;
 }
@@ -31,7 +32,10 @@ export const preparePythonArtifact = (
       !input.id ||
       !input.filename ||
       ids.has(input.id) ||
-      filenames.has(input.filename)
+      filenames.has(input.filename) ||
+      (input.sourceStartLine !== undefined &&
+        (!Number.isSafeInteger(input.sourceStartLine) ||
+          input.sourceStartLine < 1))
     ) {
       throw new Error("Duplicate or empty Python source unit identity");
     }
@@ -53,7 +57,7 @@ export const preparePythonArtifact = (
         unitId: input.id,
         generatedStartLine: line,
         generatedEndLine: line + count - 1,
-        sourceStartLine: 1,
+        sourceStartLine: input.sourceStartLine ?? 1,
       })
     );
     parts.push(input.source);

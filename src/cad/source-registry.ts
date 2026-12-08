@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
+import type { JsonValue } from "../contracts";
 import type { SourceInput } from "../python/artifact";
 import type {
   CadSourcePlan,
@@ -41,6 +42,205 @@ export const planPayloadDependencies = (
   };
   roots.forEach(visit);
   return symbols;
+};
+
+export interface CadFileSourceAnalysis {
+  readonly header: string;
+  readonly body: string;
+  readonly members: readonly string[];
+  readonly calls: readonly {
+    readonly operation: string;
+    readonly data: JsonValue;
+    readonly line: number;
+    readonly column: number;
+    readonly startByte: number;
+    readonly endByte: number;
+  }[];
+  readonly facadeAliases: readonly string[];
+}
+
+export interface CompiledCadFileCallWrapper {
+  readonly name: string;
+  readonly source: string;
+  readonly imports: readonly string[];
+}
+
+export interface MergedCadFileTypePreludes {
+  readonly runtimePrelude: string;
+  readonly typeCheckPrelude: string;
+  readonly wrapperImports: readonly string[];
+}
+
+const runPayloadExtractor = (
+  sourceRoot: string,
+  request: unknown,
+  task: string
+): unknown => {
+  const canonicalRoot = realpathSync(sourceRoot);
+  const extractor = resolveSourcePath(
+    canonicalRoot,
+    "src/cad/payload_definitions.py"
+  );
+  const encoded = JSON.stringify(request);
+  const result = spawnSync("python3", ["-I", "-S", "-B", extractor], {
+    input: encoded,
+    encoding: "utf8",
+    timeout: 30000,
+    maxBuffer: Math.max(1024 * 1024, Buffer.byteLength(encoded) * 2),
+  });
+  if (result.error || result.status !== 0)
+    throw new Error(
+      `${task} failed closed: ${result.error?.message ?? result.stderr}`
+    );
+  return JSON.parse(result.stdout) as unknown;
+};
+
+export const analyzeCadFileSource = (
+  sourceRoot: string,
+  source: string,
+  registry: {
+    readonly facadeName: string;
+    readonly importedModuleName: string;
+    readonly helpers: readonly {
+      readonly name: string;
+      readonly kind: "value" | "property" | "callable" | "dispatch";
+    }[];
+    readonly reservedNames: readonly string[];
+  }
+): CadFileSourceAnalysis => {
+  const parsed = runPayloadExtractor(
+    sourceRoot,
+    {
+      cadFileAnalysis: {
+        source,
+        facadeName: registry.facadeName,
+        moduleName: registry.importedModuleName,
+        helpers: registry.helpers,
+        reservedNames: registry.reservedNames,
+        reservedPrefix: "_swarm_file_call_",
+      },
+    },
+    "CAD file analysis"
+  );
+  if (
+    parsed === null ||
+    typeof parsed !== "object" ||
+    !("header" in parsed) ||
+    typeof parsed.header !== "string" ||
+    !("body" in parsed) ||
+    typeof parsed.body !== "string" ||
+    !("members" in parsed) ||
+    !Array.isArray(parsed.members) ||
+    parsed.members.some((name) => typeof name !== "string") ||
+    new Set(parsed.members).size !== parsed.members.length ||
+    !("calls" in parsed) ||
+    !Array.isArray(parsed.calls) ||
+    parsed.calls.some(
+      (call) =>
+        call === null ||
+        typeof call !== "object" ||
+        !("operation" in call) ||
+        typeof call.operation !== "string" ||
+        !("data" in call) ||
+        !("line" in call) ||
+        !Number.isInteger(call.line) ||
+        !("column" in call) ||
+        !Number.isInteger(call.column) ||
+        !("startByte" in call) ||
+        !Number.isInteger(call.startByte) ||
+        !("endByte" in call) ||
+        !Number.isInteger(call.endByte) ||
+        call.startByte < 0 ||
+        call.endByte <= call.startByte
+    ) ||
+    !("facadeAliases" in parsed) ||
+    !Array.isArray(parsed.facadeAliases) ||
+    parsed.facadeAliases.some((name) => typeof name !== "string") ||
+    new Set(parsed.facadeAliases).size !== parsed.facadeAliases.length
+  )
+    throw new Error("Invalid CAD file analysis response");
+  return parsed as CadFileSourceAnalysis;
+};
+
+export const compileCadFileCallWrappers = (
+  sourceRoot: string,
+  wrappers: readonly { readonly name: string; readonly source: string }[]
+): readonly CompiledCadFileCallWrapper[] => {
+  const parsed = runPayloadExtractor(
+    sourceRoot,
+    {
+      cadFileCallWrappers: { wrappers },
+    },
+    "CAD file operation wrapper compilation"
+  );
+  if (
+    !Array.isArray(parsed) ||
+    parsed.length !== wrappers.length ||
+    parsed.some(
+      (wrapper) =>
+        wrapper === null ||
+        typeof wrapper !== "object" ||
+        !("name" in wrapper) ||
+        typeof wrapper.name !== "string" ||
+        !("source" in wrapper) ||
+        typeof wrapper.source !== "string" ||
+        !("imports" in wrapper) ||
+        !Array.isArray(wrapper.imports) ||
+        wrapper.imports.some((source: unknown) => typeof source !== "string")
+    )
+  )
+    throw new Error("Invalid CAD file operation wrapper response");
+  return parsed as readonly CompiledCadFileCallWrapper[];
+};
+
+export const mergeCadFileTypeCheckPreludes = (
+  sourceRoot: string,
+  runtimeTypeSources: readonly string[],
+  typeCheckSources: readonly string[],
+  runtimeSources: readonly string[],
+  wrapperImports: readonly string[]
+): MergedCadFileTypePreludes => {
+  const parsed = runPayloadExtractor(
+    sourceRoot,
+    {
+      cadFileTypeCheckPreludes: {
+        runtimeTypeSources,
+        typeCheckSources,
+        runtimeSources,
+        wrapperImports,
+      },
+    },
+    "CAD file type-check prelude merge"
+  );
+  if (
+    parsed === null ||
+    typeof parsed !== "object" ||
+    !("runtimePrelude" in parsed) ||
+    typeof parsed.runtimePrelude !== "string" ||
+    !("typeCheckPrelude" in parsed) ||
+    typeof parsed.typeCheckPrelude !== "string" ||
+    !("wrapperImports" in parsed) ||
+    !Array.isArray(parsed.wrapperImports) ||
+    parsed.wrapperImports.some((source) => typeof source !== "string")
+  )
+    throw new Error("Invalid CAD file type-check prelude response");
+  return parsed as MergedCadFileTypePreludes;
+};
+
+export const validateCadFileSourceBindings = (
+  sourceRoot: string,
+  source: string,
+  generatedSources: readonly string[]
+): void => {
+  const parsed = runPayloadExtractor(
+    sourceRoot,
+    {
+      cadFileBindings: { source, generatedSources },
+    },
+    "CAD file binding validation"
+  );
+  if (parsed !== true)
+    throw new Error("Invalid CAD file binding validation response");
 };
 
 const resolveSourcePath = (sourceRoot: string, filename: string): string => {
@@ -116,23 +316,35 @@ export const resolveCadSourceClosure = (
   sourceRoot: string,
   method: CadSourcePlan
 ): readonly SourceInput[] => {
-  const symbols = planPayloadDependencies(
+  return resolveRegisteredCadSourceClosure(
+    sourceRoot,
     method.definitions,
     method.roots,
-    method.conditions
+    method.conditions,
+    method.sources
   );
+};
+
+export const resolveRegisteredCadSourceClosure = (
+  sourceRoot: string,
+  sourceDefinitions: readonly CadSourceDefinition[],
+  roots: readonly string[],
+  conditions: Readonly<Record<string, boolean>>,
+  references: readonly CadSourceReference[]
+): readonly SourceInput[] => {
+  const symbols = planPayloadDependencies(sourceDefinitions, roots, conditions);
   const byId = new Map<string, CadSourceReference>();
-  for (const reference of method.sources) {
+  for (const reference of references) {
     if (byId.has(reference.id))
       throw new Error(`Duplicate canonical source reference: ${reference.id}`);
     byId.set(reference.id, reference);
   }
-  const definitions = new Map(
-    method.definitions.map((definition) => [definition.symbol, definition])
+  const definitionsBySymbol = new Map(
+    sourceDefinitions.map((definition) => [definition.symbol, definition])
   );
   const sourceIds = new Set<string>();
   const selected = symbols.flatMap((symbol) => {
-    const definition = definitions.get(symbol);
+    const definition = definitionsBySymbol.get(symbol);
     if (!definition) throw new Error(`Missing payload definition: ${symbol}`);
     const reference = byId.get(definition.sourceId);
     if (!reference)
@@ -150,7 +362,7 @@ export const resolveCadSourceClosure = (
     const annotationBindings = declaredBindings
       ?.filter((binding) => {
         if (!binding.when) return true;
-        const enabled = method.conditions[binding.when];
+        const enabled = conditions[binding.when];
         if (enabled !== undefined && typeof enabled !== "boolean")
           throw new Error(`Invalid annotation condition: ${binding.when}`);
         // A specialization is opt-in; legacy static plans have no such flag.
