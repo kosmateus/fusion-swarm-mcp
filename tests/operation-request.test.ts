@@ -146,6 +146,32 @@ test("source-free public DTO detaches JSON and rejects code or typing context", 
   }
 });
 
+test("source-free application operation DTO does not invent a document pin", () => {
+  const applicationInput = {
+    requestId: "application-read",
+    operation: "fixture.application",
+    data: { value: "application fixture" },
+  };
+  const decoded = decodeOperationRequest(applicationInput);
+  assert.deepEqual(decoded, applicationInput);
+  assert.equal(Object.hasOwn(decoded, "document"), false);
+  assert.ok(Object.isFrozen(decoded));
+  assert.ok(Object.isFrozen(decoded.data));
+
+  assert.throws(() =>
+    decodeOperationRequest({
+      ...applicationInput,
+      code: "print('untrusted')",
+    })
+  );
+  assert.throws(() =>
+    decodeOperationRequest({
+      ...applicationInput,
+      document: { name: "unbound" },
+    })
+  );
+});
+
 test("typed IPC chooses the host compiler and cannot submit a forged checked intent", async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "operation-port-"));
   const requests: ExecuteRequest[] = [];
@@ -183,8 +209,14 @@ test("typed IPC chooses the host compiler and cannot submit a forged checked int
           active: null,
           unresolved: 0,
         };
-      if (message.method === "cad-submit")
-        return authority.submit(message.clientId, message.input);
+      if (message.method === "cad-submit") {
+        if (!message.input.document)
+          throw new Error("Unexpected application operation");
+        return authority.submit(message.clientId, {
+          ...message.input,
+          document: message.input.document,
+        });
+      }
       if (message.method === "submit") {
         assertRawCadAdmissionRequest(message.input);
         throw new Error("Unexpected raw execution");

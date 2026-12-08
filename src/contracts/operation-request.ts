@@ -15,13 +15,16 @@ export const isHostOperationRequestId = (requestId: string): boolean =>
   requestId.startsWith(hostPrefix);
 
 /** Public source-free input. The host chooses implementation and typing context. */
-export interface OperationRequest {
+interface OperationRequestBase {
   readonly requestId: string;
   readonly operation: string;
   readonly data: JsonValue;
-  readonly document: DocumentPin;
   readonly timeoutMs?: number;
 }
+
+/** Document methods require a pin; application methods carry no document field. */
+export type OperationRequest = OperationRequestBase &
+  ({ readonly document: DocumentPin } | { readonly document?: never });
 
 export interface OperationPort {
   submitOperation(
@@ -76,11 +79,14 @@ export const decodeOperationRequest = (input: unknown): OperationRequest => {
         timeoutMs > 2_147_483_647))
   )
     return fail();
+  const document = Object.hasOwn(value, "document")
+    ? decodeDocumentPin(value["document"])
+    : undefined;
   return Object.freeze({
     requestId,
     operation,
     data: json(value["data"]),
-    document: decodeDocumentPin(value["document"]),
+    ...(document === undefined ? {} : { document }),
     ...(typeof timeoutMs === "number" ? { timeoutMs } : {}),
   });
 };

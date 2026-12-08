@@ -13,10 +13,14 @@ import {
   createCadAdmissionContext,
 } from "../cad/admission-context";
 import {
+  createCadApplicationRuntime,
   createCadRuntime,
-  loadPackagedCadMethodModules,
+  isCadApplicationMethodModule,
+  isCadDocumentMethodModule,
+  loadPackagedCadRegisteredMethodModules,
 } from "../cad/compiler";
 import { prepareApplicationDocumentsDiscovery } from "../cad/application-documents-discovery";
+import { createApplicationCadAdmission } from "./application-cad-admission";
 import { createCadObservationJournal } from "../cad/observed-journal";
 import { createObservedCadAdmission } from "./observed-cad-admission";
 import { claimBrokerLifetime } from "../lifecycle";
@@ -150,7 +154,16 @@ export const startBrokerRuntime = async (options: {
         return evidence.listReconciliations(...args);
       },
     };
-    const methodModules = loadPackagedCadMethodModules();
+    const registeredMethodModules = loadPackagedCadRegisteredMethodModules();
+    const registeredOperations = new Set<string>();
+    for (const method of registeredMethodModules) {
+      if (registeredOperations.has(method.operation))
+        throw new Error(`Duplicate CAD operation: ${method.operation}`);
+      registeredOperations.add(method.operation);
+    }
+    const methodModules = registeredMethodModules.filter(
+      isCadDocumentMethodModule
+    );
     const cad = createCadRuntime({
       sourceRoot: root,
       methods: methodModules,
@@ -169,6 +182,31 @@ export const startBrokerRuntime = async (options: {
           return createdBroker.submit(clientId, request);
         },
       },
+    });
+    const applicationMethodModules = registeredMethodModules.filter(
+      isCadApplicationMethodModule
+    );
+    const applicationMethodOperations = new Set(
+      applicationMethodModules.map((method) => method.operation)
+    );
+    const applicationCad = createCadApplicationRuntime({
+      sourceRoot: root,
+      methods: applicationMethodModules,
+      detachTypeCheckSources: true,
+    });
+    const applicationCadAdmission = createApplicationCadAdmission({
+      buildId: source.hash,
+      runtime: applicationCad,
+      broker: {
+        submitApplication: async (clientId, request) => {
+          assertOwner();
+          if (!createdBroker) throw new Error("CAD broker is not ready");
+          const job = await createdBroker.submitApplication(clientId, request);
+          assertOwner();
+          return job;
+        },
+      },
+      assertOwner,
     });
     const observedCad = createObservedCadAdmission({
       sourceRoot: root,
@@ -200,7 +238,33 @@ export const startBrokerRuntime = async (options: {
           return job;
         },
       },
-      fallback: cadAdmission.submit,
+      fallback: (clientId, input) => {
+        if (!registeredOperations.has(input.operation))
+          throw Object.assign(
+            new Error(`Unknown CAD operation: ${input.operation}`),
+            { code: "UNKNOWN_CAD_OPERATION" }
+          );
+        if (applicationMethodOperations.has(input.operation)) {
+          if (input.document !== undefined)
+            throw Object.assign(
+              new Error(
+                "Application-target CAD operations cannot include a document pin"
+              ),
+              { code: "INVALID_APPLICATION_TARGET" }
+            );
+          return applicationCadAdmission.submitOperation(clientId, input);
+        }
+        const document = input.document;
+        if (!document)
+          throw Object.assign(
+            new Error("Document-target CAD operations require a document pin"),
+            { code: "DOCUMENT_PIN_REQUIRED" }
+          );
+        return cadAdmission.submit(clientId, {
+          ...input,
+          document,
+        });
+      },
       assertOwner,
     });
     const executor = createNativeExecutor({
@@ -230,6 +294,7 @@ export const startBrokerRuntime = async (options: {
       applicationDocumentsDiscovery: {
         execute: executor.discoverOpenDocuments,
       },
+      applicationOperation: executor.applicationOperation,
       prepareConcurrency: options.prepareConcurrency ?? 10,
       startPaused: options.startPaused ?? false,
     });

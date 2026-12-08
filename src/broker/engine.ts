@@ -4,6 +4,8 @@ import {
   decodeApplicationDocumentsDiscoveryInput,
   decodeApplicationDocumentsDiscoveryResult,
   decodeExecuteRequest,
+  decodeOperationRequest,
+  isHostOperationRequestId,
   type ApplicationDocumentsDiscoveryPort,
   type ApplicationDocumentsDiscoveryResult,
   type BrokerPort,
@@ -22,6 +24,14 @@ import {
 import { createBrokerExecution } from "./execution";
 import { createBrokerScheduler } from "./scheduler";
 import { matchAdmittedRequest } from "./request-identity";
+import type {
+  ApplicationOperationDispatch,
+  ApplicationOperationExecutor,
+  ApplicationOperationInput,
+  ApplicationOperationInvocation,
+  ApplicationOperationPort,
+  PreparedApplicationOperation,
+} from "./contracts/application-operation";
 import type {
   ApplicationDocumentsDiscoveryExecutor,
   ApplicationDocumentsDiscoveryInvocation,
@@ -71,11 +81,28 @@ interface ApplicationDiscoveryTask {
   readonly reject: (reason: unknown) => void;
 }
 
+interface ApplicationOperationTask {
+  readonly id: string;
+  readonly clientId: string;
+  readonly queueOrder: number;
+  readonly input: ApplicationOperationInvocation;
+  sourceBytes: Uint8Array;
+  state: JobView["state"];
+  attemptId?: string;
+  brokerInstanceId?: string;
+  result: JsonValue | undefined;
+  error: JobView["error"] | undefined;
+}
+
 type ScheduledTurn =
   | { readonly kind: "job"; readonly job: StoredJob }
   | {
       readonly kind: "application-discovery";
       readonly task: ApplicationDiscoveryTask;
+    }
+  | {
+      readonly kind: "application-operation";
+      readonly task: ApplicationOperationTask;
     };
 
 export interface BrokerInternalPort {
@@ -93,7 +120,10 @@ export interface BrokerInternalPort {
 }
 
 export interface BrokerEngine
-  extends BrokerPort, ApplicationDocumentsDiscoveryPort {
+  extends
+    BrokerPort,
+    ApplicationDocumentsDiscoveryPort,
+    ApplicationOperationPort {
   readonly internal: BrokerInternalPort;
 }
 
@@ -102,6 +132,7 @@ export interface BrokerOptions {
   readonly evidenceStore: BrokerEvidenceStore;
   readonly executor: ExecutorPort;
   readonly applicationDocumentsDiscovery?: ApplicationDocumentsDiscoveryExecutor;
+  readonly applicationOperation?: ApplicationOperationExecutor;
   readonly prepareConcurrency?: number;
   /** Hold dispatch and restored-job admission until an explicit resume. */
   readonly startPaused?: boolean;
@@ -147,6 +178,9 @@ export const createBroker = async (
     string,
     Promise<ApplicationDocumentsDiscoveryResult>
   >();
+  const applicationOperationTasks = new Map<string, ApplicationOperationTask>();
+  const applicationOperationKey = (clientId: string, requestId: string) =>
+    JSON.stringify([clientId, requestId]);
   const quarantined = new Map<
     string,
     {
@@ -233,6 +267,24 @@ export const createBroker = async (
     return freezeView(job);
   };
 
+  const applicationOperationView = (task: ApplicationOperationTask): JobView =>
+    Object.freeze({
+      id: task.id,
+      requestId: task.input.request.requestId,
+      state: task.state,
+      sourceHash: task.input.sourceHash,
+      ...(task.result === undefined
+        ? {}
+        : { result: structuredClone(task.result) }),
+      ...(task.error === undefined ? {} : { error: { ...task.error } }),
+    });
+
+  const findApplicationOperation = (
+    clientId: string,
+    requestId: string
+  ): ApplicationOperationTask | undefined =>
+    applicationOperationTasks.get(applicationOperationKey(clientId, requestId));
+
   const makeSnapshot = (): BrokerSnapshot => {
     const sessionView = session.snapshot();
     const snapshot: BrokerSnapshot = {
@@ -240,9 +292,13 @@ export const createBroker = async (
       generation: state.generation,
       paused: state.paused,
       active: sessionView.active?.jobId ?? null,
-      unresolved: Object.values(state.jobs).filter(
-        (job) => job.state === "needs_reconciliation"
-      ).length,
+      unresolved:
+        Object.values(state.jobs).filter(
+          (job) => job.state === "needs_reconciliation"
+        ).length +
+        [...applicationOperationTasks.values()].filter(
+          (task) => task.state === "needs_reconciliation"
+        ).length,
     };
     return Object.freeze(snapshot);
   };
@@ -882,6 +938,107 @@ export const createBroker = async (
     }
   };
 
+  const executeApplicationOperation = async (
+    task: ApplicationOperationTask
+  ): Promise<void> => {
+    const port = options.applicationOperation;
+    if (!port || task.state !== "queued") return;
+    let grant: Grant;
+    try {
+      grant = session.acquire(
+        { job: { id: task.id } },
+        createTurnIdentity(task.id)
+      );
+    } catch (error) {
+      task.state = "failed";
+      task.error = safeError(
+        "APPLICATION_OPERATION_NOT_STARTED",
+        error instanceof Error
+          ? error.message
+          : "The operation was not started."
+      );
+      return;
+    }
+
+    const attemptId = randomUUID();
+    task.attemptId = attemptId;
+    task.brokerInstanceId = state.instanceId;
+    task.state = "running";
+    const settledState = (): BrokerState => ({
+      ...state,
+      generation: state.generation + 1,
+    });
+    const dispatch: ApplicationOperationDispatch = {
+      ...task.input,
+      attemptId,
+      brokerInstanceId: task.brokerInstanceId,
+      sourceBytes: Uint8Array.from(task.sourceBytes),
+    };
+    try {
+      const outcome = validateOutcome(await port.execute(dispatch));
+      if (outcome.turn.kind !== "released") {
+        task.state = "needs_reconciliation";
+        task.error = safeError(
+          "APPLICATION_OPERATION_UNKNOWN",
+          "The application operation outcome is unknown; it will not be replayed."
+        );
+        holdPhysical(
+          grant,
+          outcome.turn.reason ??
+            "Application operation physical-turn release is unverified",
+          settledState()
+        );
+        return;
+      }
+
+      releasePhysical(grant, settledState());
+      if (outcome.kind === "unknown") {
+        task.state = "needs_reconciliation";
+        task.error = safeError(
+          "APPLICATION_OPERATION_UNKNOWN",
+          "The application operation has no verified terminal receipt; it will not be replayed."
+        );
+      } else if (outcome.kind === "failed") {
+        task.state = "failed";
+        task.error = outcome.error;
+      } else {
+        task.state = "succeeded";
+        task.result = outcome.result;
+        task.error = undefined;
+      }
+    } catch (error) {
+      if (
+        error &&
+        typeof error === "object" &&
+        "notStarted" in error &&
+        error.notStarted === true
+      ) {
+        releasePhysical(grant, settledState());
+        task.state = "failed";
+        task.error = safeError(
+          "APPLICATION_OPERATION_NOT_STARTED",
+          "Application operation admission or dispatch failed before submission."
+        );
+        return;
+      }
+      task.state = "needs_reconciliation";
+      task.error = safeError(
+        "APPLICATION_OPERATION_UNKNOWN",
+        "The application operation outcome is unknown; it will not be replayed."
+      );
+      try {
+        if (session.snapshot().active?.jobId === task.id)
+          holdPhysical(
+            grant,
+            "Application operation did not prove the physical-turn outcome",
+            settledState()
+          );
+      } catch {
+        // A failed state commit leaves the broker closed rather than unguarded.
+      }
+    }
+  };
+
   const scheduler = createBrokerScheduler<ScheduledTurn>({
     maintain,
     canSelect: () =>
@@ -898,17 +1055,43 @@ export const createBroker = async (
       const task = applicationDiscoveryTasks
         .slice()
         .sort((left, right) => left.queueOrder - right.queueOrder)[0];
-      if (task && (!job || task.queueOrder < job.queueOrder))
-        return { kind: "application-discovery", task };
-      return job ? { kind: "job", job } : null;
+      const applicationOperation = [...applicationOperationTasks.values()]
+        .filter((candidate) => candidate.state === "queued")
+        .sort((left, right) => left.queueOrder - right.queueOrder)[0];
+      const candidates: ScheduledTurn[] = [
+        ...(job ? [{ kind: "job" as const, job }] : []),
+        ...(task ? [{ kind: "application-discovery" as const, task }] : []),
+        ...(applicationOperation
+          ? [
+              {
+                kind: "application-operation" as const,
+                task: applicationOperation,
+              },
+            ]
+          : []),
+      ];
+      return (
+        candidates.sort((left, right) => {
+          const leftOrder =
+            left.kind === "job" ? left.job.queueOrder : left.task.queueOrder;
+          const rightOrder =
+            right.kind === "job" ? right.job.queueOrder : right.task.queueOrder;
+          return leftOrder - rightOrder;
+        })[0] ?? null
+      );
     },
     start: (selection) => {
       if (selection.kind === "job")
         return trackOperation(() => execution.execute(selection.job.id));
-      const index = applicationDiscoveryTasks.indexOf(selection.task);
-      if (index < 0) return Promise.resolve();
-      applicationDiscoveryTasks.splice(index, 1);
-      return trackOperation(() => executeApplicationDiscovery(selection.task));
+      if (selection.kind === "application-discovery") {
+        const index = applicationDiscoveryTasks.indexOf(selection.task);
+        if (index < 0) return Promise.resolve();
+        applicationDiscoveryTasks.splice(index, 1);
+        return trackOperation(() =>
+          executeApplicationDiscovery(selection.task)
+        );
+      }
+      return trackOperation(() => executeApplicationOperation(selection.task));
     },
     defer: (wake) => {
       setImmediate(wake);
@@ -946,7 +1129,98 @@ export const createBroker = async (
     return job;
   };
 
+  const reconcileApplicationOperation = async (
+    task: ApplicationOperationTask
+  ): Promise<JobView> => {
+    if (task.state !== "needs_reconciliation")
+      fail("INVALID_STATE", "Only unresolved operations can be reconciled");
+    const port = options.applicationOperation;
+    if (!port)
+      return fail(
+        "APPLICATION_OPERATION_UNAVAILABLE",
+        "Application-target CAD operations are unavailable"
+      );
+    const attemptId =
+      task.attemptId ??
+      fail(
+        "ATTEMPT_ID_UNAVAILABLE",
+        "This application operation has no trustworthy dispatch identity"
+      );
+    const brokerInstanceId =
+      task.brokerInstanceId ??
+      fail(
+        "ATTEMPT_ID_UNAVAILABLE",
+        "This application operation has no trustworthy dispatch identity"
+      );
+    if (session.snapshot().active)
+      fail("BROKER_SESSION_BUSY", "A physical turn is active");
+    if (reconciling)
+      fail("BROKER_SESSION_BUSY", "Reconciliation is already active");
+
+    reconciling = true;
+    let durableTurnRelease = false;
+    try {
+      const outcome = validateOutcome(
+        await port.reconcile({
+          ...task.input,
+          attemptId,
+          brokerInstanceId,
+          sourceBytes: Uint8Array.from(task.sourceBytes),
+        })
+      );
+      const next = { ...state, generation: state.generation + 1 };
+      if (outcome.turn.kind === "released") {
+        durableTurnRelease = true;
+        if (pendingHold?.jobId === task.id) releasePhysical(pendingHold, next);
+        else commit(next);
+      } else {
+        if (pendingHold?.jobId === task.id)
+          holdPhysical(
+            pendingHold,
+            outcome.turn.reason ??
+              "Application operation release remains unverified",
+            next
+          );
+        else if (session.snapshot().active === null)
+          holdPhysical(
+            null,
+            outcome.turn.reason ??
+              "Application operation release remains unverified",
+            next
+          );
+        return applicationOperationView(task);
+      }
+
+      if (outcome.kind === "completed") {
+        task.state = "succeeded";
+        task.result = outcome.result;
+        task.error = undefined;
+      } else if (outcome.kind === "failed") {
+        task.state = "failed";
+        task.result = undefined;
+        task.error = outcome.error;
+      }
+      return applicationOperationView(task);
+    } catch (error) {
+      if (!durableTurnRelease && pendingHold === null && !fatalStorage)
+        holdPhysical(
+          null,
+          "Application operation reconciliation did not confirm physical-turn release.",
+          { ...state, generation: state.generation + 1 }
+        );
+      throw error;
+    } finally {
+      reconciling = false;
+      scheduler.wakeup();
+    }
+  };
+
   const reconcile = async (jobId: string): Promise<JobView> => {
+    const applicationOperation = [...applicationOperationTasks.values()].find(
+      (task) => task.id === jobId
+    );
+    if (applicationOperation)
+      return await reconcileApplicationOperation(applicationOperation);
     if (session.snapshot().active)
       fail("BROKER_SESSION_BUSY", "A physical turn is active");
     if (reconciling)
@@ -1120,6 +1394,145 @@ export const createBroker = async (
     return await reply;
   };
 
+  const submitApplication = async (
+    clientId: string,
+    input: PreparedApplicationOperation
+  ): Promise<JobView> => {
+    assertOpen();
+    if (fatalStorage)
+      fail("STORAGE_UNAVAILABLE", "Broker storage is unavailable");
+    if (!options.applicationOperation)
+      fail(
+        "APPLICATION_OPERATION_UNAVAILABLE",
+        "Application-target CAD operations are unavailable"
+      );
+    if (
+      typeof clientId !== "string" ||
+      !clientId.trim() ||
+      clientId.length > 256
+    )
+      fail(
+        "INVALID_CLIENT",
+        "Client identity must be a bounded nonempty string"
+      );
+
+    const decoded = decodeOperationRequest(input.request);
+    if (decoded.document !== undefined)
+      fail(
+        "INVALID_APPLICATION_TARGET",
+        "Application-target CAD operations cannot include a document pin"
+      );
+    if (!isHostOperationRequestId(decoded.requestId))
+      fail(
+        "INVALID_REQUEST",
+        "Application-target CAD operations require a host-bound request ID"
+      );
+    if (
+      typeof input.code !== "string" ||
+      !input.code.trim() ||
+      Buffer.byteLength(input.code, "utf8") > 8 * 1024 * 1024 ||
+      !/^[a-f0-9]{64}$/.test(input.buildId) ||
+      input.sourceHash !== hash(input.code) ||
+      (input.typeCheckPrelude !== undefined &&
+        (typeof input.typeCheckPrelude !== "string" ||
+          !input.typeCheckPrelude.trim()))
+    )
+      fail(
+        "INVALID_APPLICATION_SOURCE",
+        "The host-compiled application source or its hash is invalid"
+      );
+
+    const request: ApplicationOperationInput = {
+      requestId: decoded.requestId,
+      operation: decoded.operation,
+      data: decoded.data,
+      ...(decoded.timeoutMs === undefined
+        ? {}
+        : { timeoutMs: decoded.timeoutMs }),
+    };
+    const inputHash = hash(JSON.stringify(request));
+    const contextHash = hash(input.typeCheckPrelude ?? "");
+    const key = applicationOperationKey(clientId, request.requestId);
+    const existing = applicationOperationTasks.get(key);
+    if (existing) {
+      if (
+        existing.input.inputHash !== inputHash ||
+        existing.input.buildId !== input.buildId ||
+        existing.input.sourceHash !== input.sourceHash ||
+        existing.input.contextHash !== contextHash ||
+        existing.input.typeCheckPrelude !== input.typeCheckPrelude
+      )
+        fail(
+          "REQUEST_CONFLICT",
+          "Request ID was already used with other input"
+        );
+      return applicationOperationView(existing);
+    }
+    if (
+      Object.values(state.jobs).some(
+        (job) =>
+          job.clientId === clientId && job.requestId === request.requestId
+      )
+    )
+      fail("REQUEST_CONFLICT", "Request ID was already used by another route");
+
+    const jobId = `system:application-operation:${hash(key)}`;
+    const queueOrder = state.nextQueueOrder;
+    commit({
+      ...state,
+      generation: state.generation + 1,
+      nextQueueOrder: queueOrder + 1,
+    });
+    const invocation = Object.freeze({
+      jobId,
+      clientId,
+      buildId: input.buildId,
+      request,
+      code: input.code,
+      sourceHash: input.sourceHash,
+      inputHash,
+      contextHash,
+      ...(input.typeCheckPrelude === undefined
+        ? {}
+        : { typeCheckPrelude: input.typeCheckPrelude }),
+    });
+    const task: ApplicationOperationTask = {
+      id: jobId,
+      clientId,
+      queueOrder,
+      input: invocation,
+      sourceBytes: new Uint8Array(),
+      state: "preparing",
+      result: undefined,
+      error: undefined,
+    };
+    applicationOperationTasks.set(key, task);
+
+    try {
+      const sourceBytes = await trackOperation(() =>
+        options.applicationOperation!.prepare(invocation)
+      );
+      if (
+        !(sourceBytes instanceof Uint8Array) ||
+        hash(sourceBytes) !== input.sourceHash
+      )
+        throw new Error("Prepared application source hash changed");
+      if (task.state !== "preparing") return applicationOperationView(task);
+      task.sourceBytes = Uint8Array.from(sourceBytes);
+      task.state = "queued";
+      scheduler.wakeup();
+    } catch {
+      if (task.state === "preparing") {
+        task.state = "failed";
+        task.error = safeError(
+          "APPLICATION_PREPARATION_FAILED",
+          "The application source could not be admitted; execution was not started."
+        );
+      }
+    }
+    return applicationOperationView(task);
+  };
+
   const internal: BrokerInternalPort = Object.freeze({
     discoverOpenDocuments,
     reconcile: async (jobId: string) => {
@@ -1151,6 +1564,11 @@ export const createBroker = async (
           "Client identity must be a bounded nonempty string"
         );
       const request = decodeExecuteRequest(input);
+      if (findApplicationOperation(clientId, request.requestId))
+        fail(
+          "REQUEST_CONFLICT",
+          "Request ID was already used by another route"
+        );
       const sameOwnerJobs = Object.values(state.jobs).map((job) => ({
         id: job.id,
         requestId: job.requestId,
@@ -1173,13 +1591,37 @@ export const createBroker = async (
       scheduler.wakeup();
       return view(getJob(job.id));
     },
+    submitApplication,
     discoverOpenDocuments,
     get: async (clientId: string, requestId: string): Promise<JobView> => {
+      const applicationOperation = findApplicationOperation(
+        clientId,
+        requestId
+      );
+      if (applicationOperation)
+        return applicationOperationView(applicationOperation);
       const job = findOwned(clientId, requestId);
       return view(job);
     },
     cancel: async (clientId: string, requestId: string): Promise<JobView> => {
       assertOpen();
+      const applicationOperation = findApplicationOperation(
+        clientId,
+        requestId
+      );
+      if (applicationOperation) {
+        if (
+          applicationOperation.state === "preparing" ||
+          applicationOperation.state === "queued"
+        ) {
+          applicationOperation.state = "cancelled";
+          applicationOperation.error = safeError(
+            "CANCELLED",
+            "The queued application operation was cancelled before dispatch."
+          );
+        }
+        return applicationOperationView(applicationOperation);
+      }
       const job = findOwned(clientId, requestId);
       if (job.state !== "preparing" && job.state !== "queued") return view(job);
       const error = safeError(

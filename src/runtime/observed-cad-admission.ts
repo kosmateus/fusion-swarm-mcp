@@ -67,12 +67,16 @@ const isObservedChildRequestId = (requestId: string): boolean =>
 // JobView requires a source hash even when cancellation precedes every child.
 const NO_CHILD_SOURCE_HASH = createHash("sha256").update("").digest("hex");
 
-const toObservedRoot = (record: ObservedRootRecord): CadObservedRoot => ({
-  clientId: record.clientId,
-  requestId: record.requestId,
-  buildId: record.buildId,
-  input: record.input,
-});
+const toObservedRoot = (record: ObservedRootRecord): CadObservedRoot => {
+  if (!record.input.document)
+    return conflict("Observed continuation requires a document target.");
+  return {
+    clientId: record.clientId,
+    requestId: record.requestId,
+    buildId: record.buildId,
+    input: { ...record.input, document: record.input.document },
+  };
+};
 
 const publicJob = (job: JobView, requestId: string): JobView => ({
   ...job,
