@@ -139,10 +139,39 @@ export const cadComponentReferenceQueryRunnerSource = (
     cadReferenceQueryCandidateResolverSource(plan).trimEnd(),
     "",
     'def _reference_query_query_for_plan(ctx: "_CadComponentSelectionContext", data: "JsonObject") -> "tuple[list[adsk.core.Base], JsonRecord]":',
-    `    expected = _component_query_fields(data, ${selection.expectSymbol}, ${cadReferenceQueryLiteral(selection.defaultExpect)})`,
-    "    filters = _component_filter_fields(data.get('filters', {}))",
-    `    _entity_input_keys(filters, required=${pythonTuple(selection.filterKeys)})`,
+    `    _entity_input_keys(data, optional=${pythonTuple(plan.queryFields)})`,
   ];
+  if (plan.queryFields.includes("schemaVersion"))
+    lines.push(
+      "    if 'schemaVersion' in data and (type(data['schemaVersion']) is not int or data['schemaVersion'] != 1):",
+      "        raise ValueError('schemaVersion must be 1')"
+    );
+  for (const key of ["unique", "instances"]) {
+    if (plan.queryFields.includes(key))
+      lines.push(
+        `    if '${key}' in data and type(data['${key}']) is not bool:`,
+        `        raise ValueError('${key} must be boolean')`
+      );
+  }
+  if (
+    plan.queryFields.includes("unique") &&
+    plan.queryFields.includes("expect")
+  )
+    lines.push(
+      "    if data.get('unique') and 'expect' in data:",
+      "        raise ValueError('unique and expect are exclusive')"
+    );
+  lines.push(
+    `    expected = ${selection.expectSymbol}(data.get('expect', ${cadReferenceQueryLiteral(selection.defaultExpect)}), 'expect')`
+  );
+  if (plan.queryFields.includes("filters"))
+    lines.push(
+      "    filters = _entity_json_object(data.get('filters', {}), 'filters')",
+      `    unsupported = set(filters) - set(${pythonTuple(selection.filterKeys)})`,
+      "    if unsupported:",
+      "        raise ValueError('Unsupported geometry filters: ' + ', '.join(sorted(unsupported)))",
+      `    _entity_input_keys(filters, required=${pythonTuple(selection.filterKeys)})`
+    );
 
   const hasPreFilters = selection.preFilterSteps.length > 0;
   const hasPostFilters = selection.postFilterSteps.length > 0;
@@ -221,4 +250,37 @@ export const cadComponentReferenceQueryRunnerSource = (
     ""
   );
   return lines.join("\n");
+};
+
+/**
+ * The callback above owns its selected field validation. Do not retain the
+ * generic field validators as independent roots. Nested helpers can still
+ * select them through their real dependencies.
+ */
+export const cadComponentReferenceQueryRunnerPlan = (
+  plan: CadReferenceQueryPlan
+): CadReferenceQueryPlan => {
+  if (!plan.componentSelection)
+    throw new TypeError("Expected a component selection plan.");
+  const replacedRoots = new Set([
+    "_component_query_fields",
+    "_component_filter_fields",
+    "_ENTITY_QUERY_FIELDS",
+    "_entity_fields",
+  ]);
+  return {
+    ...plan,
+    roots: [
+      ...plan.roots.filter((symbol) => !replacedRoots.has(symbol)),
+      "_entity_input_keys",
+      ...(plan.queryFields.includes("filters") ? ["_entity_json_object"] : []),
+    ],
+    // This helper only invokes the supplied validators; its canonical metadata
+    // incorrectly also selects the unrelated filter-field parser.
+    definitions: plan.definitions.map((definition) =>
+      definition.symbol === "_component_filter_values"
+        ? { ...definition, dependencies: [] }
+        : definition
+    ),
+  };
 };

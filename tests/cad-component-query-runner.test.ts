@@ -7,7 +7,10 @@ import type { JsonValue } from "../src/contracts";
 import type { CadMethodModule } from "../src/cad/types";
 import { cadReferenceQueryPlan } from "../src/cad/methods/shared/reference-query-plan";
 import { createPythonAdmission } from "../src/python";
-import { cadComponentReferenceQueryRunnerSource } from "../src/cad/methods/shared/component-query-runner";
+import {
+  cadComponentReferenceQueryRunnerPlan,
+  cadComponentReferenceQueryRunnerSource,
+} from "../src/cad/methods/shared/component-query-runner";
 import { preparePinnedPython } from "../src/runtime/python";
 
 const sourceRoot = path.resolve(__dirname, "../..");
@@ -18,7 +21,9 @@ const document = {
 const operation = "fixture.component-query-runner";
 
 const prepare = (query: JsonValue) => {
-  const plan = cadReferenceQueryPlan(query);
+  const plan = cadComponentReferenceQueryRunnerPlan(
+    cadReferenceQueryPlan(query)
+  );
   assert.ok(plan.componentSelection);
   const runnerSource = cadComponentReferenceQueryRunnerSource(plan);
   const method: CadMethodModule = {
@@ -126,6 +131,10 @@ test("the prepared unfiltered and name-only runners emit only their selected clo
     /def _component_(?:position|bbox|level|adjacency)_/
   );
   assert.doesNotMatch(unfiltered.code, /def _entity_query\(/);
+  assert.doesNotMatch(unfiltered.code, /\b_ENTITY_QUERY_FIELDS\b/);
+  assert.doesNotMatch(unfiltered.code, /\b_COMPONENT_FILTER_FIELDS\b/);
+  assert.doesNotMatch(unfiltered.code, /'schemaVersion' in data/);
+  assert.doesNotMatch(unfiltered.runnerSource, /\bfilters\s*=/);
   await admitNative(unfiltered);
 
   const named = prepare({
@@ -143,6 +152,8 @@ test("the prepared unfiltered and name-only runners emit only their selected clo
     /getattr\(entity, 'name', None\) == normalized\['name'\]/
   );
   assert.doesNotMatch(named.runnerSource, /\b(?:pre|post)\s*=/);
+  assert.doesNotMatch(named.code, /\b_COMPONENT_FILTER_FIELDS\b/);
+  assert.doesNotMatch(named.code, /\b_ENTITY_QUERY_FIELDS\b/);
   assert.doesNotMatch(
     named.runnerSource,
     /_component_matches|_entity_name_reasons/
