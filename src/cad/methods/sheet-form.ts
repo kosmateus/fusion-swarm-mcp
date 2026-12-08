@@ -515,11 +515,22 @@ const buildWrapper = ({ data, document }: CadMethodBuildInput): string => {
         : axis === "z"
           ? "[0.0, 0.0, 1.0]"
           : "[0.0, 1.0, 0.0]";
+    const literalAngle = literalUnitExpression(segment["angle"]!);
+    const inwardAdjustment =
+      literalAngle !== undefined && angleUnitExpressions.has(literalAngle.unit)
+        ? literalAngle.value < 0
+          ? [`inward_${index} = _sheet_recipe_vscale(inward_${index}, -1.0)`]
+          : []
+        : [
+            `if angle_${index} < 0:`,
+            `    inward_${index} = _sheet_recipe_vscale(inward_${index}, -1.0)`,
+          ];
     lines.push(
       `neutral_radius_${index}, developed_length_${index} = ${allowanceCall}`,
       `angle_${index} = _sheet_recipe_cast(float, ${parsed}["angle"])`,
       `axis_${index} = ${axisVector}`,
       `inward_${index} = _sheet_recipe_vunit(_sheet_recipe_vcross(axis_${index}, formed_tangent))`,
+      ...inwardAdjustment,
       `center_${index} = _sheet_recipe_vadd(formed_position, _sheet_recipe_vscale(inward_${index}, neutral_radius_${index}))`,
       `end_radial_${index} = _sheet_recipe_rotate(_sheet_recipe_vscale(inward_${index}, -1.0), axis_${index}, angle_${index})`,
       `formed_position = _sheet_recipe_vadd(center_${index}, _sheet_recipe_vscale(end_radial_${index}, neutral_radius_${index}))`,
