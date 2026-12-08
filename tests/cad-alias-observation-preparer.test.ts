@@ -27,6 +27,10 @@ const root: CadObservedRoot = {
 const prepare = createCadAliasObservationPreparer({
   sourceRoot: process.cwd(),
 });
+const prepareDetached = createCadAliasObservationPreparer({
+  sourceRoot: process.cwd(),
+  detachTypeCheckSources: true,
+});
 const admission = createPythonAdmission({
   typingRoot: path.resolve("runtime/python/typing"),
 });
@@ -102,6 +106,31 @@ test("actual observation Native payload omits caller-result capture but keeps it
   assert.match(native.code, /"returnValue": None/);
   assert.match(native.code, /^_mcp_result = /m);
   await admission.check(admission.prepare(native.code));
+});
+
+test("detached typing context stays outside alias Caller and Native payloads", async () => {
+  const prepared = prepareDetached(root, ["owned-alias"], {}, 0);
+  const prelude = prepared.typeCheckPrelude;
+  assert.ok(prelude);
+  assert.match(prelude, /\bTYPE_CHECKING\b/);
+  assert.doesNotMatch(prepared.request.code, /\bTYPE_CHECKING\b/);
+
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding,
+    [],
+    prelude
+  );
+  assert.doesNotMatch(native.code, /\bTYPE_CHECKING\b/);
+  assert.match(native.admissionCode, /\bTYPE_CHECKING\b/);
+  const checked = await admission.check(
+    admission.prepare(native.admissionCode)
+  );
+  assert.equal(checked.report.status, "passed");
+  assert.deepEqual(checked.report.diagnostics, []);
 });
 
 test("collector owns its SDK document cast independently of the alias snapshot helper", async () => {
