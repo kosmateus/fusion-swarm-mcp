@@ -130,6 +130,13 @@ const record = (
 ): value is { readonly [key: string]: JsonValue } =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
+const isGlobalNameComponentQuery = (
+  selection: CadReferenceQueryPlan["componentSelection"]
+): boolean =>
+  selection?.directNameMatch === true &&
+  selection.scopeSymbol === "_component_scope_root" &&
+  selection.candidateSymbol === "_component_global_candidates";
+
 type EntityListEnumerationFragment = Omit<
   CadEntityListEnumerationPlan,
   "kind" | "requiresOccurrenceProxy"
@@ -443,6 +450,27 @@ export const cadEntityListScopeSourcePlan = (
       componentSelection?.frameTargetSymbol !== undefined &&
       componentSelection.frameTargetSymbol !== "_component_frame_invalid_name"
   );
+  const componentQueryRoots = queries.flatMap(({ componentSelection }) => {
+    if (!componentSelection) return [];
+    if (!componentSelection.directNameMatch) return componentSelection.roots;
+    const omitted = new Set([
+      "_component_query_fields",
+      "_component_filter_fields",
+      "_COMPONENT_FILTER_FIELDS",
+      "_ENTITY_QUERY_FIELDS",
+      "_component_filter_values",
+    ]);
+    if (isGlobalNameComponentQuery(componentSelection)) {
+      omitted.add("_component_scope_root");
+      omitted.add("_component_global_candidates");
+    }
+    return componentSelection.roots.filter(
+      (symbol) =>
+        !omitted.has(symbol) &&
+        (componentSelection.scopeSymbol !== "_component_scope_root" ||
+          symbol !== "_entity_fields")
+    );
+  });
   const basicReferences = graph.references.flatMap(
     ({ reference, expectedKind }) => {
       if (record(reference) && Object.hasOwn(reference, "query")) return [];
@@ -477,15 +505,27 @@ export const cadEntityListScopeSourcePlan = (
     // The entity.list component-query emitter does not call this validator.
     ...queries.flatMap(({ roots: queryRoots, componentSelection }) =>
       componentSelection
-        ? queryRoots.filter(
-            (symbol) => symbol !== "_reference_query_validate_kind"
-          )
+        ? queryRoots.filter((symbol) => {
+            if (symbol === "_reference_query_validate_kind") return false;
+            if (
+              isGlobalNameComponentQuery(componentSelection) &&
+              [
+                "_entity_fields",
+                "_component_scope_root",
+                "_component_global_candidates",
+              ].includes(symbol)
+            )
+              return false;
+            return !(
+              componentSelection.directNameMatch &&
+              componentSelection.scopeSymbol === "_component_scope_root" &&
+              symbol === "_entity_fields"
+            );
+          })
         : queryRoots
     ),
     ...(queries.length > 0 ? ["_entity_resolve_reference_impl"] : []),
-    ...queries.flatMap(
-      ({ componentSelection }) => componentSelection?.roots ?? []
-    ),
+    ...componentQueryRoots,
   ];
   const definitions = uniqueDefinitions([
     ...(basic?.definitions ?? []),
@@ -599,12 +639,24 @@ const selectedQueryResolverSource = (
     const suffix = `_${index}`;
     let source: string;
     if (plan.componentSelection) {
-      const candidates = cadReferenceQueryCandidateResolverSource(plan)
-        .replaceAll(
-          "_reference_query_candidates_for_plan",
-          `_reference_query_candidates_for_plan${suffix}`
-        )
-        .replaceAll("ctx: object", 'ctx: "CadContext"');
+      const candidates = isGlobalNameComponentQuery(plan.componentSelection)
+        ? [
+            `def _reference_query_candidates_for_plan${suffix}(ctx: "_CadComponentSelectionContext") -> "list[adsk.core.Base]":`,
+            "    collection = ctx.design.allComponents",
+            '    result: list["adsk.core.Base"] = []',
+            "    for index in range(collection.count):",
+            "        entity = collection.item(index)",
+            "        if not any(entity == other for other in result):",
+            "            result.append(entity)",
+            "    return result",
+            "",
+          ].join("\n")
+        : cadReferenceQueryCandidateResolverSource(plan)
+            .replaceAll(
+              "_reference_query_candidates_for_plan",
+              `_reference_query_candidates_for_plan${suffix}`
+            )
+            .replaceAll("ctx: object", 'ctx: "CadContext"');
       source = [
         candidates.trimEnd(),
         componentReferenceQuerySource(plan, suffix).trimEnd(),
@@ -870,48 +922,62 @@ const componentReferenceQuerySource = (
   const selection = plan.componentSelection;
   if (!selection) throw new TypeError("Expected a component selection plan.");
   const queryFunction = `_reference_query_query_for_plan${suffix}`;
+  const directNameMatch = selection.directNameMatch === true;
   const lines = [
     `def ${queryFunction}(ctx: "_CadComponentSelectionContext", data: "JsonObject") -> "tuple[list[adsk.core.Base], JsonRecord]":`,
-    `    expected = _component_query_fields(data, ${selection.expectSymbol}, ${pythonLiteral(selection.defaultExpect)})`,
-    "    filters = _component_filter_fields(data.get('filters', {}))",
-    `    _entity_input_keys(filters, required=${pythonTuple(selection.filterKeys)})`,
+    ...(directNameMatch
+      ? [
+          `    expected = ${selection.expectSymbol}(data.get('expect', ${pythonLiteral(selection.defaultExpect)}), 'expect')`,
+          '    filters = _cad_cast("JsonObject", data["filters"])',
+          '    normalized_name = _entity_name_filter(filters["name"])',
+        ]
+      : [
+          `    expected = _component_query_fields(data, ${selection.expectSymbol}, ${pythonLiteral(selection.defaultExpect)})`,
+          "    filters = _component_filter_fields(data.get('filters', {}))",
+          `    _entity_input_keys(filters, required=${pythonTuple(selection.filterKeys)})`,
+        ]),
   ];
-  if (selection.preFilterSteps.length > 0) {
+  if (!directNameMatch && selection.preFilterSteps.length > 0) {
     lines.push(
       `    pre = _component_filter_values(filters, ${componentValidatorList(selection.preFilterSteps, "ctx", true)})`
     );
-  } else {
+  } else if (!directNameMatch) {
     lines.push("    pre: dict[str, object] = {}");
   }
-  if (selection.toleranceMode === "linear")
+  if (!directNameMatch && selection.toleranceMode === "linear")
     lines.push("    tolerance = _component_linear_tolerance(ctx, filters)");
-  else if (selection.toleranceMode === "angular")
+  else if (!directNameMatch && selection.toleranceMode === "angular")
     lines.push(
       "    angle_tolerance = _component_angular_tolerance(ctx, filters)"
     );
-  else if (selection.toleranceMode === "both")
+  else if (!directNameMatch && selection.toleranceMode === "both")
     lines.push(
       "    tolerance, angle_tolerance = _component_tolerance_values(ctx, filters)"
     );
-  if (selection.postFilterSteps.length > 0) {
+  if (!directNameMatch && selection.postFilterSteps.length > 0) {
     lines.push(
       `    post = _component_filter_values(filters, ${componentValidatorList(selection.postFilterSteps, "ctx", false)})`
     );
-  } else {
+  } else if (!directNameMatch) {
     lines.push("    post: dict[str, object] = {}");
   }
-  lines.push("    normalized: dict[str, object] = {**pre, **post}");
+  if (!directNameMatch)
+    lines.push("    normalized: dict[str, object] = {**pre, **post}");
   if (
-    selection.toleranceMode === "linear" ||
-    selection.toleranceMode === "both"
+    !directNameMatch &&
+    (selection.toleranceMode === "linear" || selection.toleranceMode === "both")
   )
     lines.push("    normalized['tolerance'] = tolerance");
   if (
-    selection.toleranceMode === "angular" ||
-    selection.toleranceMode === "both"
+    !directNameMatch &&
+    (selection.toleranceMode === "angular" ||
+      selection.toleranceMode === "both")
   )
     lines.push("    normalized['angleTolerance'] = angle_tolerance");
-  if (selection.roots.includes("_component_attribute_context_validate"))
+  if (
+    !directNameMatch &&
+    selection.roots.includes("_component_attribute_context_validate")
+  )
     lines.push("    _component_attribute_context_validate(normalized)");
   if (selection.frameSymbol)
     lines.push("    frame = _component_query_frame(data)");
@@ -925,9 +991,9 @@ const componentReferenceQuerySource = (
     "    _component_query_identity(ctx)",
     `    candidates = _reference_query_candidates_for_plan${suffix}(ctx${selection.scopeSymbol === "_component_scope_root" ? "" : ", data"})`
   );
-  if (selection.directNameMatch) {
+  if (directNameMatch) {
     lines.push(
-      "    matches = [entity for entity in candidates if getattr(entity, 'name', None) == normalized['name']]"
+      "    matches = [entity for entity in candidates if getattr(entity, 'name', None) == normalized_name]"
     );
   } else if (selection.filterSteps.length > 0) {
     const predicates = selection.filterSteps.flatMap((step) => {
@@ -1543,7 +1609,15 @@ const resolveGeneralProfile = (
       : []),
   ];
   const contextBindings = hasScope
-    ? {}
+    ? {
+        ...(scope.basic === undefined ? { basic_reference_aliases: null } : {}),
+        ...(!scope.basic?.trackProfileSelections
+          ? { track_profile_selections: null }
+          : {}),
+        ...(scope.basic === undefined && data["occurrence"] == null
+          ? { track_reference_scope: null }
+          : {}),
+      }
     : {
         basic_reference_aliases: null,
         track_profile_selections: null,
@@ -1675,6 +1749,8 @@ const generalWrapper = (
   const hasQueryExpression = queryContext.includes("_expression");
   const aliasExpression = general.aliasExpression;
   const aliasGuards = cadAliasObservationGuardLines(snapshot);
+  const hasOccurrenceScope =
+    record(input.data) && input.data["occurrence"] != null;
   const profileTracking = general.scope.basic?.trackProfileSelections ?? false;
   const referenceSerializerSource = entityListReferenceSerializerSource(
     general.descriptions.map(({ kind }) => kind),
@@ -1731,24 +1807,34 @@ const generalWrapper = (
         '    return _entity_resolve_reference_impl(ctx, _cad_cast("JsonObject", reference), required_kind, _cad_entity_list_query_for_scope)'
       );
     }
-    lines.push(
-      'def _cad_entity_list_scope(ctx: "CadContext", data: "JsonObject") -> "tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None]":',
-      "    ctx.assert_identity()",
-      "    component = ctx.component",
-      "    occurrence = ctx.occurrence",
-      "    component_reference = data.get('component')",
-      "    if component_reference is not None:",
-      '        component = _cad_cast("adsk.fusion.Component", ctx.resolve(component_reference, "component"))',
-      "        occurrence = None",
-      "    occurrence_reference = data.get('occurrence')",
-      "    if occurrence_reference is not None:",
-      '        occurrence = _cad_cast("adsk.fusion.Occurrence", ctx.resolve(occurrence_reference, "occurrence"))',
-      "        if component_reference is not None and occurrence.component != component:",
-      "            raise ValueError('Component and occurrence contexts disagree')",
-      "        component = occurrence.component",
-      "    ctx.assert_identity()",
-      "    return component, occurrence"
-    );
+    if (hasOccurrenceScope) {
+      lines.push(
+        'def _cad_entity_list_scope(ctx: "CadContext", data: "JsonObject") -> "tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None]":',
+        "    ctx.assert_identity()",
+        "    component = ctx.component",
+        "    occurrence = ctx.occurrence",
+        "    component_reference = data.get('component')",
+        "    if component_reference is not None:",
+        '        component = _cad_cast("adsk.fusion.Component", ctx.resolve(component_reference, "component"))',
+        "        occurrence = None",
+        "    occurrence_reference = data.get('occurrence')",
+        "    if occurrence_reference is not None:",
+        '        occurrence = _cad_cast("adsk.fusion.Occurrence", ctx.resolve(occurrence_reference, "occurrence"))',
+        "        if component_reference is not None and occurrence.component != component:",
+        "            raise ValueError('Component and occurrence contexts disagree')",
+        "        component = occurrence.component",
+        "    ctx.assert_identity()",
+        "    return component, occurrence"
+      );
+    } else {
+      lines.push(
+        'def _cad_entity_list_scope(ctx: "CadContext", data: "JsonObject") -> "adsk.fusion.Component":',
+        "    ctx.assert_identity()",
+        "    component = _cad_cast(\"adsk.fusion.Component\", ctx.resolve(data['component'], 'component'))",
+        "    ctx.assert_identity()",
+        "    return component"
+      );
+    }
   }
   const contextClass =
     queryContext.length > 0 ? "_CadEntityListQueryContext" : "CadContext";
@@ -1761,7 +1847,7 @@ const generalWrapper = (
     ? [
         referenceResolver,
         "_cad_entity_list_reference",
-        aliasExpression,
+        ...(general.scope.basic === undefined ? [] : [aliasExpression]),
         ...(profileTracking ? ["True"] : []),
       ]
     : ["_cad_entity_list_reference"];
@@ -1771,7 +1857,11 @@ const generalWrapper = (
     ...aliasGuards
   );
   if (general.hasScope)
-    lines.push("component, occurrence = _cad_entity_list_scope(ctx, data)");
+    lines.push(
+      hasOccurrenceScope
+        ? "component, occurrence = _cad_entity_list_scope(ctx, data)"
+        : "component = _cad_entity_list_scope(ctx, data)"
+    );
   else if (general.kind !== "occurrence" && general.kind !== "parameter")
     lines.push("component = ctx.root");
 

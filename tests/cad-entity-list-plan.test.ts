@@ -431,9 +431,26 @@ test("prepared entity.list query scope preserves minimal Caller and Native paylo
     prepared.request.code,
     /def _reference_query_resolve_for_plan/
   );
-  assert.match(prepared.request.code, /def _component_query_fields\(/);
-  assert.match(prepared.request.code, /def _component_filter_fields\(/);
-  assert.match(prepared.request.code, /def _component_filter_values\(/);
+  for (const fragment of [
+    "def _component_query_fields(",
+    "def _component_filter_fields(",
+    "def _component_filter_values(",
+    "def _entity_fields(",
+    "_ENTITY_QUERY_FIELDS",
+    "_COMPONENT_FILTER_FIELDS",
+    "def _component_scope_root(",
+    "def _component_global_candidates(",
+    "basic_reference_aliases",
+    "_profile_selections",
+    "occurrence_reference = data.get('occurrence')",
+  ])
+    assert.equal(prepared.request.code.includes(fragment), false, fragment);
+  assert.match(
+    prepared.request.code,
+    /normalized_name = _entity_name_filter\(filters\["name"\]\)/
+  );
+  assert.match(prepared.request.code, /_component_query_identity\(ctx\)/);
+  assert.match(prepared.request.code, /ctx\.assert_identity\(\)/);
   assert.doesNotMatch(
     prepared.request.code,
     /_cad_entity_native_body_snapshot|_cad_entities_edge|_CadQueryContext/

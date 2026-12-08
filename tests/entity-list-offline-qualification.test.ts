@@ -1060,6 +1060,8 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
         "def _cad_entity_list_scope(",
         "def _cad_entity_candidate_bodies(",
         "def _cad_entity_list_root_body_description(",
+        "def _cad_document_target_identity(",
+        "_component_query_identity(ctx)",
         "ctx.assert_identity()",
       ]) {
         assert.ok(prepared.request.code.includes(fragment), fragment);
@@ -1078,6 +1080,31 @@ test("OFFLINE public entity.list templates pass schemas, source admission, oracl
           native.code.includes(fragment),
           false,
           `Native: ${fragment}`
+        );
+      }
+      for (const fragment of [
+        "_ENTITY_QUERY_FIELDS",
+        "_COMPONENT_FILTER_FIELDS",
+        "def _component_query_fields(",
+        "def _entity_fields(",
+        "def _component_scope_root(",
+        "def _component_global_candidates(",
+        "def _component_filter_fields(",
+        "def _component_filter_values(",
+        "for key in ('confirm', 'overwrite', 'unique', 'replace', 'includeModel'):",
+        "basic_reference_aliases",
+        "_profile_selections",
+        "occurrence_reference = data.get('occurrence')",
+      ]) {
+        assert.equal(
+          prepared.request.code.includes(fragment),
+          false,
+          `Caller must omit ${fragment}`
+        );
+        assert.equal(
+          native.code.includes(fragment),
+          false,
+          `Native must omit ${fragment}`
         );
       }
       const result = runComponentOracle(
