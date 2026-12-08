@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import math
+import os
 import sys
 import types
 
@@ -185,6 +186,41 @@ class Document:
         self.name = name
         self.creationId = creation_id
 
+class Application:
+    @staticmethod
+    def get():
+        return app
+
+
+def component_name(entity):
+    component = getattr(entity, "component", None)
+    if component is not None:
+        return component.name
+    body = getattr(entity, "body", None)
+    if body is not None:
+        return body.parentComponent.name
+    return None
+
+
+def joint_evidence(joint):
+    return {
+        "type": joint.jointMotion.objectType,
+        "anchorToken": joint.geometry.point.entityToken,
+        "occurrenceTokens": [
+            joint.occurrenceOne.entityToken,
+            joint.occurrenceTwo.entityToken,
+        ],
+        "pointOwner": component_name(joint.geometry.point),
+        "normalAxisToken": joint.normalAxis.entityToken,
+        "normalAxisOwner": component_name(joint.normalAxis),
+        "primaryAxisToken": joint.primaryAxis.entityToken,
+        "primaryAxisOwner": component_name(joint.primaryAxis),
+        "poses": [
+            joint.occurrenceOne.transform2.asArray(),
+            joint.occurrenceTwo.transform2.asArray(),
+        ],
+    }
+
 
 class JointMotion:
     objectType = "adsk::fusion::PlanarJointMotion"
@@ -214,6 +250,9 @@ class Joint:
     def __init__(self, joint_input):
         self.occurrenceOne = joint_input.occurrenceOne
         self.occurrenceTwo = joint_input.occurrenceTwo
+        self.geometry = joint_input.geometry
+        self.normalAxis = joint_input.normalAxis
+        self.primaryAxis = joint_input.primaryAxis
         self.jointMotion = JointMotion(
             line_direction(joint_input.normalAxis.geometry),
             line_direction(joint_input.primaryAxis.geometry),
@@ -276,6 +315,9 @@ carriage = Occurrence("carriage-occurrence", "Root:2", carriage_component)
 root.occurrences.append(base)
 root.occurrences.append(carriage)
 document = Document("Planar joint fixture", "planar-joint-creation")
+app = types.SimpleNamespace(
+    documents=Items([document]),
+)
 joint_point = ConstructionPoint("joint-point", root)
 normal_axis = ConstructionAxis("normal-axis", root, Vector(1, 0, 0))
 primary_axis = ConstructionAxis("primary-axis", root, Vector(0, 0, 1))
@@ -297,6 +339,7 @@ __swarm_document__ = document
 adsk = types.ModuleType("adsk")
 adsk.__path__ = []
 adsk.core = types.ModuleType("adsk.core")
+adsk.core.Application = Application
 adsk.fusion = types.ModuleType("adsk.fusion")
 adsk.fusion.Design = types.SimpleNamespace(cast=lambda value: value)
 adsk.fusion.JointGeometry = JointGeometry
@@ -314,10 +357,17 @@ try:
     outcome = {"result": json.loads(captured.getvalue())}
 except Exception as error:
     outcome = {"errorType": type(error).__name__, "error": str(error)}
+outcome["stdout"] = captured.getvalue()
+outcome["pythonPid"] = os.getpid()
+outcome["receipt"] = globals().get("_mcp_result")
 outcome["addCalls"] = test_state["addCalls"]
 outcome["createdTokens"] = [
     joint.entityToken for joint in test_state["created"]
 ]
 outcome["jointNames"] = [joint.name for joint in root.asBuiltJoints.values]
 outcome["motionInputs"] = test_state["setMotion"]
+outcome["tokenLookups"] = dict(design.lookups)
+outcome["jointEvidence"] = [
+    joint_evidence(joint) for joint in test_state["created"]
+]
 print(json.dumps(outcome, allow_nan=False))

@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
-import type { DocumentPin, JsonValue } from "../src/contracts";
+import type {
+  DocumentPin,
+  ExecuteRequest,
+  JobView,
+  JsonValue,
+} from "../src/contracts";
+import { createBrokerIpcClient } from "../src/ipc/client";
+import { listenBrokerIpc } from "../src/ipc/server";
+import { createNativeMcpClient } from "../src/native/mcp-client";
 import { createPythonAdmission } from "../src/python";
+import { decodeNativeExecution } from "../src/runtime/execution-result";
+import { preparePinnedPython } from "../src/runtime/python";
 
 const sourceRoot = resolve(__dirname, "../..");
 const document: DocumentPin = {
@@ -83,10 +96,25 @@ interface JointPlanarExecution {
   readonly result?: JointPlanarResult;
   readonly errorType?: string;
   readonly error?: string;
+  readonly stdout: string;
+  readonly pythonPid: number;
+  readonly receipt: string | null;
   readonly addCalls: number;
   readonly createdTokens: string[];
   readonly jointNames: string[];
   readonly motionInputs: Array<[number, string, string]>;
+  readonly tokenLookups: Record<string, number>;
+  readonly jointEvidence: Array<{
+    readonly type: string;
+    readonly anchorToken: string;
+    readonly occurrenceTokens: string[];
+    readonly pointOwner: string | null;
+    readonly normalAxisToken: string;
+    readonly normalAxisOwner: string | null;
+    readonly primaryAxisToken: string;
+    readonly primaryAxisOwner: string | null;
+    readonly poses: number[][];
+  }>;
 }
 
 const executePython = (code: string, setup = ""): JointPlanarExecution => {
@@ -183,7 +211,7 @@ test("joint.planar reports normalized directions for rotated root axes", () => {
   assert.deepEqual(execution.result?.axes?.primary.vector, [0, 0, 1]);
 });
 
-test("joint.planar emits only the resolvers and types selected by each input", () => {
+test("joint.planar executes all eight minimal point/axis-kind variants", async () => {
   for (const pointKind of ["point", "vertex"] as const) {
     for (const normalAxisKind of ["axis", "edge"] as const) {
       for (const primarySlideAxisKind of ["axis", "edge"] as const) {
@@ -248,9 +276,344 @@ test("joint.planar emits only the resolvers and types selected by each input", (
           code.includes('"_cad_document_fusion.core.Line3D"'),
           hasEdge
         );
+        await admission.check(admission.prepare(code));
+
+        const setup = [
+          pointKind === "vertex"
+            ? 'design.entities["joint-point"] = BRepVertex("joint-point", root)'
+            : "",
+          normalAxisKind === "edge"
+            ? 'design.entities["normal-axis"] = BRepEdge("normal-axis", root, Vector(1, 0, 0))'
+            : "",
+          primarySlideAxisKind === "edge"
+            ? 'design.entities["primary-axis"] = BRepEdge("primary-axis", root, Vector(0, 0, 1))'
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+        const execution = executePython(code, setup);
+        assert.equal(execution.error, undefined);
+        assert.equal(execution.addCalls, 1);
+        assert.deepEqual(execution.createdTokens, ["created-planar-token"]);
+        assert.equal(execution.result?.type, "planar");
+        assert.deepEqual(execution.result?.axes?.normal.vector, [1, 0, 0]);
+        assert.deepEqual(execution.result?.axes?.primary.vector, [0, 0, 1]);
+        assert.deepEqual(execution.result?.axes?.secondary.vector, [0, 1, 0]);
+        assert.equal(
+          execution.result?.axes?.normal.orientation,
+          normalAxisKind === "axis" ? "entity" : "sdk"
+        );
+        assert.equal(
+          execution.result?.axes?.primary.orientation,
+          primarySlideAxisKind === "axis" ? "entity" : "sdk"
+        );
+        assert.deepEqual(execution.result?.motion, {
+          rotationRad: 0.1,
+          primarySlideMm: 2,
+          secondarySlideMm: 3,
+        });
+        assert.deepEqual(execution.tokenLookups, {
+          "base-occurrence": 2,
+          "carriage-occurrence": 2,
+          "joint-point": 2,
+          "normal-axis": 2,
+          "primary-axis": 2,
+        });
+        assert.deepEqual(execution.jointEvidence, [
+          {
+            type: "adsk::fusion::PlanarJointMotion",
+            anchorToken: "joint-point",
+            occurrenceTokens: ["base-occurrence", "carriage-occurrence"],
+            pointOwner: "Root",
+            normalAxisToken: "normal-axis",
+            normalAxisOwner: "Root",
+            primaryAxisToken: "primary-axis",
+            primaryAxisOwner: "Root",
+            poses: [
+              [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 3, 4, 1],
+              [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 3, 4, 1],
+            ],
+          },
+        ]);
       }
     }
   }
+});
+
+test("joint.planar binds Caller IPC and Native RPC to the exact job without result capture or replay", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "cad-joint-planar-wire-"));
+  const endpoint = join(directory, "broker.sock");
+  const callerFrames: Buffer[] = [];
+  const callerRequests: ExecuteRequest[] = [];
+  const jobIds = new Map([
+    ["planar-wire-success", "joint-planar-job-success"],
+    ["planar-wire-unknown", "joint-planar-job-unknown"],
+  ]);
+  const hash = (value: string | Uint8Array) =>
+    createHash("sha256").update(value).digest("hex");
+  const server = await listenBrokerIpc(
+    endpoint,
+    async (message) => {
+      if (message.method !== "submit")
+        throw new Error(`Unexpected offline broker method: ${message.method}`);
+      callerRequests.push(message.input);
+      const id = jobIds.get(message.input.requestId);
+      if (!id) throw new Error("Unexpected planar request ID");
+      const job: JobView = {
+        id,
+        requestId: message.input.requestId,
+        state: "queued",
+        sourceHash: hash(message.input.code),
+      };
+      return job;
+    },
+    { assertOwner: () => {} }
+  );
+  t.after(async () => {
+    await server.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const broker = createBrokerIpcClient(endpoint, {
+    captureRequestFrame: (frame) => callerFrames.push(Buffer.from(frame)),
+  });
+  const execute = (requestId: string) =>
+    runtime.execute(broker, "planar-offline-client", {
+      operation: "joint.planar",
+      requestId,
+      document,
+      data: input(),
+    });
+
+  const first = await execute("planar-wire-success");
+  assert.equal(first.job.id, "joint-planar-job-success");
+  assert.equal(first.job.requestId, "planar-wire-success");
+  assert.equal(callerFrames.length, 1);
+  assert.equal(callerRequests.length, 1);
+  const callerFrame = callerFrames[0]!;
+  const callerMessage = JSON.parse(callerFrame.toString("utf8").trimEnd()) as {
+    readonly version: number;
+    readonly method: string;
+    readonly clientId: string;
+    readonly input: ExecuteRequest;
+  };
+  assert.equal(callerMessage.version, 1);
+  assert.equal(callerMessage.method, "submit");
+  assert.equal(callerMessage.clientId, "planar-offline-client");
+  assert.deepEqual(callerMessage.input, first.request);
+  assert.deepEqual(callerRequests[0], first.request);
+  assert.equal(hash(callerMessage.input.code), first.sourceHash);
+  assert.equal(first.request.resultMode, "none");
+  assert.equal(first.request.activateDocument, false);
+  assert.equal(first.request.documentBinding, "__swarm_document__");
+  assert.equal(first.sourceHash, hash(first.request.code));
+
+  const native = preparePinnedPython(
+    first.request.code,
+    first.request.document,
+    first.request.resultMode,
+    first.request.activateDocument,
+    first.request.documentBinding,
+    [],
+    first.typeCheckPrelude
+  );
+  assert.equal(native.sourceHash, hash(first.request.code));
+  assert.equal(native.wireHash, hash(native.code));
+  assert.doesNotMatch(native.code, /_swarm_scope/);
+  assert.match(native.code, /"returnValue": None/);
+  await admission.check(admission.prepare(native.admissionCode));
+
+  const runNativeRpc = async (
+    jobId: string,
+    code: string,
+    dropReply = false
+  ) => {
+    const rpcFrames: Buffer[] = [];
+    const executions: JointPlanarExecution[] = [];
+    const client = createNativeMcpClient(
+      {
+        endpoint: "http://127.0.0.1:8765/mcp",
+        transport: "node",
+        authorize: () => ({}),
+        assertOwner: () => {},
+      },
+      {
+        post: async (_server, payload) => {
+          const method = payload["method"];
+          if (method === "initialize")
+            return {
+              status: 200,
+              sessionId: "joint-planar-offline",
+              raw: JSON.stringify({
+                jsonrpc: "2.0",
+                id: payload["id"],
+                result: {
+                  protocolVersion: "2025-03-26",
+                  capabilities: {},
+                  serverInfo: {},
+                },
+              }),
+            };
+          if (method === "notifications/initialized")
+            return {
+              status: 202,
+              sessionId: "joint-planar-offline",
+              raw: "",
+            };
+          if (method !== "tools/call")
+            throw new Error(`Unexpected offline Native method: ${method}`);
+
+          rpcFrames.push(Buffer.from(JSON.stringify(payload), "utf8"));
+          const params = payload["params"];
+          assert.ok(params && typeof params === "object");
+          const argumentsValue = Reflect.get(params, "arguments");
+          assert.ok(argumentsValue && typeof argumentsValue === "object");
+          const nativeCode = Reflect.get(argumentsValue, "code");
+          assert.equal(typeof nativeCode, "string");
+          assert.equal(Reflect.get(argumentsValue, "persistent"), false);
+          const execution = executePython(nativeCode);
+          executions.push(execution);
+          assert.equal(execution.error, undefined);
+          assert.equal(typeof execution.receipt, "string");
+          if (dropReply)
+            throw new Error(
+              "Offline Native fixture dropped the executed reply"
+            );
+
+          const responsePayload = {
+            success: true,
+            stdout: execution.stdout,
+            stderr: "",
+            return_value: execution.receipt,
+          };
+          return {
+            status: 200,
+            sessionId: "joint-planar-offline",
+            raw: JSON.stringify({
+              jsonrpc: "2.0",
+              id: payload["id"],
+              result: {
+                content: [
+                  {
+                    type: "text",
+                    text: JSON.stringify(responsePayload),
+                  },
+                ],
+                isError: false,
+              },
+            }),
+          };
+        },
+      }
+    );
+
+    let response: Record<string, unknown> | undefined;
+    let failure: (Error & { notStarted?: boolean }) | undefined;
+    try {
+      response = await client.execute(jobId, code, 15_000, () => {});
+    } catch (error: unknown) {
+      assert.ok(error instanceof Error);
+      failure = error as Error & { notStarted?: boolean };
+    }
+    return { response, failure, rpcFrames, executions };
+  };
+
+  const successfulNative = await runNativeRpc(first.job.id, native.code);
+  assert.equal(successfulNative.failure, undefined);
+  assert.equal(successfulNative.rpcFrames.length, 1);
+  assert.equal(successfulNative.executions.length, 1);
+  const successfulRpc = JSON.parse(
+    successfulNative.rpcFrames[0]!.toString("utf8")
+  ) as {
+    readonly id: string;
+    readonly method: string;
+    readonly params: {
+      readonly name: string;
+      readonly arguments: {
+        readonly code: string;
+        readonly persistent: boolean;
+      };
+    };
+  };
+  assert.equal(successfulRpc.id, first.job.id);
+  assert.equal(successfulRpc.method, "tools/call");
+  assert.equal(successfulRpc.params.name, "execute_python");
+  assert.equal(successfulRpc.params.arguments.code, native.code);
+  assert.equal(successfulRpc.params.arguments.persistent, false);
+  assert.equal(hash(successfulRpc.params.arguments.code), native.wireHash);
+  const decoded = decodeNativeExecution(successfulNative.response!, {
+    sourceHash: native.sourceHash,
+    pid: successfulNative.executions[0]!.pythonPid,
+    document,
+  });
+  assert.equal(decoded.kind, "completed");
+  if (decoded.kind !== "completed")
+    assert.fail("Native fixture did not complete");
+  const decodedResult = decoded.result;
+  if (
+    decodedResult === null ||
+    typeof decodedResult !== "object" ||
+    Array.isArray(decodedResult)
+  )
+    assert.fail("Native fixture did not return its execution receipt");
+  if (!("returnValue" in decodedResult) || !("stdout" in decodedResult))
+    assert.fail("Native fixture receipt omitted execution fields");
+  assert.equal(decodedResult["returnValue"], null);
+  const nativeStdout = decodedResult["stdout"];
+  if (typeof nativeStdout !== "string")
+    assert.fail("Native fixture receipt omitted stdout");
+  const nativeResult = JSON.parse(nativeStdout) as JointPlanarResult;
+  assert.equal(nativeResult.type, "planar");
+  assert.deepEqual(nativeResult.occurrencePaths, ["Root:1", "Root:2"]);
+  assert.deepEqual(nativeResult.motion, {
+    rotationRad: 0.1,
+    primarySlideMm: 2,
+    secondarySlideMm: 3,
+  });
+  assert.deepEqual(successfulNative.executions[0]!.jointEvidence[0], {
+    type: "adsk::fusion::PlanarJointMotion",
+    anchorToken: "joint-point",
+    occurrenceTokens: ["base-occurrence", "carriage-occurrence"],
+    pointOwner: "Root",
+    normalAxisToken: "normal-axis",
+    normalAxisOwner: "Root",
+    primaryAxisToken: "primary-axis",
+    primaryAxisOwner: "Root",
+    poses: [
+      [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 3, 4, 1],
+      [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 3, 4, 1],
+    ],
+  });
+
+  const second = await execute("planar-wire-unknown");
+  assert.equal(second.job.id, "joint-planar-job-unknown");
+  assert.equal(callerFrames.length, 2);
+  assert.equal(callerRequests.length, 2);
+  const secondNative = preparePinnedPython(
+    second.request.code,
+    second.request.document,
+    second.request.resultMode,
+    second.request.activateDocument,
+    second.request.documentBinding,
+    [],
+    second.typeCheckPrelude
+  );
+  const unknownNative = await runNativeRpc(
+    second.job.id,
+    secondNative.code,
+    true
+  );
+  assert.equal(unknownNative.failure?.notStarted, false);
+  assert.equal(unknownNative.rpcFrames.length, 1);
+  assert.equal(unknownNative.executions.length, 1);
+  assert.equal(
+    (
+      JSON.parse(unknownNative.rpcFrames[0]!.toString("utf8")) as {
+        readonly id: string;
+      }
+    ).id,
+    second.job.id
+  );
 });
 
 test("joint.planar selects body/edge types only for vertex and edge references", async () => {
