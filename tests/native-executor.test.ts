@@ -14,6 +14,7 @@ import { prepareBrokerPhysicalGeneration } from "../src/native/physical-generati
 import { createPhysicalGenerationAuthorization } from "../src/native/physical-generation";
 import { createPythonAdmission } from "../src/python";
 import { postHttp } from "../src/transport";
+import { hostOperationRequestId } from "../src/contracts";
 
 test("real checker → private journal → Native protocol → Python → bound result; lost reply does not block an independent target", async (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-executor-"));
@@ -827,5 +828,197 @@ test("real checker → private journal → Native protocol → Python → bound 
   assert.doesNotMatch(
     discoveryWire,
     /\bexec\s*\(|\bcompile\s*\(|\.activate\s*\(|documents\.add|\.save\s*\(|\.close\s*\(/
+  );
+
+  const applicationClientId = "application-client";
+  const applicationRequest = {
+    requestId: hostOperationRequestId(
+      applicationClientId,
+      "application-operation"
+    ),
+    operation: "fixture.application",
+    data: { value: "fixture" },
+  };
+  const applicationCode =
+    'globals()["_mcp_result"] = "application-value"\nprint("APPLICATION_CALLER_RAN")\n';
+  const applicationBuildId = "d".repeat(64);
+  const applicationInputHash = createHash("sha256")
+    .update(JSON.stringify(applicationRequest))
+    .digest("hex");
+  const applicationSourceHash = createHash("sha256")
+    .update(applicationCode)
+    .digest("hex");
+  const applicationContextHash = createHash("sha256").digest("hex");
+  const applicationJobId = `system:application-operation:${createHash("sha256")
+    .update(JSON.stringify([applicationClientId, applicationRequest.requestId]))
+    .digest("hex")}`;
+  const applicationInvocation = {
+    jobId: applicationJobId,
+    clientId: applicationClientId,
+    buildId: applicationBuildId,
+    request: applicationRequest,
+    code: applicationCode,
+    sourceHash: applicationSourceHash,
+    inputHash: applicationInputHash,
+    contextHash: applicationContextHash,
+  };
+  const applicationBytes = await executor.applicationOperation.prepare(
+    applicationInvocation
+  );
+  const applicationDispatch = {
+    ...applicationInvocation,
+    attemptId: randomUUID(),
+    brokerInstanceId: randomUUID(),
+    sourceBytes: applicationBytes,
+  };
+  const callsBeforeInvalidApplicationSource = calls;
+  await assert.rejects(
+    executor.applicationOperation.execute({
+      ...applicationDispatch,
+      sourceBytes: Buffer.from("changed source"),
+    }),
+    (error: unknown) =>
+      error !== null &&
+      typeof error === "object" &&
+      "notStarted" in error &&
+      error.notStarted === true
+  );
+  assert.equal(
+    calls,
+    callsBeforeInvalidApplicationSource,
+    "Mismatched application caller bytes are fenced before Native dispatch"
+  );
+  const applicationOutcome =
+    await executor.applicationOperation.execute(applicationDispatch);
+  assert.equal(
+    applicationOutcome.kind,
+    "completed",
+    JSON.stringify(applicationOutcome)
+  );
+  if (applicationOutcome.kind === "completed")
+    assert.deepEqual(applicationOutcome.result, {
+      stdout: "APPLICATION_CALLER_RAN\n",
+      stderr: "",
+      returnValue: "application-value",
+    });
+  assert.equal(applicationOutcome.turn.kind, "released");
+  const applicationWire = nativePayloads.at(-1)!;
+  assert.match(applicationWire, /Application\.get\(\)/);
+  assert.doesNotMatch(
+    applicationWire,
+    /DocumentPin|creationId|activeDocument|\.documents/
+  );
+  const applicationRecord = JSON.parse(
+    fs.readFileSync(
+      path.join(
+        directory,
+        "native-execution",
+        `${createHash("sha256").update(applicationJobId).digest("hex")}.json`
+      ),
+      "utf8"
+    )
+  );
+  assert.equal(applicationRecord.kind, "application-operation");
+  assert.equal(applicationRecord.buildId, applicationBuildId);
+  assert.equal(applicationRecord.clientId, applicationClientId);
+  assert.equal(applicationRecord.requestId, applicationRequest.requestId);
+  assert.equal(applicationRecord.inputHash, applicationInputHash);
+  assert.equal(applicationRecord.contextHash, applicationContextHash);
+  assert.equal(
+    applicationRecord.wireHash,
+    createHash("sha256").update(applicationWire).digest("hex")
+  );
+  const applicationTarget = JSON.parse(applicationRecord.binding.target);
+  assert.equal(applicationTarget.scope, "application");
+  assert.equal(applicationTarget.command, "cad-operation-v1");
+  assert.equal(applicationTarget.clientId, applicationClientId);
+  assert.equal(applicationTarget.buildId, applicationBuildId);
+  assert.equal(applicationTarget.requestId, applicationRequest.requestId);
+  assert.equal(applicationTarget.inputHash, applicationInputHash);
+  assert.equal(applicationTarget.sourceHash, applicationSourceHash);
+  const callCountBeforeReconcile = calls;
+  const reconciledApplication =
+    await executor.applicationOperation.reconcile(applicationDispatch);
+  assert.equal(reconciledApplication.kind, "completed");
+  assert.deepEqual(reconciledApplication, applicationOutcome);
+  assert.equal(
+    calls,
+    callCountBeforeReconcile,
+    "Application reconciliation reads its receipt without replaying Native execution"
+  );
+  const reusedAttempt = await executor.applicationOperation.reconcile({
+    ...applicationDispatch,
+    attemptId: randomUUID(),
+  });
+  assert.equal(reusedAttempt.kind, "failed");
+  if (reusedAttempt.kind === "failed")
+    assert.equal(
+      reusedAttempt.error.code,
+      "APPLICATION_OPERATION_REQUEST_REUSED"
+    );
+  assert.equal(
+    calls,
+    callCountBeforeReconcile,
+    "A mismatched reconciliation identity never retransmits Python"
+  );
+
+  const unknownApplicationRequest = {
+    requestId: hostOperationRequestId(
+      applicationClientId,
+      "application-operation-lost-reply"
+    ),
+    operation: "fixture.application",
+    data: { value: "unknown fixture" },
+  };
+  const unknownApplicationCode =
+    'print("APPLICATION_UNKNOWN_RAN")\nglobals()["_mcp_result"] = "unknown-value"\n';
+  const unknownApplicationInputHash = createHash("sha256")
+    .update(JSON.stringify(unknownApplicationRequest))
+    .digest("hex");
+  const unknownApplicationSourceHash = createHash("sha256")
+    .update(unknownApplicationCode)
+    .digest("hex");
+  const unknownApplicationJobId = `system:application-operation:${createHash(
+    "sha256"
+  )
+    .update(
+      JSON.stringify([applicationClientId, unknownApplicationRequest.requestId])
+    )
+    .digest("hex")}`;
+  const unknownApplicationInvocation = {
+    jobId: unknownApplicationJobId,
+    clientId: applicationClientId,
+    buildId: applicationBuildId,
+    request: unknownApplicationRequest,
+    code: unknownApplicationCode,
+    sourceHash: unknownApplicationSourceHash,
+    inputHash: unknownApplicationInputHash,
+    contextHash: applicationContextHash,
+  };
+  const unknownApplicationBytes = await executor.applicationOperation.prepare(
+    unknownApplicationInvocation
+  );
+  const unknownApplicationDispatch = {
+    ...unknownApplicationInvocation,
+    attemptId: randomUUID(),
+    brokerInstanceId: randomUUID(),
+    sourceBytes: unknownApplicationBytes,
+  };
+  const callCountBeforeLostReply = calls;
+  loseReply = true;
+  const unknownApplicationOutcome = await executor.applicationOperation.execute(
+    unknownApplicationDispatch
+  );
+  loseReply = false;
+  assert.equal(unknownApplicationOutcome.kind, "unknown");
+  assert.equal(unknownApplicationOutcome.turn.kind, "released");
+  assert.equal(calls, callCountBeforeLostReply + 1);
+  const reconciledUnknownApplication =
+    await executor.applicationOperation.reconcile(unknownApplicationDispatch);
+  assert.equal(reconciledUnknownApplication.kind, "unknown");
+  assert.equal(
+    calls,
+    callCountBeforeLostReply + 1,
+    "An application operation with a lost Native reply is never replayed"
   );
 });

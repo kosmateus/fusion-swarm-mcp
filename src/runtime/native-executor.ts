@@ -3,6 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type {
+  ApplicationOperationDispatch,
+  ApplicationOperationExecutor,
+  ApplicationOperationInvocation,
+} from "../broker/contracts/application-operation";
+import type {
   ApplicationDocumentsDiscoveryInvocation,
   DispatchRequest,
   ExecutionOutcome,
@@ -20,13 +25,18 @@ import type {
   createPythonAdmission,
   PythonAdmissionCertificate,
 } from "../python";
-import { preparePinnedPython } from "./python";
+import { prepareApplicationPython, preparePinnedPython } from "./python";
 import {
+  decodeNativeApplicationOperation,
   decodeNativeApplicationDocuments,
   decodeNativeExecution,
 } from "./execution-result";
 import { createWireCapture } from "./wire-capture";
-import type { ExecuteRequest } from "../contracts";
+import {
+  decodeOperationRequest,
+  isHostOperationRequestId,
+  type ExecuteRequest,
+} from "../contracts";
 
 interface ExecutionRecordBase {
   version: 1;
@@ -60,8 +70,21 @@ interface ApplicationDocumentsDiscoveryRecord extends ExecutionRecordBase {
   sourceHash: string;
 }
 
+interface ApplicationOperationRecord extends ExecutionRecordBase {
+  kind: "application-operation";
+  clientId: string;
+  brokerInstanceId: string;
+  buildId: string;
+  operation: string;
+  inputHash: string;
+  contextHash: string;
+  sourceHash: string;
+}
+
 type ExecutionRecord =
-  DocumentExecutionRecord | ApplicationDocumentsDiscoveryRecord;
+  | DocumentExecutionRecord
+  | ApplicationDocumentsDiscoveryRecord
+  | ApplicationOperationRecord;
 
 const hash = (value: string | Uint8Array) =>
   createHash("sha256").update(value).digest("hex");
@@ -115,6 +138,7 @@ export const createNativeExecutor = (options: {
   >;
 }): ExecutorPort & {
   needsPhysicalRefresh(): boolean;
+  applicationOperation: ApplicationOperationExecutor;
   discoverOpenDocuments(
     input: ApplicationDocumentsDiscoveryInvocation
   ): Promise<ExecutionOutcome>;
@@ -156,6 +180,22 @@ export const createNativeExecutor = (options: {
       request: ExecuteRequest;
     }
   >();
+  const preparedApplicationOperations = new Map<
+    string,
+    {
+      readonly code: string;
+      readonly admissionCode: string;
+      readonly certificate: PythonAdmissionCertificate;
+      readonly buildId: string;
+      readonly inputHash: string;
+      readonly contextHash: string;
+      readonly operation: string;
+      readonly requestId: string;
+      readonly clientId: string;
+      readonly sourceHash: string;
+      readonly wireHash: string;
+    }
+  >();
   const client =
     options.client ??
     createNativeMcpClient({
@@ -176,6 +216,13 @@ export const createNativeExecutor = (options: {
     } catch (error) {
       if (!missing(error) || outstanding?.jobId !== jobId) throw error;
       pointer = { jobId };
+    }
+    if (pointer?.jobId === null) {
+      if (outstanding && outstanding.jobId !== jobId)
+        throw new Error("Native active execution identity changed");
+      if (outstanding) syncDirectory(directory);
+      outstanding = undefined;
+      return;
     }
     if (pointer?.jobId !== jobId)
       throw new Error("Native active execution identity changed");
@@ -475,6 +522,369 @@ export const createNativeExecutor = (options: {
     }
   };
 
+  const applicationOperation: ApplicationOperationExecutor = {
+    prepare: async (input: ApplicationOperationInvocation) => {
+      options.assertOwner();
+      const request = decodeOperationRequest(input.request);
+      if (
+        request.document !== undefined ||
+        !isHostOperationRequestId(request.requestId) ||
+        !/^[a-f0-9]{64}$/.test(input.buildId) ||
+        input.jobId !==
+          `system:application-operation:${hash(
+            JSON.stringify([input.clientId, request.requestId])
+          )}` ||
+        !/^[\x21-\x7e]{1,256}$/.test(input.clientId) ||
+        input.sourceHash !== hash(input.code) ||
+        input.inputHash !== hash(JSON.stringify(request)) ||
+        input.contextHash !== hash(input.typeCheckPrelude ?? "") ||
+        (input.typeCheckPrelude !== undefined && !input.typeCheckPrelude.trim())
+      )
+        throw Object.assign(
+          new Error("Application operation host proof is invalid"),
+          { notStarted: true }
+        );
+      const source = Buffer.from(input.code, "utf8");
+      const wrapper = prepareApplicationPython(
+        input.code,
+        request.operation,
+        request.requestId,
+        input.typeCheckPrelude
+      );
+      const admissionCode = wrapper.admissionCode;
+      const certificate = await options.admission.check(
+        options.admission.prepare(admissionCode)
+      );
+      options.assertOwner();
+      certificate.fence(admissionCode);
+      preparedApplicationOperations.set(input.jobId, {
+        code: wrapper.code,
+        admissionCode,
+        certificate,
+        buildId: input.buildId,
+        inputHash: input.inputHash,
+        contextHash: input.contextHash,
+        operation: request.operation,
+        requestId: request.requestId,
+        clientId: input.clientId,
+        sourceHash: wrapper.sourceHash,
+        wireHash: wrapper.wireHash,
+      });
+      return source;
+    },
+    execute: async (
+      input: ApplicationOperationDispatch
+    ): Promise<ExecutionOutcome> => {
+      const notStarted = (message: string): never => {
+        throw Object.assign(new Error(message), { notStarted: true });
+      };
+      options.assertOwner();
+      const request = decodeOperationRequest(input.request);
+      if (
+        request.document !== undefined ||
+        !isHostOperationRequestId(request.requestId) ||
+        !/^[a-f0-9]{64}$/.test(input.buildId) ||
+        input.jobId !==
+          `system:application-operation:${hash(
+            JSON.stringify([input.clientId, request.requestId])
+          )}` ||
+        input.inputHash !== hash(JSON.stringify(request)) ||
+        input.contextHash !== hash(input.typeCheckPrelude ?? "") ||
+        input.sourceHash !== hash(input.code) ||
+        hash(input.sourceBytes) !== input.sourceHash ||
+        !/^[a-f0-9-]{36}$/i.test(input.attemptId) ||
+        !/^[a-f0-9-]{36}$/i.test(input.brokerInstanceId) ||
+        !/^[\x21-\x7e]{1,256}$/.test(input.clientId)
+      )
+        return notStarted("Application operation dispatch proof is invalid");
+      if (dispatching)
+        return notStarted("Native executor already owns an SDK dispatch");
+
+      dispatching = true;
+      try {
+        const checked = preparedApplicationOperations.get(input.jobId);
+        if (
+          !checked ||
+          checked.buildId !== input.buildId ||
+          checked.inputHash !== input.inputHash ||
+          checked.contextHash !== input.contextHash ||
+          checked.operation !== request.operation ||
+          checked.requestId !== request.requestId ||
+          checked.clientId !== input.clientId ||
+          checked.sourceHash !== input.sourceHash ||
+          hash(checked.code) !== checked.wireHash
+        )
+          return notStarted(
+            "Native dispatch has no exact checked application source"
+          );
+        const previous = readRecord(input.jobId);
+        if (previous) {
+          preparedApplicationOperations.delete(input.jobId);
+          const turn = await turnFor(previous.binding);
+          pendingPhysicalTurn = turn.kind !== "released";
+          if (turn.kind === "released") releaseActive(previous.jobId);
+          const matches =
+            previous.kind === "application-operation" &&
+            previous.clientId === input.clientId &&
+            previous.buildId === input.buildId &&
+            previous.requestId === request.requestId &&
+            previous.operation === request.operation &&
+            previous.inputHash === input.inputHash &&
+            previous.contextHash === input.contextHash &&
+            previous.sourceHash === input.sourceHash;
+          if (turn.kind !== "released")
+            return {
+              kind: "unknown",
+              reason: "The original application operation is unresolved",
+              turn,
+            };
+          if (matches && previous.outcome) return { ...previous.outcome, turn };
+          if (previous.notDispatched)
+            return {
+              kind: "failed",
+              error: {
+                code: "APPLICATION_OPERATION_NOT_STARTED",
+                message: "The original application operation was not started",
+              },
+              turn,
+            };
+          return {
+            kind: "failed",
+            error: {
+              code: "APPLICATION_OPERATION_REQUEST_REUSED",
+              message:
+                "The application operation request ID already has execution evidence",
+            },
+            turn,
+          };
+        }
+
+        const recovered = await recover();
+        if (recovered.kind !== "released")
+          return {
+            kind: "unknown",
+            reason: "The preceding Native SDK turn is not proven released",
+            turn: recovered,
+          };
+
+        const binding = runtime.physical.bindPhysicalTurn({
+          physicalRequestId: input.attemptId,
+          documentSelector: {
+            scope: "application",
+            command: "cad-operation-v1",
+            brokerInstanceId: input.brokerInstanceId,
+            buildId: input.buildId,
+            clientId: input.clientId,
+            requestId: request.requestId,
+            operation: request.operation,
+            inputHash: input.inputHash,
+            contextHash: input.contextHash,
+            sourceHash: checked.sourceHash,
+            wireHash: checked.wireHash,
+          },
+        });
+        const record: ApplicationOperationRecord = {
+          version: 1,
+          kind: "application-operation",
+          jobId: input.jobId,
+          requestId: request.requestId,
+          attempt: 1,
+          attemptId: input.attemptId,
+          clientId: input.clientId,
+          brokerInstanceId: input.brokerInstanceId,
+          buildId: input.buildId,
+          operation: request.operation,
+          inputHash: input.inputHash,
+          contextHash: input.contextHash,
+          sourceHash: checked.sourceHash,
+          wireHash: checked.wireHash,
+          binding,
+        };
+        const fence = () => {
+          checked.certificate.fence(checked.admissionCode);
+          if (hash(checked.code) !== checked.wireHash)
+            throw new Error("Native checked application wire bytes changed");
+          options.assertOwner();
+        };
+        fence();
+        preparedApplicationOperations.delete(input.jobId);
+        let intentWritten = false;
+        let notDispatched = false;
+        let outcome: TerminalExecution | undefined;
+        try {
+          const response = await runtime.physical.withPhysicalTurn(
+            binding,
+            () =>
+              client.execute(
+                input.jobId,
+                checked.code,
+                request.timeoutMs ?? 125_000,
+                () => {
+                  options.assertOwner();
+                  fence();
+                  durable(recordFile(input.jobId), record, true);
+                  durable(activeFile, { jobId: input.jobId });
+                  outstanding = record;
+                  intentWritten = true;
+                }
+              )
+          );
+          if (!intentWritten)
+            throw new Error(
+              "Native transport skipped its application-operation dispatch fence"
+            );
+          const decoded = decodeNativeApplicationOperation(response, {
+            sourceHash: checked.sourceHash,
+            operation: request.operation,
+            requestId: request.requestId,
+            pid: runtime.info().physicalRuntime.pid,
+          });
+          options.assertOwner();
+          durable(recordFile(input.jobId), { ...record, outcome: decoded });
+          outcome = decoded;
+        } catch (error) {
+          if (
+            error &&
+            typeof error === "object" &&
+            "notStarted" in error &&
+            error.notStarted === true
+          ) {
+            notDispatched = true;
+            const failure: TerminalExecution = {
+              kind: "failed",
+              error: {
+                code: "NATIVE_NOT_STARTED",
+                message:
+                  "Native initialization or dispatch fencing failed before submission",
+              },
+            };
+            if (intentWritten) {
+              options.assertOwner();
+              durable(recordFile(input.jobId), {
+                ...record,
+                outcome: failure,
+                notDispatched: true,
+              });
+            }
+            outcome = failure;
+          }
+        }
+        const turn: PhysicalTurn = notDispatched
+          ? { kind: "released" }
+          : await turnFor(binding);
+        pendingPhysicalTurn = true;
+        if (intentWritten && turn.kind === "released")
+          releaseActive(input.jobId);
+        pendingPhysicalTurn = turn.kind !== "released";
+        if (outcome && turn.kind === "released") return { ...outcome, turn };
+        return {
+          kind: "unknown",
+          reason:
+            "Native application operation lacks a bound terminal receipt or SDK release",
+          turn,
+        };
+      } finally {
+        dispatching = false;
+      }
+    },
+    reconcile: async (
+      input: ApplicationOperationDispatch
+    ): Promise<ExecutionOutcome> => {
+      options.assertOwner();
+      if (dispatching)
+        throw Object.assign(
+          new Error("Native executor already owns an SDK dispatch"),
+          { notStarted: true }
+        );
+      const request = decodeOperationRequest(input.request);
+      if (
+        request.document !== undefined ||
+        !isHostOperationRequestId(request.requestId) ||
+        !/^[a-f0-9]{64}$/.test(input.buildId) ||
+        input.jobId !==
+          `system:application-operation:${hash(
+            JSON.stringify([input.clientId, request.requestId])
+          )}` ||
+        !/^[\x21-\x7e]{1,256}$/.test(input.clientId) ||
+        !/^[a-f0-9-]{36}$/i.test(input.attemptId) ||
+        !/^[a-f0-9-]{36}$/i.test(input.brokerInstanceId) ||
+        input.inputHash !== hash(JSON.stringify(request)) ||
+        input.contextHash !== hash(input.typeCheckPrelude ?? "") ||
+        input.sourceHash !== hash(input.code) ||
+        hash(input.sourceBytes) !== input.sourceHash
+      )
+        throw Object.assign(
+          new Error("Application operation reconciliation proof is invalid"),
+          { notStarted: true }
+        );
+      const wrapper = prepareApplicationPython(
+        input.code,
+        request.operation,
+        request.requestId,
+        input.typeCheckPrelude
+      );
+      const record = readRecord(input.jobId);
+      if (!record) {
+        preparedApplicationOperations.delete(input.jobId);
+        const turn = await recover();
+        return turn.kind === "released"
+          ? {
+              kind: "failed",
+              error: {
+                code: "APPLICATION_OPERATION_NOT_STARTED",
+                message:
+                  "No Native dispatch intent exists for this application operation",
+              },
+              turn,
+            }
+          : {
+              kind: "unknown",
+              reason: "The preceding Native SDK turn is not proven released",
+              turn,
+            };
+      }
+      preparedApplicationOperations.delete(input.jobId);
+      const turn = await turnFor(record.binding);
+      pendingPhysicalTurn = turn.kind !== "released";
+      if (turn.kind === "released") releaseActive(record.jobId);
+      const matches =
+        record.kind === "application-operation" &&
+        record.clientId === input.clientId &&
+        record.attemptId === input.attemptId &&
+        record.brokerInstanceId === input.brokerInstanceId &&
+        record.buildId === input.buildId &&
+        record.requestId === request.requestId &&
+        record.operation === request.operation &&
+        record.inputHash === input.inputHash &&
+        record.contextHash === input.contextHash &&
+        record.sourceHash === input.sourceHash &&
+        record.wireHash === wrapper.wireHash;
+      if (turn.kind !== "released")
+        return {
+          kind: "unknown",
+          reason: "The original application operation is unresolved",
+          turn,
+        };
+      if (!matches)
+        return {
+          kind: "failed",
+          error: {
+            code: "APPLICATION_OPERATION_REQUEST_REUSED",
+            message:
+              "The application operation request ID already has execution evidence",
+          },
+          turn,
+        };
+      if (record.outcome) return { ...record.outcome, turn };
+      return {
+        kind: "unknown",
+        reason:
+          "The application operation has no persisted terminal receipt and was not replayed",
+        turn,
+      };
+    },
+  };
+
   return {
     targetExclusionGuard: "creation-id-v1",
     needsPhysicalRefresh: () => pendingPhysicalTurn && !dispatching,
@@ -692,6 +1102,7 @@ export const createNativeExecutor = (options: {
         dispatching = false;
       }
     },
+    applicationOperation,
     discoverOpenDocuments,
     recover,
     reconcile: async (input) => {
@@ -706,6 +1117,7 @@ export const createNativeExecutor = (options: {
       if (
         !record ||
         record.kind === "application-documents-discovery" ||
+        record.kind === "application-operation" ||
         record.requestId !== input.requestId ||
         record.attempt !== attempt.attempt ||
         record.attemptId !== attempt.attemptId ||
