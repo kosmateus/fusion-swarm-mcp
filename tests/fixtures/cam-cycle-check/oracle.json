@@ -1,0 +1,149 @@
+{
+  "cases": {
+    "unresolved": {
+      "input": {
+        "schemaVersion": 1,
+        "frame": "component"
+      },
+      "expected": {
+        "resolvedIntervals": [],
+        "unresolvedIntervals": [
+          {
+            "interval": "dwell",
+            "reason": "not defined"
+          },
+          {
+            "interval": "release",
+            "reason": "rise-only source; no release/return law"
+          }
+        ],
+        "cycleStatus": "unknown",
+        "status": "unknown",
+        "success": false,
+        "followerCoupling": null
+      }
+    },
+    "legacy_rise_only": {
+      "input": {
+        "schemaVersion": 1,
+        "frame": "component",
+        "rise": {
+          "law": "halfCosine",
+          "lift": "10 mm",
+          "angle": "240 deg"
+        }
+      },
+      "expected": {
+        "resolvedIntervals": ["rise"],
+        "unresolvedIntervals": [
+          {
+            "interval": "dwell",
+            "reason": "not defined"
+          },
+          {
+            "interval": "release",
+            "reason": "rise-only source; no release/return law"
+          }
+        ],
+        "cycleStatus": "unknown",
+        "status": "unknown",
+        "success": false,
+        "followerCoupling": null
+      }
+    },
+    "legacy_return_law": {
+      "input": {
+        "schemaVersion": 1,
+        "frame": "component",
+        "rise": {
+          "law": "halfCosine",
+          "lift": "10 mm",
+          "angle": "240 deg"
+        },
+        "returnLaw": "spring-return"
+      },
+      "expected": {
+        "resolvedIntervals": ["rise", "release"],
+        "unresolvedIntervals": [
+          {
+            "interval": "dwell",
+            "reason": "not defined"
+          }
+        ],
+        "cycleStatus": "unknown",
+        "status": "unknown",
+        "success": false,
+        "followerCoupling": null
+      }
+    },
+    "legacy_full_cycle": {
+      "input": {
+        "schemaVersion": 1,
+        "frame": "component",
+        "rise": {
+          "law": "halfCosine",
+          "lift": "10 mm",
+          "angle": "240 deg"
+        },
+        "returnLaw": "spring-return",
+        "dwell": {},
+        "followerCoupling": "spring-return"
+      },
+      "expected": {
+        "resolvedIntervals": ["rise", "dwell", "release"],
+        "unresolvedIntervals": [],
+        "cycleStatus": "pass",
+        "status": "pass",
+        "success": true,
+        "followerCoupling": "spring-return"
+      }
+    },
+    "explicit_release_and_presence": {
+      "input": {
+        "schemaVersion": 1,
+        "frame": "component",
+        "rise": null,
+        "dwell": null,
+        "release": null,
+        "followerCoupling": "force-closed",
+        "baseRadius": "15 mm",
+        "rollerRadius": "5 mm",
+        "followerLine": [0, 1, 0],
+        "phase": "0 deg",
+        "direction": "ccw"
+      },
+      "expected": {
+        "resolvedIntervals": ["rise", "dwell", "release"],
+        "unresolvedIntervals": [],
+        "cycleStatus": "pass",
+        "status": "pass",
+        "success": true,
+        "followerCoupling": "force-closed"
+      }
+    },
+    "form_closed_coupling": {
+      "input": {
+        "schemaVersion": 1,
+        "frame": "component",
+        "followerCoupling": "form-closed"
+      },
+      "expected": {
+        "resolvedIntervals": [],
+        "unresolvedIntervals": [
+          {
+            "interval": "dwell",
+            "reason": "not defined"
+          },
+          {
+            "interval": "release",
+            "reason": "rise-only source; no release/return law"
+          }
+        ],
+        "cycleStatus": "unknown",
+        "status": "unknown",
+        "success": false,
+        "followerCoupling": "form-closed"
+      }
+    }
+  }
+}
