@@ -1021,4 +1021,46 @@ test("real checker → private journal → Native protocol → Python → bound 
     callCountBeforeLostReply + 1,
     "An application operation with a lost Native reply is never replayed"
   );
+
+  const restartedApplicationExecutor = createNativeExecutor({
+    directory,
+    runtime,
+    admission,
+    client,
+    assertOwner: () => {},
+    brokerNonce: "fixture",
+    prepareApplicationDocumentsDiscovery,
+  });
+  const restartedApplicationBytes =
+    await restartedApplicationExecutor.applicationOperation.prepare(
+      unknownApplicationInvocation
+    );
+  const restartedApplicationOutcome =
+    await restartedApplicationExecutor.applicationOperation.execute({
+      ...unknownApplicationInvocation,
+      attemptId: randomUUID(),
+      brokerInstanceId: randomUUID(),
+      sourceBytes: restartedApplicationBytes,
+    });
+  assert.equal(
+    restartedApplicationOutcome.kind,
+    "unknown",
+    "A matching incomplete Native intent remains UNKNOWN after restart"
+  );
+  assert.equal(restartedApplicationOutcome.turn.kind, "released");
+  assert.equal(
+    calls,
+    callCountBeforeLostReply + 1,
+    "Restart reconciliation never retransmits an operation with an incomplete intent"
+  );
+  const restartedReconciliation =
+    await restartedApplicationExecutor.applicationOperation.reconcile(
+      unknownApplicationDispatch
+    );
+  assert.equal(restartedReconciliation.kind, "unknown");
+  assert.equal(
+    calls,
+    callCountBeforeLostReply + 1,
+    "Reconciliation retains the original dispatch identity without replay"
+  );
 });

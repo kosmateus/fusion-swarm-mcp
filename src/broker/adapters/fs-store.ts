@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { durableBytes, failure, readBytes, syncDirectory } from "./records";
 import type {
+  ApplicationOperationRequestEvidence,
   BrokerEvidenceStore,
   DispatchEvidence,
   EventEvidence,
@@ -76,6 +77,25 @@ export const createBrokerEvidenceStore = (
       if (value === null)
         return failure("CORRUPT_STATE", "Accepted request evidence is missing");
       return value;
+    },
+    createApplicationOperationRequest: (
+      evidenceId: string,
+      value: ApplicationOperationRequestEvidence
+    ) => {
+      create(
+        path.join(jobDir(evidenceId, true), "application-request.json"),
+        value
+      );
+    },
+    readApplicationOperationRequest: <T>(evidenceId: string): T | null => {
+      try {
+        return optional(
+          path.join(jobDir(evidenceId), "application-request.json")
+        );
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw error;
+      }
     },
     createDispatch: (
       jobId: string,

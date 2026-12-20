@@ -295,3 +295,226 @@ test("execute_cad routes an application method through IPC, strict admission and
   });
   assert.ok(checked.has(job.id));
 });
+
+test("application operation receipts survive broker restart for get, cancel and reconcile", async (t) => {
+  const directory = fs.mkdtempSync(
+    path.join(os.tmpdir(), "application-operation-restart-")
+  );
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+
+  const dispatched: ApplicationOperationDispatch[] = [];
+  const reconciled: ApplicationOperationDispatch[] = [];
+  let preparations = 0;
+  const blockedRequestId = hostOperationRequestId(
+    "owner",
+    "restart-while-running"
+  );
+  let releaseBlockedDispatch: (() => void) | undefined;
+  const applicationOperation = {
+    prepare: async (input: ApplicationOperationInvocation) => {
+      preparations++;
+      return Buffer.from(input.code, "utf8");
+    },
+    execute: async (input: ApplicationOperationDispatch) => {
+      dispatched.push(input);
+      if (input.request.requestId === blockedRequestId)
+        return new Promise<ExecutionOutcome>((resolve) => {
+          releaseBlockedDispatch = () =>
+            resolve({
+              kind: "unknown",
+              reason: "The application reply was lost",
+              turn: { kind: "released" },
+            });
+        });
+      return {
+        kind: "unknown" as const,
+        reason: "The application reply was lost",
+        turn: { kind: "released" as const },
+      };
+    },
+    reconcile: async (input: ApplicationOperationDispatch) => {
+      reconciled.push(input);
+      return completed({ requestId: input.request.requestId });
+    },
+  };
+  const documentExecutor: ExecutorPort = {
+    prepare: async () => {
+      throw new Error("Document preparation was not expected");
+    },
+    execute: async () => {
+      throw new Error("Document execution was not expected");
+    },
+    recover: async () => ({ kind: "released" }),
+    reconcile: async (): Promise<Reconciliation> => {
+      throw new Error("Document reconciliation was not expected");
+    },
+  };
+  const brokers: Array<Awaited<ReturnType<typeof createBroker>>> = [];
+  const openBroker = async (
+    storeDirectory = directory,
+    startPaused = false
+  ) => {
+    const broker = await createBroker({
+      snapshotStore: createSnapshotStore(storeDirectory),
+      evidenceStore: createBrokerEvidenceStore(storeDirectory),
+      executor: documentExecutor,
+      applicationOperation,
+      ...(startPaused ? { startPaused: true } : {}),
+    });
+    brokers.push(broker);
+    return broker;
+  };
+  t.after(async () => {
+    await Promise.all(brokers.map((broker) => broker.internal.shutdown()));
+  });
+
+  const makeInput = (clientId: string, localRequestId: string) => {
+    const code = `print(${JSON.stringify(localRequestId)})\n`;
+    return {
+      buildId: hash("application-build"),
+      request: {
+        requestId: hostOperationRequestId(clientId, localRequestId),
+        operation: "fixture.application.route",
+        data: { value: localRequestId },
+      },
+      code,
+      sourceHash: hash(code),
+    };
+  };
+
+  const firstBroker = await openBroker();
+  const original = makeInput("owner", "restart-reconcile");
+  const accepted = await firstBroker.submitApplication("owner", original);
+  const unresolved = await waitFor(
+    () => firstBroker.get("owner", original.request.requestId),
+    (view) => view.state === "needs_reconciliation",
+    "the lost application reply"
+  );
+  assert.equal(unresolved.id, accepted.id);
+  assert.equal(dispatched.length, 1);
+  const originalDispatch = dispatched[0]!;
+
+  const runningInput = makeInput("owner", "restart-while-running");
+  const runningAccepted = await firstBroker.submitApplication(
+    "owner",
+    runningInput
+  );
+  const running = await waitFor(
+    () => firstBroker.get("owner", runningInput.request.requestId),
+    (view) => view.state === "running",
+    "the durably identified in-flight application operation"
+  );
+  assert.equal(running.id, runningAccepted.id);
+  const runningDispatch = dispatched[1]!;
+  const restartedStoreRoot = fs.mkdtempSync(
+    path.join(os.tmpdir(), "application-running-restart-")
+  );
+  t.after(() =>
+    fs.rmSync(restartedStoreRoot, { recursive: true, force: true })
+  );
+  const restartedStore = path.join(restartedStoreRoot, "store");
+  fs.cpSync(directory, restartedStore, { recursive: true });
+
+  const restartedBroker = await openBroker(restartedStore, true);
+  const restored = await restartedBroker.get(
+    "owner",
+    original.request.requestId
+  );
+  assert.equal(restored.id, accepted.id);
+  assert.equal(restored.state, "needs_reconciliation");
+  await assert.rejects(
+    restartedBroker.get("another-client", original.request.requestId),
+    { code: "JOB_NOT_FOUND" }
+  );
+
+  const settled = await restartedBroker.internal.reconcile(accepted.id);
+  assert.equal(settled.state, "succeeded");
+  assert.deepEqual(settled.result, {
+    requestId: original.request.requestId,
+  });
+  const recoveredRunning = await restartedBroker.get(
+    "owner",
+    runningInput.request.requestId
+  );
+  assert.equal(recoveredRunning.id, runningAccepted.id);
+  assert.equal(
+    recoveredRunning.state,
+    "needs_reconciliation",
+    "A task persisted as running is restored as unresolved, never queued"
+  );
+  const runningSettled = await restartedBroker.internal.reconcile(
+    runningAccepted.id
+  );
+  assert.equal(runningSettled.state, "succeeded");
+  assert.equal(reconciled.length, 2);
+  assert.equal(reconciled[0]!.clientId, "owner");
+  assert.equal(reconciled[0]!.request.requestId, original.request.requestId);
+  assert.equal(reconciled[0]!.inputHash, originalDispatch.inputHash);
+  assert.equal(reconciled[0]!.sourceHash, originalDispatch.sourceHash);
+  assert.equal(reconciled[0]!.attemptId, originalDispatch.attemptId);
+  assert.equal(
+    reconciled[0]!.brokerInstanceId,
+    originalDispatch.brokerInstanceId
+  );
+  assert.equal(
+    Buffer.from(reconciled[0]!.sourceBytes).toString("utf8"),
+    original.code
+  );
+  assert.equal(reconciled[1]!.attemptId, runningDispatch.attemptId);
+  assert.equal(
+    reconciled[1]!.request.requestId,
+    runningInput.request.requestId
+  );
+  assert.equal(reconciled[1]!.inputHash, runningDispatch.inputHash);
+  assert.equal(
+    reconciled[1]!.brokerInstanceId,
+    runningDispatch.brokerInstanceId
+  );
+  assert.equal(
+    Buffer.from(reconciled[1]!.sourceBytes).toString("utf8"),
+    runningInput.code
+  );
+  assert.equal(dispatched.length, 2, "Restart must not resubmit accepted work");
+  assert.ok(releaseBlockedDispatch);
+  releaseBlockedDispatch();
+  await firstBroker.internal.shutdown();
+
+  await restartedBroker.control("pause", "pause-application-queue");
+  const queuedInput = makeInput("owner", "restart-cancel");
+  const queued = await restartedBroker.submitApplication("owner", queuedInput);
+  assert.equal(queued.state, "queued");
+  await restartedBroker.internal.shutdown();
+
+  const cancelBroker = await openBroker(restartedStore, true);
+  const restoredQueued = await waitFor(
+    () => cancelBroker.get("owner", queuedInput.request.requestId),
+    (view) => view.state === "queued",
+    "re-admission of the durable queued source after restart"
+  );
+  assert.equal(restoredQueued.id, queued.id);
+  assert.equal(restoredQueued.state, "queued");
+  assert.equal(preparations, 4, "A restored queued task is re-admitted");
+  const cancelled = await cancelBroker.cancel(
+    "owner",
+    queuedInput.request.requestId
+  );
+  assert.equal(cancelled.state, "cancelled");
+  await cancelBroker.internal.shutdown();
+
+  const finalBroker = await openBroker(restartedStore, true);
+  const restoredCancelled = await finalBroker.get(
+    "owner",
+    queuedInput.request.requestId
+  );
+  assert.equal(restoredCancelled.state, "cancelled");
+  assert.equal(
+    preparations,
+    4,
+    "Terminal restored receipts do not re-prepare source"
+  );
+  assert.equal(
+    dispatched.length,
+    2,
+    "Cancelled queued work is never dispatched"
+  );
+});

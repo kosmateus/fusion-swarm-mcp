@@ -1,4 +1,5 @@
 import type { DocumentPin, ExecuteRequest, JsonValue } from "../contracts";
+import type { ApplicationOperationInvocation } from "./contracts/application-operation";
 import type { BrokerHashes, Reconciliation } from "./contracts/executor";
 
 export interface RequestEvidence {
@@ -7,6 +8,15 @@ export interface RequestEvidence {
   readonly clientId: string;
   readonly requestId: string;
   readonly hashes: BrokerHashes;
+}
+
+export interface ApplicationOperationRequestEvidence {
+  readonly version: 1;
+  readonly kind: "application-operation";
+  readonly jobId: string;
+  readonly clientId: string;
+  readonly requestId: string;
+  readonly input: ApplicationOperationInvocation;
 }
 
 export interface ResponseEvidence {
@@ -60,6 +70,11 @@ export interface SnapshotStorePort {
 export interface BrokerEvidenceStore {
   createRequest(jobId: string, value: RequestEvidence): void;
   readRequest<T>(jobId: string): T;
+  createApplicationOperationRequest(
+    evidenceId: string,
+    value: ApplicationOperationRequestEvidence
+  ): void;
+  readApplicationOperationRequest<T>(evidenceId: string): T | null;
   createDispatch(
     jobId: string,
     sequence: number,

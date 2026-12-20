@@ -125,6 +125,14 @@ export const startBrokerRuntime = async (options: {
         assertOwner();
         return evidence.readRequest<T>(id);
       },
+      createApplicationOperationRequest: (...args) => {
+        assertOwner();
+        evidence.createApplicationOperationRequest(...args);
+      },
+      readApplicationOperationRequest: <T>(id: string) => {
+        assertOwner();
+        return evidence.readApplicationOperationRequest<T>(id);
+      },
       createDispatch: (...args) => {
         assertOwner();
         evidence.createDispatch(...args);

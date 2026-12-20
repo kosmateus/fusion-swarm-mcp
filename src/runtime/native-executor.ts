@@ -638,7 +638,17 @@ export const createNativeExecutor = (options: {
               reason: "The original application operation is unresolved",
               turn,
             };
-          if (matches && previous.outcome) return { ...previous.outcome, turn };
+          if (!matches)
+            return {
+              kind: "failed",
+              error: {
+                code: "APPLICATION_OPERATION_REQUEST_REUSED",
+                message:
+                  "The application operation request ID already has execution evidence",
+              },
+              turn,
+            };
+          if (previous.outcome) return { ...previous.outcome, turn };
           if (previous.notDispatched)
             return {
               kind: "failed",
@@ -649,12 +659,9 @@ export const createNativeExecutor = (options: {
               turn,
             };
           return {
-            kind: "failed",
-            error: {
-              code: "APPLICATION_OPERATION_REQUEST_REUSED",
-              message:
-                "The application operation request ID already has execution evidence",
-            },
+            kind: "unknown",
+            reason:
+              "The matching application operation intent has no terminal receipt and was not replayed",
             turn,
           };
         }
