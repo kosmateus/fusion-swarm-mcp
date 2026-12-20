@@ -1,0 +1,13 @@
+{
+  "table": [
+    {
+      "parameter": {
+        "symbol": "depth",
+        "formula": "2",
+        "units": "mm",
+        "state": "approved",
+        "evidence": "Fixture drawing"
+      }
+    }
+  ]
+}
