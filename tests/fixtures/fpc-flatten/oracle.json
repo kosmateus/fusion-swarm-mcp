@@ -1,0 +1,72 @@
+{
+  "source": {
+    "checkoutCommit": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+    "catalogCommit": "c2cc5e6829d1bfae488d4dfe17c66fe2061f5563",
+    "oracleTest": "fmcad/tests/fpc_pcb_test.py",
+    "oracle": "Pinned historical fpc.flatten handler in assets/cad/fpc_pcb.py, exercised with tests/model_test.py Context; historical fpc_pcb_test.py passes separately."
+  },
+  "cases": {
+    "line_only": {
+      "input": {
+        "schemaVersion": 1,
+        "chain": [
+          { "type": "line", "length": "10 mm" },
+          { "type": "line", "length": "35 mm" }
+        ]
+      },
+      "flatCenterline": [
+        [0, 0, 0],
+        [1, 0, 0],
+        [4.5, 0, 0]
+      ],
+      "flatNeutralLength": 4.5,
+      "straightenedBendLengths": 0
+    },
+    "bend_only": {
+      "input": {
+        "schemaVersion": 1,
+        "chain": [
+          { "type": "bend", "radius": "2 mm", "angle": "-90 deg" },
+          { "type": "bend", "radius": "3 mm", "angle": "45 deg", "axis": "x" }
+        ]
+      },
+      "flatCenterline": [
+        [0, 0, 0],
+        [0.3141592653589793, 0, 0],
+        [0.5497787143782138, 0, 0]
+      ],
+      "flatNeutralLength": 0.5497787143782138,
+      "straightenedBendLengths": 0.5497787143782138
+    },
+    "mixed": {
+      "input": {
+        "schemaVersion": 1,
+        "chain": [
+          { "type": "line", "length": "10 mm" },
+          { "type": "bend", "radius": "2 mm", "angle": "90 deg", "axis": "y" },
+          { "type": "line", "length": "10 mm" }
+        ]
+      },
+      "flatCenterline": [
+        [0, 0, 0],
+        [1, 0, 0],
+        [1.3141592653589793, 0, 0],
+        [2.3141592653589793, 0, 0]
+      ],
+      "flatNeutralLength": 2.3141592653589793,
+      "straightenedBendLengths": 0.3141592653589793
+    },
+    "zero_bend": {
+      "input": {
+        "schemaVersion": 1,
+        "chain": [{ "type": "bend", "radius": "1 cm", "angle": "0 rad" }]
+      },
+      "flatCenterline": [
+        [0, 0, 0],
+        [0, 0, 0]
+      ],
+      "flatNeutralLength": 0,
+      "straightenedBendLengths": 0
+    }
+  }
+}
