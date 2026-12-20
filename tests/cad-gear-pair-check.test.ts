@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
@@ -465,7 +466,7 @@ test("gear.pair-check caller and Native payloads pass strict SDK Python admissio
 
 test("gear.pair-check builds an offline typed-IPC, capture, and no-grant packet", () => {
   const captureDirectory = fs.mkdtempSync(
-    "/tmp/opencode/gear-pair-check-packet-"
+    resolve(tmpdir(), "gear-pair-check-packet-")
   );
   try {
     const operation = decodeOperationRequest({
