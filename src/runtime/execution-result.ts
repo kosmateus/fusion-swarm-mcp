@@ -156,3 +156,75 @@ export const decodeNativeApplicationDocuments = (
     result: decoded as unknown as JsonValue,
   };
 };
+
+/** Receipt for one host-compiled application-target CAD operation. */
+export const decodeNativeApplicationOperation = (
+  result: Record<string, unknown>,
+  expected: {
+    readonly sourceHash: string;
+    readonly operation: string;
+    readonly requestId: string;
+    readonly pid: number;
+  }
+): TerminalExecution => {
+  const content = result["content"];
+  if (
+    !Array.isArray(content) ||
+    content.length !== 1 ||
+    !object(content[0]) ||
+    content[0]["type"] !== "text" ||
+    typeof content[0]["text"] !== "string"
+  )
+    throw new Error(
+      "Native application operation response is not a single result"
+    );
+  const payload = decodeAdmissionJson(content[0]["text"]);
+  if (
+    !object(payload) ||
+    typeof payload["stdout"] !== "string" ||
+    typeof payload["stderr"] !== "string" ||
+    typeof payload["success"] !== "boolean"
+  )
+    throw new Error("Native application operation result is incomplete");
+  if (!payload["success"]) {
+    if (result["isError"] !== true || typeof payload["error"] !== "string")
+      throw new Error("Native application operation failure is inconsistent");
+    return {
+      kind: "failed",
+      error: {
+        code: "PYTHON_EXECUTION_FAILED",
+        message: payload["error"].slice(0, 8192),
+      },
+    };
+  }
+  if (
+    result["isError"] !== false ||
+    typeof payload["return_value"] !== "string"
+  )
+    throw new Error("Native application operation has no bound receipt");
+  const receipt = decodeAdmissionJson(payload["return_value"]);
+  if (
+    !object(receipt) ||
+    Object.keys(receipt).sort().join(",") !==
+      "operation,pid,requestId,returnValue,swarmSourceHash" ||
+    receipt["swarmSourceHash"] !== expected.sourceHash ||
+    receipt["operation"] !== expected.operation ||
+    receipt["requestId"] !== expected.requestId ||
+    receipt["pid"] !== expected.pid ||
+    !(
+      receipt["returnValue"] === null ||
+      typeof receipt["returnValue"] === "string"
+    )
+  )
+    throw new Error(
+      "Native application operation receipt does not match source, runtime or target"
+    );
+  return {
+    kind: "completed",
+    result: {
+      stdout: payload["stdout"],
+      stderr: payload["stderr"],
+      returnValue: receipt["returnValue"],
+    },
+  };
+};

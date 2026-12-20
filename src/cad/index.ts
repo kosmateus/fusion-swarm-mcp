@@ -3,6 +3,8 @@ import type { BrokerPort } from "../contracts";
 import type { CadOperationInput, CadRuntime } from "./types";
 
 export {
+  createCadApplicationRuntime,
+  createPackagedCadApplicationRuntime,
   createCadRuntime,
   createPackagedCadRuntime,
   isCadApplicationMethodModule,
@@ -10,6 +12,7 @@ export {
   loadCadMethodModules,
   loadRegisteredCadMethodModules,
   loadPackagedCadMethodModules,
+  loadPackagedCadApplicationMethodModules,
   loadPackagedCadRegisteredMethodModules,
   prepareCadMethod,
 } from "./compiler";
@@ -35,6 +38,9 @@ export type {
   CadObservedAliasReference,
 } from "./observed-alias-prefix";
 export type {
+  CadApplicationOperationInput,
+  CadApplicationRuntime,
+  CadApplicationRuntimeOptions,
   CadApplicationMethodBuildInput,
   CadApplicationMethodModule,
   CadApplicationMethodPreparationOptions,

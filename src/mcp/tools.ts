@@ -17,11 +17,11 @@ const documentPinSchema = {
 export const cadOperationTool = {
   name: "execute_cad",
   description:
-    "Submit a registered CAD operation for host-side compilation and admission. Supply operation data, never Python or typing context. Use the returned requestId to read its job.",
+    "Submit a registered CAD operation for host-side compilation and admission. Supply operation data, never Python or typing context. Document-target operations require a document pin; application-target operations must omit it. Use the returned requestId to read its job.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
-    required: ["requestId", "operation", "data", "document"],
+    required: ["requestId", "operation", "data"],
     properties: {
       requestId: { type: "string", minLength: 1, maxLength: 256 },
       operation: { type: "string", minLength: 1, maxLength: 256 },

@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   decodeExecuteRequest,
+  isHostOperationRequestId,
   type DocumentPin,
-  type JobState,
   type JobView,
+  type JobState,
   type JsonValue,
 } from "../contracts";
 import type {
@@ -43,6 +44,22 @@ export interface StoredJob {
     { readonly code: string; readonly message: string } | undefined;
 }
 
+export interface StoredApplicationOperation {
+  readonly id: string;
+  readonly clientId: string;
+  readonly requestId: string;
+  readonly queueOrder: number;
+  readonly inputHash: string;
+  readonly sourceHash: string;
+  readonly contextHash: string;
+  readonly buildId: string;
+  readonly state: JobState;
+  readonly attemptId?: string;
+  readonly brokerInstanceId?: string;
+  readonly result?: JsonValue;
+  readonly error?: { readonly code: string; readonly message: string };
+}
+
 export interface BrokerState {
   readonly version: 1;
   readonly instanceId: string;
@@ -51,6 +68,9 @@ export interface BrokerState {
   readonly paused: boolean;
   readonly controls: Readonly<Record<string, "pause" | "resume">>;
   readonly jobs: Readonly<Record<string, StoredJob>>;
+  readonly applicationOperations?: Readonly<
+    Record<string, StoredApplicationOperation>
+  >;
 }
 
 export interface PreparedJob {
@@ -214,7 +234,85 @@ export const validSnapshot = (value: unknown): BrokerState => {
       fail("CORRUPT_STATE", "Broker snapshot contains an invalid job");
     jobs[id] = { ...job, attemptId };
   }
-  return { ...snapshot, jobs };
+  const rawApplicationOperations =
+    snapshot.applicationOperations === undefined
+      ? {}
+      : snapshot.applicationOperations;
+  if (
+    !rawApplicationOperations ||
+    typeof rawApplicationOperations !== "object" ||
+    Array.isArray(rawApplicationOperations)
+  )
+    fail(
+      "CORRUPT_STATE",
+      "Broker snapshot contains invalid application operations"
+    );
+  const applicationOperations: Record<string, StoredApplicationOperation> = {};
+  const applicationRequestKeys = new Set<string>();
+  for (const [id, rawOperation] of Object.entries(rawApplicationOperations)) {
+    if (
+      !rawOperation ||
+      typeof rawOperation !== "object" ||
+      Array.isArray(rawOperation)
+    )
+      fail(
+        "CORRUPT_STATE",
+        "Broker snapshot contains an invalid application operation"
+      );
+    const operation = rawOperation as StoredApplicationOperation;
+    const requestKey = JSON.stringify([
+      operation.clientId,
+      operation.requestId,
+    ]);
+    const expectedId = `system:application-operation:${hash(requestKey)}`;
+    if (
+      id !== operation.id ||
+      id !== expectedId ||
+      typeof operation.clientId !== "string" ||
+      !operation.clientId.trim() ||
+      operation.clientId.length > 256 ||
+      typeof operation.requestId !== "string" ||
+      !operation.requestId.trim() ||
+      operation.requestId.length > 256 ||
+      !isHostOperationRequestId(operation.requestId) ||
+      applicationRequestKeys.has(requestKey) ||
+      Object.values(jobs).some(
+        (job) =>
+          job.clientId === operation.clientId &&
+          job.requestId === operation.requestId
+      ) ||
+      !Number.isSafeInteger(operation.queueOrder) ||
+      operation.queueOrder < 0 ||
+      !/^[a-f0-9]{64}$/.test(operation.inputHash) ||
+      !/^[a-f0-9]{64}$/.test(operation.sourceHash) ||
+      !/^[a-f0-9]{64}$/.test(operation.contextHash) ||
+      !/^[a-f0-9]{64}$/.test(operation.buildId) ||
+      ![
+        "preparing",
+        "queued",
+        "running",
+        "needs_reconciliation",
+        "succeeded",
+        "failed",
+        "cancelled",
+      ].includes(operation.state) ||
+      (operation.attemptId !== undefined &&
+        !isAttemptId(operation.attemptId)) ||
+      (operation.brokerInstanceId !== undefined &&
+        !isAttemptId(operation.brokerInstanceId)) ||
+      ((operation.state === "running" ||
+        operation.state === "needs_reconciliation") &&
+        (operation.attemptId === undefined ||
+          operation.brokerInstanceId === undefined))
+    )
+      fail(
+        "CORRUPT_STATE",
+        "Broker snapshot contains an invalid application operation"
+      );
+    applicationRequestKeys.add(requestKey);
+    applicationOperations[id] = operation;
+  }
+  return { ...snapshot, jobs, applicationOperations };
 };
 
 export const outcomeResponse = (

@@ -69,6 +69,11 @@ export interface CadApplicationMethodBuildInput {
   readonly document?: never;
 }
 
+export interface CadApplicationOperationInput {
+  readonly operation: string;
+  readonly data: JsonValue;
+}
+
 interface CadMethodModuleDefinition<Input> {
   readonly operation: string;
   readonly resultMode?: ResultMode;
@@ -166,5 +171,15 @@ export interface CadRuntimeOptions {
   readonly sourceRoot: string;
   readonly methods: readonly CadMethodModule[];
   /** Host admission only; legacy callers retain self-contained typing guards. */
+  readonly detachTypeCheckSources?: boolean;
+}
+
+export interface CadApplicationRuntime {
+  prepare(input: CadApplicationOperationInput): PreparedCadMethod;
+}
+
+export interface CadApplicationRuntimeOptions {
+  readonly sourceRoot: string;
+  readonly methods: readonly CadApplicationMethodModule[];
   readonly detachTypeCheckSources?: boolean;
 }

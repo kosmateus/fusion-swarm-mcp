@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import {
+  createCadApplicationRuntime,
   createCadRuntime,
   isCadApplicationMethodModule,
   loadCadMethodModules,
@@ -184,6 +185,43 @@ test("application-target methods cannot enter the document runtime or use a docu
         },
       ]),
     /target does not match/
+  );
+});
+
+test("application runtime selects the registered target and compiles without a document pin", () => {
+  const methods = loadRegisteredCadMethodModules(
+    resolve(__dirname, "fixtures/cad-methods")
+  );
+  const applicationMethod = methods.find(isCadApplicationMethodModule);
+  assert.ok(applicationMethod);
+  const applicationRuntime = createCadApplicationRuntime({
+    sourceRoot,
+    methods: [applicationMethod],
+    detachTypeCheckSources: true,
+  });
+  const prepared = applicationRuntime.prepare({
+    operation: applicationMethod.operation,
+    data: { value: "application fixture" },
+  });
+  assert.equal(prepared.operation, applicationMethod.operation);
+  assert.match(prepared.artifact.script, /print\(_cad_helper\(data\)\)/);
+  assert.match(prepared.artifact.script, /application fixture/);
+  assert.equal(prepared.typeCheckPrelude, undefined);
+  assert.equal(
+    prepared.sourceHash,
+    createHash("sha256").update(prepared.artifact.script).digest("hex")
+  );
+  assert.doesNotMatch(
+    prepared.artifact.script,
+    /DocumentPin|creationId|_swarm_document/
+  );
+  assert.throws(
+    () =>
+      applicationRuntime.prepare({
+        operation: "fixture.read",
+        data: {},
+      }),
+    /Unknown CAD operation/
   );
 });
 

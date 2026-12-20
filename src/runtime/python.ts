@@ -173,3 +173,43 @@ ${completion}
     wireHash: createHash("sha256").update(source, "utf8").digest("hex"),
   });
 };
+
+/** Wrap application-target source without inventing a document selection. */
+export const prepareApplicationPython = (
+  code: string,
+  operation: string,
+  requestId: string,
+  typeCheckPrelude?: string
+) => {
+  if (typeCheckPrelude !== undefined && !typeCheckPrelude.trim())
+    throw new TypeError("typeCheckPrelude must be nonempty");
+  const sourceHash = createHash("sha256").update(code, "utf8").digest("hex");
+  const buildSource = (callerSource: string) => `import adsk.core
+import os as _swarm_os
+import json as _swarm_json
+
+_swarm_application = adsk.core.Application.get()
+_swarm_scope: dict[str, object] = {"__name__": "__main__"}
+exec(compile(${JSON.stringify(callerSource)}, "<swarm-application-caller>", "exec"), _swarm_scope)
+_swarm_value = _swarm_scope.get("_mcp_result")
+_swarm_return_value = str(_swarm_value) if _swarm_value is not None else None
+if adsk.core.Application.get() is not _swarm_application:
+    raise ValueError("APPLICATION_IDENTITY_MISMATCH")
+_mcp_result = _swarm_json.dumps({
+    "swarmSourceHash": ${JSON.stringify(sourceHash)},
+    "pid": _swarm_os.getpid(),
+    "operation": ${JSON.stringify(operation)},
+    "requestId": ${JSON.stringify(requestId)},
+    "returnValue": _swarm_return_value,
+}, allow_nan=False)
+`;
+  const source = buildSource(code);
+  return Object.freeze({
+    code: source,
+    admissionCode: buildSource(
+      typeCheckPrelude === undefined ? code : `${typeCheckPrelude}\n${code}`
+    ),
+    sourceHash,
+    wireHash: createHash("sha256").update(source, "utf8").digest("hex"),
+  });
+};

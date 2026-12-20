@@ -78,6 +78,7 @@ export const createCadAdmissionContext = (options: {
     } catch {
       return conflict();
     }
+    if (!operationInput.document) conflict();
     const keys = [
       "version",
       "buildId",
@@ -128,7 +129,17 @@ export const createCadAdmissionContext = (options: {
         ...input,
         requestId: input.requestId ?? randomUUID(),
       });
-      const compiled = options.compile(operationInput);
+      if (operationInput.document === undefined) return conflict();
+      const document = operationInput.document;
+      const compiled = options.compile({
+        operation: operationInput.operation,
+        data: operationInput.data,
+        document,
+        requestId: operationInput.requestId,
+        ...(operationInput.timeoutMs === undefined
+          ? {}
+          : { timeoutMs: operationInput.timeoutMs }),
+      });
       const original = decodeExecuteRequest(compiled.request);
       if (
         original.requestId !== operationInput.requestId ||

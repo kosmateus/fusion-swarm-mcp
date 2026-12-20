@@ -8,6 +8,9 @@ import { preparePythonArtifact } from "../python/artifact";
 import type {
   CadApplicationMethodModule,
   CadApplicationMethodPreparationOptions,
+  CadApplicationOperationInput,
+  CadApplicationRuntime,
+  CadApplicationRuntimeOptions,
   CadExecution,
   CadMethodModule,
   CadMethodTarget,
@@ -179,6 +182,38 @@ export const prepareCadMethod = (
   );
 };
 
+export const createCadApplicationRuntime = (
+  options: CadApplicationRuntimeOptions
+): CadApplicationRuntime => {
+  const methods = new Map<string, CadApplicationMethodModule>();
+  for (const method of options.methods) {
+    if (getCadMethodTargetKind(method) !== "application")
+      throw new Error(
+        `Document-target CAD method cannot enter the application runtime: ${method.operation}`
+      );
+    if (!method.operation || methods.has(method.operation))
+      throw new Error(`Duplicate or empty CAD operation: ${method.operation}`);
+    methods.set(method.operation, method);
+  }
+  return Object.freeze({
+    prepare: (input: CadApplicationOperationInput): PreparedCadMethod => {
+      const method = methods.get(input.operation);
+      if (!method) throw new Error(`Unknown CAD operation: ${input.operation}`);
+      return prepareCadMethod({
+        sourceRoot: options.sourceRoot,
+        method,
+        input: {
+          data: input.data,
+          target: { kind: "application" },
+        },
+        ...(options.detachTypeCheckSources === undefined
+          ? {}
+          : { detachTypeCheckSources: options.detachTypeCheckSources }),
+      });
+    },
+  });
+};
+
 export const createCadRuntime = (options: CadRuntimeOptions): CadRuntime => {
   const methods = new Map<string, CadMethodModule>();
   for (const method of options.methods) {
@@ -255,8 +290,20 @@ export const loadPackagedCadRegisteredMethodModules =
   (): readonly CadRegisteredMethodModule[] =>
     loadRegisteredCadMethodModules(join(__dirname, "methods"));
 
+export const loadPackagedCadApplicationMethodModules =
+  (): readonly CadApplicationMethodModule[] =>
+    loadPackagedCadRegisteredMethodModules().filter(
+      isCadApplicationMethodModule
+    );
+
 export const createPackagedCadRuntime = (): CadRuntime =>
   createCadRuntime({
     sourceRoot: resolve(__dirname, "../.."),
     methods: loadPackagedCadMethodModules(),
+  });
+
+export const createPackagedCadApplicationRuntime = (): CadApplicationRuntime =>
+  createCadApplicationRuntime({
+    sourceRoot: resolve(__dirname, "../.."),
+    methods: loadPackagedCadApplicationMethodModules(),
   });
