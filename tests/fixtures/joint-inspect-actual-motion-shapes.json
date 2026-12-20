@@ -1,0 +1,187 @@
+{
+  "schemaVersion": 1,
+  "provenance": "Copied from actual-real-inputs.json, derived from independent raw SDK readback; test-only replay, not live joint.inspect execution.",
+  "cases": [
+    {
+      "jointKey": "revoluteRoot",
+      "jointKind": "Joint",
+      "motionType": "RevoluteJointMotion",
+      "observationShape": {
+        "provenance": "derived from independently read raw SDK fields; not an observed joint.inspect response",
+        "motionType": "RevoluteJointMotion",
+        "axes": [
+          {
+            "rotationValue": true,
+            "rotationLimits": true
+          }
+        ]
+      },
+      "actualMotion": {
+        "rotation": {
+          "valuePresent": true,
+          "value": 0.0,
+          "limitsPresent": true,
+          "limits": {
+            "minimumValue": -1.24965574442794,
+            "maximumValue": 2.49931148885588,
+            "restValue": 0.25,
+            "isMinimumValueEnabled": true,
+            "isMaximumValueEnabled": true,
+            "isRestValueEnabled": false
+          }
+        }
+      },
+      "actualInput": {
+        "requestId": "offline-actual-readback-revoluteRoot-joint-inspect",
+        "operation": "joint.inspect",
+        "data": {
+          "joint": {
+            "token": "/v4BAAAARlJLZXkAH4sIAAAAAAAA/32Puw0CQQxEeyAjQDIFWPL6s5+IkDbYO+8WQEBEGRRBG4iMqvBRALIsjaynmTFBBYpJwLE/xTVUAt0uGfR92h/v5+fjct3dPq9DEAySwVXNTBwHG6OyD2xuisJ1tSljmGm4BCnUTL1XzLIEWUbBpUjGNRsV7mN14/9ZbZmzcldMsxdUzYadqmOhxEJm4cK/7tsvNbUvv2FzD9UAAAA=",
+            "kind": "Joint"
+          }
+        },
+        "document": {
+          "name": "LJI_20261204_44EDEA669317456A86AAA5FF58C22910_document",
+          "creationId": "1e87b9e2-61da-43e4-93e1-4d2452273fd1"
+        }
+      }
+    },
+    {
+      "jointKey": "cylindrical",
+      "jointKind": "Joint",
+      "motionType": "CylindricalJointMotion",
+      "observationShape": {
+        "provenance": "derived from independently read raw SDK fields; not an observed joint.inspect response",
+        "motionType": "CylindricalJointMotion",
+        "axes": [
+          {
+            "rotationValue": true,
+            "rotationLimits": true
+          },
+          {
+            "slideValue": true,
+            "slideLimits": true
+          }
+        ]
+      },
+      "actualMotion": {
+        "rotation": {
+          "valuePresent": true,
+          "value": -0.4991641660703783,
+          "limitsPresent": true,
+          "limits": {
+            "minimumValue": -3.000220984178253,
+            "maximumValue": 3.000220984178253,
+            "restValue": -0.5,
+            "isMinimumValueEnabled": true,
+            "isMaximumValueEnabled": true,
+            "isRestValueEnabled": false
+          }
+        },
+        "slide": {
+          "valuePresent": true,
+          "value": 2.75,
+          "limitsPresent": true,
+          "limits": {
+            "minimumValue": -1.0,
+            "maximumValue": 5.0,
+            "restValue": 2.75,
+            "isMinimumValueEnabled": false,
+            "isMaximumValueEnabled": true,
+            "isRestValueEnabled": true
+          }
+        }
+      },
+      "actualInput": {
+        "requestId": "offline-actual-readback-cylindrical-joint-inspect",
+        "operation": "joint.inspect",
+        "data": {
+          "joint": {
+            "token": "/v4BAAAARlJLZXkAH4sIAAAAAAAA/32PvQ0CMQyFd6CjQDIDWHL8k+QqStYgd04GoKBiDIZgDXQdU+G7AZBl6cn69N4zQQWKScCxu+IaKoFulwy6Xo7n5/X9ut0Pj+/nFASDZHBVMxPHzsao7B0nN0XhutiQ3s00XIIUmky9VcwyB1l6wblIxiUbFW59ceP/WdM8RuWmmEYrqJoNG1XHQomFzMKF9+7bL4lIf7BYbwXWAAAA",
+            "kind": "Joint"
+          }
+        },
+        "document": {
+          "name": "LJI_20261204_44EDEA669317456A86AAA5FF58C22910_document",
+          "creationId": "1e87b9e2-61da-43e4-93e1-4d2452273fd1"
+        }
+      }
+    },
+    {
+      "jointKey": "sliderAsBuilt",
+      "jointKind": "AsBuiltJoint",
+      "motionType": "SliderJointMotion",
+      "observationShape": {
+        "provenance": "derived from independently read raw SDK fields; not an observed joint.inspect response",
+        "motionType": "SliderJointMotion",
+        "axes": [
+          {
+            "slideValue": true,
+            "slideLimits": true
+          }
+        ]
+      },
+      "actualMotion": {
+        "slide": {
+          "valuePresent": true,
+          "value": 0.0,
+          "limitsPresent": true,
+          "limits": {
+            "minimumValue": 0.0,
+            "maximumValue": 3.0,
+            "restValue": 0.5,
+            "isMinimumValueEnabled": true,
+            "isMaximumValueEnabled": false,
+            "isRestValueEnabled": true
+          }
+        }
+      },
+      "actualInput": {
+        "requestId": "offline-actual-readback-sliderAsBuilt-joint-inspect",
+        "operation": "joint.inspect",
+        "data": {
+          "joint": {
+            "token": "/v4BAAAARlJLZXkAH4sIAAAAAAAA/32Puw0CQQxEeyAjQDIFWPL6s5+IkDbYO+8WQEBEGRRBG4iMqvBRALIsjaynmTFBBYpJwLE/xTVUAt0uGfR92h/v5+fjct3dPq9DEAySwVXNTBwHG6OyD2xuisJ1tSljmGm4BCnUTL1XzLIEWUbBpUjGNRsV7mN14/9ZbZmzcldMsxdUzYadqmOhxEJm4cK/7tsvLdEXLLNtd9UAAAA=",
+            "kind": "AsBuiltJoint"
+          }
+        },
+        "document": {
+          "name": "LJI_20261204_44EDEA669317456A86AAA5FF58C22910_document",
+          "creationId": "1e87b9e2-61da-43e4-93e1-4d2452273fd1"
+        }
+      }
+    },
+    {
+      "jointKey": "rigidAsBuilt",
+      "jointKind": "AsBuiltJoint",
+      "motionType": "RigidJointMotion",
+      "observationShape": {
+        "provenance": "derived from independently read raw SDK fields; not an observed joint.inspect response",
+        "motionType": "RigidJointMotion",
+        "axes": []
+      },
+      "actualMotion": {},
+      "actualInput": {
+        "requestId": "offline-actual-readback-rigidAsBuilt-joint-inspect",
+        "operation": "joint.inspect",
+        "data": {
+          "joint": {
+            "token": "/v4BAAAARlJLZXkAH4sIAAAAAAAA/32PvQ0CMQyFd6CjQDIDWHL8k+QqStYgd04GoKBiDIZgDXQdU+G7AbBl6cn69J5NUIGiE3DMrriGSqDbJoOul+P5eX2/bvfD4/s5BcEgGVzVzMSxszEqe8fJTVG4LjakdzMNlyCFJlNvFbPMQZZecC6ScclGhVtf3Ph/1jSPUbkpptEKqmbDRtWxUGIhs3Dh/fbtlxT1A0n33G3WAAAA",
+            "kind": "AsBuiltJoint"
+          }
+        },
+        "document": {
+          "name": "LJI_20261204_44EDEA669317456A86AAA5FF58C22910_document",
+          "creationId": "1e87b9e2-61da-43e4-93e1-4d2452273fd1"
+        }
+      }
+    }
+  ],
+  "source": {
+    "requestId": "joint-inspect-owned-fixture-final-profile-readback-44edea66-9317-456a-86aa-a5ff58c22910",
+    "jobId": "de3b59b6-3c0e-4d31-bf3c-e5aa39670590",
+    "callerSourceHash": "41678572daa9902486b81b4c349e19e252bfbb06ce6497cf6ac87751f718ce79",
+    "authority": "independent direct Fusion SDK enumeration; no mutations",
+    "methodObservationsAreDerivedShapesOnly": true
+  }
+}

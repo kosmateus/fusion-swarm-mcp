@@ -1,0 +1,452 @@
+{
+  "status": "historical-offline-simulation-only",
+  "provenance": "Synthetic Fusion-object replay for historical parity tests; its observations are not live SDK readbacks.",
+  "source": {
+    "commit": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+    "declarationBlob": "e8cf69e0d1debad8b4719d49bbe9a83ee540ac3b",
+    "handlerBlob": "464b9fd89ff9ee84455c1fca82c0be508ae63565",
+    "coreBlob": "a71347e2cda16bdeb5fa7bcb39cd1f4e944d2c70",
+    "manualBlob": "a2ccb7cf081cbf872c49eead3bb55c88a1122c91",
+    "dispatch": "CAD_HANDLERS['joint.inspect'] -> _assembly_joint_inspect -> _assembly_joint(..., 'inspect')"
+  },
+  "cases": [
+    {
+      "name": "native revolute Joint",
+      "jointInput": {
+        "token": "joint-revolute",
+        "kind": "Joint",
+        "name": "Hinge",
+        "component": {
+          "token": "component-base",
+          "kind": "component",
+          "name": "Base"
+        }
+      },
+      "jointType": "Joint",
+      "jointDescription": {
+        "token": "joint-revolute",
+        "kind": "Joint",
+        "name": "Hinge",
+        "component": {
+          "token": "component-base",
+          "kind": "component",
+          "name": "Base"
+        },
+        "objectType": "adsk::fusion::Joint",
+        "isValid": true,
+        "isSuppressed": false,
+        "healthState": {
+          "value": 1,
+          "name": "HealthyFeatureHealthState"
+        }
+      },
+      "motion": {
+        "type": "RevoluteJointMotion",
+        "rotationValue": 0.7853981633974483,
+        "rotationLimits": {
+          "minimumValue": -1.25,
+          "maximumValue": 2.5,
+          "restValue": 0.25,
+          "isMinimumValueEnabled": false,
+          "isMaximumValueEnabled": true,
+          "isRestValueEnabled": false
+        }
+      },
+      "occurrenceOne": {
+        "token": "occurrence-base",
+        "kind": "occurrence",
+        "name": "Base:1",
+        "component": {
+          "token": "component-base",
+          "kind": "component",
+          "name": "Base"
+        },
+        "path": "Base:1"
+      },
+      "occurrenceTwo": {
+        "token": "occurrence-arm",
+        "kind": "occurrence",
+        "name": "Arm:1",
+        "component": {
+          "token": "component-arm",
+          "kind": "component",
+          "name": "Arm"
+        },
+        "path": "Arm:1"
+      },
+      "assemblyContext": null,
+      "expected": {
+        "joint": {
+          "token": "joint-revolute",
+          "kind": "Joint",
+          "name": "Hinge",
+          "component": {
+            "token": "component-base",
+            "kind": "component",
+            "name": "Base"
+          },
+          "objectType": "adsk::fusion::Joint",
+          "isValid": true,
+          "isSuppressed": false,
+          "healthState": {
+            "value": 1,
+            "name": "HealthyFeatureHealthState"
+          }
+        },
+        "motionType": "RevoluteJointMotion",
+        "occurrences": [
+          {
+            "token": "occurrence-base",
+            "kind": "occurrence",
+            "name": "Base:1",
+            "component": {
+              "token": "component-base",
+              "kind": "component",
+              "name": "Base"
+            },
+            "path": "Base:1"
+          },
+          {
+            "token": "occurrence-arm",
+            "kind": "occurrence",
+            "name": "Arm:1",
+            "component": {
+              "token": "component-arm",
+              "kind": "component",
+              "name": "Arm"
+            },
+            "path": "Arm:1"
+          }
+        ],
+        "limits": {
+          "rotation": {
+            "minimumValue": -1.25,
+            "maximumValue": 2.5,
+            "restValue": 0.25,
+            "isMinimumValueEnabled": false,
+            "isMaximumValueEnabled": true,
+            "isRestValueEnabled": false,
+            "units": "rad"
+          }
+        },
+        "units": "cm/rad",
+        "parametricExpressions": false,
+        "scope": "native component definition; affects all instances",
+        "rotationValue": 0.7853981633974483
+      }
+    },
+    {
+      "name": "occurrence-proxy slider AsBuiltJoint to root",
+      "jointInput": {
+        "token": "joint-slider-proxy",
+        "kind": "AsBuiltJoint",
+        "name": "Rail",
+        "component": {
+          "token": "component-carriage",
+          "kind": "component",
+          "name": "Carriage"
+        },
+        "occurrence": {
+          "token": "occurrence-carriage",
+          "kind": "occurrence",
+          "name": "Carriage:1",
+          "component": {
+            "token": "component-carriage",
+            "kind": "component",
+            "name": "Carriage"
+          },
+          "path": "Carriage:1"
+        }
+      },
+      "jointType": "AsBuiltJoint",
+      "jointDescription": {
+        "token": "joint-slider-proxy",
+        "kind": "AsBuiltJoint",
+        "name": "Rail",
+        "component": {
+          "token": "component-carriage",
+          "kind": "component",
+          "name": "Carriage"
+        },
+        "occurrence": {
+          "token": "occurrence-carriage",
+          "kind": "occurrence",
+          "name": "Carriage:1",
+          "component": {
+            "token": "component-carriage",
+            "kind": "component",
+            "name": "Carriage"
+          },
+          "path": "Carriage:1"
+        },
+        "objectType": "adsk::fusion::AsBuiltJoint",
+        "isValid": true,
+        "isSuppressed": false
+      },
+      "motion": {
+        "type": "SliderJointMotion",
+        "slideValue": 1.25,
+        "slideLimits": {
+          "minimumValue": 0.0,
+          "maximumValue": 3.0,
+          "restValue": 0.5,
+          "isMinimumValueEnabled": true,
+          "isMaximumValueEnabled": false,
+          "isRestValueEnabled": true
+        }
+      },
+      "occurrenceOne": null,
+      "occurrenceTwo": {
+        "token": "occurrence-carriage",
+        "kind": "occurrence",
+        "name": "Carriage:1",
+        "component": {
+          "token": "component-carriage",
+          "kind": "component",
+          "name": "Carriage"
+        },
+        "path": "Carriage:1"
+      },
+      "assemblyContext": {
+        "token": "occurrence-carriage"
+      },
+      "expected": {
+        "joint": {
+          "token": "joint-slider-proxy",
+          "kind": "AsBuiltJoint",
+          "name": "Rail",
+          "component": {
+            "token": "component-carriage",
+            "kind": "component",
+            "name": "Carriage"
+          },
+          "occurrence": {
+            "token": "occurrence-carriage",
+            "kind": "occurrence",
+            "name": "Carriage:1",
+            "component": {
+              "token": "component-carriage",
+              "kind": "component",
+              "name": "Carriage"
+            },
+            "path": "Carriage:1"
+          },
+          "objectType": "adsk::fusion::AsBuiltJoint",
+          "isValid": true,
+          "isSuppressed": false
+        },
+        "motionType": "SliderJointMotion",
+        "occurrences": [
+          null,
+          {
+            "token": "occurrence-carriage",
+            "kind": "occurrence",
+            "name": "Carriage:1",
+            "component": {
+              "token": "component-carriage",
+              "kind": "component",
+              "name": "Carriage"
+            },
+            "path": "Carriage:1"
+          }
+        ],
+        "limits": {
+          "slide": {
+            "minimumValue": 0.0,
+            "maximumValue": 3.0,
+            "restValue": 0.5,
+            "isMinimumValueEnabled": true,
+            "isMaximumValueEnabled": false,
+            "isRestValueEnabled": true,
+            "units": "cm"
+          }
+        },
+        "units": "cm/rad",
+        "parametricExpressions": false,
+        "scope": "occurrence proxy",
+        "slideValue": 1.25
+      }
+    },
+    {
+      "name": "cylindrical joint with both actual coordinates",
+      "jointInput": {
+        "token": "joint-cylinder",
+        "kind": "Joint",
+        "name": "ShaftGuide",
+        "component": {
+          "token": "component-shaft",
+          "kind": "component",
+          "name": "Shaft"
+        }
+      },
+      "jointType": "Joint",
+      "jointDescription": {
+        "token": "joint-cylinder",
+        "kind": "Joint",
+        "name": "ShaftGuide",
+        "component": {
+          "token": "component-shaft",
+          "kind": "component",
+          "name": "Shaft"
+        },
+        "objectType": "adsk::fusion::Joint",
+        "isValid": true,
+        "isSuppressed": false
+      },
+      "motion": {
+        "type": "CylindricalJointMotion",
+        "rotationValue": -0.5,
+        "slideValue": 2.75,
+        "rotationLimits": {
+          "minimumValue": -3.0,
+          "maximumValue": 3.0,
+          "restValue": -0.5,
+          "isMinimumValueEnabled": true,
+          "isMaximumValueEnabled": true,
+          "isRestValueEnabled": false
+        },
+        "slideLimits": {
+          "minimumValue": -1.0,
+          "maximumValue": 5.0,
+          "restValue": 2.75,
+          "isMinimumValueEnabled": false,
+          "isMaximumValueEnabled": true,
+          "isRestValueEnabled": true
+        }
+      },
+      "occurrenceOne": {
+        "token": "occurrence-guide",
+        "kind": "occurrence",
+        "name": "Guide:1",
+        "path": "Guide:1"
+      },
+      "occurrenceTwo": {
+        "token": "occurrence-shaft",
+        "kind": "occurrence",
+        "name": "Shaft:1",
+        "path": "Shaft:1"
+      },
+      "assemblyContext": null,
+      "expected": {
+        "joint": {
+          "token": "joint-cylinder",
+          "kind": "Joint",
+          "name": "ShaftGuide",
+          "component": {
+            "token": "component-shaft",
+            "kind": "component",
+            "name": "Shaft"
+          },
+          "objectType": "adsk::fusion::Joint",
+          "isValid": true,
+          "isSuppressed": false
+        },
+        "motionType": "CylindricalJointMotion",
+        "occurrences": [
+          {
+            "token": "occurrence-guide",
+            "kind": "occurrence",
+            "name": "Guide:1",
+            "path": "Guide:1"
+          },
+          {
+            "token": "occurrence-shaft",
+            "kind": "occurrence",
+            "name": "Shaft:1",
+            "path": "Shaft:1"
+          }
+        ],
+        "limits": {
+          "rotation": {
+            "minimumValue": -3.0,
+            "maximumValue": 3.0,
+            "restValue": -0.5,
+            "isMinimumValueEnabled": true,
+            "isMaximumValueEnabled": true,
+            "isRestValueEnabled": false,
+            "units": "rad"
+          },
+          "slide": {
+            "minimumValue": -1.0,
+            "maximumValue": 5.0,
+            "restValue": 2.75,
+            "isMinimumValueEnabled": false,
+            "isMaximumValueEnabled": true,
+            "isRestValueEnabled": true,
+            "units": "cm"
+          }
+        },
+        "units": "cm/rad",
+        "parametricExpressions": false,
+        "scope": "native component definition; affects all instances",
+        "rotationValue": -0.5,
+        "slideValue": 2.75
+      }
+    },
+    {
+      "name": "rigid AsBuiltJoint without exposed coordinates",
+      "jointInput": {
+        "token": "joint-rigid",
+        "kind": "AsBuiltJoint",
+        "name": "Fixed",
+        "component": {
+          "token": "component-fixed",
+          "kind": "component",
+          "name": "FixedPart"
+        }
+      },
+      "jointType": "AsBuiltJoint",
+      "jointDescription": {
+        "token": "joint-rigid",
+        "kind": "AsBuiltJoint",
+        "name": "Fixed",
+        "component": {
+          "token": "component-fixed",
+          "kind": "component",
+          "name": "FixedPart"
+        },
+        "objectType": "adsk::fusion::AsBuiltJoint",
+        "isValid": true
+      },
+      "motion": {
+        "type": "RigidJointMotion"
+      },
+      "occurrenceOne": {
+        "token": "occurrence-fixed",
+        "kind": "occurrence",
+        "name": "FixedPart:1",
+        "path": "FixedPart:1"
+      },
+      "occurrenceTwo": null,
+      "assemblyContext": null,
+      "expected": {
+        "joint": {
+          "token": "joint-rigid",
+          "kind": "AsBuiltJoint",
+          "name": "Fixed",
+          "component": {
+            "token": "component-fixed",
+            "kind": "component",
+            "name": "FixedPart"
+          },
+          "objectType": "adsk::fusion::AsBuiltJoint",
+          "isValid": true
+        },
+        "motionType": "RigidJointMotion",
+        "occurrences": [
+          {
+            "token": "occurrence-fixed",
+            "kind": "occurrence",
+            "name": "FixedPart:1",
+            "path": "FixedPart:1"
+          },
+          null
+        ],
+        "limits": {},
+        "units": "cm/rad",
+        "parametricExpressions": false,
+        "scope": "native component definition; affects all instances"
+      }
+    }
+  ]
+}
