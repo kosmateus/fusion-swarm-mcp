@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import test from "node:test";
 import { createBroker } from "../src/broker";
 import type {
@@ -31,8 +32,8 @@ const waitFor = async <T>(
   predicate: (value: T) => boolean,
   label: string
 ): Promise<T> => {
-  const deadline = Date.now() + 5_000;
-  while (Date.now() < deadline) {
+  const deadline = performance.now() + 5_000;
+  while (performance.now() < deadline) {
     const value = await read();
     if (predicate(value)) return value;
     await new Promise((resolve) => setTimeout(resolve, 5));
