@@ -1,0 +1,175 @@
+{
+  "measuredAt": "2026-12-22T16:43:06.183Z",
+  "sourceHead": "13a03f82cf8d9f67c7569f8292488accfc98b34a",
+  "sourceBranch": "feat/bearing-stack-check-59-20261208",
+  "nodeVersion": "v24.15.0",
+  "pythonExecutable": "/home/kamil/.local/share/fusion-swarm-mcp/python-envs/sheet-bends-py312/bin/python",
+  "measurementPath": "cad-submit host compile -> runtime.prepare Caller -> preparePinnedPython Native -> createPythonAdmission",
+  "timingMethod": "One sequential sample per case in this Node process; admission.prepare and awaited checkerCall are timed separately, with no repeated samples or cold/warm claim.",
+  "transportSent": false,
+  "rpcClaim": "No live RPC was performed; the pre-existing RPC evidence is a mocked offline Native transport capture.",
+  "sourceInputs": {
+    "src/cad/methods/bearing-stack-check.ts": {
+      "utf8Bytes": 12566,
+      "sha256": "c6f86fbfe35eab6fec1da737276244fbc008134d4149f270d3d80143effefe28"
+    },
+    "src/cad/methods/bearing-stack-check.py": {
+      "utf8Bytes": 2820,
+      "sha256": "644b088b6755b02507de0f37b70d8ac9c088bf76f5e3e3517a418a50ff13b05b"
+    },
+    "src/cad/methods/shared/document.ts": {
+      "utf8Bytes": 13273,
+      "sha256": "d913c94997ae4095203ee3d5f45dad1229cc740d82d10c5a280901c9912d49f0"
+    },
+    "src/cad/methods/shared/document.py": {
+      "utf8Bytes": 9400,
+      "sha256": "2008c210747b5724e45f89b4984a2f9296b1d756f9b14ff4a6aaaa55d73aa485"
+    },
+    "src/cad/methods/shared/sheet-recipe.ts": {
+      "utf8Bytes": 3831,
+      "sha256": "c098fc8a88d148fa777d8cbf2445f2560a2b618a9d2a8e463315f6be55ed7b53"
+    },
+    "src/cad/methods/shared/sheet-recipe.py": {
+      "utf8Bytes": 14022,
+      "sha256": "d0e8a7a6a0608cd590ef70092ede802baddc9bdc149c6c306381141978bd9c43"
+    }
+  },
+  "cases": [
+    {
+      "id": "both-clearances-fixed-floating",
+      "input": {
+        "utf8Bytes": 243,
+        "sha256": "a9b5ecd3b87a887dd632f69c2a1adc4e65e570e86951391b361c565ed5bfcaeb"
+      },
+      "preparedCaller": {
+        "utf8Bytes": 8878,
+        "sha256": "a017425d22e595a54915ed1eaa45b38793a1752a6f23a1a9f12917ad889d036b"
+      },
+      "native": {
+        "utf8Bytes": 10626,
+        "sha256": "91317526009a1e60578c0818536af9d687375cb5139b1368158ced40fdf9f67b"
+      },
+      "admission": {
+        "utf8Bytes": 11542,
+        "sha256": "a79b543575c80d5dcdd266d0739ab42f589a14ef7cacc269222f81534f82a712"
+      },
+      "typeCheckPrelude": {
+        "utf8Bytes": 891,
+        "sha256": "d92af1dfa3709b29621c8b927035d415e00ef570248e3a156bce7f7d334e0e56"
+      },
+      "sourceHash": "a017425d22e595a54915ed1eaa45b38793a1752a6f23a1a9f12917ad889d036b",
+      "submittedSourceHash": "a017425d22e595a54915ed1eaa45b38793a1752a6f23a1a9f12917ad889d036b",
+      "nativeSourceHash": "a017425d22e595a54915ed1eaa45b38793a1752a6f23a1a9f12917ad889d036b",
+      "nativeWireHash": "91317526009a1e60578c0818536af9d687375cb5139b1368158ced40fdf9f67b",
+      "admissionOutcome": "pass",
+      "timingsMs": {
+        "nativePrepare": 0.836,
+        "admissionPrepare": 76.878,
+        "checkerCall": 6697.489,
+        "admissionTotal": 6774.367
+      }
+    },
+    {
+      "id": "declared-fits-floating",
+      "input": {
+        "utf8Bytes": 169,
+        "sha256": "d8c334c1c6511e6360d30bd97694c7a569e90d335d6dfd1d1d4427752dd774a2"
+      },
+      "preparedCaller": {
+        "utf8Bytes": 8117,
+        "sha256": "4e386f9d44237011f3d014aad888743b6bff982097e23c2101b19c997096585d"
+      },
+      "native": {
+        "utf8Bytes": 9823,
+        "sha256": "50860bf482d6807242716aa0c74bef57a9b8dd3a30cd673e906c09648eefc9d3"
+      },
+      "admission": {
+        "utf8Bytes": 10739,
+        "sha256": "ed79f39832f91b57c3497eb80ebd3822417bc2b43d49b689af98b69bf840bb76"
+      },
+      "typeCheckPrelude": {
+        "utf8Bytes": 891,
+        "sha256": "d92af1dfa3709b29621c8b927035d415e00ef570248e3a156bce7f7d334e0e56"
+      },
+      "sourceHash": "4e386f9d44237011f3d014aad888743b6bff982097e23c2101b19c997096585d",
+      "submittedSourceHash": "4e386f9d44237011f3d014aad888743b6bff982097e23c2101b19c997096585d",
+      "nativeSourceHash": "4e386f9d44237011f3d014aad888743b6bff982097e23c2101b19c997096585d",
+      "nativeWireHash": "50860bf482d6807242716aa0c74bef57a9b8dd3a30cd673e906c09648eefc9d3",
+      "admissionOutcome": "pass",
+      "timingsMs": {
+        "nativePrepare": 0.063,
+        "admissionPrepare": 129.67,
+        "checkerCall": 4324.57,
+        "admissionTotal": 4454.241
+      }
+    },
+    {
+      "id": "shaft-clearance-fixed-fixed",
+      "input": {
+        "utf8Bytes": 307,
+        "sha256": "92d70709eb55ff6b02400e850a154564856eebb6671b1a49a26b6d199a1cd4b1"
+      },
+      "preparedCaller": {
+        "utf8Bytes": 8896,
+        "sha256": "053eff4e1db5c625dbf439bdd100f3482e6f3a9324c0704fc84bf01af8860926"
+      },
+      "native": {
+        "utf8Bytes": 10667,
+        "sha256": "affe454310524b0cf2ede9e1ac27f648fa1f7025298ed90373b7136d9bd8285a"
+      },
+      "admission": {
+        "utf8Bytes": 11583,
+        "sha256": "066978c4aa04df156252255567bab297b583ccbb863c508177b1d50495840142"
+      },
+      "typeCheckPrelude": {
+        "utf8Bytes": 891,
+        "sha256": "d92af1dfa3709b29621c8b927035d415e00ef570248e3a156bce7f7d334e0e56"
+      },
+      "sourceHash": "053eff4e1db5c625dbf439bdd100f3482e6f3a9324c0704fc84bf01af8860926",
+      "submittedSourceHash": "053eff4e1db5c625dbf439bdd100f3482e6f3a9324c0704fc84bf01af8860926",
+      "nativeSourceHash": "053eff4e1db5c625dbf439bdd100f3482e6f3a9324c0704fc84bf01af8860926",
+      "nativeWireHash": "affe454310524b0cf2ede9e1ac27f648fa1f7025298ed90373b7136d9bd8285a",
+      "admissionOutcome": "pass",
+      "timingsMs": {
+        "nativePrepare": 0.057,
+        "admissionPrepare": 145.361,
+        "checkerCall": 4647.384,
+        "admissionTotal": 4792.745
+      }
+    },
+    {
+      "id": "housing-clearance-fixed-floating",
+      "input": {
+        "utf8Bytes": 228,
+        "sha256": "625cf799888d258840b8e6deabd7f4af42d2cd695ed81a7a00080c048dbd1c1c"
+      },
+      "preparedCaller": {
+        "utf8Bytes": 8799,
+        "sha256": "fdfa7a0d906966344df5a12e303d19572751fb936d3f7def89a5999d66d3d66c"
+      },
+      "native": {
+        "utf8Bytes": 10555,
+        "sha256": "c731dfb5e14a32efdedcfe575dc0f8a3226deb66412a7034864d2ae98e772701"
+      },
+      "admission": {
+        "utf8Bytes": 11471,
+        "sha256": "c864325e293c2503fe1e4ff7ce52506b06fb03de8d5451dc445080394fd9f149"
+      },
+      "typeCheckPrelude": {
+        "utf8Bytes": 891,
+        "sha256": "d92af1dfa3709b29621c8b927035d415e00ef570248e3a156bce7f7d334e0e56"
+      },
+      "sourceHash": "fdfa7a0d906966344df5a12e303d19572751fb936d3f7def89a5999d66d3d66c",
+      "submittedSourceHash": "fdfa7a0d906966344df5a12e303d19572751fb936d3f7def89a5999d66d3d66c",
+      "nativeSourceHash": "fdfa7a0d906966344df5a12e303d19572751fb936d3f7def89a5999d66d3d66c",
+      "nativeWireHash": "c731dfb5e14a32efdedcfe575dc0f8a3226deb66412a7034864d2ae98e772701",
+      "admissionOutcome": "pass",
+      "timingsMs": {
+        "nativePrepare": 0.055,
+        "admissionPrepare": 43.551,
+        "checkerCall": 3716.214,
+        "admissionTotal": 3759.765
+      }
+    }
+  ]
+}
