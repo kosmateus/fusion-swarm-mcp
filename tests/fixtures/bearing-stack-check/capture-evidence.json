@@ -1,0 +1,9 @@
+{
+  "legacyCommit": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+  "callerIpcSha256": "01ce750054de675aa8d585c4666ca02a4eac84e0421641b04a0b6f02ded7fc5b",
+  "sourceSha256": "a017425d22e595a54915ed1eaa45b38793a1752a6f23a1a9f12917ad889d036b",
+  "nativeWireSha256": "91317526009a1e60578c0818536af9d687375cb5139b1368158ced40fdf9f67b",
+  "rpcPayloadSha256": "36569ad26b2668148a4ad53d79df8b21f6ed22e3b093ae5006c38ed910b0dd78",
+  "rpcCodeSha256": "91317526009a1e60578c0818536af9d687375cb5139b1368158ced40fdf9f67b",
+  "rpcCaptureMode": "Offline mocked Native transport; no live RPC or Fusion dispatch"
+}
