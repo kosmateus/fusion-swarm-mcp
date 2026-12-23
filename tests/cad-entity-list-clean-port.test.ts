@@ -733,6 +733,23 @@ test("entity.list token component scope emits only its token resolver branch", a
       ],
     },
   });
+  const resolverStart = code.indexOf("def _cad_basic_reference_resolver(");
+  const resolverEnd = code.indexOf(
+    "\ndef _cad_entity_list_scope(",
+    resolverStart
+  );
+  assert.ok(resolverStart >= 0 && resolverEnd > resolverStart);
+  assert.equal(
+    code.slice(resolverStart, resolverEnd),
+    [
+      "def _cad_basic_reference_resolver(ctx: 'CadContext', ref: object, required_kind: str | None) -> 'CadEntity':",
+      "    data, kind = _cad_basic_reference_data(ref, required_kind)",
+      "    candidates = _cad_basic_reference_token_candidates(ctx, data)",
+      '    candidates = [entity for entity in candidates if _cad_type(entity) == "Component"]',
+      "    entity = _cad_unique(candidates, 'Entity token')",
+      "    return entity",
+    ].join("\n")
+  );
   assert.match(code, /def _cad_basic_reference_token_candidates\(/);
   assert.match(code, /_cad_type\(entity\) == "Component"/);
   assert.match(code, /_cad_unique\(candidates, 'Entity token'\)/);
