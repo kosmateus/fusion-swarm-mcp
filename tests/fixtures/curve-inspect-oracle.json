@@ -1,0 +1,105 @@
+{
+  "description": "One bounded native line with straight, planar strokes and zero curvature.",
+  "input": {
+    "schemaVersion": 1,
+    "sketch": {
+      "token": "sketch-token"
+    },
+    "frame": "sketch",
+    "entities": [
+      {
+        "token": "curve-token"
+      }
+    ]
+  },
+  "evaluator": {
+    "start": 0.0,
+    "end": 1.0,
+    "strokes": [
+      [0.0, 0.0, 0.0],
+      [1.0, 0.0, 0.0]
+    ],
+    "curvature": 0.0,
+    "tangent": [1.0, 0.0, 0.0]
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "operation": "curve.inspect",
+    "status": "pass",
+    "documentIdentity": {
+      "creationId": "curve-inspect-oracle",
+      "name": "Curve inspect oracle"
+    },
+    "units": {
+      "length": "cm",
+      "angle": "rad"
+    },
+    "frame": {
+      "space": "sketch",
+      "sketch": {
+        "kind": "sketch",
+        "token": "sketch-token",
+        "name": "Profile",
+        "component": {
+          "kind": "component",
+          "name": "root"
+        }
+      }
+    },
+    "associativity": "snapshot",
+    "warnings": [],
+    "method": "Tolerance-bounded evaluator strokes; sampled signed curvature; endpoint connectivity",
+    "limitations": [
+      "No continuous global curvature/self-contact certificate. G0/G1/G2 at joins not evaluated."
+    ],
+    "provenance": {
+      "requirement": "GM07"
+    },
+    "affected": [],
+    "inspection": {
+      "curves": [
+        {
+          "entity": {
+            "kind": "SketchLine",
+            "token": "curve-token",
+            "name": "Line",
+            "component": {
+              "kind": "component",
+              "name": "root"
+            }
+          },
+          "closed": false,
+          "sampledMinimumRadius": null,
+          "curvatureStatus": "pass",
+          "curvatureSamples": 65,
+          "continuity": {
+            "G0": "unknown",
+            "G1": "unknown",
+            "G2": "unknown"
+          }
+        }
+      ],
+      "loops": [
+        {
+          "curveIndexes": [0],
+          "closed": false
+        }
+      ],
+      "selfIntersections": [],
+      "cusps": [],
+      "strokeCount": 2,
+      "strokeTolerance": 0.0001,
+      "polylines": [
+        [
+          [0.0, 0.0, 0.0],
+          [1.0, 0.0, 0.0]
+        ]
+      ],
+      "status": "pass",
+      "method": "Tolerance-bounded evaluator strokes; sampled signed curvature; endpoint connectivity",
+      "limitations": [
+        "No continuous global curvature/self-contact certificate. G0/G1/G2 at joins not evaluated."
+      ]
+    }
+  }
+}
