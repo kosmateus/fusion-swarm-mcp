@@ -331,6 +331,24 @@ test("exposes the shared constructor-binding projector contract", () => {
   );
 });
 
+test("refuses disabled tracking when profile selection recording is selected", () => {
+  assert.throws(
+    () =>
+      cadEntityContextMethodProjection(["record_profile_selection"], {
+        track_profile_selections: null,
+      }),
+    /Profile selection tracking is required by record_profile_selection/
+  );
+  assert.doesNotThrow(() =>
+    cadEntityContextMethodProjection(["record_profile_selection"])
+  );
+  assert.doesNotThrow(() =>
+    cadEntityContextMethodProjection(["resolve"], {
+      track_profile_selections: null,
+    })
+  );
+});
+
 test("projects root-expression callers without an unused basic reference resolver", async () => {
   const operation = "test.cad-root-expression-context-projection";
   const projection = cadEntityContextMethodProjection(["ref", "length"], {}, [

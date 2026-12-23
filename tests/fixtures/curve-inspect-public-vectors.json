@@ -1,6 +1,6 @@
 {
-  "candidateCommit": "b39e9004bba8be6274f06dafeb8dae45efcffdf3",
-  "provenance": "Inputs and historical offline hashes are copied from the exact candidate's offline manifest. Public hashes below were captured by the offline public CLI/MCP IPC harness; the separate prepared-runtime manifest records exact bytes and observed facts. This does not establish parity with a live Fusion document or the read-only V4 anchor.",
+  "candidateCommit": "eba9f10b4c2241ca718e91daab17477271c25994",
+  "provenance": "Inputs and historical offline hashes are retained for comparison. Public hashes are regenerated from the isolated ROOT192 consumer stack through the offline public CLI/MCP IPC harness; the prepared-runtime manifest records exact bytes and observed facts. This does not establish parity with a live Fusion document or the read-only V4 anchor.",
   "reconciliation": {
     "historicalManifest": "offline-candidate-b39e900/manifest.json",
     "classification": "public-boundary JSON normalization, not a production source/minimum mismatch",
@@ -58,8 +58,8 @@
       "name": "directQuery",
       "offlineCallerSha256": "5250df576a80d89cd2a40fd09a3cbc9debbd4665440853104ecf752b1b3899a4",
       "offlineNativeSha256": "b9789d6295bd4b98e7e871c753e92359b2c45c014bdf1321577c2885981ac09e",
-      "publicCallerSha256": "ea6a65cdb91a0f7124870db474193863e522270e58a368be6edd012cc29087a4",
-      "publicNativeSha256": "a45f70b56e7915266972df2227b90cb6321a387221d6614de0f8d2bb4bb8cf31",
+      "publicCallerSha256": "71a75be30cf6d71c3f45eaafad06e06f472bb4687834b2fea2eebbbaee7c9c94",
+      "publicNativeSha256": "c33f758d1ca0be654640cf9a42ec18947b486200e12e4846eeb10c4fe9735cde",
       "input": {
         "schemaVersion": 1,
         "sketch": {
@@ -83,8 +83,8 @@
       "name": "directAliasQuery",
       "offlineCallerSha256": "2c12427dfdc78559e79f0d97470f133e4cea908dcd1d31de0b1eb1f5dfd146b9",
       "offlineNativeSha256": "cf2fc0542fe6d01b30b6ee3ba1e45ed6457c8f2cb124d01032a18c3a80ec9ad6",
-      "publicCallerSha256": "1a20ac54093f5f5ae6f50d38629a1f4925120f30c400542bd86f6d2bc85c81dc",
-      "publicNativeSha256": "c55a2b3fb08f79a47ceaa250ee6e86f4017bcf4cceece6a90789de87c9c6d20b",
+      "publicCallerSha256": "e2a3e05a03bb2325eb0dd5123b5661d8ce9a255a2873dddcad16e7711e449b43",
+      "publicNativeSha256": "e658a4c0427c9704590cde7e0caaf69af6c7e0985429b11a2099848aec07b244",
       "input": {
         "schemaVersion": 1,
         "sketch": "direct-alias",
@@ -103,8 +103,8 @@
       "name": "aliasChainQuery",
       "offlineCallerSha256": "fbdef6fc552e18d3149e8bebc6be0107b38cd4a287ce24d843641119f7051936",
       "offlineNativeSha256": "362b4687468ec7fe50673e25d14e998e662239996dbb4ca3a2045f788780176b",
-      "publicCallerSha256": "835f72373b34797238ac99748028523859d6fa98d802dac4d9bdbd5a0ff2bedb",
-      "publicNativeSha256": "a8ad264c31952c8d6ce8b049b73ada04e0a1421a7e669eff4c7fd46e93a5bf0a",
+      "publicCallerSha256": "a79ebc67508c37ae87e9fdfcad94a6911338ff2d90584e27dca67d87a36001f2",
+      "publicNativeSha256": "e07dd97f5c84cf812023a0aa23fecf630c0601ee1c9bd73dc23a132e4623929f",
       "input": {
         "schemaVersion": 1,
         "sketch": "sketch-alias",

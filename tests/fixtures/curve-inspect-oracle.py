@@ -22,7 +22,6 @@ expected_functions = {
     "_curve_reference",
     "_curve_result",
     "curve_inspect",
-    "_curve_query_dispatch",
     "_curve_is_query_reference",
     "_curve_query_reference",
     "_curve_reference_resolver",
@@ -47,7 +46,6 @@ actual_assignments = {
     if isinstance(target, ast.Name)
 }
 assert actual_assignments == {
-    "_curve_query_plans",
     "_curve_basic_reference_resolver",
     "_curve_observed_slots",
     "_curve_alias_shapes",

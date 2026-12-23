@@ -30,7 +30,6 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
   _cad_kind: ["_cad_type", "_CAD_KINDS"],
   _cad_owner: ["_cad_cast", "_cad_kind"],
   _cad_basic_reference_body_owner: ["_cad_cast"],
-  _cad_basic_reference_token_body_scope: ["_cad_basic_reference_body_owner"],
   _cad_unique: [],
   _cad_require_result: [],
   _cad_entity_proxy: ["_cad_cast", "_cad_require_result"],
@@ -38,17 +37,17 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
   _cad_alias_assert_current: ["_cad_alias_snapshot"],
   _cad_alias_assert_absent: ["_CAD_ALIAS_GROUP"],
   _cad_basic_reference_token: [
-    "_cad_basic_reference_token_candidates",
-    "_cad_basic_reference_token_path",
-    "_cad_basic_reference_token_scope",
-    "_cad_basic_reference_token_kind",
-    "_cad_basic_reference_token_proxy",
+    "_cad_cast",
+    "_cad_items",
+    "_cad_entity_proxy",
+    "_cad_owner",
+    "_cad_kind",
     "_cad_unique",
   ],
   _cad_basic_reference_token_candidates: ["_cad_cast"],
-  _cad_basic_reference_token_path: ["_cad_cast", "_cad_items"],
+  _cad_basic_reference_token_path: ["_cad_cast"],
   _cad_basic_reference_token_scope: ["_cad_owner"],
-  _cad_basic_reference_token_kind: ["_cad_kind"],
+  _cad_basic_reference_token_body_scope: ["_cad_basic_reference_body_owner"],
   _cad_basic_reference_token_proxy: ["_cad_entity_proxy", "_cad_kind"],
   _cad_basic_reference_profile: [
     "_cad_cast",
@@ -58,13 +57,17 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
   ],
   _cad_basic_reference_root: [],
   _cad_basic_reference_ref_root: [],
-  _cad_basic_reference_ref_body: [
+  _cad_basic_reference_ref_full: ["_cad_cast", "_cad_kind", "_cad_owner"],
+  _cad_basic_reference_ref_face: [
     "_cad_cast",
     "_cad_type",
-    "_cad_basic_reference_body_owner",
     "_cad_basic_reference_ref_root",
   ],
-  _cad_basic_reference_ref_full: ["_cad_cast", "_cad_kind", "_cad_owner"],
+  _cad_basic_reference_ref_plane: [
+    "_cad_cast",
+    "_cad_type",
+    "_cad_basic_reference_ref_root",
+  ],
   _cad_basic_reference_origin_xy: ["_cad_cast", "_cad_entity_proxy"],
   _cad_basic_reference_origin_xz: ["_cad_cast", "_cad_entity_proxy"],
   _cad_basic_reference_origin_yz: ["_cad_cast", "_cad_entity_proxy"],
@@ -82,38 +85,38 @@ const dependencies: Readonly<Record<string, readonly string[]>> = {
   _cad_basic_reference_name_candidates: ["_cad_cast", "_cad_kind"],
   _cad_basic_reference_name_candidates_components: ["_cad_cast"],
   _cad_basic_reference_name_candidates_occurrences: ["_cad_cast"],
-  _cad_basic_reference_name_candidates_parameters: ["_cad_cast"],
-  _cad_basic_reference_name_candidates_bodies_root: ["_cad_cast"],
-  _cad_basic_reference_name_candidates_collection_root: ["_cad_cast"],
-  _cad_basic_reference_name_candidates_body_subentities_root: ["_cad_cast"],
-  _cad_basic_reference_name_candidates_profiles_root: ["_cad_cast"],
-  _cad_basic_reference_name_candidates_points_root: ["_cad_cast"],
+  _cad_basic_reference_name_candidates_parameters: ["_cad_cast", "_cad_items"],
   _cad_basic_reference_name_candidates_bodies: [
     "_cad_cast",
     "_cad_entity_candidate_bodies",
     "_cad_entity_proxy",
   ],
+  _cad_basic_reference_name_candidates_bodies_root: ["_cad_cast"],
   _cad_basic_reference_name_candidates_collection: [
     "_cad_cast",
     "_cad_items",
     "_cad_entity_proxy",
   ],
+  _cad_basic_reference_name_candidates_collection_root: ["_cad_cast"],
   _cad_basic_reference_name_candidates_body_subentities: [
     "_cad_cast",
     "_cad_entity_candidate_bodies",
     "_cad_items",
     "_cad_entity_proxy",
   ],
+  _cad_basic_reference_name_candidates_body_subentities_root: ["_cad_cast"],
   _cad_basic_reference_name_candidates_profiles: [
     "_cad_cast",
     "_cad_items",
     "_cad_entity_proxy",
   ],
+  _cad_basic_reference_name_candidates_profiles_root: ["_cad_cast"],
   _cad_basic_reference_name_candidates_points: [
     "_cad_cast",
     "_cad_items",
     "_cad_entity_proxy",
   ],
+  _cad_basic_reference_name_candidates_points_root: ["_cad_cast"],
   _cad_basic_reference_name_snapshot: ["_cad_alias_snapshot", "_cad_cast"],
   _cad_basic_reference_name_absent_snapshot: [
     "_cad_alias_snapshot",
@@ -542,6 +545,13 @@ export const cadEntityContextMethodProjection = (
     members.has("ref")
   )
     throw new Error("Basic reference serializer is required by ref");
+  if (
+    Object.hasOwn(constructorBindings, "track_profile_selections") &&
+    members.has("record_profile_selection")
+  )
+    throw new Error(
+      "Profile selection tracking is required by record_profile_selection"
+    );
 
   const selectedMembers = [...members];
   const selectedSourceSymbols = [...sourceSymbols];

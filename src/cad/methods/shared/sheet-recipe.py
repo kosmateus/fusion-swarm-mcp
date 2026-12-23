@@ -367,6 +367,8 @@ def _sheet_recipe_formed_walk(
             inward = _sheet_recipe_vunit(
                 _sheet_recipe_vcross(axis, tangent)
             )
+            if angle < 0:
+                inward = _sheet_recipe_vscale(inward, -1.0)
             center = _sheet_recipe_vadd(
                 position, _sheet_recipe_vscale(inward, radius)
             )

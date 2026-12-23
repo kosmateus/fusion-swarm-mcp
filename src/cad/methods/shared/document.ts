@@ -226,6 +226,25 @@ export const cadDocumentTypingSources: readonly CadSourceReference[] = [
   })),
 ];
 
+export const cadDocumentHostBindingTypeCheckSources: readonly CadSourceReference[] =
+  [
+    {
+      id: "shared.document.host-binding.adsk-core",
+      filename,
+      symbol: "adsk",
+      importName: "adsk.core",
+      guard: "_CAD_TYPE_CHECKING",
+      typeOnly: true,
+    },
+    {
+      id: "shared.document.host-binding.document",
+      filename,
+      symbol: "__swarm_document__",
+      guard: "_CAD_TYPE_CHECKING",
+      typeOnly: true,
+    },
+  ];
+
 const pinSourceId = (symbol: string) => `shared.document.pin.${symbol}`;
 
 export const cadDocumentPinDefinitions: readonly CadSourceDefinition[] = [

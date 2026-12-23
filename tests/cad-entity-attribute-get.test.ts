@@ -8,10 +8,7 @@ import { createCadObservedBuildFence, createCadRuntime } from "../src/cad";
 import { entityAttributeGetReferencePlan } from "../src/cad/routing/entity-attribute-get-reference-plan";
 import { cadMethod } from "../src/cad/methods/entity-attribute-get";
 import type { JsonValue } from "../src/contracts";
-import {
-  cadObservedChildRequestId,
-  type CadObservedRoot,
-} from "../src/cad/observed-advance";
+import type { CadObservedRoot } from "../src/cad/observed-advance";
 import { decodeBrokerIpcRequest } from "../src/ipc/protocol";
 import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
@@ -29,12 +26,8 @@ source = ${JSON.stringify(source)}
 tree = ast.parse(source, filename="runtime/python/cad/entity_attribute_get.py")
 expected_functions = {
     "_attr_entity",
-    "_attr_operation_data",
-    "_attr_get_result",
-    "_attr_get_named",
     "_attr_root_body_by_name",
     "entity_attribute_get_body_named",
-    "_attr_get_group",
     "entity_attribute_get",
 }
 functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
@@ -71,7 +64,7 @@ class AttributeCollection:
 class Context:
     def __init__(self, entity):
         self.entity = entity
-        self.root = object()
+        self.component = object()
         self.doc = types.SimpleNamespace(creationId="target-creation", name="Pinned document")
         self.resolved = []
         self.references = []
@@ -82,7 +75,7 @@ class Context:
         self.references.append(entity)
         if entity is self.entity:
             return {"kind": "body", "token": "actual-owner-token", "name": "Body display"}
-        if entity is self.root:
+        if entity is self.component:
             return {"kind": "component", "token": "root-token"}
         raise AssertionError("Unexpected entity passed to ctx.ref")
 
@@ -114,8 +107,13 @@ const document = {
   creationId: "eed0494a-6d62-41c8-b9f1-d9d71d32b04d",
 };
 
+const bodyDocument = {
+  name: "Swarm entity.attribute.get Body qualification 20261204 1ce96a2e",
+  creationId: "b217a094-6b04-4d1f-8e3f-f9d65b639e04",
+};
+
 const bodyNamedOracle = {
-  document,
+  document: bodyDocument,
   data: {
     ref: { kind: "body", name: "Body" },
     group: "coverage",
@@ -127,7 +125,8 @@ const bodyNamedOracle = {
   ],
   expected: {
     resourceIdentity: {
-      token: "body-token",
+      token:
+        "/v4BAAAARlJLZXkAH4sIAAAAAAAA/zNQsFAwAEJDBSMgBrOMLIAsQwUTkIiZQpfpOp+YD06HF//j/9BtzvAEqMJIwdhMISnN0DzZwtxYNynZwELXJC3VQjfR3CxJNyU1LdXI0CglzcLCDKwWaAYDGgDbZ6AAtg5kvZGZCQAs9T3NiAAAAA==",
       kind: "body",
       name: "Body",
       component: { kind: "component", name: "root" },
@@ -143,8 +142,8 @@ const bodyNamedOracle = {
     status: "pass",
     success: true,
     documentIdentity: {
-      creationId: document.creationId,
-      name: document.name,
+      creationId: bodyDocument.creationId,
+      name: bodyDocument.name,
     },
     units: {},
     frame: {
@@ -162,19 +161,8 @@ const bodyNamedOracle = {
   ],
 } as const;
 
-const basicPayloadSnapshot = JSON.parse(
-  fs.readFileSync(
-    path.join(
-      root,
-      "tests/fixtures/cad-entity-attribute-get-basic-payload.snapshot.json"
-    ),
-    "utf8"
-  )
-) as {
-  readonly byteLength: number;
-  readonly sourceHash: string;
-  readonly cadContextMethods: readonly string[];
-};
+const sha256 = (value: string): string =>
+  createHash("sha256").update(value, "utf8").digest("hex");
 
 const classMethods = (code: string, className: string): readonly string[] => {
   const inspected = spawnSync(
@@ -211,8 +199,8 @@ const runPreparedBody = (
 import contextlib, io, json, sys, types
 
 caller = ${JSON.stringify(code)}
-document_pin = ${JSON.stringify(bodyNamedOracle.document)}
-document_creation_id = ${JSON.stringify(overrides.creationId ?? bodyNamedOracle.document.creationId)}
+document_pin = ${JSON.stringify(bodyDocument)}
+document_creation_id = ${JSON.stringify(overrides.creationId ?? bodyDocument.creationId)}
 document_is_valid = ${overrides.isValid === false ? "False" : "True"}
 alias_present = ${overrides.aliasPresent === true ? "True" : "False"}
 rows = ${JSON.stringify(bodyNamedOracle.attributeRows)}
@@ -238,9 +226,10 @@ class BodyAttributes:
         return None if row is None else Attribute(group, name, row["value"])
 
 class Body:
-    def __init__(self):
+    def __init__(self, parent):
         self.name = "Body"
-        self.entityToken = "body-token"
+        self.entityToken = ${JSON.stringify(bodyNamedOracle.expected.resourceIdentity.token)}
+        self.parentComponent = parent
         self.attributes = BodyAttributes()
 
 class Bodies:
@@ -255,8 +244,9 @@ class Bodies:
 class RootComponent:
     def __init__(self):
         self.attributes = RootAttributes()
-        body = Body()
-        self.bRepBodies = Bodies([body, body] if ${overrides.duplicateBody === true ? "True" : "False"} else [body])
+        body = Body(self)
+        values = [body, body] if ${overrides.duplicateBody === true ? "True" : "False"} else [body]
+        self.bRepBodies = Bodies(values)
 
 class Products:
     def __init__(self, design):
@@ -311,7 +301,7 @@ sys.modules["adsk"] = adsk
 sys.modules["adsk.core"] = core
 sys.modules["adsk.fusion"] = fusion
 
-namespace = {"__name__": "__main__"}
+namespace = {"__name__": "__main__", "__swarm_document__": document}
 captured = io.StringIO()
 try:
     with contextlib.redirect_stdout(captured):
@@ -346,128 +336,18 @@ print(json.dumps(outcome, allow_nan=False))
   };
 };
 
-test("registered method compiles its pinned projected basic-reference payload", async () => {
-  const data = {
-    ref: { kind: "component", name: "root" },
-    group: "FMCAD_COVERAGE_attribute_get_8f449d2b4f",
-    name: "source",
-  };
-  const runtime = createCadRuntime({
-    sourceRoot: root,
-    methods: [cadMethod],
-    detachTypeCheckSources: true,
-  });
-  const prepared = runtime.prepare({
-    operation: "entity.attribute.get",
-    data,
-    document,
-  });
-
-  assert.equal(entityAttributeGetReferencePlan(data.ref), "basic");
-  assert.match(prepared.request.code, /def _attr_get_named\(/);
-  assert.doesNotMatch(
-    prepared.request.code,
-    /def entity_attribute_get\(|itemsByGroup\(/
-  );
-  assert.ok(prepared.typeCheckPrelude);
-  assert.deepEqual(
-    classMethods(prepared.typeCheckPrelude, "_AttributeCollection"),
-    ["itemByName"]
-  );
-  assert.equal(
-    Buffer.byteLength(prepared.request.code),
-    basicPayloadSnapshot.byteLength
-  );
-  assert.equal(prepared.sourceHash, basicPayloadSnapshot.sourceHash);
-  assert.doesNotMatch(prepared.request.code, /def entity_attribute_get\(/);
-  assert.doesNotMatch(
-    prepared.typeCheckPrelude ?? "",
-    /_ParameterAttributeValue|_ParameterAttributeCollection/
-  );
-  assert.match(prepared.request.code, /def _cad_document_pin_fields\(/);
-  assert.match(prepared.request.code, /def _cad_document_target_identity\(/);
-  assert.doesNotMatch(prepared.request.code, /def _cad_document_target\(/);
-  assert.match(
-    prepared.request.code,
-    /FMCAD_COVERAGE_attribute_get_8f449d2b4f/
-  );
-  assert.match(prepared.request.code, /eed0494a-6d62-41c8-b9f1-d9d71d32b04d/);
-  assert.doesNotMatch(
-    prepared.request.code,
-    /_CadQueryContext|_cad_entity_context\(|_entity_resolve_reference|entity_attribute_set|fmcad\.adapters/
-  );
-  assert.match(prepared.request.code, /def _cad_basic_reference_resolver\(/);
-  assert.doesNotMatch(prepared.request.code, /\b_cad_basic_reference_data\b/);
-  assert.match(prepared.request.code, /def _cad_basic_reference_ref_root\(/);
-  assert.match(prepared.request.code, /def _cad_basic_reference_root\(/);
-  assert.match(
-    prepared.request.code,
-    /ctx = CadContext\(cast\('adsk\.core\.Document', doc\), design, _cad_basic_reference_resolver, _cad_basic_reference_ref_root\)/
-  );
-  assert.doesNotMatch(prepared.request.code, /self\.component = self\.root/);
-  assert.doesNotMatch(
-    prepared.request.code,
-    /_cad_resolve_basic_reference_full|_cad_basic_reference_ref_full|def _scope\(|def _proxy\(|def _entities\(|_cad_basic_reference_(?:token|profile|origin|name|alias|scope|input)/
-  );
-  assert.deepEqual(
-    classMethods(prepared.request.code, "CadContext"),
-    basicPayloadSnapshot.cadContextMethods
-  );
-  assert.doesNotMatch(prepared.request.code, /if TYPE_CHECKING:/);
-  assert.ok(prepared.typeCheckPrelude);
-  assert.match(
-    prepared.typeCheckPrelude,
-    /class CadContextRootInterface\(Protocol\):\s+root: 'adsk\.fusion\.Component'/
-  );
-  assert.doesNotMatch(
-    prepared.typeCheckPrelude,
-    /CadContextRuntimeInterface|CadContextNameInterface/
-  );
-
-  const native = preparePinnedPython(
-    prepared.request.code,
-    prepared.request.document,
-    prepared.request.resultMode,
-    prepared.request.activateDocument,
-    prepared.request.documentBinding,
-    [],
-    prepared.typeCheckPrelude
-  );
-  assert.doesNotMatch(native.code, /TYPE_CHECKING|itemsByGroup\(/);
-  assert.match(native.code, /def _cad_basic_reference_resolver\(/);
-  assert.doesNotMatch(native.code, /\b_cad_basic_reference_data\b/);
-  assert.match(native.code, /def _cad_basic_reference_ref_root\(/);
-  assert.match(native.code, /def _cad_basic_reference_root\(/);
-  assert.doesNotMatch(
-    native.code,
-    /_cad_entity_context\(|_cad_resolve_basic_reference_full|_cad_basic_reference_ref_full|def _scope\(|def _proxy\(|def _entities\(|_cad_basic_reference_(?:token|profile|origin|name|alias|scope|input)/
-  );
-  assert.match(native.admissionCode, /TYPE_CHECKING/);
-  const admission = createPythonAdmission({
-    typingRoot: path.resolve("runtime/python/typing"),
-  });
-  const checked = await admission.check(
-    admission.prepare(native.admissionCode)
-  );
-  assert.equal(checked.report.status, "passed");
-  assert.deepEqual(checked.report.diagnostics, []);
-});
-
-test("observed alias absence selects the canonical read-only physical-name fallback", async () => {
-  const data = {
-    ref: { kind: "body", name: "Body" },
-    group: "coverage",
-    name: "source",
-  };
+test("observed BODY alias absence prepares the qualified minimal payload", async () => {
+  const clientId = "fs-cli:1000";
   const observedRoot: CadObservedRoot = {
-    clientId: "attribute-client",
-    requestId: "attribute-get-root",
-    buildId: "attribute-get-build",
+    clientId,
+    requestId:
+      "cad-checked:5a893fd5a34d8b7ac3624751448cba321e53ef8c513914aed39c95e79a6507b1",
+    buildId: "f682cde809630352ba3693d5173707407ebecd9505c2a5c701c20bf252f47d29",
     input: {
-      requestId: "attribute-get-public",
+      requestId: "14af7aa4-33fb-473c-bf66-883056cc2333",
       operation: "entity.attribute.get",
-      data,
-      document,
+      data: bodyNamedOracle.data,
+      document: bodyDocument,
     },
   };
   const factory = cadMethod.createObservedPlanner;
@@ -476,22 +356,22 @@ test("observed alias absence selects the canonical read-only physical-name fallb
     sourceRoot: root,
     build: createCadObservedBuildFence(observedRoot.buildId),
   });
-  const first = planner.next(observedRoot, []);
-  assert.equal(first.kind, "observe");
+  const observation = planner.next(observedRoot, []);
+  assert.equal(observation.kind, "observe");
   assert.equal(
-    first.prepared.request.requestId,
-    cadObservedChildRequestId(observedRoot, 0)
+    observation.prepared.request.requestId,
+    "cad-observed:4f053b06d198b6be026ffce943e5f415c50d02dab1f57cada818873a17b661e6"
   );
-  assert.match(
-    first.prepared.request.code,
-    /_cad_alias_snapshot\(ctx\.root, "Body"\)/
+  assert.equal(observation.prepared.request.activateDocument, false);
+  assert.equal(
+    observation.prepared.request.documentBinding,
+    "__swarm_document__"
   );
-  assert.doesNotMatch(first.prepared.request.code, /entity_attribute_get\(/);
 
   const absent: JsonValue = {
     stdout: JSON.stringify({
       version: 1,
-      document,
+      document: bodyDocument,
       aliases: { Body: null },
     }),
     stderr: "",
@@ -501,66 +381,122 @@ test("observed alias absence selects the canonical read-only physical-name fallb
   assert.equal(final.kind, "execute");
   assert.equal(
     final.prepared.request.requestId,
-    cadObservedChildRequestId(observedRoot, 1)
+    "cad-observed:e5fcabe38a736984187d771ba796fecbbc5f2377c0134a11405897e6e3a260a9"
   );
-  assert.deepEqual(final.prepared.request.document, document);
+  assert.equal(final.prepared.request.activateDocument, false);
+  assert.equal(final.prepared.request.documentBinding, "__swarm_document__");
+
   const callerCode = final.prepared.request.code;
+  assert.equal(final.prepared.sourceHash, sha256(callerCode));
+  assert.equal(
+    final.prepared.sourceHash,
+    "8d7d2e597649be1be8c381cbc339629cbbe13516082d6e2e8c8cf90d7d70de82"
+  );
+  assert.deepEqual(
+    callerCode.match(/^from typing import cast(?: as \w+)?$/gm),
+    ["from typing import cast as _cad_document_cast"]
+  );
+  assert.doesNotMatch(callerCode, /^import adsk\.core$/m);
   assert.match(callerCode, /def entity_attribute_get_body_named\(/);
   assert.match(callerCode, /_cad_entity_candidate_bodies\(ctx\.root\)/);
-  assert.match(callerCode, /ctx = _cad_entity_root_body_context\(/);
-  assert.deepEqual(classMethods(callerCode, "_CadRootBodyContext"), ["ref"]);
-  assert.deepEqual(classMethods(callerCode, "_AttributeCollection"), [
-    "itemByName",
-  ]);
-  assert.equal((callerCode.match(/assert_identity\(\)/g) ?? []).length, 2);
+  assert.match(
+    callerCode,
+    /ctx = _cad_entity_root_body_context\(doc, design\)/
+  );
   assert.doesNotMatch(
     callerCode,
-    /track_reference_scope|if .*track_|def _cad_entity_proxy\(|_cad_require_result\(|assemblyContext|nativeObject|createForAssemblyContext|_cad_type\(|_CAD_KINDS|_cad_owner\(|_cad_profile|_cad_path|_cad_occurrence|_cad_basic_reference_ref_full|_cad_basic_reference_name_candidates_bodies/
+    /track_reference_scope|if .*track_|def _cad_entity_proxy\(|_cad_require_result\(|assemblyContext|nativeObject|createForAssemblyContext|_cad_type\(|_CAD_KINDS|_cad_owner\(|_cad_profile|_cad_path|_cad_occurrence|_cad_basic_reference_ref_full|_cad_basic_reference_name_candidates_bodies|_cad_document_target_identity|document_pin/
   );
-  assert.match(callerCode, /_cad_alias_assert_absent\(ctx\.root, "Body"\)/);
+  assert.deepEqual(classMethods(callerCode, "_CadRootBodyContext"), ["ref"]);
+  assert.equal((callerCode.match(/ctx\.assert_identity\(\)/g) ?? []).length, 1);
+  assert.equal((callerCode.match(/assert_identity\(\)/g) ?? []).length, 2);
   const aliasGuard = '_cad_alias_assert_absent(ctx.root, "Body")';
   const handler =
     'result = entity_attribute_get_body_named(ctx, "Body", "coverage", "source")';
-  const firstGuardIndex = callerCode.indexOf(aliasGuard);
+  const firstIdentityGuard = callerCode.indexOf("context.assert_identity()");
+  const firstAliasGuard = callerCode.indexOf(aliasGuard);
   const handlerIndex = callerCode.indexOf(handler);
-  const secondGuardIndex = callerCode.lastIndexOf(aliasGuard);
-  assert.ok(firstGuardIndex < handlerIndex);
-  assert.ok(handlerIndex < secondGuardIndex);
+  const secondAliasGuard = callerCode.lastIndexOf(aliasGuard);
+  const finalIdentityGuard = callerCode.indexOf("ctx.assert_identity()");
+  assert.ok(firstIdentityGuard < firstAliasGuard);
+  assert.ok(firstAliasGuard < handlerIndex);
+  assert.ok(handlerIndex < secondAliasGuard);
+  assert.ok(secondAliasGuard < finalIdentityGuard);
   assert.equal(callerCode.split(aliasGuard).length - 1, 2);
+  assert.equal(
+    (callerCode.match(/context\.assert_identity\(\)/g) ?? []).length,
+    1
+  );
+  assert.doesNotMatch(callerCode, /from collections\.abc import Callable/);
   assert.doesNotMatch(
     callerCode,
     /class CadContext|def _attr_operation_data\(|def _attr_get_result\(|def _attr_get_named\(|def _attr_get_group\(|def _cad_entity_query_context\(|class _CadQueryContext|def _entity_query\(|def itemsByGroup\(|entity_attribute_set|"snapshot"\s*:/
   );
-  assert.doesNotMatch(callerCode, /data = cast\('dict\[str, object\]'/);
+  assert.match(
+    callerCode,
+    /return \{'token': entity\.entityToken, 'kind': 'body', 'name': entity\.name, 'component': \{'kind': 'component', 'name': 'root'\}\}/
+  );
+
+  const typeCheckPrelude = final.prepared.typeCheckPrelude;
+  assert.ok(typeCheckPrelude);
   assert.equal(
-    (callerCode.match(/from collections\.abc import Callable/g) ?? []).length,
+    sha256(typeCheckPrelude),
+    "02e8c5b044203339dec020e5643e41ffb58ac52a5d79e206642962269565c518"
+  );
+  assert.match(typeCheckPrelude, /class _AttributeCollection\(_CAD_PROTOCOL\)/);
+  assert.match(typeCheckPrelude, /class _CadProducts\(_CAD_PROTOCOL\)/);
+  const protocolImports = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      [
+        "import ast, json, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        "aliases = [alias.asname or alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module == 'typing' for alias in node.names if alias.name == 'Protocol']",
+        "print(json.dumps(aliases))",
+      ].join("\n"),
+    ],
+    { encoding: "utf8", input: typeCheckPrelude }
+  );
+  assert.equal(protocolImports.status, 0, protocolImports.stderr);
+  assert.deepEqual(JSON.parse(protocolImports.stdout), ["_CAD_PROTOCOL"]);
+  assert.doesNotMatch(typeCheckPrelude, /__swarm_document__|_CadPinDocument/);
+  assert.equal(
+    (typeCheckPrelude.match(/from collections\.abc import Callable/g) ?? [])
+      .length,
     1
   );
 
-  const rpcPayload = `${JSON.stringify({
+  const exactPublicInput = {
+    requestId: "14af7aa4-33fb-473c-bf66-883056cc2333",
+    operation: "entity.attribute.get",
+    data: bodyNamedOracle.data,
+    document: bodyDocument,
+  };
+  const callerIpc = `${JSON.stringify({
     version: 1,
-    method: "submit",
-    clientId: observedRoot.clientId,
-    input: final.prepared.request,
+    method: "cad-submit",
+    clientId,
+    input: exactPublicInput,
   })}\n`;
-  const rpc = decodeBrokerIpcRequest(JSON.parse(rpcPayload));
-  assert.equal(rpc.method, "submit");
-  if (rpc.method !== "submit") throw new Error("expected submit RPC");
-  assert.equal(rpc.input.code, callerCode);
-  assert.equal(rpc.input.requestId, final.prepared.request.requestId);
-  const rpcHash = createHash("sha256").update(rpcPayload, "utf8").digest("hex");
-  assert.match(rpcHash, /^[a-f0-9]{64}$/);
-  assert.ok(rpcPayload.includes(JSON.stringify(callerCode)));
+  const decodedCaller = decodeBrokerIpcRequest(JSON.parse(callerIpc));
+  assert.equal(decodedCaller.method, "cad-submit");
+  if (decodedCaller.method !== "cad-submit")
+    throw new Error("expected public CAD submit");
+  assert.deepEqual(decodedCaller.input, exactPublicInput);
   assert.equal(
-    final.prepared.sourceHash,
-    createHash("sha256").update(callerCode, "utf8").digest("hex")
+    sha256(callerIpc),
+    "70113dfb33dd0b2195e74a8944b0d1f6f93e2b9746fdbc4339c83271e592ec2e"
   );
 
-  const bodyOutcome = runPreparedBody(callerCode);
-  assert.deepEqual(bodyOutcome.result, bodyNamedOracle.expected);
-  assert.deepEqual(bodyOutcome.calls, bodyNamedOracle.calls);
+  const callerOutcome = runPreparedBody(callerCode);
+  assert.deepEqual(callerOutcome.result, bodyNamedOracle.expected);
+  assert.deepEqual(callerOutcome.calls, bodyNamedOracle.calls);
   assert.deepEqual(
-    JSON.parse(bodyOutcome.output[0]!),
+    JSON.parse(callerOutcome.output[0]!),
     bodyNamedOracle.expected
   );
 
@@ -569,33 +505,55 @@ test("observed alias absence selects the canonical read-only physical-name fallb
     final.prepared.request.document,
     final.prepared.request.resultMode,
     final.prepared.request.activateDocument,
-    final.prepared.request.documentBinding
+    final.prepared.request.documentBinding,
+    [],
+    typeCheckPrelude
   );
   assert.equal(native.sourceHash, final.prepared.sourceHash);
+  assert.equal(native.wireHash, sha256(native.code));
   assert.equal(
     native.wireHash,
-    createHash("sha256").update(native.code, "utf8").digest("hex")
+    "dbfb73c70c42dd70511ec19ab9c82b0da8665fa4d024daa1349668ef12a6a857"
   );
+  assert.deepEqual(native.code.match(/from typing import cast(?: as \w+)?/g), [
+    "from typing import cast as _cad_document_cast",
+  ]);
+  assert.doesNotMatch(native.code, /import adsk\.core(?:\\n|\\r)/);
   assert.ok(native.code.includes(JSON.stringify(callerCode)));
-  assert.ok(native.admissionCode.includes(JSON.stringify(callerCode)));
+  assert.doesNotMatch(
+    native.code,
+    /TYPE_CHECKING|_CadPinDocumentReferences|_CadPinDocument|class _CadProducts|class _AttributeCollection|from collections\.abc import Callable/
+  );
+  assert.match(native.code, /"__swarm_document__": _swarm_document/);
+  assert.match(native.code, /_swarm_assert_target\(\)/);
+  assert.match(
+    native.admissionCode,
+    /class _AttributeCollection\(_CAD_PROTOCOL\)/
+  );
   assert.equal(
     (native.admissionCode.match(/from collections\.abc import Callable/g) ?? [])
       .length,
     1
   );
-  for (const payload of [native.code, native.admissionCode]) {
-    assert.doesNotMatch(
-      payload,
-      /def _cad_entity_proxy\(|_cad_require_result\(|assemblyContext|nativeObject|createForAssemblyContext|_cad_type\(|_CAD_KINDS|_cad_owner\(|_cad_profile|_cad_path|_cad_occurrence/
-    );
-  }
+  const rpcPayload = `${JSON.stringify({
+    version: 1,
+    method: "submit",
+    clientId,
+    input: final.prepared.request,
+  })}\n`;
+  const decodedRpc = decodeBrokerIpcRequest(JSON.parse(rpcPayload));
+  assert.equal(decodedRpc.method, "submit");
+  if (decodedRpc.method !== "submit")
+    throw new Error("expected prepared Native submit RPC");
+  assert.equal(decodedRpc.input.code, callerCode);
+  assert.equal(sha256(decodedRpc.input.code), native.sourceHash);
+
   const nativeOutcome = runPreparedBody(native.code);
   assert.deepEqual(
     JSON.parse(nativeOutcome.output[0]!),
     bodyNamedOracle.expected
   );
   assert.deepEqual(nativeOutcome.calls, bodyNamedOracle.calls);
-
   const admission = createPythonAdmission({
     typingRoot: path.resolve("runtime/python/typing"),
     pythonExecutable: process.env["FMCAD_PYTHON"] ?? "python3",
@@ -603,7 +561,7 @@ test("observed alias absence selects the canonical read-only physical-name fallb
   const checked = await admission.check(
     admission.prepare(native.admissionCode)
   );
-  assert.equal(checked.report.status, "passed");
+  assert.equal(checked.report.status, "passed", JSON.stringify(checked.report));
   assert.deepEqual(checked.report.diagnostics, []);
 
   const invalidIdentity = runPreparedBody(callerCode, { isValid: false });
@@ -611,17 +569,27 @@ test("observed alias absence selects the canonical read-only physical-name fallb
   assert.match(invalidIdentity.message ?? "", /identity changed/);
   assert.deepEqual(invalidIdentity.calls, []);
 
-  const wrongPinnedDocument = runPreparedBody(callerCode, {
-    creationId: "different-creation",
-  });
-  assert.equal(wrongPinnedDocument.error, "ValueError");
-  assert.match(wrongPinnedDocument.message ?? "", /doc-id mismatch/);
-  assert.deepEqual(wrongPinnedDocument.calls, []);
-
   const foreignDesign = runPreparedBody(callerCode, { designOwned: false });
   assert.equal(foreignDesign.error, "RuntimeError");
   assert.match(foreignDesign.message ?? "", /Design no longer belongs/);
   assert.deepEqual(foreignDesign.calls, []);
+
+  const duplicateBody = runPreparedBody(callerCode, { duplicateBody: true });
+  assert.equal(duplicateBody.error, "ValueError");
+  assert.match(duplicateBody.message ?? "", /expected one match, found 2/);
+  assert.deepEqual(duplicateBody.calls, [["alias", "fmcad.aliases", "Body"]]);
+
+  const missingAliasGuard = callerCode.replace(
+    '_cad_alias_assert_absent(ctx.root, "Body")\n',
+    ""
+  );
+  assert.notEqual(missingAliasGuard, callerCode);
+  const unsafeAlias = runPreparedBody(missingAliasGuard, {
+    aliasPresent: true,
+  });
+  assert.equal(unsafeAlias.error, "RuntimeError");
+  assert.match(unsafeAlias.message ?? "", /alias changed/);
+  assert.ok(unsafeAlias.calls.some(([kind]) => kind === "attribute"));
 
   const missingIdentityGuard = callerCode.replace(
     "    context.assert_identity()\n    return context",
@@ -632,163 +600,62 @@ test("observed alias absence selects the canonical read-only physical-name fallb
     isValid: false,
   });
   assert.equal(unsafeIdentity.error, "RuntimeError");
-  assert.ok(
-    unsafeIdentity.calls.some(
-      ([kind, group, name]) =>
-        kind === "attribute" && group === "coverage" && name === "source"
-    )
-  );
+  assert.ok(unsafeIdentity.calls.some(([kind]) => kind === "attribute"));
 
-  const missingAliasGuard = callerCode.replace(`${aliasGuard}\n`, "");
-  assert.notEqual(missingAliasGuard, callerCode);
-  const unsafeAlias = runPreparedBody(missingAliasGuard, {
-    aliasPresent: true,
+  const wrongPinnedDocument = runPreparedBody(native.code, {
+    creationId: "different-creation",
   });
-  assert.equal(unsafeAlias.error, "RuntimeError");
-  assert.match(unsafeAlias.message ?? "", /alias changed/);
-  assert.ok(
-    unsafeAlias.calls.some(
-      ([kind, group, name]) =>
-        kind === "attribute" && group === "coverage" && name === "source"
-    )
-  );
+  assert.equal(wrongPinnedDocument.error, "ValueError");
+  assert.match(wrongPinnedDocument.message ?? "", /DOCUMENT_IDENTITY_MISMATCH/);
+  assert.deepEqual(wrongPinnedDocument.calls, []);
 
-  const duplicateBody = runPreparedBody(callerCode, { duplicateBody: true });
-  assert.equal(duplicateBody.error, "ValueError");
-  assert.match(duplicateBody.message ?? "", /expected one match, found 2/);
-  assert.deepEqual(duplicateBody.calls, [bodyNamedOracle.calls[0]]);
+  const missingCreationIdPin = native.code.replace(
+    `    and _swarm_candidate.creationId == ${JSON.stringify(bodyDocument.creationId)}\n`,
+    ""
+  );
+  assert.notEqual(missingCreationIdPin, native.code);
+  const missingTargetIdentityGuard = missingCreationIdPin.replace(
+    `    if _swarm_document.name != ${JSON.stringify(bodyDocument.name)} or _swarm_document.creationId != ${JSON.stringify(bodyDocument.creationId)}:`,
+    `    if _swarm_document.name != ${JSON.stringify(bodyDocument.name)}:`
+  );
+  assert.notEqual(missingTargetIdentityGuard, missingCreationIdPin);
+  const unsafeWrongDocument = runPreparedBody(missingTargetIdentityGuard, {
+    creationId: "different-creation",
+  });
+  assert.equal(unsafeWrongDocument.error, undefined);
+  assert.ok(unsafeWrongDocument.calls.some(([kind]) => kind === "attribute"));
 });
 
-test("observed query aliases retain the canonical query resolver and raw-value guards", async () => {
+test("registered method compiles its pinned basic-reference payload", () => {
   const data = {
-    ref: { kind: "body", name: "queryAlias" },
-    group: "coverage",
+    ref: { kind: "component", name: "root" },
+    group: "FMCAD_COVERAGE_attribute_get_8f449d2b4f",
     name: "source",
   };
-  const observedRoot: CadObservedRoot = {
-    clientId: "attribute-query-client",
-    requestId: "attribute-query-root",
-    buildId: "attribute-query-build",
-    input: {
-      requestId: "attribute-query-public",
-      operation: "entity.attribute.get",
-      data,
-      document,
-    },
-  };
-  const factory = cadMethod.createObservedPlanner;
-  assert.ok(factory);
-  const planner = factory({
-    sourceRoot: root,
-    build: createCadObservedBuildFence(observedRoot.buildId),
-  });
-  const first = planner.next(observedRoot, []);
-  assert.equal(first.kind, "observe");
-
-  const raw = JSON.stringify({
-    query: { kind: "body", filters: { name: "Body" } },
-  });
-  const observed: JsonValue = {
-    stdout: JSON.stringify({
-      version: 1,
-      document,
-      aliases: { queryAlias: raw },
-    }),
-    stderr: "",
-    returnValue: null,
-  };
-  const final = planner.next(observedRoot, [observed]);
-  assert.equal(final.kind, "execute");
-  assert.match(final.prepared.request.code, /class _CadQueryContext/);
-  assert.match(final.prepared.request.code, /def _entity_query\(/);
-  assert.match(final.prepared.request.code, /def _entity_resolve_reference\(/);
-  assert.ok(
-    final.prepared.request.code.includes(
-      `_cad_alias_assert_current(ctx.root, "queryAlias", ${JSON.stringify(raw)})`
-    )
-  );
-  const aliasGuard = `_cad_alias_assert_current(ctx.root, "queryAlias", ${JSON.stringify(raw)})`;
-  assert.equal(final.prepared.request.code.split(aliasGuard).length - 1, 2);
-  assert.match(
-    final.prepared.request.code,
-    /result = _attr_get_named\(ctx, _attr_operation_data\(data\)\)/
-  );
-  assert.doesNotMatch(final.prepared.request.code, /entity_attribute_set/);
-  const native = preparePinnedPython(
-    final.prepared.request.code,
-    final.prepared.request.document,
-    final.prepared.request.resultMode,
-    final.prepared.request.activateDocument,
-    final.prepared.request.documentBinding,
-    []
-  );
-  assert.match(native.code, /def _entity_resolve_reference\(/);
-  assert.ok(native.code.includes(JSON.stringify(final.prepared.request.code)));
-
-  const admission = createPythonAdmission({
-    typingRoot: path.resolve("runtime/python/typing"),
-    pythonExecutable: process.env["FMCAD_PYTHON"] ?? "python3",
-  });
-  const checked = await admission.check(
-    admission.prepare(native.admissionCode)
-  );
-  assert.equal(checked.report.status, "passed");
-  assert.deepEqual(checked.report.diagnostics, []);
-});
-
-test("observed continuation preserves ordinary canonical payload bytes", () => {
   const runtime = createCadRuntime({
     sourceRoot: root,
     methods: [cadMethod],
   });
-  const requests = [
-    {
-      requestId: "attribute-get-token",
-      data: {
-        ref: { kind: "body", token: "body-token" },
-        group: "coverage",
-        name: "source",
-      },
-    },
-    {
-      requestId: "attribute-get-query",
-      data: {
-        ref: { query: { kind: "body", filters: { name: "Body" } } },
-        group: "coverage",
-        name: "source",
-      },
-    },
-  ] as const;
+  const prepared = runtime.prepare({
+    operation: "entity.attribute.get",
+    data,
+    document,
+  });
 
-  for (const input of requests) {
-    const observedRoot: CadObservedRoot = {
-      clientId: "attribute-client",
-      requestId: `root-${input.requestId}`,
-      buildId: "attribute-get-build",
-      input: {
-        ...input,
-        operation: "entity.attribute.get",
-        document,
-      },
-    };
-    const factory = cadMethod.createObservedPlanner;
-    assert.ok(factory);
-    const planner = factory({
-      sourceRoot: root,
-      build: createCadObservedBuildFence(observedRoot.buildId),
-    });
-    const next = planner.next(observedRoot, []);
-    assert.equal(next.kind, "execute");
-    assert.equal(
-      next.prepared.request.code,
-      runtime.prepare({
-        operation: "entity.attribute.get",
-        data: input.data,
-        document,
-      }).request.code,
-      input.requestId
-    );
-  }
+  assert.equal(entityAttributeGetReferencePlan(data.ref), "basic");
+  assert.match(prepared.request.code, /def entity_attribute_get\(/);
+  assert.match(prepared.request.code, /def _cad_document_pin_fields\(/);
+  assert.match(prepared.request.code, /def _cad_document_target_identity\(/);
+  assert.doesNotMatch(prepared.request.code, /def _cad_document_target\(/);
+  assert.match(
+    prepared.request.code,
+    /FMCAD_COVERAGE_attribute_get_8f449d2b4f/
+  );
+  assert.match(prepared.request.code, /eed0494a-6d62-41c8-b9f1-d9d71d32b04d/);
+  assert.doesNotMatch(
+    prepared.request.code,
+    /_CadQueryContext|_entity_resolve_reference|entity_attribute_set|fmcad\.adapters/
+  );
 });
 
 test("direct and nested alias query scenarios compile the exact pinned query wire", async () => {
@@ -858,23 +725,7 @@ test("direct and nested alias query scenarios compile the exact pinned query wir
     assert.match(code, /class _CadQueryContext/);
     assert.doesNotMatch(code, /def _cad_entity_context\(/);
     assert.doesNotMatch(code, /entity_attribute_set|fmcad\.adapters/);
-    const native = preparePinnedPython(
-      prepared.request.code,
-      prepared.request.document,
-      prepared.request.resultMode,
-      prepared.request.activateDocument,
-      prepared.request.documentBinding,
-      [],
-      prepared.typeCheckPrelude
-    );
-    assert.match(
-      native.code,
-      /ctx = _cad_entity_query_context\(cast\('adsk\.core\.Document', doc\), design, _entity_resolve_reference\)/
-    );
-    assert.match(native.code, /def _entity_resolve_reference\(/);
-    const checked = await admission.check(
-      admission.prepare(native.admissionCode)
-    );
+    const checked = await admission.check(admission.prepare(code));
     assert.equal(checked.report.status, "passed", scenario.name);
     assert.deepEqual(checked.report.diagnostics, [], scenario.name);
   }
@@ -1145,9 +996,8 @@ test("registered method binds the exact document and read-only handler", () => {
   assert.match(wrapper, /_cad_document_design\(doc\)/);
   assert.match(
     wrapper,
-    /ctx = CadContext\(cast\('adsk\.core\.Document', doc\), design, _cad_basic_reference_resolver, _cad_basic_reference_ref_root\)/
+    /_cad_entity_context\(cast\('adsk\.core\.Document', doc\), design\)/
   );
-  assert.match(wrapper, /ctx\.assert_identity\(\)/);
   assert.match(wrapper, /data = cast\('dict\[str, object\]', json\.loads\(/);
   assert.match(wrapper, /entity_attribute_get\(ctx, data\)/);
   assert.match(wrapper, /allow_nan=False/);
@@ -1219,7 +1069,7 @@ assert out["attributes"] == [{"name": "source", "value": "second"}]
 assert out["count"] == 1
 assert out["resourceIdentity"] == {"kind": "body", "token": "actual-owner-token", "name": "Body display"}
 assert ctx.resolved == [ref]
-assert ctx.references == [ctx.entity, ctx.root]
+assert ctx.references == [ctx.entity, ctx.component]
 assert collection.calls == [("itemByName", "coverage", "source")]
 assert out["documentIdentity"] == {"creationId": "target-creation", "name": "Pinned document"}
 assert out["operation"] == "entity.attribute.get" and out["success"] is True

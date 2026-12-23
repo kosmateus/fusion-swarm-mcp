@@ -21,11 +21,9 @@ import type {
   PreparedCadOperation,
 } from "../types";
 import {
-  cadObservedReferenceQueryPlans,
-  cadReferenceQueryPlan,
-  cadReferenceQueryResolverSource,
-  type CadReferenceQueryPlan,
-} from "./shared/reference-query-plan";
+  cadObservedReferenceQueryComposition,
+  type CadReferenceQueryComposition,
+} from "./shared/reference-query-composer";
 import {
   discoverCadReferenceGraph,
   type CadAliasSnapshot,
@@ -82,6 +80,16 @@ const curveReferences = (input: CadMethodBuildInput): JsonValue => {
   return [data["sketch"]!, ...entities];
 };
 
+const canonicalQueryReference = (value: JsonValue): JsonValue => {
+  if (Array.isArray(value)) return value.map(canonicalQueryReference);
+  if (!isJsonObject(value)) return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, canonicalQueryReference(value[key]!)])
+  );
+};
+
 const referenceWithSketchRoleKind = (reference: JsonValue): JsonValue => {
   if (typeof reference === "string") return { name: reference, kind: "sketch" };
   if (!isJsonObject(reference) || reference["kind"] != null) return reference;
@@ -95,26 +103,11 @@ const referenceWithSketchRoleKind = (reference: JsonValue): JsonValue => {
   };
 };
 
-const queryDispatchValue = (query: JsonValue): JsonValue => {
-  if (!isJsonObject(query)) return query;
-  const normalized = { ...query };
-  const unique = normalized["unique"];
-  const objectUnique = unique ?? null;
-  const truthy = Array.isArray(unique)
-    ? unique.length > 0
-    : isJsonObject(objectUnique)
-      ? Object.keys(objectUnique).length > 0
-      : Boolean(unique);
-  if (!Object.hasOwn(normalized, "expect") && !truthy) normalized["expect"] = 1;
-  return normalized;
-};
-
 interface CurveReferencePlan {
   readonly basic: CadBasicReferenceSourcePlan;
   readonly references: JsonValue;
   readonly observedQueries: readonly JsonValue[];
-  readonly queryValues: readonly JsonValue[];
-  readonly queryPlans: readonly CadReferenceQueryPlan[];
+  readonly queryComposition?: CadReferenceQueryComposition;
 }
 
 interface CurveKindObservationSlot {
@@ -123,54 +116,6 @@ interface CurveKindObservationSlot {
   readonly token: string | null;
   readonly name: string | null;
 }
-
-interface CurveQueryDispatchPlan {
-  readonly query: JsonValue;
-  readonly plan: CadReferenceQueryPlan;
-}
-
-const canonicalQueryValue = (value: JsonValue): string => {
-  if (value === null) return "null";
-  if (typeof value === "string") return JSON.stringify(value);
-  if (typeof value === "number" || typeof value === "boolean")
-    return String(value);
-  if (Array.isArray(value))
-    return `[${value.map(canonicalQueryValue).join(",")}]`;
-  if (!isJsonObject(value))
-    throw new Error("Unsupported curve.inspect query value");
-  return `{${Object.keys(value)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${canonicalQueryValue(value[key]!)}`)
-    .join(",")}}`;
-};
-
-const curveQueryDispatchPlans = (
-  plan: CurveReferencePlan
-): readonly CurveQueryDispatchPlan[] => {
-  const unique = new Map<string, CurveQueryDispatchPlan>();
-  plan.queryPlans.forEach((queryPlan, index) => {
-    const query = queryDispatchValue(plan.queryValues[index]!);
-    const key = canonicalQueryValue(query);
-    if (!unique.has(key)) unique.set(key, { query, plan: queryPlan });
-  });
-  return [...unique.values()];
-};
-
-const isDirectRootSketchQuery = (plan: CadReferenceQueryPlan): boolean =>
-  plan.candidateSymbol === "_reference_query_candidates_member" &&
-  plan.candidateArgument === "sketches" &&
-  plan.scopeSymbol === "_reference_query_scope_root" &&
-  plan.candidateRunnerSymbol === "_reference_query_candidates_single";
-
-const curveOwnedQueryPlan = (
-  plan: CadReferenceQueryPlan
-): CadReferenceQueryPlan =>
-  isDirectRootSketchQuery(plan)
-    ? {
-        ...plan,
-        roots: plan.roots.filter((symbol) => symbol !== "_cad_context_proxy"),
-      }
-    : plan;
 
 const isProfileSelection = (reference: JsonValue): boolean =>
   isJsonObject(reference) &&
@@ -263,49 +208,41 @@ const curveReferencePlan = (
     throw new Error(
       "curve.inspect requires observed aliases: " + graph.missing.join(", ")
     );
-  const observedQueryPlans = cadObservedReferenceQueryPlans(
-    references,
-    snapshot
-  );
   const queryReferences = graph.references.flatMap(
     ({ reference, expectedKind }) =>
       isJsonObject(reference) && Object.hasOwn(reference, "query")
         ? [{ reference, expectedKind }]
         : []
   );
-  if (
-    queryReferences.length !== graph.queries.length ||
-    observedQueryPlans.length !== graph.queries.length
-  )
+  if (queryReferences.length !== graph.queries.length)
     throw new Error("curve.inspect query source plan is incomplete");
-  const queries = queryReferences.map(({ reference, expectedKind }) => {
-    const outerKind =
-      typeof reference["kind"] === "string" ? reference["kind"] : expectedKind;
-    const query = reference["query"];
-    if (query === undefined || !isJsonObject(query))
-      throw new Error("curve.inspect query references must contain an object");
-    return outerKind && query["kind"] == null
-      ? { ...query, kind: outerKind }
-      : query;
-  });
-  const queryPlans = queries.map((query, index) => {
-    const observed = observedQueryPlans[index]!;
-    const plan =
-      isJsonObject(query) &&
-      query["kind"] !== undefined &&
-      query["kind"] !== observed.queryKind
-        ? cadReferenceQueryPlan(query)
-        : observed;
-    return curveOwnedQueryPlan(plan);
-  });
-  if (queryPlans.some(({ componentSelection }) => componentSelection))
-    throw new Error(
-      "curve.inspect component queries have no exact method-owned source plan"
-    );
+  const queryComposition =
+    graph.queries.length === 0
+      ? undefined
+      : cadObservedReferenceQueryComposition(
+          (references as readonly JsonValue[]).map((reference, index) => {
+            const canonicalReference = canonicalQueryReference(reference);
+            return {
+              reference: canonicalReference,
+              ...(isJsonObject(reference) &&
+              typeof reference["kind"] === "string"
+                ? { expectedKind: reference["kind"] }
+                : index === 0
+                  ? { expectedKind: "sketch" }
+                  : {}),
+            };
+          }),
+          snapshot,
+          { occurrence: "none" }
+        );
   const contextSymbols = new Set(
-    queryPlans.flatMap(({ definitions, roots }) =>
-      planPayloadDependencies(definitions, roots, {})
-    )
+    queryComposition
+      ? planPayloadDependencies(
+          queryComposition.definitions,
+          queryComposition.roots,
+          {}
+        )
+      : []
   );
   const queryContextMembers = [
     ...(contextSymbols.has("_cad_context_proxy") ? ["proxy"] : []),
@@ -335,7 +272,6 @@ const curveReferencePlan = (
     projectContext,
     undefined,
     false,
-    undefined,
     { useRootCandidateSources: true }
   );
   const basic =
@@ -351,8 +287,7 @@ const curveReferencePlan = (
     basic,
     references,
     observedQueries: graph.queries,
-    queryValues: queries,
-    queryPlans,
+    ...(queryComposition === undefined ? {} : { queryComposition }),
   };
 };
 
@@ -481,16 +416,6 @@ const methodDefinitions = [
     dependencies: [],
   },
   {
-    symbol: "_curve_query_plans",
-    sourceId: "curve.inspect.query-plans",
-    dependencies: [],
-  },
-  {
-    symbol: "_curve_query_dispatch",
-    sourceId: "curve.inspect.query-dispatch",
-    dependencies: [{ symbol: "_curve_query_plans" }],
-  },
-  {
     symbol: "_curve_query_reference",
     sourceId: "curve.inspect.query-reference",
     dependencies: [{ symbol: "_entity_json_object" }, { symbol: "_cad_cast" }],
@@ -504,11 +429,8 @@ const methodDefinitions = [
     symbol: "_curve_reference_resolver",
     sourceId: "curve.inspect.reference-resolver",
     dependencies: [
-      { symbol: "_curve_basic_reference_resolver" },
-      { symbol: "_entity_resolve_reference_impl" },
       { symbol: "_curve_is_query_reference" },
       { symbol: "_curve_query_reference" },
-      { symbol: "_curve_query_dispatch" },
       { symbol: "_cad_cast" },
     ],
   },
@@ -551,37 +473,6 @@ const documentTypingSources = [
     ["_CAD_FUSION", "Callable", "_CadProducts"].includes(symbol)
   ),
 ];
-
-const querySource = (plan: CurveReferencePlan): string => {
-  if (!plan.queryPlans.length) return "";
-  return curveQueryDispatchPlans(plan)
-    .map(({ plan: queryPlan }, index) => {
-      const source = cadReferenceQueryResolverSource(queryPlan);
-      const methodSource = isDirectRootSketchQuery(queryPlan)
-        ? source.replace(
-            "_cad_context_proxy(ctx, sketches.item(index), occurrence)",
-            "sketches.item(index)"
-          )
-        : source;
-      return methodSource.replace(
-        /\b(_reference_query_[A-Za-z0-9_]*_for_plan)\b/g,
-        `$1_${index}`
-      );
-    })
-    .join("\n");
-};
-
-const queryDispatchLines = (plan: CurveReferencePlan): readonly string[] =>
-  plan.queryPlans.length
-    ? [
-        "_curve_query_plans = [",
-        ...curveQueryDispatchPlans(plan).map(
-          ({ query }, index) =>
-            `    (json.loads(${JSON.stringify(JSON.stringify(query))}), _reference_query_query_for_plan_${index}),`
-        ),
-        "]",
-      ]
-    : [];
 
 const digest = (value: unknown): string =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -691,7 +582,7 @@ const prepareKindObservation = (
     throw new Error("curve.inspect expanded alias query capabilities changed");
   const binding = kindObservationBinding(root, input, observedPlan, snapshot);
   const pinPlan = documentPinPlan(input);
-  const resolverSymbol = plan.queryPlans.length
+  const resolverSymbol = plan.queryComposition
     ? "_curve_reference_resolver"
     : "_cad_basic_reference_resolver";
   const constructorArguments = [resolverSymbol];
@@ -701,7 +592,7 @@ const prepareKindObservation = (
   )
     constructorArguments.push(plan.basic.aliasSnapshotExpression ?? "None");
   if (plan.basic.trackProfileSelections) constructorArguments.push("True");
-  if (plan.queryPlans.length) constructorArguments.push("True");
+  if (plan.queryComposition) constructorArguments.push("True");
   const aliasRoots = aliasGuardRoots(snapshot);
   const wrapper = [
     "import adsk.core",
@@ -711,14 +602,16 @@ const prepareKindObservation = (
     ...pinPlan.selectionLines({ app: "app", pin: "document_pin" }),
     "design = _cad_document_design(doc)",
     plan.basic.resolverSource,
-    ...(plan.queryPlans.length
+    ...(plan.queryComposition
       ? [
-          querySource(plan),
-          ...queryDispatchLines(plan),
+          plan.queryComposition.resolverSource,
           "_curve_basic_reference_resolver = _cad_basic_reference_resolver",
         ]
       : []),
     `ctx = _CadQueryContext(_cad_cast('adsk.core.Document', doc), design, ${constructorArguments.join(", ")})`,
+    ...(plan.queryComposition?.roots.includes("_cad_context_proxy")
+      ? ["setattr(ctx, '_proxy', ctx.proxy)"]
+      : []),
     "ctx.assert_identity()",
     ...cadAliasObservationGuardLines(snapshot),
     "_model_fields(data, ('schemaVersion', 'sketch', 'frame', 'entities'), ('tolerance', 'maxSamples', 'budgetMs'))",
@@ -750,8 +643,8 @@ const prepareKindObservation = (
       "_curve_limits",
       "_cad_kind",
       ...plan.basic.roots,
-      ...plan.queryPlans.flatMap(({ roots }) => roots),
-      ...(plan.queryPlans.length ? ["_curve_reference_resolver"] : []),
+      ...(plan.queryComposition?.roots ?? []),
+      ...(plan.queryComposition ? ["_curve_reference_resolver"] : []),
       ...aliasRoots,
       ...documentRoots(input),
     ],
@@ -759,19 +652,19 @@ const prepareKindObservation = (
     definitions: uniqueDefinitions([
       cadDocumentPinDefinitions,
       plan.basic.definitions,
-      ...plan.queryPlans.map(({ definitions }) => definitions),
+      ...(plan.queryComposition ? [plan.queryComposition.definitions] : []),
       methodSourceDefinitions,
     ]),
     sources: uniqueSources([
       cadDocumentPinSources,
       plan.basic.sources,
-      ...plan.queryPlans.map(({ sources }) => sources),
+      ...(plan.queryComposition ? [plan.queryComposition.sources] : []),
       methodSources,
     ]),
     typeCheckSources: uniqueSources([
       documentTypingSources,
       plan.basic.typeCheckSources,
-      ...plan.queryPlans.map(({ typingSources }) => typingSources),
+      ...(plan.queryComposition ? [plan.queryComposition.typingSources] : []),
     ]),
     buildWrapper: () => wrapper,
   };
@@ -1002,7 +895,7 @@ const buildWrapper = (
     "_curve_basic_reference_name_alias"
   );
   const constructorArguments = [
-    plan.queryPlans.length
+    plan.queryComposition
       ? "_curve_reference_resolver"
       : "_cad_basic_reference_resolver",
   ];
@@ -1018,7 +911,7 @@ const buildWrapper = (
     "import adsk.core",
     `data = _cad_cast('JsonObject', json.loads(${JSON.stringify(JSON.stringify(data))}))`,
     `expected_slots = _cad_cast('list[JsonRecord]', json.loads(${JSON.stringify(JSON.stringify(observedSlots))}))`,
-    ...(plan.queryPlans.length
+    ...(plan.queryComposition
       ? ["_curve_observed_slots = expected_slots"]
       : []),
     ...(needsAliasShapeMap
@@ -1031,14 +924,16 @@ const buildWrapper = (
     ...pinPlan.selectionLines({ app: "app", pin: "document_pin" }),
     "design = _cad_document_design(doc)",
     plan.basic.resolverSource,
-    ...(plan.queryPlans.length
+    ...(plan.queryComposition
       ? [
-          querySource(plan),
-          ...queryDispatchLines(plan),
+          plan.queryComposition.resolverSource,
           "_curve_basic_reference_resolver = _cad_basic_reference_resolver",
         ]
       : []),
     `ctx = _CadQueryContext(_cad_cast('adsk.core.Document', doc), design, ${constructorArguments.join(", ")})`,
+    ...(plan.queryComposition?.roots.includes("_cad_context_proxy")
+      ? ["setattr(ctx, '_proxy', ctx.proxy)"]
+      : []),
     "ctx.assert_identity()",
     ...cadAliasObservationGuardLines(snapshot),
     "result = curve_inspect(ctx, data, expected_slots)",
@@ -1060,8 +955,8 @@ export const createCadCurveInspectMethod = (
       ...wrapperRoots,
       "curve_inspect",
       ...plan.basic.roots,
-      ...plan.queryPlans.flatMap(({ roots }) => roots),
-      ...(plan.queryPlans.length
+      ...(plan.queryComposition?.roots ?? []),
+      ...(plan.queryComposition
         ? ["_curve_reference_resolver", "_curve_observed_slots"]
         : []),
       ...(observedSlots === undefined ? [] : aliasGuardRoots(snapshot)),
@@ -1081,13 +976,13 @@ export const createCadCurveInspectMethod = (
       definitions: uniqueDefinitions([
         cadDocumentPinDefinitions,
         plan.basic.definitions,
-        ...plan.queryPlans.map(({ definitions }) => definitions),
+        ...(plan.queryComposition ? [plan.queryComposition.definitions] : []),
         methodSourceDefinitions,
       ]),
       sources: uniqueSources([
         cadDocumentPinSources,
         plan.basic.sources,
-        ...plan.queryPlans.map(({ sources }) => sources),
+        ...(plan.queryComposition ? [plan.queryComposition.sources] : []),
         methodSources,
       ]),
     };
@@ -1097,7 +992,7 @@ export const createCadCurveInspectMethod = (
     return uniqueSources([
       documentTypingSources,
       plan.basic.typeCheckSources,
-      ...plan.queryPlans.map(({ typingSources }) => typingSources),
+      ...(plan.queryComposition ? [plan.queryComposition.typingSources] : []),
     ]);
   },
   buildWrapper: (input) => buildWrapper(input, snapshot, observedSlots),

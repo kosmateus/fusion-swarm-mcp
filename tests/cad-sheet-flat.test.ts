@@ -151,6 +151,47 @@ const sourceFunctions = (source: string): string[] =>
     .map((match) => match[1] ?? "")
     .sort();
 
+const pythonFunction = (source: string, name: string): string => {
+  const lines = source.split("\n");
+  const start = lines.findIndex((line) =>
+    line.trimStart().startsWith(`def ${name}(`)
+  );
+  if (start < 0) return "";
+  const functionLine = lines[start];
+  if (functionLine === undefined) return "";
+  const indent = functionLine.length - functionLine.trimStart().length;
+  const next = lines.findIndex(
+    (line, index) =>
+      index > start &&
+      line.length - line.trimStart().length === indent &&
+      line.trimStart().startsWith("def ")
+  );
+  return lines.slice(start, next < 0 ? undefined : next).join("\n");
+};
+
+const assertPointsClose = (
+  actual: unknown,
+  expected: readonly (readonly number[])[],
+  message: string
+): void => {
+  assert.ok(Array.isArray(actual), `${message}: expected a point list`);
+  assert.equal(actual.length, expected.length, `${message}: point count`);
+  for (const [pointIndex, expectedPoint] of expected.entries()) {
+    const point: unknown = (actual as unknown[])[pointIndex];
+    assert.ok(Array.isArray(point), `${message}: point ${pointIndex}`);
+    assert.equal(point.length, expectedPoint.length, `${message}: point width`);
+    for (const [axisIndex, expectedCoordinate] of expectedPoint.entries()) {
+      const coordinate: unknown = (point as unknown[])[axisIndex];
+      assert.equal(typeof coordinate, "number", `${message}: coordinate type`);
+      if (typeof coordinate !== "number") continue;
+      assert.ok(
+        Math.abs(coordinate - expectedCoordinate) <= 1e-12,
+        `${message}: point ${pointIndex}, axis ${axisIndex}: ${coordinate}`
+      );
+    }
+  }
+};
+
 const flatCase = (name: string) => {
   const value = oracle.cases[name];
   assert.ok(
@@ -165,6 +206,53 @@ const flatCase = (name: string) => {
     readonly input: JsonValue;
     readonly flat: Record<string, unknown>;
   };
+};
+
+// The historical source oracle gets both negative-angle paths wrong.
+const correctedFormedCenterlines: Readonly<
+  Record<string, readonly (readonly number[])[]>
+> = {
+  k_negative_y: [
+    [0, 0, 0],
+    [2, 0, 0],
+    [2.25, 0, 0.25],
+    [2.25, 0, 2.25],
+  ],
+  mixed_k_and_allowance: [
+    [0, 0, 0],
+    [2, 0, 0],
+    [2.25, 0, -0.25],
+    [2.25, -0.06895465411977905, -0.37622064772118446],
+  ],
+};
+
+const assertSheetFlatResult = (
+  result: unknown,
+  expectedFlat: Record<string, unknown>,
+  caseName: string,
+  subject: string
+): void => {
+  const correctedCenterline = correctedFormedCenterlines[caseName];
+  if (correctedCenterline === undefined) {
+    assert.deepEqual(result, expectedFlat, `${caseName} ${subject}`);
+    return;
+  }
+  assert.ok(
+    result !== null && typeof result === "object" && !Array.isArray(result)
+  );
+  const resultRecord = result as Record<string, unknown>;
+  const actualOther = Object.fromEntries(
+    Object.entries(resultRecord).filter(([key]) => key !== "formedCenterline")
+  );
+  const expectedOther = Object.fromEntries(
+    Object.entries(expectedFlat).filter(([key]) => key !== "formedCenterline")
+  );
+  assert.deepEqual(actualOther, expectedOther, `${caseName} ${subject}`);
+  assertPointsClose(
+    resultRecord["formedCenterline"],
+    correctedCenterline,
+    `${caseName} ${subject} formed centerline`
+  );
 };
 
 const plannedSymbols = (data: JsonValue): readonly string[] => {
@@ -192,7 +280,7 @@ test("sheet.flat is discovered as one public CAD method", () => {
   );
 });
 
-test("sheet.flat selects the exact shared recipe closure for each input", () => {
+test("sheet.flat selects the exact recipe closure for each input", () => {
   const flatOnly = flatCase("flat_only");
   const allowance = flatCase("allowance_positive_y");
   const kFactor = flatCase("k_negative_y");
@@ -213,7 +301,9 @@ test("sheet.flat selects the exact shared recipe closure for each input", () => 
   assert.ok(!allowanceSymbols.includes("_sheet_recipe_bend_k"));
   assert.ok(!allowanceSymbols.includes("_sheet_recipe_bend_allowance"));
   assert.ok(allowanceSymbols.includes("_sheet_recipe_flat_walk"));
-  assert.ok(allowanceSymbols.includes("_sheet_recipe_formed_walk"));
+  assert.ok(allowanceSymbols.includes("_sheet_flat_positive_formed_walk"));
+  assert.ok(!allowanceSymbols.includes("_sheet_flat_formed_walk"));
+  assert.ok(!allowanceSymbols.includes("_sheet_recipe_formed_walk"));
   assert.ok(!allowanceSymbols.includes("_sheet_recipe_parse_segments"));
   assert.ok(!allowanceSymbols.includes("_sheet_recipe_developed_lengths"));
   assert.ok(!allowanceSymbols.includes("_sheet_recipe_neutral_radii"));
@@ -230,7 +320,110 @@ test("sheet.flat selects the exact shared recipe closure for each input", () => 
   ]);
 });
 
-test("prepared Caller and Native payloads match the frozen oracle and strict admission", async () => {
+test("sheet.flat specializes static bend signs and retains fallback for zero or unknown angles", () => {
+  const signedCases = [
+    ["allowance_positive_y", "_sheet_flat_positive_formed_walk"],
+    ["k_positive_z", "_sheet_flat_positive_formed_walk"],
+    ["k_negative_y", "_sheet_flat_negative_formed_walk"],
+    ["mixed_k_and_allowance", "_sheet_flat_signed_formed_walk"],
+  ] as const;
+  for (const [name, helper] of signedCases) {
+    const prepared = prepare(flatCase(name).input);
+    const native = preparePinnedPython(
+      prepared.request.code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding,
+      [],
+      prepared.typeCheckPrelude
+    );
+    for (const [subject, code] of [
+      ["Caller", prepared.request.code],
+      ["Native", native.code],
+    ] as const) {
+      assert.match(code, new RegExp(`def ${helper}\\(`), `${name} ${subject}`);
+      assert.match(
+        code,
+        new RegExp(`${helper}\\(segments, neutral_radii, axis_vectors\\)`),
+        `${name} selected ${subject} walk`
+      );
+      assert.doesNotMatch(code, /if angle < 0:/, `${name} ${subject} dead arm`);
+    }
+    if (name === "mixed_k_and_allowance") {
+      assert.match(
+        prepared.request.code,
+        /segments\[1\]\["inwardSign"\] = 1\.0[\s\S]*segments\[2\]\["inwardSign"\] = -1\.0/
+      );
+      assert.match(
+        pythonFunction(prepared.request.code, "_sheet_flat_signed_formed_walk"),
+        /segment\["inwardSign"\]/
+      );
+    }
+    if (name === "k_negative_y")
+      assert.match(
+        pythonFunction(
+          prepared.request.code,
+          "_sheet_flat_negative_formed_walk"
+        ),
+        /_sheet_recipe_vscale\(inward, -1\.0\)/
+      );
+    if (name === "allowance_positive_y")
+      assert.doesNotMatch(
+        pythonFunction(
+          prepared.request.code,
+          "_sheet_flat_positive_formed_walk"
+        ),
+        /inwardSign|inward = _sheet_recipe_vscale/
+      );
+  }
+
+  const zeroInput = JSON.parse(
+    JSON.stringify(flatCase("allowance_positive_y").input)
+  ) as Record<string, JsonValue>;
+  const zeroSegments = zeroInput["segments"];
+  assert.ok(Array.isArray(zeroSegments));
+  const zeroBend = zeroSegments[1];
+  assert.ok(zeroBend !== null && typeof zeroBend === "object");
+  (zeroBend as Record<string, JsonValue>)["angle"] = "0 deg";
+  const zeroPrepared = prepare(zeroInput);
+  const zeroNative = preparePinnedPython(
+    zeroPrepared.request.code,
+    zeroPrepared.request.document,
+    zeroPrepared.request.resultMode,
+    zeroPrepared.request.activateDocument,
+    zeroPrepared.request.documentBinding,
+    [],
+    zeroPrepared.typeCheckPrelude
+  );
+  assert.match(zeroPrepared.request.code, /def _sheet_flat_formed_walk\(/);
+  assert.match(zeroPrepared.request.code, /if angle < 0:/);
+  const expectedZeroAngleError = {
+    errorType: "ValueError",
+    error: "bend segment 1 angle must be nonzero",
+    activeIsPeer: true,
+  };
+  assert.deepEqual(
+    runPython(zeroPrepared.request.code),
+    expectedZeroAngleError
+  );
+  assert.deepEqual(runPython(zeroNative.code), expectedZeroAngleError);
+
+  const unknownInput = JSON.parse(JSON.stringify(zeroInput)) as Record<
+    string,
+    JsonValue
+  >;
+  const unknownSegments = unknownInput["segments"];
+  assert.ok(Array.isArray(unknownSegments));
+  const unknownBend = unknownSegments[1];
+  assert.ok(unknownBend !== null && typeof unknownBend === "object");
+  (unknownBend as Record<string, JsonValue>)["angle"] = "bendAngle";
+  const unknownPrepared = prepare(unknownInput);
+  assert.match(unknownPrepared.request.code, /def _sheet_flat_formed_walk\(/);
+  assert.match(unknownPrepared.request.code, /if angle < 0:/);
+});
+
+test("prepared Caller and Native payloads meet per-input minimum and behavior", async () => {
   const expectedFunctions: Readonly<Record<string, readonly string[]>> = {
     flat_only: [
       "_cad_document_design",
@@ -245,6 +438,7 @@ test("prepared Caller and Native payloads match the frozen oracle and strict adm
       "_cad_document_design",
       "_cad_document_pin_fields",
       "_cad_document_target_identity",
+      "_sheet_flat_positive_formed_walk",
       "_sheet_flat_result",
       "_sheet_recipe_angle",
       "_sheet_recipe_bend_explicit_allowance",
@@ -254,7 +448,6 @@ test("prepared Caller and Native payloads match the frozen oracle and strict adm
       "_sheet_recipe_expression",
       "_sheet_recipe_flat_segment",
       "_sheet_recipe_flat_walk",
-      "_sheet_recipe_formed_walk",
       "_sheet_recipe_length",
       "_sheet_recipe_rotate",
       "_sheet_recipe_vadd",
@@ -268,6 +461,7 @@ test("prepared Caller and Native payloads match the frozen oracle and strict adm
       "_cad_document_design",
       "_cad_document_pin_fields",
       "_cad_document_target_identity",
+      "_sheet_flat_negative_formed_walk",
       "_sheet_flat_result",
       "_sheet_recipe_angle",
       "_sheet_recipe_bend_k",
@@ -277,7 +471,6 @@ test("prepared Caller and Native payloads match the frozen oracle and strict adm
       "_sheet_recipe_expression",
       "_sheet_recipe_flat_segment",
       "_sheet_recipe_flat_walk",
-      "_sheet_recipe_formed_walk",
       "_sheet_recipe_length",
       "_sheet_recipe_rotate",
       "_sheet_recipe_vadd",
@@ -292,6 +485,7 @@ test("prepared Caller and Native payloads match the frozen oracle and strict adm
       "_cad_document_pin_fields",
       "_cad_document_target_identity",
       "_sheet_flat_result",
+      "_sheet_flat_signed_formed_walk",
       "_sheet_recipe_angle",
       "_sheet_recipe_bend_allowance",
       "_sheet_recipe_bend_explicit_allowance",
@@ -302,7 +496,6 @@ test("prepared Caller and Native payloads match the frozen oracle and strict adm
       "_sheet_recipe_expression",
       "_sheet_recipe_flat_segment",
       "_sheet_recipe_flat_walk",
-      "_sheet_recipe_formed_walk",
       "_sheet_recipe_length",
       "_sheet_recipe_rotate",
       "_sheet_recipe_vadd",
@@ -316,6 +509,7 @@ test("prepared Caller and Native payloads match the frozen oracle and strict adm
       "_cad_document_design",
       "_cad_document_pin_fields",
       "_cad_document_target_identity",
+      "_sheet_flat_positive_formed_walk",
       "_sheet_flat_result",
       "_sheet_recipe_angle",
       "_sheet_recipe_bend_k",
@@ -325,7 +519,6 @@ test("prepared Caller and Native payloads match the frozen oracle and strict adm
       "_sheet_recipe_expression",
       "_sheet_recipe_flat_segment",
       "_sheet_recipe_flat_walk",
-      "_sheet_recipe_formed_walk",
       "_sheet_recipe_length",
       "_sheet_recipe_rotate",
       "_sheet_recipe_vadd",
@@ -348,7 +541,14 @@ test("prepared Caller and Native payloads match the frozen oracle and strict adm
     "mixed_k_and_allowance",
     "native_representation",
   ];
-
+  const expectedAxisVectors: Readonly<
+    Record<string, Readonly<Record<string, readonly number[]>>>
+  > = {
+    allowance_positive_y: { y: [0, 1, 0] },
+    k_negative_y: { y: [0, 1, 0] },
+    k_positive_z: { z: [0, 0, 1] },
+    mixed_k_and_allowance: { y: [0, 1, 0], x: [1, 0, 0] },
+  };
   for (const name of cases) {
     const oracleCase = flatCase(name);
     const prepared = prepare(oracleCase.input);
@@ -391,11 +591,40 @@ test("prepared Caller and Native payloads match the frozen oracle and strict adm
         caller,
         /_sheet_recipe_(?:parse_segments|developed_lengths|neutral_radii)/
       );
+      assert.doesNotMatch(caller, /_SHEET_RECIPE_AXES/);
+      const formedWalkName = expectedFunctions[name]?.find(
+        (symbol) =>
+          symbol.startsWith("_sheet_flat_") && symbol.endsWith("_formed_walk")
+      );
+      assert.ok(formedWalkName, `${name} selected formed walk`);
+      const formedWalk = pythonFunction(caller, formedWalkName);
+      assert.notEqual(formedWalk, "", `${name} points-only formed walk`);
+      assert.doesNotMatch(formedWalk, /mapping/);
+      assert.doesNotMatch(formedWalk, /if angle < 0:/);
+      if (name === "mixed_k_and_allowance")
+        assert.match(formedWalk, /segment\["inwardSign"\]/);
+      if (name === "k_negative_y")
+        assert.match(formedWalk, /_sheet_recipe_vscale\(inward, -1\.0\)/);
+      if (name === "allowance_positive_y")
+        assert.doesNotMatch(
+          formedWalk,
+          /inwardSign|inward = _sheet_recipe_vscale/
+        );
+      const axisVectors = caller.match(
+        /^axis_vectors: dict\[str, list\[float\]\] = (.*)$/m
+      )?.[1];
+      assert.equal(
+        axisVectors,
+        JSON.stringify(expectedAxisVectors[name]),
+        `${name} exact axis selection`
+      );
       assert.match(caller, /def calculate_allowance\(segment:/);
       assert.match(caller, /_sheet_recipe_flat_walk\(segments, developed\)/);
       assert.match(
         caller,
-        /_sheet_recipe_formed_walk\(segments, neutral_radii\)/
+        new RegExp(
+          `${formedWalkName}\\(segments, neutral_radii, axis_vectors\\)`
+        )
       );
     }
 
@@ -415,6 +644,40 @@ test("prepared Caller and Native payloads match the frozen oracle and strict adm
       `${name} Native payload hash`
     );
     assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
+    if (name !== "flat_only" && name !== "native_representation") {
+      assert.doesNotMatch(
+        native.code,
+        /_sheet_recipe_formed_walk|_SHEET_RECIPE_AXES/
+      );
+      const nativeWalkName = expectedFunctions[name]?.find(
+        (symbol) =>
+          symbol.startsWith("_sheet_flat_") && symbol.endsWith("_formed_walk")
+      );
+      assert.ok(nativeWalkName, `${name} Native selected formed walk`);
+      const nativeWalkStart = native.code.indexOf(`def ${nativeWalkName}(`);
+      const nativeResultStart = native.code.indexOf(
+        "def _sheet_flat_result(",
+        nativeWalkStart
+      );
+      assert.ok(nativeWalkStart >= 0, `${name} Native points-only walk`);
+      assert.ok(nativeResultStart > nativeWalkStart, `${name} Native result`);
+      const nativeFormedWalk = native.code.slice(
+        nativeWalkStart,
+        nativeResultStart
+      );
+      assert.doesNotMatch(nativeFormedWalk, /mapping/);
+      assert.doesNotMatch(nativeFormedWalk, /if angle < 0:/);
+      if (name === "mixed_k_and_allowance")
+        assert.match(nativeFormedWalk, /segment\[(?:\\)?"inwardSign(?:\\)?"\]/);
+      assert.ok(
+        native.code.includes(
+          JSON.stringify(
+            `axis_vectors: dict[str, list[float]] = ${JSON.stringify(expectedAxisVectors[name])}`
+          ).slice(1, -1)
+        ),
+        `${name} Native exact axis selection`
+      );
+    }
     await checkAdmission(caller);
     await checkAdmission(native.code);
 
@@ -424,7 +687,12 @@ test("prepared Caller and Native payloads match the frozen oracle and strict adm
       true,
       `${name} Caller selection`
     );
-    assert.deepEqual(callerResult["result"], oracleCase.flat, `${name} Caller`);
+    assertSheetFlatResult(
+      callerResult["result"],
+      oracleCase.flat,
+      name,
+      "Caller"
+    );
 
     const nativeResult = runPython(native.code);
     assert.equal(
@@ -432,7 +700,12 @@ test("prepared Caller and Native payloads match the frozen oracle and strict adm
       true,
       `${name} Native selection`
     );
-    assert.deepEqual(nativeResult["result"], oracleCase.flat, `${name} Native`);
+    assertSheetFlatResult(
+      nativeResult["result"],
+      oracleCase.flat,
+      name,
+      "Native"
+    );
   }
 });
 
@@ -509,15 +782,17 @@ test("sheet.flat detaches typing-only sources from Caller and Native payloads", 
 
     await checkAdmission(`${typeCheckPrelude}\n${caller}`);
     await checkAdmission(native.admissionCode);
-    assert.deepEqual(
+    assertSheetFlatResult(
       runPython(caller)["result"],
       oracleCase.flat,
-      `${name} detached Caller`
+      name,
+      "detached Caller"
     );
-    assert.deepEqual(
+    assertSheetFlatResult(
       runPython(native.code)["result"],
       oracleCase.flat,
-      `${name} detached Native`
+      name,
+      "detached Native"
     );
   }
 });

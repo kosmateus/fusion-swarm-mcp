@@ -1,19 +1,9 @@
 import time
 
 
-_curve_query_plans: "Sequence[tuple[JsonObject, Callable[[object, JsonObject], tuple[list[adsk.core.Base], JsonRecord]]]]" = ()
 _curve_basic_reference_resolver: "Callable[[CadContext, object, str | None], CadEntity] | None" = None
 _curve_observed_slots: "Sequence[JsonRecord]" = ()
 _curve_alias_shapes: "Mapping[str, str]" = {}
-
-
-def _curve_query_dispatch(
-    ctx: "CadContext", data: "JsonObject"
-) -> "tuple[list[adsk.core.Base], JsonRecord]":
-    for query, resolver in _curve_query_plans:
-        if data == query:
-            return resolver(ctx, data)
-    raise ValueError("Reference query was not included in the observed plan")
 
 
 def _curve_is_query_reference(value: object) -> bool:
@@ -28,11 +18,8 @@ def _curve_reference_resolver(
     ctx: "CadContext", ref: object, kind: str | None = None
 ) -> "CadEntity":
     if _curve_is_query_reference(ref):
-        return _entity_resolve_reference_impl(
-            ctx,
-            _curve_query_reference(ref),
-            kind,
-            _curve_query_dispatch,
+        return _reference_query_resolve_composed(
+            ctx, _curve_query_reference(ref), kind
         )
     if _curve_basic_reference_resolver is None:
         raise RuntimeError("Basic reference resolver was not included")

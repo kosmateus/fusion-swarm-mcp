@@ -20,6 +20,7 @@ interface SheetBendsSegment {
 }
 
 interface SheetBendsPlan {
+  readonly representation: "external" | "native";
   readonly segments: readonly SheetBendsSegment[];
   readonly calculators: readonly BendCalculation[];
 }
@@ -62,6 +63,13 @@ const readPlan = (data: JsonValue): SheetBendsPlan => {
   if (data["schemaVersion"] !== undefined && data["schemaVersion"] !== 1)
     throw new Error("sheet.bends requires schemaVersion 1");
 
+  const representation =
+    data["representation"] === undefined ? "external" : data["representation"];
+  if (representation !== "external" && representation !== "native")
+    throw new Error("representation must be external or native");
+  if (representation === "native")
+    return { representation, segments: [], calculators: [] };
+
   const rawSegments = data["segments"];
   if (!Array.isArray(rawSegments) || rawSegments.length === 0)
     throw new Error("segments must be a nonempty array");
@@ -86,6 +94,7 @@ const readPlan = (data: JsonValue): SheetBendsPlan => {
     throw new Error("reliefs must be an array");
 
   return {
+    representation,
     segments,
     calculators: [
       ...new Set(
@@ -112,6 +121,21 @@ const calculationCall = (
 
 const buildWrapper = ({ data }: CadMethodBuildInput): string => {
   const plan = readPlan(data);
+  if (plan.representation === "native") {
+    const result = JSON.stringify({
+      status: "blocked",
+      success: false,
+      representation: "native",
+      blocked: true,
+      nativeFlatPattern: {
+        available: false,
+        reason:
+          "The public native flat-pattern API is a gated availability; it is not faked as a static solid or guessed. Use representation: external for the local recipe.",
+      },
+    });
+    return `print(${JSON.stringify(result)})\n`;
+  }
+
   const flatSegments = plan.segments.filter(
     (segment) => segment.type === "flat"
   );
@@ -124,12 +148,7 @@ const buildWrapper = ({ data }: CadMethodBuildInput): string => {
 
   const lines = [
     "import json",
-    "import typing as _sheet_bends_typing",
-    "if _sheet_bends_typing.TYPE_CHECKING:",
-    "    class _SheetBendsDocument(_sheet_bends_typing.Protocol):",
-    "        @property",
-    "        def name(self) -> str: ...",
-    'doc: "_SheetBendsDocument" = _cad_document_cast("_SheetBendsDocument", globals()["__swarm_document__"])',
+    'doc: "_CadDocument" = _cad_document_cast("_CadDocument", globals()["__swarm_document__"])',
     "design = _cad_document_design(doc)",
     "units_manager = design.unitsManager",
     `data = _sheet_recipe_cast("dict[str, object]", json.loads(${encodedData}))`,
@@ -144,94 +163,105 @@ const buildWrapper = ({ data }: CadMethodBuildInput): string => {
   }
   lines.push(
     'thickness = length(data["thickness"])',
-    'segments_input = _sheet_recipe_cast("list[object]", data["segments"])',
-    "segments: list[dict[str, object]] = ["
+    "if thickness <= 0:",
+    '    raise ValueError("thickness must be positive")',
+    'segments_input = _sheet_recipe_cast("list[object]", data["segments"])'
   );
-  for (const segment of plan.segments) {
-    const parser =
-      segment.type === "flat"
-        ? `_sheet_recipe_flat_segment(${segment.index}, _sheet_recipe_cast("dict[str, object]", segments_input[${segment.index}]), length)`
-        : `_sheet_recipe_bend_segment(${segment.index}, _sheet_recipe_cast("dict[str, object]", segments_input[${segment.index}]), length, angle)`;
-    lines.push(`    ${parser},`);
-  }
-  lines.push("]");
 
   if (!hasBend) {
-    lines.push(
-      "rows: list[dict[str, object]] = []",
-      "total_developed = sum(",
-      '    _sheet_recipe_cast(float, segment["length"])',
-      "    for segment in segments",
-      ")"
-    );
-  } else if (hasFlat) {
-    if (plan.calculators.length > 1) {
-      lines.push("allowance_by_index: dict[int, tuple[float, float]] = {");
-      for (const segment of bendSegments) {
-        lines.push(
-          `    ${segment.index}: ${calculationCall(segment.calculation!, segment.index)},`
-        );
-      }
+    lines.push("rows: list[dict[str, object]] = []");
+    const flatLengths: string[] = [];
+    for (const segment of flatSegments) {
+      const variable = `flat_length_${segment.index}`;
       lines.push(
-        "}",
-        "def calculate_allowance(segment: dict[str, object]) -> tuple[float, float]:",
-        '    return allowance_by_index[_sheet_recipe_cast(int, segment["index"])]'
+        `${variable} = length(_sheet_recipe_cast("dict[str, object]", segments_input[${segment.index}])["length"])`,
+        `if ${variable} <= 0:`,
+        `    raise ValueError("flat segment ${segment.index} length must be positive")`
       );
-    } else {
-      const calculation = plan.calculators[0];
-      if (!calculation)
-        throw new Error("sheet.bends bend calculation is missing");
-      lines.push(
-        "def calculate_allowance(segment: dict[str, object]) -> tuple[float, float]:",
-        `    return ${calculation === "k" ? "_sheet_recipe_bend_k(thickness, segment)" : "_sheet_recipe_bend_explicit_allowance(length, segment)"}`
-      );
+      flatLengths.push(variable);
     }
-    lines.push(
-      "rows, total_developed = _sheet_recipe_bend_table(segments, calculate_allowance)"
-    );
+    lines.push(`total_developed = ${flatLengths.join(" + ")}`);
   } else {
-    lines.push("rows: list[dict[str, object]] = []", "total_developed = 0.0");
-    if (plan.calculators.length > 1) {
-      lines.push("allowance_by_index: dict[int, tuple[float, float]] = {");
-      for (const segment of bendSegments) {
+    lines.push("segments: list[dict[str, object]] = [");
+    for (const segment of plan.segments) {
+      const parser =
+        segment.type === "flat"
+          ? `_sheet_recipe_flat_segment(${segment.index}, _sheet_recipe_cast("dict[str, object]", segments_input[${segment.index}]), length)`
+          : `_sheet_recipe_bend_segment(${segment.index}, _sheet_recipe_cast("dict[str, object]", segments_input[${segment.index}]), length, angle)`;
+      lines.push(`    ${parser},`);
+    }
+    lines.push("]");
+
+    if (hasFlat) {
+      if (plan.calculators.length > 1) {
+        lines.push("allowance_by_index: dict[int, tuple[float, float]] = {");
+        for (const segment of bendSegments) {
+          lines.push(
+            `    ${segment.index}: ${calculationCall(segment.calculation!, segment.index)},`
+          );
+        }
         lines.push(
-          `    ${segment.index}: ${calculationCall(segment.calculation!, segment.index)},`
+          "}",
+          "def calculate_allowance(segment: dict[str, object]) -> tuple[float, float]:",
+          '    return allowance_by_index[_sheet_recipe_cast(int, segment["index"])]'
+        );
+      } else {
+        const calculation = plan.calculators[0];
+        if (!calculation)
+          throw new Error("sheet.bends bend calculation is missing");
+        lines.push(
+          "def calculate_allowance(segment: dict[str, object]) -> tuple[float, float]:",
+          `    return ${calculation === "k" ? "_sheet_recipe_bend_k(thickness, segment)" : "_sheet_recipe_bend_explicit_allowance(length, segment)"}`
         );
       }
-      lines.push("}");
-    }
-    lines.push("for segment in segments:");
-    if (plan.calculators.length > 1) {
       lines.push(
-        '    index = _sheet_recipe_cast(int, segment["index"])',
-        "    neutral_radius, developed = allowance_by_index[index]"
+        "rows, total_developed = _sheet_recipe_bend_table(segments, calculate_allowance)"
       );
     } else {
-      const calculation = plan.calculators[0];
-      if (!calculation)
-        throw new Error("sheet.bends bend calculation is missing");
+      lines.push("rows: list[dict[str, object]] = []", "total_developed = 0.0");
+      if (plan.calculators.length > 1) {
+        lines.push("allowance_by_index: dict[int, tuple[float, float]] = {");
+        for (const segment of bendSegments) {
+          lines.push(
+            `    ${segment.index}: ${calculationCall(segment.calculation!, segment.index)},`
+          );
+        }
+        lines.push("}");
+      }
+      lines.push("for segment in segments:");
+      if (plan.calculators.length > 1) {
+        lines.push(
+          '    index = _sheet_recipe_cast(int, segment["index"])',
+          "    neutral_radius, developed = allowance_by_index[index]"
+        );
+      } else {
+        const calculation = plan.calculators[0];
+        if (!calculation)
+          throw new Error("sheet.bends bend calculation is missing");
+        lines.push(
+          `    neutral_radius, developed = ${calculation === "k" ? "_sheet_recipe_bend_k(thickness, segment)" : "_sheet_recipe_bend_explicit_allowance(length, segment)"}`
+        );
+      }
+      if (plan.calculators.length <= 1)
+        lines.push('    index = _sheet_recipe_cast(int, segment["index"])');
       lines.push(
-        `    neutral_radius, developed = ${calculation === "k" ? "_sheet_recipe_bend_k(thickness, segment)" : "_sheet_recipe_bend_explicit_allowance(length, segment)"}`
+        '    bend_angle = _sheet_recipe_cast(float, segment["angle"])',
+        "    rows.append({",
+        '        "index": index,',
+        '        "type": "bend",',
+        '        "radius": segment["radius"],',
+        '        "angle": bend_angle,',
+        '        "angleDeg": _sheet_recipe_degrees(bend_angle),',
+        '        "axis": segment["axis"],',
+        '        "K": segment.get("K"),',
+        '        "allowance": developed,',
+        '        "neutralRadius": neutral_radius,',
+        '        "developedLength": developed,',
+        '        "direction": "up" if bend_angle > 0 else "down",',
+        "    })",
+        "    total_developed += developed"
       );
     }
-    lines.push(
-      '    index = _sheet_recipe_cast(int, segment["index"])',
-      '    bend_angle = _sheet_recipe_cast(float, segment["angle"])',
-      "    rows.append({",
-      '        "index": index,',
-      '        "type": "bend",',
-      '        "radius": segment["radius"],',
-      '        "angle": bend_angle,',
-      '        "angleDeg": _sheet_recipe_degrees(bend_angle),',
-      '        "axis": segment["axis"],',
-      '        "K": segment.get("K"),',
-      '        "allowance": developed,',
-      '        "neutralRadius": neutral_radius,',
-      '        "developedLength": developed,',
-      '        "direction": "up" if bend_angle > 0 else "down",',
-      "    })",
-      "    total_developed += developed"
-    );
   }
 
   lines.push(
@@ -253,6 +283,8 @@ const buildWrapper = ({ data }: CadMethodBuildInput): string => {
     "    ],",
     '    "provenance": {"requirement": "GM32", "source": "docs/SHEET_METAL.md"},',
     '    "affected": [],',
+    '    "status": "pass",',
+    '    "success": True,',
     "}",
     "result.update({",
     '    "bendTable": rows,',
@@ -264,8 +296,6 @@ const buildWrapper = ({ data }: CadMethodBuildInput): string => {
     '    "grain": data.get("grain"),',
     '    "process": data.get("process"),',
     "})",
-    'result.setdefault("status", "pass")',
-    'result["success"] = result["status"] == "pass"',
     "print(json.dumps(result, allow_nan=False))",
     ""
   );
@@ -279,22 +309,20 @@ export const cadMethod: CadMethodModule = {
   documentBinding: "__swarm_document__",
   roots: ({ data }) => {
     const plan = readPlan(data);
+    if (plan.representation === "native") return [];
+    const hasFlat = plan.segments.some((segment) => segment.type === "flat");
+    const hasBend = plan.segments.some((segment) => segment.type === "bend");
     const roots = [
       "_cad_document_design",
       "_sheet_recipe_cast",
       "_sheet_recipe_length",
     ];
-    if (plan.segments.some((segment) => segment.type === "flat"))
-      roots.push("_sheet_recipe_flat_segment");
-    if (plan.segments.some((segment) => segment.type === "bend"))
+    if (hasFlat && hasBend) roots.push("_sheet_recipe_flat_segment");
+    if (hasBend)
       roots.push("_sheet_recipe_angle", "_sheet_recipe_bend_segment");
     for (const calculation of plan.calculators)
       roots.push(calculatorSymbol(calculation));
-    if (
-      plan.segments.some((segment) => segment.type === "flat") &&
-      plan.segments.some((segment) => segment.type === "bend")
-    )
-      roots.push("_sheet_recipe_bend_table");
+    if (hasFlat && hasBend) roots.push("_sheet_recipe_bend_table");
     if (
       plan.segments.every((segment) => segment.type === "bend") &&
       plan.segments.length > 0
@@ -305,6 +333,9 @@ export const cadMethod: CadMethodModule = {
   conditions: {},
   definitions: [...cadDocumentDefinitions, ...sheetRecipeDefinitions],
   sources: [...cadDocumentSources, ...sheetRecipeSources],
-  typeCheckSources: [...cadDocumentTypingSources, ...sheetRecipeTypingSources],
+  typeCheckSources: ({ data }) =>
+    readPlan(data).representation === "native"
+      ? []
+      : [...cadDocumentTypingSources, ...sheetRecipeTypingSources],
   buildWrapper,
 };

@@ -36,19 +36,26 @@ const pythonHarness = String.raw`
 import json, re, sys, types
 
 request = json.load(sys.stdin)
+parameters = request.get("parameters", {})
 adsk = types.ModuleType("adsk")
 adsk.__path__ = []
 core = types.ModuleType("adsk.core")
 fusion = types.ModuleType("adsk.fusion")
 
 class UnitsManager:
+    def __init__(self, parameters):
+        self.parameters = parameters
     def isValidExpression(self, expression, units):
+        if expression in self.parameters:
+            return units == "cm"
         match = re.fullmatch(r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([A-Za-z]+)\s*", expression)
         if match is None:
             return False
         unit = match.group(2)
         return (units == "cm" and unit in ("mm", "cm", "m")) or (units == "rad" and unit in ("deg", "rad"))
     def evaluateExpression(self, expression, units):
+        if expression in self.parameters:
+            return self.parameters[expression]
         match = re.fullmatch(r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([A-Za-z]+)\s*", expression)
         if match is None:
             raise ValueError(expression)
@@ -63,8 +70,8 @@ class UnitsManager:
         return value
 
 class Design:
-    def __init__(self):
-        self.unitsManager = UnitsManager()
+    def __init__(self, parameters):
+        self.unitsManager = UnitsManager(parameters)
     @staticmethod
     def cast(value):
         return value if isinstance(value, Design) else None
@@ -86,7 +93,7 @@ class Documents:
     def item(self, index):
         return self.values[index]
 
-design = Design()
+design = Design(parameters)
 target = Document("Bend oracle fixture", "bend-oracle", design)
 app = types.SimpleNamespace(documents=Documents([target]), activeDocument=target)
 class Application:
@@ -108,26 +115,41 @@ const prepare = (data: JsonValue, requestId = "sheet-bends-offline") =>
     requestId,
   });
 
-const runPython = (code: string): Record<string, unknown> => {
+const runPython = (
+  code: string,
+  parameters: Readonly<Record<string, number>> = {}
+): Record<string, unknown> => {
   const result = spawnSync(
     process.env["REFERENCE_TEST_PYTHON"] ??
       process.env["FMCAD_PYTHON"] ??
       "python3",
     ["-I", "-S", "-B", "-c", pythonHarness],
-    { input: JSON.stringify({ code }), encoding: "utf8", timeout: 15_000 }
+    {
+      input: JSON.stringify({ code, parameters }),
+      encoding: "utf8",
+      timeout: 15_000,
+    }
   );
   assert.equal(result.error, undefined, result.error?.message);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   return JSON.parse(result.stdout) as Record<string, unknown>;
 };
 
-const runPythonFailure = (code: string, message: RegExp): void => {
+const runPythonFailure = (
+  code: string,
+  message: RegExp,
+  parameters: Readonly<Record<string, number>> = {}
+): void => {
   const result = spawnSync(
     process.env["REFERENCE_TEST_PYTHON"] ??
       process.env["FMCAD_PYTHON"] ??
       "python3",
     ["-I", "-S", "-B", "-c", pythonHarness],
-    { input: JSON.stringify({ code }), encoding: "utf8", timeout: 15_000 }
+    {
+      input: JSON.stringify({ code, parameters }),
+      encoding: "utf8",
+      timeout: 15_000,
+    }
   );
   assert.equal(result.error, undefined, result.error?.message);
   assert.notEqual(result.status, 0, result.stdout);
@@ -195,11 +217,7 @@ test("sheet.bends selects and executes only the concrete recipe closure", async 
       "_sheet_recipe_flat_segment",
       "_sheet_recipe_length",
     ],
-    flat_only: [
-      "_sheet_recipe_expression",
-      "_sheet_recipe_flat_segment",
-      "_sheet_recipe_length",
-    ],
+    flat_only: ["_sheet_recipe_expression", "_sheet_recipe_length"],
     bend_only_k: [
       "_sheet_recipe_angle",
       "_sheet_recipe_bend_k",
@@ -254,6 +272,139 @@ test("sheet.bends selects and executes only the concrete recipe closure", async 
   }
 });
 
+test("sheet.bends defaults to external and blocks native with a minimal payload", async () => {
+  const externalInput = {
+    thickness: "1 mm",
+    segments: [{ type: "bend", radius: "2 mm", angle: "90 deg", K: 0.5 }],
+  } satisfies JsonValue;
+  const defaultRepresentation = prepare(externalInput);
+  const explicitExternal = prepare({
+    ...externalInput,
+    representation: "external",
+  });
+  const defaultResult = runPython(selectedNative(defaultRepresentation).code);
+  assert.deepEqual(
+    recipeFunctions(explicitExternal.request.code),
+    recipeFunctions(defaultRepresentation.request.code)
+  );
+  assert.deepEqual(
+    defaultResult,
+    runPython(selectedNative(explicitExternal).code)
+  );
+  assert.equal(defaultResult["status"], "pass");
+  assert.equal(defaultResult["success"], true);
+  await checkAdmission(explicitExternal.request.code);
+  await checkAdmission(selectedNative(explicitExternal).admissionCode);
+
+  const nativeInput = {
+    ...externalInput,
+    representation: "native",
+  } satisfies JsonValue;
+  const nativePrepared = prepare(nativeInput);
+  const caller = nativePrepared.request.code;
+  const native = selectedNative(nativePrepared);
+  const nativeResult = runPython(native.code);
+  assert.deepEqual(nativeResult, {
+    status: "blocked",
+    success: false,
+    representation: "native",
+    blocked: true,
+    nativeFlatPattern: {
+      available: false,
+      reason:
+        "The public native flat-pattern API is a gated availability; it is not faked as a static solid or guessed. Use representation: external for the local recipe.",
+    },
+  });
+  assert.deepEqual(recipeFunctions(caller), []);
+  assert.doesNotMatch(
+    caller,
+    /_cad_document_design|_sheet_recipe_|unitsManager|thickness =|segments =/
+  );
+  assert.doesNotMatch(
+    native.code,
+    /_cad_document_design|_sheet_recipe_|unitsManager|thickness =|segments =/
+  );
+  assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
+  await checkAdmission(caller);
+  await checkAdmission(native.admissionCode);
+
+  assert.throws(
+    () => prepare({ ...externalInput, representation: "recipe" }),
+    /representation must be external or native/
+  );
+});
+
+test("sheet.bends rejects nonpositive evaluated thickness before segment parsing", () => {
+  const detachedRuntime = createCadRuntime({
+    sourceRoot,
+    methods: [cadMethod],
+    detachTypeCheckSources: true,
+  });
+  const cases: ReadonlyArray<{
+    readonly name: string;
+    readonly input: JsonValue;
+    readonly parameters?: Readonly<Record<string, number>>;
+  }> = [
+    {
+      name: "zero thickness in flat-only recipe",
+      input: {
+        thickness: "0 mm",
+        segments: [{ type: "flat", length: "1 mm" }],
+      },
+    },
+    {
+      name: "negative thickness in K-factor bend",
+      input: {
+        thickness: "-10 mm",
+        segments: [{ type: "bend", radius: "1 mm", angle: "90 deg", K: 0.5 }],
+      },
+    },
+    {
+      name: "negative document parameter",
+      input: {
+        thickness: "sheetThickness",
+        segments: [{ type: "flat", length: "1 mm" }],
+      },
+      parameters: { sheetThickness: -0.1 },
+    },
+    {
+      name: "thickness validation precedes segment dimensions",
+      input: {
+        thickness: "0 mm",
+        segments: [{ type: "flat", length: "not a length" }],
+      },
+    },
+  ];
+
+  for (const { name, input, parameters } of cases) {
+    const prepared = detachedRuntime.prepare({
+      operation: "sheet.bends",
+      data: input,
+      document,
+      requestId: `sheet-bends-negative-thickness-${name}`,
+    });
+    const caller = prepared.request.code;
+    const native = selectedNative(prepared);
+    assert.match(caller, /if thickness <= 0:/);
+    assert.match(native.code, /thickness <= 0/);
+    assert.doesNotMatch(caller, /\b(?:TYPE_CHECKING|Protocol)\b/);
+    assert.doesNotMatch(native.code, /\b(?:TYPE_CHECKING|Protocol)\b/);
+    assert.ok(native.code.includes(JSON.stringify(caller)));
+    runPythonFailure(native.code, /thickness must be positive/, parameters);
+  }
+});
+
+test("sheet.bends preserves the indexed positive flat-length error", () => {
+  const prepared = prepare({
+    thickness: "1 mm",
+    segments: [{ type: "flat", length: "0 mm" }],
+  });
+  runPythonFailure(
+    selectedNative(prepared).code,
+    /flat segment 0 length must be positive/
+  );
+});
+
 test("sheet.bends detaches recipe typing sources from Caller and Native", async () => {
   const detachedRuntime = createCadRuntime({
     sourceRoot,
@@ -263,7 +414,14 @@ test("sheet.bends detaches recipe typing sources from Caller and Native", async 
   const typingOnlyDeclarations = [
     /class _SheetRecipeUnitsManager\b/,
     /from typing import Protocol as _sheet_recipe_Protocol\b/,
-    /from collections\.abc import Callable as _sheet_recipe_Callable\b/,
+  ];
+  const recipeCallableDeclaration =
+    /from collections\.abc import Callable as _sheet_recipe_Callable\b/;
+  const hostOnlyWireDeclarations = [
+    /\bTYPE_CHECKING\b/,
+    /\bProtocol\b/,
+    /\b_SheetBendsDocument\b/,
+    /\b_sheet_bends_typing\b/,
   ];
 
   for (const [name, oracleCase] of Object.entries(oracle.cases)) {
@@ -276,6 +434,42 @@ test("sheet.bends detaches recipe typing sources from Caller and Native", async 
     const caller = prepared.request.code;
     const native = selectedNative(prepared);
     const typeCheckPrelude = prepared.typeCheckPrelude;
+
+    assert.match(caller, /__swarm_document__/);
+    assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
+    assert.match(native.code, /_swarm_assert_target\(\)/);
+    assert.match(native.code, /__swarm_document__/);
+    assert.match(caller, /"status": "pass"/);
+    assert.match(caller, /"success": True/);
+    assert.doesNotMatch(
+      caller,
+      /result\.setdefault|result\["success"\] = result\["status"\]/
+    );
+    assert.ok(native.code.includes(JSON.stringify(caller)));
+    for (const declaration of hostOnlyWireDeclarations) {
+      assert.doesNotMatch(
+        caller,
+        declaration,
+        `${name}: Caller excludes host-only declarations`
+      );
+      assert.doesNotMatch(
+        native.code,
+        declaration,
+        `${name}: Native excludes host-only declarations`
+      );
+    }
+    if (name === "flat_only") {
+      for (const payload of [caller, native.code]) {
+        assert.doesNotMatch(payload, /_sheet_recipe_flat_segment/);
+        assert.doesNotMatch(payload, /segments: list\[dict\[str, object\]\]/);
+        assert.doesNotMatch(payload, /"index":/);
+      }
+    }
+    if (name === "bend_only_mixed") {
+      const indexAssignment =
+        'index = _sheet_recipe_cast(int, segment["index"])';
+      assert.equal(caller.split(indexAssignment).length - 1, 1);
+    }
 
     for (const declaration of typingOnlyDeclarations) {
       assert.doesNotMatch(caller, declaration, `${name}: Caller stays lean`);
@@ -293,6 +487,11 @@ test("sheet.bends detaches recipe typing sources from Caller and Native", async 
         declaration,
         `${name}: host keeps declarations`
       );
+    }
+    if (name === "flat_only") {
+      assert.doesNotMatch(typeCheckPrelude, recipeCallableDeclaration);
+    } else {
+      assert.match(typeCheckPrelude, recipeCallableDeclaration);
     }
 
     await checkAdmission(`${typeCheckPrelude}\n${caller}`);
@@ -399,7 +598,7 @@ test("recipe root plans distinguish flat-only, bend-only and mixed segments", ()
     roots(flat.input),
     {}
   );
-  assert.ok(flatRoots.includes("_sheet_recipe_flat_segment"));
+  assert.ok(!flatRoots.includes("_sheet_recipe_flat_segment"));
   assert.ok(!flatRoots.includes("_sheet_recipe_bend_segment"));
   assert.ok(!flatRoots.includes("_sheet_recipe_angle"));
   assert.ok(!flatRoots.includes("_sheet_recipe_bend_table"));

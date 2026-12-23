@@ -24,7 +24,6 @@ import {
   type CadComponentFilterStep,
   type CadComponentSelectionPlan,
 } from "./component-selection";
-import { cadComponentReferenceQueryResolverSource } from "./component-query-composer";
 
 export type CadReferenceQueryFilterKey =
   | "tolerance"
@@ -54,7 +53,12 @@ export interface CadReferenceQueryFilterStep {
 type CadReferenceSelectionStep =
   CadReferenceQueryFilterStep | CadComponentFilterStep;
 
+export interface CadReferenceQueryContext {
+  readonly occurrence?: "none";
+}
+
 export interface CadReferenceQueryPlan {
+  readonly contextOccurrence?: "none";
   readonly roots: readonly string[];
   readonly resolverSymbol: "_entity_resolve_reference_impl";
   readonly queryRunnerSymbol: "_reference_query_query_for_plan";
@@ -328,14 +332,9 @@ const addStepRoots = (
   }
 };
 
-interface FilterShape {
-  readonly key: string;
-  readonly nested?: readonly FilterShape[];
-}
-
 const hasFilter = (
-  steps: readonly FilterShape[],
-  keys: readonly string[]
+  steps: readonly CadReferenceQueryFilterStep[],
+  keys: readonly CadReferenceQueryFilterKey[]
 ): boolean =>
   steps.some(
     ({ key, nested }) => keys.includes(key) || hasFilter(nested ?? [], keys)
@@ -438,15 +437,13 @@ const requiresReferenceResolution = (
 
 const planForQuery = (
   queryValue: unknown,
-  expectedKind?: string
+  expectedKind?: string,
+  context?: CadReferenceQueryContext
 ): CadReferenceQueryPlan => {
   const query = isRecord(queryValue) ? queryValue : {};
   const filters = query["filters"];
-  const queryKind = Object.hasOwn(query, "kind")
-    ? query["kind"]
-    : (expectedKind ?? "face");
   const componentSelection =
-    queryKind === "component"
+    query["kind"] === "component"
       ? cadComponentSelectionPlan({
           ...query,
           expect: Object.hasOwn(query, "expect") ? query["expect"] : 1,
@@ -458,7 +455,7 @@ const planForQuery = (
     : Object.hasOwn(scope, "feature")
       ? "feature"
       : undefined;
-  const referenceSteps = componentSelection ? [] : stepsFor(filters);
+  const referenceSteps = stepsFor(filters);
   const steps = componentSelection
     ? (componentSelection.filterSteps as readonly CadComponentFilterStep[])
     : referenceSteps;
@@ -467,29 +464,10 @@ const planForQuery = (
       ({ key }) => key
     )) as readonly CadReferenceQueryFilterKey[];
   const filterRecord = isRecord(filters) ? filters : {};
-  const roots = componentSelection
-    ? componentSelection.roots.filter(
-        (symbol) =>
-          ![
-            "_component_query_fields",
-            "_ENTITY_QUERY_FIELDS",
-            "_component_filter_fields",
-            "_component_filter_values",
-            "_component_matches",
-            ...componentSelection.filterSteps.flatMap((step) => [
-              step.geometrySymbol,
-              ...(step.nested ?? []).map((nested) => nested.geometrySymbol),
-            ]),
-          ].includes(symbol)
-      )
-    : [];
-  if (componentSelection)
-    roots.push(
-      "_entity_input_keys",
-      "_entity_json_object",
-      "_cad_cast",
-      "_reference_query_validate_kind"
-    );
+  const roots = componentSelection ? [...componentSelection.roots] : [];
+  const queryKind = Object.hasOwn(query, "kind")
+    ? query["kind"]
+    : (expectedKind ?? "face");
   const queryFields = [
     ...new Set([
       ...Object.keys(query).filter((key) =>
@@ -501,7 +479,7 @@ const planForQuery = (
   ];
   const frameValue = Object.hasOwn(query, "frame")
     ? query["frame"]
-    : hasFilter(steps, ["axis", "position", "bbox", "level"])
+    : hasFilter(referenceSteps, ["axis", "position", "bbox", "level"])
       ? "context"
       : undefined;
   const candidate = candidateFor(queryKind, targetScopeKind);
@@ -540,8 +518,9 @@ const planForQuery = (
     scopeSymbol === "_reference_query_scope_root" &&
     candidateRunnerSymbol === "_reference_query_candidates_single";
   if (!componentSelection) {
-    if (directRootSketchCandidate) roots.push("_cad_context_proxy");
-    else roots.push(candidateSymbol);
+    if (directRootSketchCandidate) {
+      if (context?.occurrence !== "none") roots.push("_cad_context_proxy");
+    } else roots.push(candidateSymbol);
     roots.push(
       scopeSymbol,
       "_entity_resolve_reference_impl",
@@ -603,6 +582,9 @@ const planForQuery = (
   roots.push(expectSymbol);
   if (componentSelection) roots.push("_entity_resolve_reference_impl");
   return {
+    ...(context?.occurrence === "none"
+      ? { contextOccurrence: context.occurrence }
+      : {}),
     roots: [...new Set(roots)],
     resolverSymbol: "_entity_resolve_reference_impl",
     queryRunnerSymbol: "_reference_query_query_for_plan",
@@ -638,14 +620,14 @@ const planForQuery = (
       (key) =>
         key in filterRecord ||
         (key === "tolerance" &&
-          hasFilter(steps, [
+          hasFilter(referenceSteps, [
             "radius",
             "length",
             "position",
             "bbox",
             "level",
           ])) ||
-        (key === "angleTolerance" && hasFilter(steps, ["axis"]))
+        (key === "angleTolerance" && hasFilter(referenceSteps, ["axis"]))
     ),
     predicateOrder: predicateOrder.filter((key) =>
       Object.hasOwn(filterRecord, key)
@@ -708,6 +690,8 @@ const pythonLiteral = (value: unknown): string => {
       .join(", ")}}`;
   throw new Error("Candidate selector argument is not a Python literal.");
 };
+
+export { pythonLiteral as cadReferenceQueryLiteral };
 
 const pythonTuple = (values: readonly unknown[]): string =>
   `(${values.map(pythonLiteral).join(", ")}${values.length === 1 ? "," : ""})`;
@@ -1013,19 +997,13 @@ export const cadReferenceQueryFilterCallbacksSource = (
   return output.join("\n") + "\n";
 };
 
-export const cadReferenceQueryResolverSource = (
-  plan: CadReferenceQueryPlan,
-  includeReferenceResolver = true
+export const cadReferenceQueryRunnerSource = (
+  plan: CadReferenceQueryPlan
 ): string => {
   if (plan.componentSelection)
-    return cadComponentReferenceQueryResolverSource({
-      selection: plan.componentSelection,
-      queryFields: plan.queryFields,
-      candidateSource: cadReferenceQueryCandidateResolverSource(plan),
-      ...(plan.queryFields.includes("frame")
-        ? { frameLiteral: pythonLiteral(plan.frameValue) }
-        : {}),
-    });
+    throw new Error(
+      "Component query resolution is composed from cadComponentSelectionPlan."
+    );
   const lines = [
     cadReferenceQueryCandidateResolverSource(plan).trimEnd(),
     cadReferenceQueryFilterCallbacksSource(plan).trimEnd(),
@@ -1120,14 +1098,19 @@ export const cadReferenceQueryResolverSource = (
     "    }",
     "    return matches, result"
   );
-  if (includeReferenceResolver)
-    lines.push(
-      "",
-      'def _reference_query_resolve_for_plan(ctx: object, ref: "JsonObject", kind: "str | None" = None) -> "adsk.core.Base":',
-      "    return _entity_resolve_reference_impl(ctx, ref, kind, _reference_query_query_for_plan)"
-    );
   return lines.join("\n") + "\n";
 };
+
+export const cadReferenceQueryResolverSource = (
+  plan: CadReferenceQueryPlan
+): string =>
+  [
+    cadReferenceQueryRunnerSource(plan).trimEnd(),
+    "",
+    'def _reference_query_resolve_for_plan(ctx: object, ref: "JsonObject", kind: "str | None" = None) -> "adsk.core.Base":',
+    "    return _entity_resolve_reference_impl(ctx, ref, kind, _reference_query_query_for_plan)",
+    "",
+  ].join("\n");
 
 const componentCandidateCall = (
   selection: CadComponentSelectionPlan
@@ -1158,7 +1141,7 @@ export const cadReferenceQueryCandidateResolverSource = (
   plan: CadReferenceQueryPlan
 ): string => {
   const lines = [
-    `def _reference_query_candidates_for_plan(${plan.componentSelection ? 'ctx: "CadContext"' : "ctx: object"}${["_reference_query_scope_root", "_component_scope_root"].includes(plan.scopeSymbol) ? "" : ', data: "JsonObject"'}) -> "list[adsk.core.Base]":`,
+    `def _reference_query_candidates_for_plan(${plan.componentSelection ? 'ctx: "_CadComponentSelectionContext"' : "ctx: object"}${["_reference_query_scope_root", "_component_scope_root"].includes(plan.scopeSymbol) ? "" : ', data: "JsonObject"'}) -> "list[adsk.core.Base]":`,
   ];
   if (plan.componentSelection) {
     const selection = plan.componentSelection;
@@ -1207,10 +1190,18 @@ export const cadReferenceQueryCandidateResolverSource = (
     plan.scopeSymbol === "_reference_query_scope_root" &&
     plan.candidateRunnerSymbol === "_reference_query_candidates_single"
   ) {
+    if (plan.contextOccurrence === "none") {
+      lines.push(
+        "    if occurrence is not None:",
+        "        raise ValueError('Reference query context occurrence changed')"
+      );
+    }
     lines.push(
       "    sketches = component.sketches",
       "    return [",
-      "        _cad_context_proxy(ctx, sketches.item(index), occurrence)",
+      plan.contextOccurrence === "none"
+        ? "        sketches.item(index)"
+        : "        _cad_context_proxy(ctx, sketches.item(index), occurrence)",
       "        for index in range(sketches.count)",
       "    ]"
     );
@@ -1276,8 +1267,9 @@ export const cadReferenceQueryCandidateResolverSource = (
  */
 export const cadReferenceQueryPlan = (
   queryValue: unknown,
-  expectedKind?: string
-): CadReferenceQueryPlan => planForQuery(queryValue, expectedKind);
+  expectedKind?: string,
+  context?: CadReferenceQueryContext
+): CadReferenceQueryPlan => planForQuery(queryValue, expectedKind, context);
 
 /**
  * Build plans only after the alias values referenced by this reference have

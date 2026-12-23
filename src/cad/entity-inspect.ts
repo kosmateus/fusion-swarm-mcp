@@ -9,9 +9,9 @@ import {
 import type { CadObservedBuildFence } from "./observed-build";
 import type { CadAliasSnapshot } from "./routing/alias-observations";
 import { reduceCadObservedAliasPrefix } from "./observed-alias-prefix";
-import { cadMethod as documentBinding } from "./methods/document-status-readback";
 import {
   cadDocumentDefinitions,
+  cadDocumentHostBindingTypeCheckSources,
   cadDocumentSources,
   cadDocumentTypingSources,
 } from "./methods/shared/document";
@@ -623,9 +623,7 @@ const entityInspectSources: readonly CadSourceReference[] =
     symbol,
   }));
 
-const documentTypeCheckSources = documentBinding.typeCheckSources;
-if (!Array.isArray(documentTypeCheckSources))
-  throw new Error("documentBinding must expose static type-check sources.");
+const documentTypeCheckSources = cadDocumentHostBindingTypeCheckSources;
 
 const aliasDefinitionRoots = (
   previous: CadAliasSnapshot
@@ -808,8 +806,6 @@ const namedComponentWrapper = (
     ),
     "    components = _cad_entities_component(design)",
     `    component = _cad_unique([candidate for candidate in components if candidate.name == ${expectedName}], ${JSON.stringify(`Reference ${name}`)})`,
-    "    if component.objectType != 'adsk::fusion::Component':",
-    "        raise ValueError('Component description shape changed')",
     "    reference = {'token': component.entityToken, 'kind': 'component', 'name': component.name}",
     "    result = _cad_entity_component_box_snapshot(component, reference)",
     `    if component.name != ${expectedName}:`,
@@ -977,8 +973,6 @@ const occurrenceWrapper = (name: string, aliases: CadAliasSnapshot): string => {
     ),
     "    occurrences = _cad_entities_occurrence(ctx.root)",
     `    occurrence = _cad_unique([candidate for candidate in occurrences if candidate.name == ${expectedName} or candidate.fullPathName == ${expectedName}], ${JSON.stringify(`Reference ${name}`)})`,
-    "    if occurrence.objectType != 'adsk::fusion::Occurrence':",
-    "        raise ValueError('Occurrence description shape changed')",
     "    reference = {'token': occurrence.entityToken, 'kind': 'occurrence', 'name': occurrence.name, 'path': occurrence.fullPathName}",
     "    result = _cad_entity_native_occurrence_snapshot(occurrence, reference)",
     `    if occurrence.name != ${expectedName} and occurrence.fullPathName != ${expectedName}:`,

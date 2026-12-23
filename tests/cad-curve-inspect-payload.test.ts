@@ -335,8 +335,13 @@ test("unobserved aliases fail closed and declared queries get an exact plan", ()
   const query = prepareObserved(queryData, fixtureObservedSlots, [
     { kind: "sketch", filters: { name: "Profile" } },
   ]);
-  assert.match(query.request.code, /def _curve_query_dispatch\(/);
-  assert.match(query.request.code, /def _reference_query_query_for_plan_0\(/);
+  assert.match(query.request.code, /def _reference_query_variant_0\(/);
+  assert.match(query.request.code, /def _reference_query_query_composed\(/);
+  assert.match(query.request.code, /def _reference_query_resolve_composed\(/);
+  assert.doesNotMatch(
+    query.request.code,
+    /_curve_query_dispatch|_for_plan_[0-9]+/
+  );
   assert.match(query.request.code, /_curve_reference_resolver/);
   assert.doesNotMatch(
     query.request.code,
@@ -345,8 +350,9 @@ test("unobserved aliases fail closed and declared queries get an exact plan", ()
   assert.equal(query.request.code.includes("curve_fit"), false);
   assert.equal(query.request.code.includes("curve_offset"), false);
   const shape = inspectPayload(query.request.code);
-  assert.ok(shape.functions.includes("_curve_query_dispatch"));
-  assert.ok(shape.functions.includes("_reference_query_candidates_for_plan_0"));
+  assert.ok(shape.functions.includes("_reference_query_variant_0"));
+  assert.ok(shape.functions.includes("_reference_query_query_composed"));
+  assert.ok(shape.functions.includes("_reference_query_resolve_composed"));
   assert.equal(shape.functions.includes("_entity_query"), false);
   assert.equal(shape.functions.includes("_cad_context_entities"), false);
   assert.equal(shape.functions.includes("_cad_context_proxy"), false);
@@ -396,11 +402,76 @@ test("unobserved aliases fail closed and declared queries get an exact plan", ()
   assert.equal(
     (
       duplicateQueries.request.code.match(
-        /def _reference_query_query_for_plan_[0-9]+\(/g
+        /def _reference_query_variant_[0-9]+\(/g
       ) ?? []
     ).length,
     1
   );
+});
+
+test("observed curve queries use ROOT192 composition and pass strict admission", async () => {
+  const query = { kind: "sketch", filters: { name: "Profile" } };
+  const prepared = prepareObserved(
+    {
+      schemaVersion: 1,
+      sketch: { query },
+      frame: "sketch",
+      entities: [{ token: "curve-token" }],
+    } satisfies JsonValue,
+    fixtureObservedSlots,
+    [query]
+  );
+  const source = prepared.request.code;
+  const functions = inspectPayload(source).functions;
+  assert.match(source, /def _reference_query_variant_0\(/);
+  assert.match(source, /def _reference_query_query_composed\(/);
+  assert.match(source, /def _reference_query_resolve_composed\(/);
+  assert.doesNotMatch(source, /_curve_query_dispatch|_for_plan_[0-9]+/);
+  assert.doesNotMatch(source, /_cad_context_proxy/);
+  assert.doesNotMatch(source, /setattr\(ctx, '_proxy', ctx\.proxy\)/);
+  assert.match(source, /Reference query context occurrence changed/);
+  assert.ok(functions.includes("_reference_query_query_composed"));
+
+  const native = preparePinnedPython(
+    source,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding,
+    [],
+    typeCheckPrelude(prepared)
+  );
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  const checked = await admission.check(
+    admission.prepare(native.admissionCode)
+  );
+  assert.equal(checked.report.status, "passed", JSON.stringify(checked.report));
+  assert.deepEqual(checked.report.diagnostics, []);
+});
+
+test("root-only sketch query closure omits the context-proxy helper", () => {
+  const query = { kind: "sketch", filters: { name: "Profile" } };
+  const prepared = prepareObserved(
+    {
+      schemaVersion: 1,
+      sketch: { query },
+      frame: "sketch",
+      entities: [{ token: "curve-token" }],
+    } satisfies JsonValue,
+    fixtureObservedSlots,
+    [query]
+  );
+  const source = prepared.request.code;
+  const functions = inspectPayload(source).functions;
+  assert.equal(functions.includes("_cad_context_proxy"), false);
+  assert.doesNotMatch(source, /_cad_context_proxy\(/);
+  assert.match(
+    source,
+    /self\.occurrence: adsk\.fusion\.Occurrence \| None = None/
+  );
+  assert.match(source, /Reference query context occurrence changed/);
 });
 
 test("observed alias query capabilities compile only after identity-bound observation", async () => {
@@ -465,11 +536,11 @@ test("observed alias query capabilities compile only after identity-bound observ
     final.prepared.request.code,
     /_cad_basic_reference_(?:profile|ref_full)/
   );
-  assert.match(final.prepared.request.code, /def _curve_query_dispatch\(/);
   assert.match(
     final.prepared.request.code,
-    /def _reference_query_query_for_plan_0\(/
+    /def _reference_query_query_composed\(/
   );
+  assert.match(final.prepared.request.code, /def _reference_query_variant_0\(/);
   assert.match(
     final.prepared.request.code,
     /_cad_basic_reference_name_present_snapshot/
@@ -491,7 +562,7 @@ test("observed alias query capabilities compile only after identity-bound observ
     "_curve_basic_reference_name_alias_root_sketch",
     "_cad_basic_reference_name_present_snapshot",
     "_cad_basic_reference_name_candidates_collection_root",
-    "_reference_query_query_for_plan_0",
+    "_reference_query_variant_0",
     "_cad_alias_assert_current",
   ])
     assert.ok(aliasFunctions.has(required), required);
@@ -714,7 +785,7 @@ test("nested observed alias queries keep untyped collision checks without proxy 
     "_cad_basic_reference_name_candidates_points_root",
     "_cad_basic_reference_name_candidates_components",
     "_cad_basic_reference_name_candidates_occurrences",
-    "_reference_query_query_for_plan_0",
+    "_reference_query_variant_0",
     "_cad_alias_assert_current",
   ])
     assert.ok(functions.has(required), required);
@@ -725,6 +796,7 @@ test("nested observed alias queries keep untyped collision checks without proxy 
     "_cad_items",
     "_cad_require_result",
     "_cad_entity_proxy",
+    "_cad_context_proxy",
     "_cad_entity_candidate_bodies",
     "_cad_basic_reference_name_candidates_bodies",
     "_cad_basic_reference_name_candidates_collection",

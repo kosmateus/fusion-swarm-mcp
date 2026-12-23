@@ -7,6 +7,10 @@ import adsk.fusion as _cad_document_fusion
 
 
 if _CAD_TYPE_CHECKING:
+    import adsk.core
+
+    __swarm_document__: adsk.core.Document
+
     from typing import Generic as _CAD_GENERIC
     from typing import TypeVar as _CAD_TYPEVAR
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 import {
   cadObservedBasicReferenceBranches,
@@ -29,7 +30,7 @@ const observedSourcePlan = (
   reference: Parameters<typeof buildCadObservedBasicReferenceSourcePlan>[0],
   snapshot: Parameters<typeof buildCadObservedBasicReferenceSourcePlan>[1],
   expectedKind?: string,
-  useRootCandidateSources = false
+  options: Parameters<typeof buildCadObservedBasicReferenceSourcePlan>[5] = {}
 ) =>
   buildCadObservedBasicReferenceSourcePlan(
     reference,
@@ -37,9 +38,80 @@ const observedSourcePlan = (
     cadEntityContextMethodProjection,
     expectedKind,
     false,
-    undefined,
-    { useRootCandidateSources }
+    options
   );
+
+const runResolver = (
+  reference: Parameters<typeof buildCadObservedBasicReferenceSourcePlan>[0],
+  snapshot: Parameters<typeof buildCadObservedBasicReferenceSourcePlan>[1],
+  expectedKind?: string,
+  candidateType = "BRepBody"
+) => {
+  const source = observedSourcePlan(
+    reference,
+    snapshot,
+    expectedKind
+  ).resolverSource;
+  const script = [
+    "import json, sys",
+    "request = json.loads(sys.stdin.read())",
+    "calls = []",
+    "def _cad_cast(_type, value): return value",
+    "def _cad_basic_reference_data(ref, required_kind):",
+    "    data = {'name': ref} if isinstance(ref, str) else dict(ref)",
+    "    reference_kind = data.get('kind')",
+    "    if required_kind and reference_kind and required_kind != reference_kind:",
+    "        raise ValueError('Reference kind conflicts with required kind')",
+    "    return data, required_kind or reference_kind",
+    "def _cad_basic_reference_scope(ctx, data):",
+    "    return ctx.component, ctx.occurrence",
+    "def _cad_basic_reference_input(ctx, ref, required_kind):",
+    "    data, kind = _cad_basic_reference_data(ref, required_kind)",
+    "    component, occurrence = _cad_basic_reference_scope(ctx, data)",
+    "    return data, kind, component, occurrence",
+    "def _cad_basic_reference_root(ctx):",
+    "    calls.append(['root'])",
+    "    return ctx.root",
+    "def _cad_basic_reference_token_candidates(ctx, data):",
+    "    calls.append(['token-candidates', data.get('token')])",
+    "    return ['token:' + data['token']]",
+    "def _cad_type(entity): return request['candidateType']",
+    "def _cad_unique(entities, label):",
+    "    if len(entities) != 1:",
+    "        raise ValueError('%s: expected one match, found %d' % (label, len(entities)))",
+    "    return entities[0]",
+    "def _cad_basic_reference_name_candidates_bodies(name, component, occurrence):",
+    "    calls.append(['body-candidate', name])",
+    "    return ['body:' + name]",
+    "def _cad_basic_reference_name_physical(ctx, data, matches):",
+    "    calls.append(['physical', data['name'], matches])",
+    "    return matches[0]",
+    "class Context:",
+    "    root = 'root-entity'",
+    "    component = 'root-component'",
+    "    occurrence = None",
+    "namespace = globals()",
+    "exec(request['source'], namespace)",
+    "try:",
+    "    result = namespace['_cad_basic_reference_resolver'](",
+    "        Context(), request['reference'], request.get('expectedKind'))",
+    "    output = {'result': result, 'calls': calls}",
+    "except Exception as error:",
+    "    output = {'errorType': type(error).__name__, 'error': str(error), 'calls': calls}",
+    "print(json.dumps(output))",
+  ].join("\n");
+  const result = spawnSync("python3", ["-I", "-S", "-B", "-c", script], {
+    encoding: "utf8",
+    input: JSON.stringify({ source, reference, expectedKind, candidateType }),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout) as {
+    readonly result?: unknown;
+    readonly errorType?: string;
+    readonly error?: string;
+    readonly calls: readonly unknown[];
+  };
+};
 
 test("selects only the token branch for a token reference", () => {
   assert.deepEqual(
@@ -98,6 +170,32 @@ test("follows observed alias targets and fails closed for unobserved aliases", (
   );
   assert.throws(
     () => cadObservedBasicReferenceBranches("alias", {}),
+    /requires observed aliases: alias/
+  );
+});
+
+test("token variants keep observed alias identity and target contents guarded", () => {
+  const aliasTarget = JSON.stringify({ kind: "body", token: "body-token" });
+  const plan = observedSourcePlan(
+    { kind: "body", name: "alias" },
+    { alias: aliasTarget },
+    "body"
+  );
+  const source = helperSource(plan);
+
+  assert.deepEqual(plan.branches, ["name:alias", "token"]);
+  assert.equal(
+    plan.aliasSnapshotExpression,
+    `{"alias": ${JSON.stringify(aliasTarget)}}`
+  );
+  assert.ok(plan.roots.includes("_cad_basic_reference_name_alias"));
+  assert.match(source, /def _cad_basic_reference_name_present_snapshot\(/);
+  assert.match(source, /Entity alias changed after its reference snapshot/);
+  assert.match(source, /json\.loads\(alias_snapshot\)/);
+  assert.match(plan.resolverSource, /_cad_basic_reference_token_candidates/);
+  assert.doesNotMatch(plan.resolverSource, /_cad_basic_reference_token\(/);
+  assert.throws(
+    () => observedSourcePlan({ kind: "body", name: "alias" }, {}, "body"),
     /requires observed aliases: alias/
   );
 });
@@ -191,6 +289,41 @@ test("query roots are handled by the query plan, while their scopes stay basic",
   );
 });
 
+test("token arrays retain kind-specific candidates without generic token helpers", () => {
+  const plan = observedSourcePlan(
+    [
+      { kind: "body", token: "body-token" },
+      { kind: "face", token: "face-token" },
+    ],
+    {}
+  );
+  const symbols = planPayloadDependencies(plan.definitions, plan.roots, {});
+
+  assert.deepEqual(plan.branches, ["token"]);
+  assert.ok(symbols.includes("_cad_basic_reference_token_candidates"));
+  assert.ok(symbols.includes("_cad_unique"));
+  assert.ok(symbols.includes("_cad_type"));
+  for (const unnecessary of [
+    "_cad_basic_reference_token",
+    "_cad_items",
+    "_cad_owner",
+    "_cad_entity_proxy",
+    "_cad_kind",
+    "_CAD_KINDS",
+  ])
+    assert.ok(!symbols.includes(unnecessary), unnecessary);
+  assert.match(plan.resolverSource, /kind == "body"/);
+  assert.match(plan.resolverSource, /kind == "face"/);
+  assert.match(plan.resolverSource, /_cad_type\(entity\) == "BRepBody"/);
+  assert.match(plan.resolverSource, /_cad_type\(entity\) == "BRepFace"/);
+  assert.equal(
+    (plan.resolverSource.match(/_cad_basic_reference_token_candidates/g) ?? [])
+      .length,
+    2
+  );
+  assert.doesNotMatch(plan.resolverSource, /_cad_basic_reference_token\(/);
+});
+
 test("source plan closes over only selected canonical handlers", () => {
   const requestedMembers: string[][] = [];
   const constructorBindings: (Readonly<Record<string, null>> | undefined)[] =
@@ -254,16 +387,14 @@ test("keeps kind and input validation for root-like references that require it",
   assert.deepEqual(finalKind.branches, ["root", "final-kind"]);
   assert.ok(finalKind.roots.includes("_cad_basic_reference_data"));
   assert.ok(!finalKind.roots.includes("_cad_basic_reference_input"));
-  assert.ok(!finalKind.roots.includes("_cad_basic_reference_scope"));
   assert.match(
     finalKind.resolverSource,
-    /data, kind = _cad_basic_reference_data\(ref, required_kind\)/
+    /_, kind = _cad_basic_reference_data\(ref, required_kind\)/
   );
   assert.ok(
     finalKind.resolverSource.indexOf(
       "_cad_basic_reference_data(ref, required_kind)"
-    ) <
-      finalKind.resolverSource.indexOf("if kind and _cad_kind(entity) != kind")
+    ) < finalKind.resolverSource.indexOf("if _cad_kind(entity) != kind")
   );
 
   const explicitExpectedKind = observedSourcePlan(
@@ -279,6 +410,19 @@ test("keeps kind and input validation for root-like references that require it",
   );
 });
 
+test("typed root final-kind keeps validation without unused data or optional-kind guard", () => {
+  const plan = observedSourcePlan({ kind: "plane", name: "root" }, {});
+  assert.deepEqual(plan.branches, ["root", "final-kind"]);
+  assert.ok(plan.roots.includes("_cad_basic_reference_data"));
+  assert.ok(!plan.roots.includes("_cad_basic_reference_input"));
+  assert.match(
+    plan.resolverSource,
+    /_, kind = _cad_basic_reference_data\(ref, required_kind\)/
+  );
+  assert.match(plan.resolverSource, /if _cad_kind\(entity\) != kind:/);
+  assert.doesNotMatch(plan.resolverSource, /\bdata\b(?!\(ref)|if kind and/);
+});
+
 test("a root reached through an observed alias retains alias normalization", () => {
   const plan = observedSourcePlan("rootAlias", {
     rootAlias: JSON.stringify({ kind: "component", name: "root" }),
@@ -286,17 +430,16 @@ test("a root reached through an observed alias retains alias normalization", () 
   const symbols = planPayloadDependencies(plan.definitions, plan.roots, {});
 
   assert.deepEqual(plan.branches, ["name:rootAlias", "root"]);
-  assert.ok(plan.roots.includes("_cad_basic_reference_data"));
-  assert.ok(!plan.roots.includes("_cad_basic_reference_input"));
-  assert.ok(plan.roots.includes("_cad_basic_reference_scope"));
+  assert.ok(plan.roots.includes("_cad_basic_reference_input"));
   assert.ok(symbols.includes("_cad_basic_reference_data"));
   assert.match(
     plan.resolverSource,
-    /data, kind = _cad_basic_reference_data\(ref, required_kind\)/
+    /_cad_basic_reference_input\(ctx, ref, required_kind\)/
   );
   assert.ok(
-    plan.resolverSource.indexOf("_cad_basic_reference_scope(ctx, data)") <
-      plan.resolverSource.indexOf("_cad_basic_reference_name_alias")
+    plan.resolverSource.indexOf(
+      "_cad_basic_reference_input(ctx, ref, required_kind)"
+    ) < plan.resolverSource.indexOf("if name ==")
   );
   assert.equal(
     plan.aliasSnapshotExpression,
@@ -310,51 +453,20 @@ test("one source plan unions only the branches required by reference arrays", ()
       { kind: "body", name: "Body" },
       { kind: "face", name: "Face" },
     ],
-    { Body: null, Face: null },
-    undefined,
-    true
+    { Body: null, Face: null }
   );
   const symbols = planPayloadDependencies(plan.definitions, plan.roots, {});
 
   assert.deepEqual(plan.branches, ["name:Body", "name:Face"]);
   assert.equal(plan.aliasSnapshotExpression, '{"Body": None, "Face": None}');
+  assert.ok(symbols.includes("_cad_basic_reference_name_candidates_bodies"));
   assert.ok(
-    symbols.includes("_cad_basic_reference_name_candidates_bodies_root")
+    symbols.includes("_cad_basic_reference_name_candidates_body_subentities")
   );
-  assert.ok(
-    symbols.includes(
-      "_cad_basic_reference_name_candidates_body_subentities_root"
-    )
-  );
-  assert.ok(!symbols.includes("_cad_basic_reference_scope"));
-  assert.ok(!symbols.includes("_cad_entity_candidate_bodies"));
-  assert.ok(!symbols.includes("_cad_items"));
   assert.ok(!symbols.includes("_cad_basic_reference_name_candidates"));
   assert.match(plan.resolverSource, /name == "Body" and kind == "body"/);
   assert.match(plan.resolverSource, /name == "Face" and kind == "face"/);
   assert.doesNotMatch(plan.resolverSource, /ctx\.entities/);
-});
-
-test("root candidate sources are opt-in and omit scoped collection helpers", () => {
-  const plan = observedSourcePlan(
-    { kind: "sketch", name: "Sketch" },
-    { Sketch: null },
-    undefined,
-    true
-  );
-  const symbols = planPayloadDependencies(plan.definitions, plan.roots, {});
-
-  assert.ok(
-    symbols.includes("_cad_basic_reference_name_candidates_collection_root")
-  );
-  assert.ok(
-    !symbols.includes("_cad_basic_reference_name_candidates_collection")
-  );
-  assert.ok(!symbols.includes("_cad_basic_reference_scope"));
-  assert.match(
-    plan.resolverSource,
-    /_cad_basic_reference_name_candidates_collection_root/
-  );
 });
 
 test("the same observed name dispatches only through its required kind", () => {
@@ -374,4 +486,197 @@ test("the same observed name dispatches only through its required kind", () => {
   assert.match(plan.resolverSource, /name == "Shared" and kind == "component"/);
   assert.match(plan.resolverSource, /name == "Shared" and kind == "body"/);
   assert.doesNotMatch(plan.resolverSource, /ctx\.entities/);
+});
+
+test("root candidate sources are opt-in and preserve explicit scopes", () => {
+  const reference = { kind: "sketch", name: "Section" };
+  const snapshot = { Section: null };
+  const standard = observedSourcePlan(reference, snapshot);
+  const rootCandidates = observedSourcePlan(reference, snapshot, undefined, {
+    useRootCandidateSources: true,
+  });
+  const scoped = observedSourcePlan(
+    { kind: "sketch", name: "Section", component: "Part" },
+    { Section: null, Part: null },
+    undefined,
+    { useRootCandidateSources: true }
+  );
+  const rootSymbols = planPayloadDependencies(
+    rootCandidates.definitions,
+    rootCandidates.roots,
+    {}
+  );
+  const scopedSymbols = planPayloadDependencies(
+    scoped.definitions,
+    scoped.roots,
+    {}
+  );
+
+  assert.ok(
+    rootSymbols.includes("_cad_basic_reference_name_candidates_collection_root")
+  );
+  assert.ok(
+    !rootSymbols.includes("_cad_basic_reference_name_candidates_collection")
+  );
+  assert.ok(!rootSymbols.includes("_cad_basic_reference_scope"));
+  assert.ok(!rootCandidates.roots.includes("_cad_basic_reference_input"));
+  assert.match(
+    rootCandidates.resolverSource,
+    /_cad_basic_reference_name_candidates_collection_root/
+  );
+  assert.match(
+    rootCandidates.resolverSource,
+    /component, occurrence = ctx\.component, ctx\.occurrence/
+  );
+
+  assert.ok(
+    planPayloadDependencies(standard.definitions, standard.roots, {}).includes(
+      "_cad_basic_reference_name_candidates_collection"
+    )
+  );
+  assert.ok(
+    !standard.roots.includes(
+      "_cad_basic_reference_name_candidates_collection_root"
+    )
+  );
+  assert.ok(
+    scopedSymbols.includes("_cad_basic_reference_name_candidates_collection")
+  );
+  assert.ok(
+    !scopedSymbols.includes(
+      "_cad_basic_reference_name_candidates_collection_root"
+    )
+  );
+  assert.ok(scopedSymbols.includes("_cad_basic_reference_scope"));
+  assert.ok(scoped.roots.includes("_cad_basic_reference_input"));
+  assert.match(
+    scoped.resolverSource,
+    /_cad_basic_reference_name_candidates_collection\(.*component, occurrence/
+  );
+});
+
+test("a requested serializer kind selects exactly its narrow serializer", () => {
+  const face = buildCadObservedBasicReferenceSourcePlan(
+    { kind: "face", token: "face-token" },
+    {},
+    cadEntityContextMethodProjection,
+    "face",
+    false,
+    { referenceSerializerKind: "face" }
+  );
+  const plane = buildCadObservedBasicReferenceSourcePlan(
+    { kind: "face", token: "face-token" },
+    {},
+    cadEntityContextMethodProjection,
+    "face",
+    false,
+    { referenceSerializerKind: "plane" }
+  );
+  const faceSymbols = planPayloadDependencies(face.definitions, face.roots, {});
+  const planeSymbols = planPayloadDependencies(
+    plane.definitions,
+    plane.roots,
+    {}
+  );
+
+  assert.equal(face.referenceSerializerSymbol, "_cad_basic_reference_ref_face");
+  assert.ok(faceSymbols.includes("_cad_basic_reference_ref_face"));
+  assert.ok(!faceSymbols.includes("_cad_basic_reference_ref_full"));
+  assert.equal(
+    plane.referenceSerializerSymbol,
+    "_cad_basic_reference_ref_plane"
+  );
+  assert.ok(planeSymbols.includes("_cad_basic_reference_ref_plane"));
+  assert.ok(!planeSymbols.includes("_cad_basic_reference_ref_full"));
+  assert.throws(
+    () =>
+      buildCadObservedBasicReferenceSourcePlan(
+        { kind: "face", token: "face-token" },
+        {},
+        cadEntityContextMethodProjection,
+        "face",
+        false,
+        { referenceSerializerKind: "body" as never }
+      ),
+    /Unsupported basic reference serializer kind: body/
+  );
+  assert.throws(
+    () =>
+      buildCadObservedBasicReferenceSourcePlan(
+        { kind: "face", token: "face-token" },
+        {},
+        cadEntityContextMethodProjection,
+        "face",
+        false,
+        { referenceSerializerKind: "toString" as never }
+      ),
+    /Unsupported basic reference serializer kind: toString/
+  );
+  assert.throws(
+    () =>
+      buildCadObservedBasicReferenceSourcePlan(
+        { kind: "face", token: "face-token" },
+        {},
+        cadEntityContextMethodProjection,
+        "face",
+        false,
+        { useRootCandidateSources: "yes" as never }
+      ),
+    /useRootCandidateSources must be a boolean/
+  );
+  const legacy = buildCadObservedBasicReferenceSourcePlan(
+    { kind: "face", token: "face-token" },
+    {},
+    cadEntityContextMethodProjection,
+    "face",
+    true
+  );
+  assert.equal(
+    legacy.referenceSerializerSymbol,
+    "_cad_basic_reference_ref_full"
+  );
+});
+
+test("emitted resolver executes token, root, typed-name, and kind guards", () => {
+  assert.deepEqual(
+    runResolver(
+      { kind: "body", token: "body-token", name: "stale-name" },
+      {},
+      "body"
+    ),
+    {
+      result: "token:body-token",
+      calls: [["token-candidates", "body-token"]],
+    }
+  );
+  assert.deepEqual(
+    runResolver({ kind: "body", token: "face-token" }, {}, "body", "BRepFace"),
+    {
+      errorType: "ValueError",
+      error: "Entity token: expected one match, found 0",
+      calls: [["token-candidates", "face-token"]],
+    }
+  );
+  assert.deepEqual(runResolver({ kind: "component", name: "root" }, {}), {
+    result: "root-entity",
+    calls: [["root"]],
+  });
+  assert.deepEqual(
+    runResolver({ kind: "body", name: "Body" }, { Body: null }, "body"),
+    {
+      result: "body:Body",
+      calls: [
+        ["body-candidate", "Body"],
+        ["physical", "Body", ["body:Body"]],
+      ],
+    }
+  );
+  assert.deepEqual(
+    runResolver({ kind: "face", name: "Body" }, { Body: null }, "body"),
+    {
+      errorType: "ValueError",
+      error: "Reference kind conflicts with required kind",
+      calls: [],
+    }
+  );
 });

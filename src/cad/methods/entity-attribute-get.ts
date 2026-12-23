@@ -1,10 +1,4 @@
 import type { JsonValue } from "../../contracts";
-import { cadObservedBasicReferenceSourcePlan } from "../basic-reference-plan";
-import type {
-  CadMethodBuildInput,
-  CadMethodModule,
-  CadSourceReference,
-} from "../types";
 import {
   cadAliasObservationGuardLines,
   createCadAliasObservationPreparer,
@@ -14,6 +8,11 @@ import { createCadObservedAliasPlanner } from "../observed-alias-planner";
 import { cadObservedChildRequestId } from "../observed-advance";
 import type { CadObservedRoot } from "../observed-advance";
 import type { CadAliasSnapshot } from "../routing/alias-observations";
+import type {
+  CadMethodBuildInput,
+  CadMethodModule,
+  CadSourceReference,
+} from "../types";
 import { entityAttributeGetReferencePlan } from "../routing/entity-attribute-get-reference-plan";
 import type { EntityAttributeGetReferencePlan } from "../routing/entity-attribute-get-reference-plan";
 import {
@@ -28,7 +27,6 @@ import {
   cadEntityBodyCandidatesPlan,
   cadEntityContextDefinitions,
   cadEntityContextSources,
-  cadEntityContextMethodProjection,
   cadEntityContextTypingSources,
   cadEntityRootBodyContextPlan,
   cadEntityQueryContextDefinitions,
@@ -130,63 +128,6 @@ const documentTypingSources = [
     ["Callable", "_CadProducts"].includes(symbol)
   ),
 ];
-// Alias-capable names route through query planning and observed snapshots.
-const emptyAliasSnapshot: CadAliasSnapshot = Object.freeze({});
-const basicReferenceSourcePlan = (
-  input: CadMethodBuildInput,
-  aliases: CadAliasSnapshot = emptyAliasSnapshot
-) => {
-  const data = record(input.data) ? input.data : undefined;
-  const reference = (data?.["ref"] ?? null) as JsonValue;
-  return cadObservedBasicReferenceSourcePlan(
-    reference,
-    aliases,
-    cadEntityContextMethodProjection,
-    undefined,
-    true
-  );
-};
-const attributeCollectionTypingSource = {
-  id: "entity.attribute.get.type.attribute-collection",
-  filename,
-  symbol: "_AttributeCollection",
-  typeOnly: true,
-} as const;
-const namedAttributeCollectionTypingSource = {
-  id: "entity.attribute.get.type.named-attribute-collection",
-  filename,
-  symbol: "_AttributeCollection",
-  typeOnly: true,
-  members: ["itemByName"],
-} as const;
-const protocolTypingSources = cadEntityContextTypingSources.filter(
-  ({ symbol }) => symbol === "Protocol"
-);
-const uniqueTypeSources = (
-  sources: readonly CadSourceReference[]
-): CadSourceReference[] => {
-  const seen = new Set<string>();
-  return sources.filter((source) => {
-    const key =
-      source.importName === undefined
-        ? [
-            source.filename,
-            source.symbol,
-            source.guard ?? "",
-            JSON.stringify(source.members ?? []),
-            String(source.typeOnly ?? false),
-          ].join("\0")
-        : [
-            source.importName,
-            source.symbol,
-            source.guard ?? "",
-            String(source.typeOnly ?? false),
-          ].join("\0");
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-};
 
 const referencePlan = (input: CadMethodBuildInput): EntityAttributeGetPlan => {
   if (parameterNameInput(input)) return "parameter-name";
@@ -238,135 +179,6 @@ const observedRootBodyNamedAttributeInput = (
     : undefined;
 };
 
-const hasAttributeName = (input: CadMethodBuildInput): boolean =>
-  referencePlan(input) !== "parameter-name" &&
-  record(input.data) &&
-  Object.hasOwn(input.data, "name");
-
-const rootsFor = (
-  input: CadMethodBuildInput,
-  aliases: CadAliasSnapshot = emptyAliasSnapshot,
-  selectedPlan: EntityAttributeGetPlan = referencePlan(input)
-): readonly string[] => {
-  const plan = selectedPlan;
-  if (observedRootBodyNamedAttributeInput(input, aliases) !== undefined)
-    return [
-      "json",
-      "entity_attribute_get_body_named",
-      ...cadEntityRootBodyContextPlan.roots,
-      ...cadEntityBodyCandidatesPlan.roots,
-      ...cadEntityAliasAbsenceAssertionPlan.roots,
-      ...documentRoots(input),
-    ];
-  if (plan === "basic")
-    return [
-      "json",
-      ...(hasAttributeName(input)
-        ? ["_attr_operation_data", "_attr_get_named"]
-        : ["entity_attribute_get"]),
-      ...basicReferenceSourcePlan(input, aliases).roots,
-      ...documentRoots(input),
-    ];
-  return [
-    ...(plan === "parameter-name"
-      ? [
-          "json",
-          "entity_attribute_get_parameter",
-          "_cad_parameter_by_name",
-          "_cad_document_parameter_identity",
-        ]
-      : hasAttributeName(input)
-        ? ["_attr_operation_data", "_attr_get_named"]
-        : ["entity_attribute_get"]),
-    ...documentRoots(input),
-  ];
-};
-
-const selectSourcePlanFor = (
-  input: CadMethodBuildInput,
-  aliases: CadAliasSnapshot = emptyAliasSnapshot,
-  selectedPlan: EntityAttributeGetPlan = referencePlan(input)
-) => {
-  const plan = selectedPlan;
-  const bodyContextPlan =
-    observedRootBodyNamedAttributeInput(input, aliases) !== undefined;
-  const basicPlan =
-    plan === "basic" && !bodyContextPlan
-      ? basicReferenceSourcePlan(input, aliases)
-      : undefined;
-  return {
-    definitions: [
-      ...cadDocumentPinDefinitions,
-      ...(bodyContextPlan
-        ? [
-            ...cadEntityRootBodyContextPlan.definitions,
-            ...cadEntityBodyCandidatesPlan.definitions,
-            ...cadEntityAliasAbsenceAssertionPlan.definitions,
-            ...cadEntityContextDefinitions.filter(
-              ({ symbol }) => symbol === "json"
-            ),
-          ]
-        : basicPlan
-          ? basicPlan.definitions
-          : plan === "query"
-            ? cadEntityContextDefinitions
-            : cadEntityContextDefinitions.filter(
-                ({ symbol }) => symbol === "json"
-              )),
-      ...cadEntityQueryContextDefinitions,
-      ...cadEntityQueryDefinitions,
-      ...attributeDefinitions,
-    ],
-    sources: [
-      ...cadDocumentPinSources,
-      ...(bodyContextPlan
-        ? [
-            ...cadEntityRootBodyContextPlan.sources,
-            ...cadEntityBodyCandidatesPlan.sources,
-            ...cadEntityAliasAbsenceAssertionPlan.sources,
-            ...cadEntityContextSources.filter(
-              ({ symbol }) => symbol === "json"
-            ),
-          ]
-        : basicPlan
-          ? basicPlan.sources
-          : plan === "query"
-            ? cadEntityContextSources
-            : cadEntityContextSources.filter(
-                ({ symbol }) => symbol === "json"
-              )),
-      ...cadEntityQueryContextSources,
-      ...cadEntityQuerySources,
-      ...attributeSources,
-    ],
-  };
-};
-
-const typeCheckSourcesFor = (
-  input: CadMethodBuildInput,
-  aliases: CadAliasSnapshot = emptyAliasSnapshot,
-  selectedPlan: EntityAttributeGetPlan = referencePlan(input)
-) => {
-  if (observedRootBodyNamedAttributeInput(input, aliases) !== undefined)
-    return uniqueTypeSources([
-      ...documentTypingSources,
-      ...cadEntityRootBodyContextPlan.typingSources,
-      ...cadEntityBodyCandidatesPlan.typingSources,
-      ...cadEntityAliasAbsenceAssertionPlan.typingSources,
-      ...protocolTypingSources,
-      namedAttributeCollectionTypingSource,
-    ]);
-  return selectedPlan === "basic"
-    ? [
-        ...documentTypingSources,
-        ...basicReferenceSourcePlan(input, aliases).typeCheckSources,
-        ...(hasAttributeName(input)
-          ? [namedAttributeCollectionTypingSource]
-          : [attributeCollectionTypingSource]),
-      ]
-    : [];
-};
-
 const attributeDefinitions = [
   {
     symbol: "cast",
@@ -374,36 +186,9 @@ const attributeDefinitions = [
     dependencies: [],
   },
   {
-    symbol: "_attr_operation_data",
-    sourceId: "entity.attribute.get.operation-data",
-    dependencies: [{ symbol: "cast" }],
-  },
-  {
     symbol: "_attr_entity",
     sourceId: "entity.attribute.get.attr_entity",
     dependencies: [{ symbol: "cast" }],
-  },
-  {
-    symbol: "_attr_get_result",
-    sourceId: "entity.attribute.get.result",
-    dependencies: [],
-  },
-  {
-    symbol: "_attr_get_named",
-    sourceId: "entity.attribute.get.named",
-    dependencies: [
-      { symbol: "_attr_entity" },
-      { symbol: "_attr_get_result" },
-      { symbol: "cast" },
-      {
-        symbol: "_cad_entity_query_context",
-        when: "entityAttributeGetQuery",
-      },
-      {
-        symbol: "_entity_resolve_reference",
-        when: "entityAttributeGetQuery",
-      },
-    ],
   },
   {
     symbol: "_attr_root_body_by_name",
@@ -413,24 +198,18 @@ const attributeDefinitions = [
   {
     symbol: "entity_attribute_get_body_named",
     sourceId: "entity.attribute.get.body-named",
-    dependencies: [{ symbol: "_attr_root_body_by_name" }, { symbol: "cast" }],
-  },
-  {
-    symbol: "_attr_get_group",
-    sourceId: "entity.attribute.get.group",
     dependencies: [
-      { symbol: "_attr_entity" },
-      { symbol: "_attr_get_result" },
-      { symbol: "cast" },
+      { symbol: "_attr_root_body_by_name" },
+      { symbol: "_cad_document_cast" },
     ],
   },
   {
     symbol: "entity_attribute_get",
     sourceId: "entity.attribute.get.handler",
     dependencies: [
-      { symbol: "_attr_operation_data" },
-      { symbol: "_attr_get_named" },
-      { symbol: "_attr_get_group" },
+      { symbol: "_attr_entity" },
+      { symbol: "cast" },
+      { symbol: "_cad_entity_context", when: "entityAttributeGetBasic" },
       {
         symbol: "_cad_entity_query_context",
         when: "entityAttributeGetQuery",
@@ -466,24 +245,9 @@ const attributeSources = [
     importName: "typing.cast",
   },
   {
-    id: "entity.attribute.get.operation-data",
-    filename,
-    symbol: "_attr_operation_data",
-  },
-  {
     id: "entity.attribute.get.attr_entity",
     filename,
     symbol: "_attr_entity",
-  },
-  {
-    id: "entity.attribute.get.result",
-    filename,
-    symbol: "_attr_get_result",
-  },
-  {
-    id: "entity.attribute.get.named",
-    filename,
-    symbol: "_attr_get_named",
   },
   {
     id: "entity.attribute.get.root-body-by-name",
@@ -494,11 +258,6 @@ const attributeSources = [
     id: "entity.attribute.get.body-named",
     filename,
     symbol: "entity_attribute_get_body_named",
-  },
-  {
-    id: "entity.attribute.get.group",
-    filename,
-    symbol: "_attr_get_group",
   },
   {
     id: "entity.attribute.get.handler",
@@ -522,14 +281,92 @@ const attributeSources = [
   },
 ] as const;
 
+const namedAttributeCollectionTypingSource: CadSourceReference = {
+  id: "entity.attribute.get.type.named-attribute-collection",
+  filename,
+  symbol: "_AttributeCollection",
+  typeOnly: true,
+  members: ["itemByName"],
+};
+
+const rootBodyNamedTypeCheckSources: readonly CadSourceReference[] = [
+  ...cadDocumentTypingSources.filter(({ symbol }) =>
+    ["_CAD_PROTOCOL", "Callable", "_CadProducts"].includes(symbol)
+  ),
+  ...cadEntityRootBodyContextPlan.typingSources,
+  namedAttributeCollectionTypingSource,
+];
+
+const rootBodyNamedSourcePlan = {
+  definitions: [
+    ...cadDocumentPinDefinitions,
+    ...cadEntityRootBodyContextPlan.definitions,
+    ...cadEntityBodyCandidatesPlan.definitions,
+    ...cadEntityAliasAbsenceAssertionPlan.definitions,
+    ...cadEntityContextDefinitions.filter(({ symbol }) => symbol === "json"),
+    ...attributeDefinitions,
+  ],
+  sources: [
+    ...cadDocumentPinSources,
+    ...cadEntityRootBodyContextPlan.sources,
+    ...cadEntityBodyCandidatesPlan.sources,
+    ...cadEntityAliasAbsenceAssertionPlan.sources,
+    ...cadEntityContextSources.filter(({ symbol }) => symbol === "json"),
+    ...attributeSources,
+  ],
+};
+
+const buildRootBodyNamedAttributeWrapper = (
+  input: CadMethodBuildInput,
+  aliases: CadAliasSnapshot
+): string => {
+  const bodyInput = observedRootBodyNamedAttributeInput(input, aliases);
+  if (!bodyInput)
+    throw new Error(
+      "BODY name-read wrapper requires an absent alias snapshot."
+    );
+  const aliasGuards = cadAliasObservationGuardLines(aliases);
+  return [
+    'doc = _cad_document_cast("adsk.core.Document", globals()["__swarm_document__"])',
+    "design = _cad_document_design(doc)",
+    "ctx = _cad_entity_root_body_context(doc, design)",
+    ...aliasGuards,
+    `result = entity_attribute_get_body_named(ctx, ${JSON.stringify(bodyInput.bodyName)}, ${JSON.stringify(bodyInput.group)}, ${JSON.stringify(bodyInput.name)})`,
+    ...aliasGuards,
+    "ctx.assert_identity()",
+    "print(json.dumps(result, allow_nan=False))",
+    "",
+  ].join("\n");
+};
+
+const observedRootBodyMethod = (
+  input: CadMethodBuildInput,
+  aliases: CadAliasSnapshot
+): CadMethodModule => ({
+  ...cadMethod,
+  activateDocument: false,
+  documentBinding: "__swarm_document__",
+  roots: () => [
+    "json",
+    "entity_attribute_get_body_named",
+    ...cadEntityRootBodyContextPlan.roots,
+    ...cadEntityBodyCandidatesPlan.roots,
+    ...cadEntityAliasAbsenceAssertionPlan.roots,
+    "_cad_document_design",
+  ],
+  conditions: () => ({ entityAttributeGetBodyNamed: true }),
+  definitions: rootBodyNamedSourcePlan.definitions,
+  sources: rootBodyNamedSourcePlan.sources,
+  typingSources: () => [],
+  typeCheckSources: () => rootBodyNamedTypeCheckSources,
+  buildWrapper: () => buildRootBodyNamedAttributeWrapper(input, aliases),
+});
+
 export const buildEntityAttributeGetWrapper = (
   input: CadMethodBuildInput,
-  plan: EntityAttributeGetReferencePlan,
-  aliasGuards: readonly string[] = [],
-  aliases: CadAliasSnapshot = emptyAliasSnapshot
+  plan: EntityAttributeGetReferencePlan
 ): string => {
   const { data, document } = input;
-  const bodyInput = observedRootBodyNamedAttributeInput(input, aliases);
   const pinPlan = documentPinPlan(input);
   const pinDocumentType =
     document.version !== undefined && document.version !== null
@@ -540,104 +377,22 @@ export const buildEntityAttributeGetWrapper = (
   const app = pinPlan.conditions.documentPinNarrowNameCID
     ? "app"
     : `cast("_CadPinApplication[${pinDocumentType}]", app)`;
-  const context = bodyInput
-    ? "ctx = _cad_entity_root_body_context(cast('adsk.core.Document', doc), design)"
-    : plan === "query"
+  const context =
+    plan === "query"
       ? "ctx = _cad_entity_query_context(cast('adsk.core.Document', doc), design, _entity_resolve_reference)"
-      : (() => {
-          const sourcePlan = basicReferenceSourcePlan(input, aliases);
-          const serializerSymbol = sourcePlan.referenceSerializerSymbol;
-          if (serializerSymbol === undefined)
-            throw new Error(
-              "Basic reference source plan omitted its requested serializer"
-            );
-          const constructorArguments = [
-            "_cad_basic_reference_resolver",
-            serializerSymbol,
-          ];
-          if (
-            sourcePlan.aliasSnapshotExpression !== undefined ||
-            sourcePlan.trackProfileSelections
-          )
-            constructorArguments.push(
-              sourcePlan.aliasSnapshotExpression ?? "None"
-            );
-          if (sourcePlan.trackProfileSelections)
-            constructorArguments.push("True");
-          return [
-            sourcePlan.resolverSource,
-            `ctx = CadContext(cast('adsk.core.Document', doc), design, ${constructorArguments.join(", ")})`,
-            "ctx.assert_identity()",
-          ].join("\n");
-        })();
-  const handler = bodyInput
-    ? `entity_attribute_get_body_named(ctx, ${JSON.stringify(bodyInput.bodyName)}, ${JSON.stringify(bodyInput.group)}, ${JSON.stringify(bodyInput.name)})`
-    : hasAttributeName(input)
-      ? "_attr_get_named(ctx, _attr_operation_data(data))"
-      : "entity_attribute_get(ctx, data)";
+      : "ctx = _cad_entity_context(cast('adsk.core.Document', doc), design)";
   return [
     "import adsk.core",
-    ...(bodyInput
-      ? []
-      : [
-          `data = cast('dict[str, object]', json.loads(${JSON.stringify(JSON.stringify(data))}))`,
-        ]),
+    `data = cast('dict[str, object]', json.loads(${JSON.stringify(JSON.stringify(data))}))`,
     "app = adsk.core.Application.get()",
     `document_pin: dict[str, object] = ${JSON.stringify(document)}`,
     ...pinPlan.selectionLines({ app, pin: "document_pin" }),
     "design = _cad_document_design(doc)",
     context,
-    ...(aliasGuards.length
-      ? [...(bodyInput ? [] : ["ctx.assert_identity()"]), ...aliasGuards]
-      : []),
-    `result = ${handler}`,
-    ...(aliasGuards.length ? [...aliasGuards, "ctx.assert_identity()"] : []),
+    "result = entity_attribute_get(ctx, data)",
     "print(json.dumps(result, allow_nan=False))",
     "",
   ].join("\n");
-};
-
-const observedMethod = (
-  plan: EntityAttributeGetReferencePlan,
-  aliases: CadAliasSnapshot
-): CadMethodModule => {
-  const aliasAssertionRoots = [
-    ...(Object.values(aliases).some((value) => value !== null)
-      ? ["_cad_alias_assert_current"]
-      : []),
-    ...(Object.values(aliases).includes(null)
-      ? ["_cad_alias_assert_absent"]
-      : []),
-  ];
-  return {
-    ...cadMethod,
-    roots: (input) => [
-      ...new Set([...rootsFor(input, aliases, plan), ...aliasAssertionRoots]),
-    ],
-    selectSourcePlan: (input) => selectSourcePlanFor(input, aliases, plan),
-    typingSources: (input) => {
-      if (plan === "basic") return [];
-      const typingSources = cadMethod.typingSources;
-      return typeof typingSources === "function"
-        ? typingSources(input)
-        : (typingSources ?? []);
-    },
-    typeCheckSources: (input) => typeCheckSourcesFor(input, aliases, plan),
-    conditions: (input) => ({
-      ...documentPinPlan(input).conditions,
-      entityAttributeGetBasic: plan === "basic",
-      entityAttributeGetQuery: plan === "query",
-      entityAttributeGetBodyNamed:
-        observedRootBodyNamedAttributeInput(input, aliases) !== undefined,
-    }),
-    buildWrapper: (input) =>
-      buildEntityAttributeGetWrapper(
-        input,
-        plan,
-        cadAliasObservationGuardLines(aliases),
-        aliases
-      ),
-  };
 };
 
 export const cadMethod: CadMethodModule = {
@@ -651,15 +406,21 @@ export const cadMethod: CadMethodModule = {
     return createCadObservedAliasPlanner({
       build,
       reference: (root: CadObservedRoot): JsonValue => {
-        const data = root.input.data;
-        if (!record(data) || !Object.hasOwn(data, "ref")) return null;
-        return data["ref"] as JsonValue;
+        const input = {
+          data: root.input.data,
+          document: root.input.document,
+        };
+        if (rootBodyNamedAttributeInput(input) === undefined) return null;
+        const data = input.data;
+        return record(data) && Object.hasOwn(data, "ref")
+          ? (data["ref"] as JsonValue)
+          : null;
       },
       observation,
       execution: (
         root: CadObservedRoot,
         aliases: CadAliasSnapshot,
-        queries: readonly JsonValue[],
+        _queries: readonly JsonValue[],
         index: number
       ) => {
         const input = {
@@ -671,36 +432,35 @@ export const cadMethod: CadMethodModule = {
             ? {}
             : { timeoutMs: root.input.timeoutMs }),
         };
-        if (Object.keys(aliases).length === 0) return runtime.prepare(input);
-        if (
-          parameterNameInput({
-            data: root.input.data,
-            document: root.input.document,
-          })
-        ) {
-          throw new Error(
-            "Parameter-name selection cannot consume entity alias observations."
-          );
+        if (observedRootBodyNamedAttributeInput(input, aliases) !== undefined) {
+          const method = observedRootBodyMethod(input, aliases);
+          return createCadRuntime({
+            sourceRoot,
+            methods: [method],
+            detachTypeCheckSources: true,
+          }).prepare(input);
         }
-        // A query observed inside any alias keeps the canonical query path;
-        // only proven query-free references can use the basic name resolver.
-        const method = observedMethod(
-          queries.length > 0 ? "query" : "basic",
-          aliases
-        );
-        return createCadRuntime({
-          sourceRoot,
-          methods: [method],
-        }).prepare(input);
+        return runtime.prepare(input);
       },
     });
   },
   resultMode: "none",
-  roots: (input) => rootsFor(input),
+  roots: (input) => [
+    ...(referencePlan(input) === "parameter-name"
+      ? [
+          "json",
+          "entity_attribute_get_parameter",
+          "_cad_parameter_by_name",
+          "_cad_document_parameter_identity",
+        ]
+      : ["entity_attribute_get"]),
+    ...documentRoots(input),
+  ],
   conditions: (input) => {
     const plan = referencePlan(input);
     return {
       ...documentPinPlan(input).conditions,
+      entityAttributeGetBasic: plan === "basic",
       entityAttributeGetQuery: plan === "query",
     };
   },
@@ -718,27 +478,25 @@ export const cadMethod: CadMethodModule = {
     ...cadEntityQuerySources,
     ...attributeSources,
   ],
-  selectSourcePlan: (input) => selectSourcePlanFor(input),
-  typingSources: (input) => {
-    const plan = referencePlan(input);
-    if (plan === "basic") return [];
-    if (plan === "parameter-name")
-      return [
-        ...documentTypingSources,
-        ...parameterProtocolTypingSources,
-        ...parameterAttributeTypingSources,
-      ];
-    return [
-      ...documentTypingSources,
-      ...cadEntityContextTypingSources,
-      ...cadEntityQueryTypingSources,
-      ...parameterAttributeTypingSources,
-      ...(hasAttributeName(input)
-        ? [namedAttributeCollectionTypingSource]
-        : [attributeCollectionTypingSource]),
-    ];
-  },
-  typeCheckSources: (input) => typeCheckSourcesFor(input),
+  typingSources: (input) =>
+    referencePlan(input) === "parameter-name"
+      ? [
+          ...documentTypingSources,
+          ...parameterProtocolTypingSources,
+          ...parameterAttributeTypingSources,
+        ]
+      : [
+          ...documentTypingSources,
+          ...cadEntityContextTypingSources,
+          ...cadEntityQueryTypingSources,
+          ...parameterAttributeTypingSources,
+          {
+            id: "entity.attribute.get.type.attribute-collection",
+            filename,
+            symbol: "_AttributeCollection",
+            typeOnly: true,
+          },
+        ],
   buildWrapper: (input) => {
     const plan = referencePlan(input);
     if (plan !== "parameter-name")

@@ -343,9 +343,9 @@ const componentTypingSources: readonly CadSourceReference[] = [
   },
   ...cadEntityContextTypingSources,
   {
-    id: `${sourceId("typing")}.CadContext`,
+    id: `${sourceId("typing")}._CadComponentSelectionContext`,
     filename,
-    symbol: "CadContext",
+    symbol: "_CadComponentSelectionContext",
     guard: "_CAD_TYPE_CHECKING",
     members: [
       "root",
@@ -357,41 +357,6 @@ const componentTypingSources: readonly CadSourceReference[] = [
       "angle",
       "point",
     ],
-  },
-  {
-    id: `${sourceId("typing")}.CadQueryLengthContext`,
-    filename,
-    symbol: "CadQueryLengthContext",
-    guard: "_CAD_TYPE_CHECKING",
-    members: ["length"],
-  },
-  {
-    id: `${sourceId("typing")}.CadQueryAngleContext`,
-    filename,
-    symbol: "CadQueryAngleContext",
-    guard: "_CAD_TYPE_CHECKING",
-    members: ["angle"],
-  },
-  {
-    id: `${sourceId("typing")}.CadQueryPointContext`,
-    filename,
-    symbol: "CadQueryPointContext",
-    guard: "_CAD_TYPE_CHECKING",
-    members: ["point"],
-  },
-  {
-    id: `${sourceId("typing")}.CadQueryToleranceContext`,
-    filename,
-    symbol: "CadQueryToleranceContext",
-    guard: "_CAD_TYPE_CHECKING",
-    members: ["length", "angle"],
-  },
-  {
-    id: `${sourceId("typing")}.CadQueryAdjacencyContext`,
-    filename,
-    symbol: "CadQueryAdjacencyContext",
-    guard: "_CAD_TYPE_CHECKING",
-    members: ["resolve"],
   },
 ];
 
@@ -603,13 +568,6 @@ const typingSourcesFor = (
   boundsSymbol: CadComponentSelectionPlan["boundsSymbol"]
 ): readonly CadSourceReference[] => {
   const members = new Set(["assert_identity"]);
-  const hasFilter = (
-    steps: readonly CadComponentFilterStep[],
-    keys: readonly string[]
-  ): boolean =>
-    steps.some(
-      ({ key, nested }) => keys.includes(key) || hasFilter(nested ?? [], keys)
-    );
   if (toleranceMode === "linear" || toleranceMode === "both")
     members.add("length");
   if (toleranceMode === "angular" || toleranceMode === "both")
@@ -665,39 +623,11 @@ const typingSourcesFor = (
   )
     members.add("ref");
   if (scopeSymbol === "_component_scope_target") members.add("resolve");
-  const queryContextSymbols = new Set<string>();
-  if (
-    toleranceMode === "linear" ||
-    hasFilter(filterSteps, ["radius", "length", "level"])
-  )
-    queryContextSymbols.add("CadQueryLengthContext");
-  if (toleranceMode === "angular")
-    queryContextSymbols.add("CadQueryAngleContext");
-  if (toleranceMode === "both")
-    queryContextSymbols.add("CadQueryToleranceContext");
-  if (hasFilter(filterSteps, ["position", "bbox"]))
-    queryContextSymbols.add("CadQueryPointContext");
-  if (hasFilter(filterSteps, ["adjacency"])) {
-    queryContextSymbols.add("CadQueryAdjacencyContext");
-    queryContextSymbols.add("CadQueryToleranceContext");
-  }
-  const queryContextTypeSymbols = new Set([
-    "CadQueryLengthContext",
-    "CadQueryAngleContext",
-    "CadQueryPointContext",
-    "CadQueryToleranceContext",
-    "CadQueryAdjacencyContext",
-  ]);
-  const refs = componentTypingSources
-    .filter(
-      ({ symbol }) =>
-        !queryContextTypeSymbols.has(symbol) || queryContextSymbols.has(symbol)
-    )
-    .map((reference) =>
-      reference.symbol === "CadContext"
-        ? { ...reference, members: [...members] }
-        : reference
-    );
+  const refs = componentTypingSources.map((reference) =>
+    reference.symbol === "_CadComponentSelectionContext"
+      ? { ...reference, members: [...members] }
+      : reference
+  );
   const usesAttributes = filterSteps.some(
     ({ key, nested }) =>
       key === "attributes" ||
