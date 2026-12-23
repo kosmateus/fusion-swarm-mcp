@@ -1,0 +1,325 @@
+{
+  "source": "fmcad/tests/fpc_pcb_test.py",
+  "cases": [
+    {
+      "name": "shared-key-forbidden-pair",
+      "methodFunctions": [
+        "_can_seat",
+        "_connector_mate_forbidden",
+        "_connector_mate_intended_aligned",
+        "connector_mate_check"
+      ],
+      "input": {
+        "schemaVersion": 1,
+        "connectors": [
+          {
+            "name": "POWER_M",
+            "gender": "male",
+            "pinCount": 4,
+            "key": "4pin-k"
+          },
+          {
+            "name": "POWER_F",
+            "gender": "female",
+            "pinCount": 4,
+            "key": "4pin-k"
+          },
+          {
+            "name": "DATA_F",
+            "gender": "female",
+            "pinCount": 4,
+            "key": "4pin-k"
+          }
+        ],
+        "intendedPairs": [["POWER_M", "POWER_F"]],
+        "forbiddenPairs": [["POWER_M", "DATA_F"]]
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "operation": "connector.mate-check",
+        "status": "fail",
+        "success": false,
+        "documentIdentity": {
+          "name": "Connector mate-check fixture"
+        },
+        "units": {
+          "length": "cm",
+          "angle": "rad"
+        },
+        "frame": {
+          "space": "component",
+          "component": {
+            "kind": "component",
+            "name": "root"
+          }
+        },
+        "associativity": "snapshot",
+        "warnings": [],
+        "method": "GM26 local geometry/recipe evaluation",
+        "limitations": [
+          "FPC neutral-axis chain folding is a recipe; arbitrary 2D outline folding and native ECAD/flex remain a separate gate, not a default consequence of STEP import.",
+          "The whole outline is never treated as flexible; only declared bend zones bend."
+        ],
+        "provenance": {
+          "requirement": "GM26",
+          "source": "docs/FPC_PCB.md"
+        },
+        "affected": [],
+        "passed": false,
+        "intended": [
+          {
+            "pair": ["POWER_M", "POWER_F"],
+            "mates": true,
+            "witnessPose": "aligned"
+          }
+        ],
+        "forbidden": [
+          {
+            "pair": ["POWER_M", "DATA_F"],
+            "canReachSeating": true,
+            "reason": "shared key/shroud signature and pin count"
+          }
+        ],
+        "pokaYokeViolation": true,
+        "checkScope": "declared-pairs",
+        "insertionOrientations": {}
+      }
+    },
+    {
+      "name": "different-key-poka-yoke",
+      "methodFunctions": [
+        "_can_seat",
+        "_connector_mate_forbidden",
+        "_connector_mate_intended_aligned",
+        "connector_mate_check"
+      ],
+      "input": {
+        "schemaVersion": 1,
+        "connectors": [
+          {
+            "name": "POWER_M",
+            "gender": "male",
+            "pinCount": 4,
+            "key": "pwr-k"
+          },
+          {
+            "name": "POWER_F",
+            "gender": "female",
+            "pinCount": 4,
+            "key": "pwr-k"
+          },
+          {
+            "name": "DATA_F",
+            "gender": "female",
+            "pinCount": 4,
+            "key": "data-k"
+          }
+        ],
+        "intendedPairs": [["POWER_M", "POWER_F"]],
+        "forbiddenPairs": [["POWER_M", "DATA_F"]]
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "operation": "connector.mate-check",
+        "status": "pass",
+        "success": true,
+        "documentIdentity": {
+          "name": "Connector mate-check fixture"
+        },
+        "units": {
+          "length": "cm",
+          "angle": "rad"
+        },
+        "frame": {
+          "space": "component",
+          "component": {
+            "kind": "component",
+            "name": "root"
+          }
+        },
+        "associativity": "snapshot",
+        "warnings": [],
+        "method": "GM26 local geometry/recipe evaluation",
+        "limitations": [
+          "FPC neutral-axis chain folding is a recipe; arbitrary 2D outline folding and native ECAD/flex remain a separate gate, not a default consequence of STEP import.",
+          "The whole outline is never treated as flexible; only declared bend zones bend."
+        ],
+        "provenance": {
+          "requirement": "GM26",
+          "source": "docs/FPC_PCB.md"
+        },
+        "affected": [],
+        "passed": true,
+        "intended": [
+          {
+            "pair": ["POWER_M", "POWER_F"],
+            "mates": true,
+            "witnessPose": "aligned"
+          }
+        ],
+        "forbidden": [
+          {
+            "pair": ["POWER_M", "DATA_F"],
+            "canReachSeating": false,
+            "reason": "poka-yoke key/shroud mismatch"
+          }
+        ],
+        "pokaYokeViolation": false,
+        "checkScope": "declared-pairs",
+        "insertionOrientations": {}
+      }
+    },
+    {
+      "name": "full-scope-echo",
+      "methodFunctions": [
+        "_can_seat",
+        "_connector_mate_intended_aligned",
+        "connector_mate_check"
+      ],
+      "input": {
+        "schemaVersion": 1,
+        "connectors": [
+          {
+            "name": "A",
+            "gender": "male",
+            "pinCount": 2,
+            "key": "shared"
+          },
+          {
+            "name": "B",
+            "gender": "female",
+            "pinCount": 2,
+            "key": "shared"
+          },
+          {
+            "name": "C",
+            "gender": "female",
+            "pinCount": 2,
+            "key": "shared"
+          }
+        ],
+        "intendedPairs": [["A", "B"]],
+        "checkScope": "full"
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "operation": "connector.mate-check",
+        "status": "pass",
+        "success": true,
+        "documentIdentity": {
+          "name": "Connector mate-check fixture"
+        },
+        "units": {
+          "length": "cm",
+          "angle": "rad"
+        },
+        "frame": {
+          "space": "component",
+          "component": {
+            "kind": "component",
+            "name": "root"
+          }
+        },
+        "associativity": "snapshot",
+        "warnings": [],
+        "method": "GM26 local geometry/recipe evaluation",
+        "limitations": [
+          "FPC neutral-axis chain folding is a recipe; arbitrary 2D outline folding and native ECAD/flex remain a separate gate, not a default consequence of STEP import.",
+          "The whole outline is never treated as flexible; only declared bend zones bend."
+        ],
+        "provenance": {
+          "requirement": "GM26",
+          "source": "docs/FPC_PCB.md"
+        },
+        "affected": [],
+        "passed": true,
+        "intended": [
+          {
+            "pair": ["A", "B"],
+            "mates": true,
+            "witnessPose": "aligned"
+          }
+        ],
+        "forbidden": [],
+        "pokaYokeViolation": false,
+        "checkScope": "full",
+        "insertionOrientations": {}
+      }
+    },
+    {
+      "name": "declared-insertion-orientation",
+      "methodFunctions": [
+        "_can_seat",
+        "_connector_mate_intended_oriented",
+        "connector_mate_check"
+      ],
+      "input": {
+        "schemaVersion": 1,
+        "connectors": [
+          {
+            "name": "A",
+            "gender": "male",
+            "pinCount": 2,
+            "key": "key"
+          },
+          {
+            "name": "B",
+            "gender": "female",
+            "pinCount": 2,
+            "key": "key"
+          }
+        ],
+        "intendedPairs": [["A", "B"]],
+        "insertionOrientations": {
+          "A-B": "rotated-180"
+        }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "operation": "connector.mate-check",
+        "status": "pass",
+        "success": true,
+        "documentIdentity": {
+          "name": "Connector mate-check fixture"
+        },
+        "units": {
+          "length": "cm",
+          "angle": "rad"
+        },
+        "frame": {
+          "space": "component",
+          "component": {
+            "kind": "component",
+            "name": "root"
+          }
+        },
+        "associativity": "snapshot",
+        "warnings": [],
+        "method": "GM26 local geometry/recipe evaluation",
+        "limitations": [
+          "FPC neutral-axis chain folding is a recipe; arbitrary 2D outline folding and native ECAD/flex remain a separate gate, not a default consequence of STEP import.",
+          "The whole outline is never treated as flexible; only declared bend zones bend."
+        ],
+        "provenance": {
+          "requirement": "GM26",
+          "source": "docs/FPC_PCB.md"
+        },
+        "affected": [],
+        "passed": true,
+        "intended": [
+          {
+            "pair": ["A", "B"],
+            "mates": true,
+            "witnessPose": "rotated-180"
+          }
+        ],
+        "forbidden": [],
+        "pokaYokeViolation": false,
+        "checkScope": "declared-pairs",
+        "insertionOrientations": {
+          "A-B": "rotated-180"
+        }
+      }
+    }
+  ]
+}
