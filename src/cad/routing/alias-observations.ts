@@ -46,9 +46,16 @@ export const decodeCadAliasObservation = (
   );
 };
 
-interface ReferenceDiscovery {
+export interface CadReferenceObservation {
+  readonly reference: JsonValue;
+  readonly expectedKind?: string;
+  readonly parentIndex?: number;
+}
+
+export interface CadReferenceGraph {
   readonly missing: readonly string[];
   readonly queries: readonly JsonValue[];
+  readonly references: readonly CadReferenceObservation[];
 }
 
 const record = (
@@ -71,16 +78,17 @@ const truthy = (value: JsonValue | undefined): boolean =>
  * Inspect only slots the historical resolver can visit. Alias values add
  * capabilities; they never replace the physical name candidates at execution.
  */
-export const discoverCadReferenceObservations = (
+const discoverCadReferenceGraphInternal = (
   reference: JsonValue,
   snapshot: CadAliasSnapshot,
   expectedKind?: string
-): ReferenceDiscovery => {
+): CadReferenceGraph => {
   const missing = new Set<string>();
   const queries: JsonValue[] = [];
+  const references: CadReferenceObservation[] = [];
   const visited = new Set<string>();
   const active = new Set<string>();
-  const visitAlias = (name: string): void => {
+  const visitAlias = (name: string, parentIndex: number): void => {
     if (origins.has(name)) return;
     if (!Object.hasOwn(snapshot, name)) {
       missing.add(name);
@@ -101,16 +109,32 @@ export const discoverCadReferenceObservations = (
     active.add(name);
     // Canonical name resolution resolves an alias target with kind=None, then
     // checks the resulting entity against the outer required kind.
-    visit(target);
+    visit(target, undefined, parentIndex);
     active.delete(name);
     visited.add(name);
   };
-  const visit = (value: JsonValue | undefined, requiredKind?: string): void => {
+  const visit = (
+    value: JsonValue | undefined,
+    requiredKind?: string,
+    parentIndex?: number
+  ): void => {
     if (typeof value === "string") {
-      if (value) visitAlias(value);
+      const currentIndex = references.length;
+      references.push({
+        reference: value,
+        ...(requiredKind === undefined ? {} : { expectedKind: requiredKind }),
+        ...(parentIndex === undefined ? {} : { parentIndex }),
+      });
+      if (value) visitAlias(value, currentIndex);
       return;
     }
     if (!record(value)) return;
+    const currentIndex = references.length;
+    references.push({
+      reference: value,
+      ...(requiredKind === undefined ? {} : { expectedKind: requiredKind }),
+      ...(parentIndex === undefined ? {} : { parentIndex }),
+    });
     if (Object.hasOwn(value, "query")) {
       const query = value["query"];
       // Invalid queries are still a query capability; execution owns validation.
@@ -122,23 +146,30 @@ export const discoverCadReferenceObservations = (
       if (!record(query)) return;
       const scope = record(query["scope"]) ? query["scope"] : query;
       for (const key of ["component", "occurrence", "body", "feature"])
-        visit(scope[key], key);
+        visit(scope[key], key, currentIndex);
       const frame = query["frame"];
       if (record(frame))
         for (const key of ["component", "occurrence", "sketch"])
-          visit(frame[key], key);
+          visit(frame[key], key, currentIndex);
       const filters = query["filters"];
       const adjacency = record(filters) ? filters["adjacency"] : undefined;
       if (record(adjacency) && Array.isArray(adjacency["refs"])) {
         const adjacentKind =
           typeof adjacency["kind"] === "string" ? adjacency["kind"] : undefined;
-        for (const ref of adjacency["refs"]) visit(ref, adjacentKind);
+        for (const ref of adjacency["refs"])
+          visit(ref, adjacentKind, currentIndex);
       }
       return;
     }
+    if (
+      truthy(requiredKind) &&
+      truthy(value["kind"]) &&
+      requiredKind !== value["kind"]
+    )
+      return;
     // Scope resolution happens even for token/name/root references.
-    visit(value["component"], "component");
-    visit(value["occurrence"], "occurrence");
+    visit(value["component"], "component", currentIndex);
+    visit(value["occurrence"], "occurrence", currentIndex);
     const kind = requiredKind || value["kind"];
     const hasProfileSelection =
       kind === "profile" &&
@@ -165,14 +196,41 @@ export const discoverCadReferenceObservations = (
             ? { occurrence: value["occurrence"] as JsonValue }
             : {}),
         },
-        "sketch"
+        "sketch",
+        currentIndex
       );
       return;
     }
     if (truthy(value["token"])) return;
     if (typeof value["name"] === "string" && value["name"])
-      visitAlias(value["name"]);
+      visitAlias(value["name"], currentIndex);
   };
-  visit(reference, expectedKind);
-  return { missing: [...missing].sort(), queries };
+  if (Array.isArray(reference)) {
+    for (const root of reference) visit(root, expectedKind);
+  } else {
+    visit(reference, expectedKind);
+  }
+  return { missing: [...missing].sort(), queries, references };
+};
+
+/** A top-level array is a batch of independent resolver reference roots. */
+export const discoverCadReferenceGraph = (
+  reference: JsonValue,
+  snapshot: CadAliasSnapshot,
+  expectedKind?: string
+): CadReferenceGraph => {
+  return discoverCadReferenceGraphInternal(reference, snapshot, expectedKind);
+};
+
+export const discoverCadReferenceObservations = (
+  reference: JsonValue,
+  snapshot: CadAliasSnapshot,
+  expectedKind?: string
+): Omit<CadReferenceGraph, "references"> => {
+  const { missing, queries } = discoverCadReferenceGraphInternal(
+    reference,
+    snapshot,
+    expectedKind
+  );
+  return { missing, queries };
 };
