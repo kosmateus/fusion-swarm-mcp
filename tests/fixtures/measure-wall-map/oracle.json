@@ -1,0 +1,347 @@
+{
+  "oracle": {
+    "historicalCommit": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+    "historicalHarness": {
+      "path": "tests/dfm_test.py",
+      "sha256": "412bf0bc20bab4b04af8f88ad9521d33ffbbef1ee732ffb7e582e173c3f0cdb6"
+    },
+    "historicalModelContext": {
+      "path": "tests/model_test.py",
+      "sha256": "be6b28852f04c01143cf49531c888b730d98b898e4ded11c4ef08414e30191ea"
+    },
+    "historicalHarnessHandler": {
+      "path": "assets/cad/dfm.py::_measure_wall_map",
+      "sha256": "e83f26457be9851c0bf85e94c07fbc8e919886b8d2bb31a6f76b49545c596e5f"
+    },
+    "handler": {
+      "path": "runtime/python/fmcad/adapters/fusion/dfm.py::_measure_wall_map",
+      "sha256": "4150c9822f37c3c1aca219d1f5079ca93216ad0f5710338e14cb8d95b0d7df92"
+    },
+    "declaration": {
+      "path": "src/catalog/manufacturing.json#measure.wall-map",
+      "sha256": "24149036ce60c288dfa867bfc1d38bc68c20badafce47de5107c30a2ed19799a"
+    }
+  },
+  "cases": {
+    "mixed_continuity_and_bounds": {
+      "input": {
+        "schemaVersion": 1,
+        "samples": [
+          {
+            "name": "opposite-solid",
+            "point": ["0 mm", "0 mm", "0 mm"],
+            "opposite": ["2 mm", "0 mm", "0 mm"],
+            "continuity": "solid"
+          },
+          {
+            "name": "thin-solid",
+            "point": ["0 mm", "10 mm", "0 mm"],
+            "thickness": "0.5 mm",
+            "continuity": "solid"
+          },
+          {
+            "name": "thick-solid",
+            "point": ["0 mm", "20 mm", "0 mm"],
+            "thickness": "5 mm",
+            "continuity": "solid"
+          },
+          {
+            "name": "void-backed",
+            "point": ["0 mm", "30 mm", "0 mm"],
+            "opposite": ["8 mm", "30 mm", "0 mm"],
+            "continuity": "void"
+          }
+        ],
+        "minThickness": "1 mm",
+        "maxThickness": "4 mm"
+      },
+      "result": {
+        "schemaVersion": 1,
+        "operation": "measure.wall-map",
+        "documentIdentity": {
+          "name": "Wall-map fixture"
+        },
+        "units": {
+          "length": "cm",
+          "angle": "deg"
+        },
+        "frame": {
+          "space": "component",
+          "component": {
+            "kind": "component",
+            "name": "root"
+          }
+        },
+        "associativity": "snapshot",
+        "warnings": [],
+        "method": "GM31 local analytic manufacturing evaluation",
+        "limitations": [
+          "Draft/undercut/wall-thickness are computed from declared face and wall samples; native B-Rep ray sampling is a separate gated path.",
+          "A positive draft alone never proves demoldability; parting lines, slides and mold flow are not solved.",
+          "Wall thickness behind a void is reported as void-backed, not as material thickness.",
+          "No mold-flow, thermal or CAE result is claimed.",
+          "Declared face refs are snapshots; native refs must be revalidated after any topology change."
+        ],
+        "provenance": {
+          "requirement": "GM31",
+          "source": "docs/DFM.md"
+        },
+        "affected": [],
+        "wallMap": [
+          {
+            "name": "opposite-solid",
+            "point": [0.0, 0.0, 0.0],
+            "opposite": [0.2, 0.0, 0.0],
+            "thickness": 0.2,
+            "continuity": "solid",
+            "voidBacked": false,
+            "thinWall": false,
+            "thickWall": false
+          },
+          {
+            "name": "thin-solid",
+            "point": [0.0, 1.0, 0.0],
+            "opposite": null,
+            "thickness": 0.05,
+            "continuity": "solid",
+            "voidBacked": false,
+            "thinWall": true,
+            "thickWall": false
+          },
+          {
+            "name": "thick-solid",
+            "point": [0.0, 2.0, 0.0],
+            "opposite": null,
+            "thickness": 0.5,
+            "continuity": "solid",
+            "voidBacked": false,
+            "thinWall": false,
+            "thickWall": true
+          },
+          {
+            "name": "void-backed",
+            "point": [0.0, 3.0, 0.0],
+            "opposite": [0.8, 3.0, 0.0],
+            "thickness": 0.8,
+            "continuity": "void",
+            "voidBacked": true,
+            "thinWall": false,
+            "thickWall": false
+          }
+        ],
+        "minThickness": 0.1,
+        "maxThickness": 0.4,
+        "thinWallViolations": [
+          {
+            "name": "thin-solid",
+            "point": [0.0, 1.0, 0.0],
+            "opposite": null,
+            "thickness": 0.05,
+            "continuity": "solid",
+            "voidBacked": false,
+            "thinWall": true,
+            "thickWall": false
+          }
+        ],
+        "thickWallViolations": [
+          {
+            "name": "thick-solid",
+            "point": [0.0, 2.0, 0.0],
+            "opposite": null,
+            "thickness": 0.5,
+            "continuity": "solid",
+            "voidBacked": false,
+            "thinWall": false,
+            "thickWall": true
+          }
+        ],
+        "violations": [
+          {
+            "name": "thin-solid",
+            "point": [0.0, 1.0, 0.0],
+            "opposite": null,
+            "thickness": 0.05,
+            "continuity": "solid",
+            "voidBacked": false,
+            "thinWall": true,
+            "thickWall": false,
+            "kind": "thin"
+          },
+          {
+            "name": "thick-solid",
+            "point": [0.0, 2.0, 0.0],
+            "opposite": null,
+            "thickness": 0.5,
+            "continuity": "solid",
+            "voidBacked": false,
+            "thinWall": false,
+            "thickWall": true,
+            "kind": "thick"
+          }
+        ],
+        "voidBackedSamples": [
+          {
+            "name": "void-backed",
+            "point": [0.0, 3.0, 0.0],
+            "opposite": [0.8, 3.0, 0.0],
+            "thickness": 0.8,
+            "continuity": "void",
+            "voidBacked": true,
+            "thinWall": false,
+            "thickWall": false
+          }
+        ],
+        "materialContinuityChecked": true,
+        "uniform": false,
+        "unhandledAreas": ["void-backed"],
+        "accuracy": {
+          "method": "declared",
+          "samples": 4
+        },
+        "status": "pass",
+        "success": true
+      }
+    },
+    "uniform_thickness_only": {
+      "input": {
+        "schemaVersion": 1,
+        "samples": [
+          {
+            "name": "near",
+            "point": ["0 mm", "0 mm", "0 mm"],
+            "thickness": "2 mm"
+          },
+          {
+            "name": "far",
+            "point": ["0 mm", "10 mm", "0 mm"],
+            "thickness": "2 mm",
+            "continuity": "solid"
+          }
+        ]
+      },
+      "result": {
+        "schemaVersion": 1,
+        "operation": "measure.wall-map",
+        "documentIdentity": {
+          "name": "Wall-map fixture"
+        },
+        "units": {
+          "length": "cm",
+          "angle": "deg"
+        },
+        "frame": {
+          "space": "component",
+          "component": {
+            "kind": "component",
+            "name": "root"
+          }
+        },
+        "associativity": "snapshot",
+        "warnings": [],
+        "method": "GM31 local analytic manufacturing evaluation",
+        "limitations": [
+          "Draft/undercut/wall-thickness are computed from declared face and wall samples; native B-Rep ray sampling is a separate gated path.",
+          "A positive draft alone never proves demoldability; parting lines, slides and mold flow are not solved.",
+          "Wall thickness behind a void is reported as void-backed, not as material thickness.",
+          "No mold-flow, thermal or CAE result is claimed.",
+          "Declared face refs are snapshots; native refs must be revalidated after any topology change."
+        ],
+        "provenance": {
+          "requirement": "GM31",
+          "source": "docs/DFM.md"
+        },
+        "affected": [],
+        "wallMap": [
+          {
+            "name": "near",
+            "point": [0.0, 0.0, 0.0],
+            "opposite": null,
+            "thickness": 0.2,
+            "continuity": "solid",
+            "voidBacked": false,
+            "thinWall": false,
+            "thickWall": false
+          },
+          {
+            "name": "far",
+            "point": [0.0, 1.0, 0.0],
+            "opposite": null,
+            "thickness": 0.2,
+            "continuity": "solid",
+            "voidBacked": false,
+            "thinWall": false,
+            "thickWall": false
+          }
+        ],
+        "minThickness": 0.0,
+        "maxThickness": null,
+        "thinWallViolations": [],
+        "thickWallViolations": [],
+        "violations": [],
+        "voidBackedSamples": [],
+        "materialContinuityChecked": true,
+        "uniform": true,
+        "unhandledAreas": [],
+        "accuracy": {
+          "method": "declared",
+          "samples": 2
+        },
+        "status": "pass",
+        "success": true
+      }
+    },
+    "native_blocked": {
+      "input": {
+        "schemaVersion": 1,
+        "method": "native",
+        "samples": [
+          {
+            "name": "unparsed",
+            "point": "invalid point"
+          }
+        ]
+      },
+      "result": {
+        "schemaVersion": 1,
+        "operation": "measure.wall-map",
+        "documentIdentity": {
+          "name": "Wall-map fixture"
+        },
+        "units": {
+          "length": "cm",
+          "angle": "deg"
+        },
+        "frame": {
+          "space": "component",
+          "component": {
+            "kind": "component",
+            "name": "root"
+          }
+        },
+        "associativity": "snapshot",
+        "warnings": [],
+        "method": "GM31 local analytic manufacturing evaluation",
+        "limitations": [
+          "Draft/undercut/wall-thickness are computed from declared face and wall samples; native B-Rep ray sampling is a separate gated path.",
+          "A positive draft alone never proves demoldability; parting lines, slides and mold flow are not solved.",
+          "Wall thickness behind a void is reported as void-backed, not as material thickness.",
+          "No mold-flow, thermal or CAE result is claimed.",
+          "Declared face refs are snapshots; native refs must be revalidated after any topology change."
+        ],
+        "provenance": {
+          "requirement": "GM31",
+          "source": "docs/DFM.md"
+        },
+        "affected": [],
+        "requestedMethod": "native",
+        "blocked": true,
+        "nativeSampling": {
+          "available": false,
+          "reason": "Native B-Rep face/wall sampling is a gated availability; it is not faked. Use the analytic declared-sample method."
+        },
+        "status": "blocked",
+        "success": false
+      }
+    }
+  }
+}
