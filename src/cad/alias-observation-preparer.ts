@@ -38,7 +38,10 @@ export const cadAliasObservationGuardLines = (
  * attribute reads; neither alias JSON nor a query resolver runs in this turn.
  */
 export const createCadAliasObservationPreparer =
-  (options: { readonly sourceRoot: string }) =>
+  (options: {
+    readonly sourceRoot: string;
+    readonly detachTypeCheckSources?: boolean;
+  }) =>
   (
     root: CadObservedRoot,
     requestedNames: readonly string[],
@@ -91,8 +94,16 @@ export const createCadAliasObservationPreparer =
       "print(json.dumps({'version': 1, 'document': {'name': doc.name, 'creationId': doc.creationId}, 'aliases': aliases}, allow_nan=False))",
       "",
     ].join("\n");
+    const typeCheckSources = [
+      ...cadDocumentPinTypingSources,
+      ...cadDocumentTypingSources.filter(({ symbol }) =>
+        ["_CAD_FUSION", "Callable", "_CadProducts"].includes(symbol)
+      ),
+      ...cadEntityRootBodyContextPlan.typingSources,
+    ];
     const runtime = createCadRuntime({
       sourceRoot: options.sourceRoot,
+      detachTypeCheckSources: options.detachTypeCheckSources ?? false,
       methods: [
         {
           operation: "cad.alias.observe",
@@ -116,13 +127,9 @@ export const createCadAliasObservationPreparer =
             ...cadEntityAliasSources,
             ...identitySources,
           ],
-          typingSources: [
-            ...cadDocumentPinTypingSources,
-            ...cadDocumentTypingSources.filter(({ symbol }) =>
-              ["_CAD_FUSION", "Callable", "_CadProducts"].includes(symbol)
-            ),
-            ...cadEntityRootBodyContextPlan.typingSources,
-          ],
+          ...(options.detachTypeCheckSources
+            ? { typeCheckSources }
+            : { typingSources: typeCheckSources }),
           buildWrapper: () => wrapper,
         },
       ],
