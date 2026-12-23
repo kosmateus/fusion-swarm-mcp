@@ -716,7 +716,7 @@ test("public MCP curve.inspect binds alias, kind, and execute children before Na
     const executeChild = assertNativeAdmission(2);
     assert.match(
       executeChild.code,
-      /result = curve_inspect\(ctx, data, expected_slots\)/
+      /result = curve_inspect\(ctx, data, expected_slots, tolerance, maximum, deadline\)/
     );
     fixture.broker.setSucceeded(curveClientId, executeChild.requestId, {
       stdout: "{}",
@@ -1003,7 +1003,7 @@ test("public CLI and MCP map four curve.inspect inputs to the frozen oracle and 
       );
       assert.match(
         executeChild.code,
-        /result = curve_inspect\(ctx, data, expected_slots\)/
+        /result = curve_inspect\(ctx, data, expected_slots, tolerance, maximum, deadline\)/
       );
       actualPayloadMap.push({
         name: vector.name,

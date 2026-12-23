@@ -9,7 +9,6 @@ fixture = payload["fixture"]
 source = payload["source"]
 tree = ast.parse(source, filename="src/cad/methods/curve-inspect.py")
 expected_functions = {
-    "_model_fields",
     "_sketch_target",
     "_model_entities",
     "_sketch_identity",
@@ -17,7 +16,7 @@ expected_functions = {
     "_curve_segment_distance",
     "_curve_xyz",
     "_curve_intersections",
-    "_curve_limits",
+    "_curve_tolerance",
     "_curve_evidence",
     "_curve_reference",
     "_curve_result",
@@ -25,7 +24,6 @@ expected_functions = {
     "_curve_is_query_reference",
     "_curve_query_reference",
     "_curve_reference_resolver",
-    "_curve_query_serializer",
     "_curve_basic_reference_name_alias",
     "_curve_basic_reference_name_alias_root_sketch",
 }
@@ -47,7 +45,6 @@ actual_assignments = {
 }
 assert actual_assignments == {
     "_curve_basic_reference_resolver",
-    "_curve_observed_slots",
     "_curve_alias_shapes",
 }, actual_assignments
 imports = sorted(ast.unparse(node) for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom)))
@@ -218,7 +215,14 @@ def invoke(context_instance, data):
         }
         for index, entity in enumerate(references)
     ]
-    return context["curve_inspect"](context_instance, data, slots)
+    tolerance = context["_curve_tolerance"](
+        context_instance, data.get("tolerance", "0.001 mm")
+    )
+    maximum = data.get("maxSamples", 2000)
+    deadline = context["time"].monotonic() + data.get("budgetMs", 10000) / 1000
+    return context["curve_inspect"](
+        context_instance, data, slots, tolerance, maximum, deadline
+    )
 
 
 context_instance, sketch, entities, evaluators = make_case(
@@ -363,27 +367,6 @@ def expect_error(data, specifications, message):
     raise AssertionError("Expected ValueError: " + message)
 
 
-missing = dict(fixture["input"])
-missing.pop("schemaVersion")
-missing_context, _ = expect_error(
-    missing, [fixture["evaluator"]], "Missing inputs: ['schemaVersion']"
-)
-assert missing_context.events == []
-
-bad_frame = {**fixture["input"], "frame": "world"}
-bad_frame_context, _ = expect_error(
-    bad_frame, [fixture["evaluator"]], "GM07 requires version 1 and sketch frame"
-)
-assert not any(event[0] == "length" for event in bad_frame_context.events)
-assert not any(event[0] == "resolve" for event in bad_frame_context.events)
-
-invalid_budget = {**fixture["input"], "maxSamples": True}
-budget_context, budget_evaluators = expect_error(
-    invalid_budget, [fixture["evaluator"]], "Invalid curve tolerance/work budget"
-)
-assert budget_context.events[0] == ("length", "0.001 mm")
-assert budget_evaluators[0].curvature_calls == 0
-
 bad_sketch_context, _ = expect_error(
     {**fixture["input"], "sketch": {"token": "missing-sketch"}},
     [fixture["evaluator"]],
@@ -500,6 +483,44 @@ except ValueError as error:
 else:
     raise AssertionError("Expected cooperative curve budget to expire")
 assert budget_evaluators[0].curvature_calls == 0
+context["time"] = __import__("time")
+
+
+class MidBatchClock:
+    def __init__(self):
+        self.calls = 0
+
+    def monotonic(self):
+        self.calls += 1
+        return 2.0 if self.calls == 4 else 0.0
+
+
+clock = MidBatchClock()
+original_segment_distance = context["_curve_segment_distance"]
+segment_distance_calls = 0
+
+
+def counted_segment_distance(point, start, end):
+    global segment_distance_calls
+    segment_distance_calls += 1
+    return original_segment_distance(point, start, end)
+
+
+context["_curve_segment_distance"] = counted_segment_distance
+context["time"] = clock
+try:
+    context["_curve_intersections"](
+        [[[0.0, 0.0, 0.0], [1.0, 1.0, 0.0]]] * 8,
+        0.0001,
+        1.0,
+    )
+except ValueError as error:
+    assert str(error) == "Curve analysis budget exceeded"
+else:
+    raise AssertionError("Expected curve pair-loop budget to expire")
+assert clock.calls == 4
+assert segment_distance_calls == 8, segment_distance_calls
+context["_curve_segment_distance"] = original_segment_distance
 context["time"] = __import__("time")
 
 assert not any(

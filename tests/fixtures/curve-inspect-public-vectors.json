@@ -38,8 +38,8 @@
       "name": "token",
       "offlineCallerSha256": "e95ee55b804dfee69817d642391b861062bbea3575438b5a43715cc39772a8df",
       "offlineNativeSha256": "391bb5a21d2ee2253528614eda05fed4f26273b53dfde79808f9c9f8ac885a4b",
-      "publicCallerSha256": "bc626ee06bd6074774b617b024fe6d3ad6077ba6865dd7b72f9fbb7ebf034a6e",
-      "publicNativeSha256": "a145c5a1053b7c1def5b2c9fab4fec3867f32908d002d418598d078026abe5ca",
+      "publicCallerSha256": "fc51eac550c85521b010469aa7d9240ffb5910b6f463b9731dffd9da978c6dc7",
+      "publicNativeSha256": "ec491fe810db8c90907f3d23fa88826c3a9d37bd56411ca0ef381674fa6ce7f8",
       "input": {
         "schemaVersion": 1,
         "sketch": {
@@ -58,8 +58,8 @@
       "name": "directQuery",
       "offlineCallerSha256": "5250df576a80d89cd2a40fd09a3cbc9debbd4665440853104ecf752b1b3899a4",
       "offlineNativeSha256": "b9789d6295bd4b98e7e871c753e92359b2c45c014bdf1321577c2885981ac09e",
-      "publicCallerSha256": "71a75be30cf6d71c3f45eaafad06e06f472bb4687834b2fea2eebbbaee7c9c94",
-      "publicNativeSha256": "c33f758d1ca0be654640cf9a42ec18947b486200e12e4846eeb10c4fe9735cde",
+      "publicCallerSha256": "b694fec65f366c9aa81c2cb9d1bca54e2e7861471c740e77aac75f3162f8f1a1",
+      "publicNativeSha256": "19b25f5f8d902c8b563f36685181106901ad1422222b431d90467a0bc940f69e",
       "input": {
         "schemaVersion": 1,
         "sketch": {
@@ -83,8 +83,8 @@
       "name": "directAliasQuery",
       "offlineCallerSha256": "2c12427dfdc78559e79f0d97470f133e4cea908dcd1d31de0b1eb1f5dfd146b9",
       "offlineNativeSha256": "cf2fc0542fe6d01b30b6ee3ba1e45ed6457c8f2cb124d01032a18c3a80ec9ad6",
-      "publicCallerSha256": "e2a3e05a03bb2325eb0dd5123b5661d8ce9a255a2873dddcad16e7711e449b43",
-      "publicNativeSha256": "e658a4c0427c9704590cde7e0caaf69af6c7e0985429b11a2099848aec07b244",
+      "publicCallerSha256": "7cee49235b77b2afa1d37950a7144e59fc42dd1f04830035d3bb3ab1e909a858",
+      "publicNativeSha256": "1ecf9a0c9e224e22024bae1bfb6e52d7ccbdfacef03783bb5cc9a136d285df48",
       "input": {
         "schemaVersion": 1,
         "sketch": "direct-alias",
@@ -103,8 +103,8 @@
       "name": "aliasChainQuery",
       "offlineCallerSha256": "fbdef6fc552e18d3149e8bebc6be0107b38cd4a287ce24d843641119f7051936",
       "offlineNativeSha256": "362b4687468ec7fe50673e25d14e998e662239996dbb4ca3a2045f788780176b",
-      "publicCallerSha256": "a79ebc67508c37ae87e9fdfcad94a6911338ff2d90584e27dca67d87a36001f2",
-      "publicNativeSha256": "e07dd97f5c84cf812023a0aa23fecf630c0601ee1c9bd73dc23a132e4623929f",
+      "publicCallerSha256": "55f2dbd522b627245e4319d7f8e7511c54844903fadba912fe5ca7ad1babceca",
+      "publicNativeSha256": "929683bee048cdf5bae06f11e01ab56c831bd4903ae497960c037b1daaee814c",
       "input": {
         "schemaVersion": 1,
         "sketch": "sketch-alias",

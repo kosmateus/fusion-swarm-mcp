@@ -2,7 +2,6 @@ import time
 
 
 _curve_basic_reference_resolver: "Callable[[CadContext, object, str | None], CadEntity] | None" = None
-_curve_observed_slots: "Sequence[JsonRecord]" = ()
 _curve_alias_shapes: "Mapping[str, str]" = {}
 
 
@@ -101,20 +100,8 @@ def _curve_basic_reference_name_alias_root_sketch(
     return _cad_unique(matches, "Reference " + name)
 
 
-def _model_fields(
-    data: "JsonObject", required: tuple[str, ...], optional: tuple[str, ...]
-) -> None:
-    missing = set(required) - data.keys()
-    unknown = data.keys() - set(required) - set(optional)
-    if missing or unknown:
-        raise ValueError(
-            "Missing inputs: %s; unsupported inputs: %s"
-            % (sorted(missing), sorted(unknown))
-        )
-
-
 def _sketch_target(
-    ctx: "_CadQueryContext",
+    ctx: "CadContext",
     reference: object,
     expected: "JsonRecord",
 ) -> "adsk.fusion.Sketch":
@@ -136,7 +123,7 @@ def _sketch_target(
 
 
 def _model_entities(
-    ctx: "_CadQueryContext",
+    ctx: "CadContext",
     references: object,
     sketch: "adsk.fusion.Sketch",
     expected_slots: "list[JsonRecord]",
@@ -159,7 +146,7 @@ def _model_entities(
     return entities
 
 
-def _sketch_identity(ctx: "_CadQueryContext") -> "JsonRecord":
+def _sketch_identity(ctx: "CadContext") -> "JsonRecord":
     ctx.assert_identity()
     return {"creationId": ctx.doc.creationId, "name": ctx.doc.name}
 
@@ -171,22 +158,6 @@ def _curve_reference(entity: "adsk.core.Base", kind: str) -> "JsonRecord":
         "name": _cad_cast("str | None", getattr(entity, "name", None)),
         "component": {"kind": "component", "name": "root"},
     }
-
-
-def _curve_query_serializer(
-    ctx: "CadContext", entity: "adsk.core.Base"
-) -> "JsonRecord":
-    native = _cad_cast(
-        "adsk.core.Base", getattr(entity, "nativeObject", None) or entity
-    )
-    if native == ctx.root:
-        return {"kind": "component", "name": "root"}
-    kind = native.objectType.split("::")[-1]
-    for slot in _curve_observed_slots:
-        if slot["objectType"] == native.objectType:
-            kind = _cad_cast("str", slot["kind"])
-            break
-    return _curve_reference(native, kind)
 
 
 def _curve_distance(
@@ -239,6 +210,8 @@ def _curve_intersections(
         if time.monotonic() > deadline:
             raise ValueError("Curve analysis budget exceeded")
         for l, j, c, d in segments[index + 1 :]:
+            if time.monotonic() > deadline:
+                raise ValueError("Curve analysis budget exceeded")
             if k == l and (
                 abs(i - j) == 1
                 or i == 0
@@ -278,23 +251,11 @@ def _curve_intersections(
     return found
 
 
-def _curve_limits(
-    ctx: "_CadQueryContext", data: "JsonObject"
-) -> tuple[float, int, float]:
-    if data.get("schemaVersion") != 1 or data.get("frame") != "sketch":
-        raise ValueError("GM07 requires version 1 and sketch frame")
-    tolerance = ctx.length(data.get("tolerance", "0.001 mm"))
-    maximum, budget = data.get("maxSamples", 2000), data.get("budgetMs", 10000)
-    if (
-        not math.isfinite(tolerance)
-        or tolerance <= 0
-        or type(maximum) is not int
-        or not 2 <= maximum <= 10000
-        or type(budget) is not int
-        or not 1 <= budget <= 120000
-    ):
+def _curve_tolerance(ctx: "_CadQueryContext", expression: object) -> float:
+    tolerance = ctx.length(expression)
+    if not math.isfinite(tolerance) or tolerance <= 0:
         raise ValueError("Invalid curve tolerance/work budget")
-    return tolerance, maximum, time.monotonic() + budget / 1000
+    return tolerance
 
 
 def _curve_evidence(
@@ -417,7 +378,7 @@ def _curve_evidence(
 
 
 def _curve_result(
-    ctx: "_CadQueryContext",
+    ctx: "CadContext",
     sketch: "adsk.fusion.Sketch",
     sketch_kind: str,
     evidence: "JsonObject",
@@ -443,16 +404,13 @@ def _curve_result(
 
 
 def curve_inspect(
-    ctx: "_CadQueryContext",
+    ctx: "CadContext",
     data: "JsonObject",
     expected_slots: "list[JsonRecord]",
+    tolerance: float,
+    maximum: int,
+    deadline: float,
 ) -> "JsonObject":
-    _model_fields(
-        data,
-        ("schemaVersion", "sketch", "frame", "entities"),
-        ("tolerance", "maxSamples", "budgetMs"),
-    )
-    limits = _curve_limits(ctx, data)
     if not expected_slots:
         raise RuntimeError("Reference kind observation is empty")
     sketch_kind = _cad_cast("str", expected_slots[0]["kind"])
@@ -463,5 +421,5 @@ def curve_inspect(
         ctx,
         sketch,
         sketch_kind,
-        _curve_evidence(entities, entity_slots, *limits),
+        _curve_evidence(entities, entity_slots, tolerance, maximum, deadline),
     )

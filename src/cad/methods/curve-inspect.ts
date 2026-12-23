@@ -69,6 +69,21 @@ const curveData = (input: CadMethodBuildInput) => {
     throw new Error(
       `Missing inputs: [${missing.map((key) => `'${key}'`).join(", ")}]; unsupported inputs: [${unknown.map((key) => `'${key}'`).join(", ")}]`
     );
+  if (data["schemaVersion"] !== 1 || data["frame"] !== "sketch")
+    throw new Error("GM07 requires version 1 and sketch frame");
+  const maximum = Object.hasOwn(data, "maxSamples") ? data["maxSamples"] : 2000;
+  const budget = Object.hasOwn(data, "budgetMs") ? data["budgetMs"] : 10000;
+  if (
+    typeof maximum !== "number" ||
+    !Number.isInteger(maximum) ||
+    maximum < 2 ||
+    maximum > 10000 ||
+    typeof budget !== "number" ||
+    !Number.isInteger(budget) ||
+    budget < 1 ||
+    budget > 120000
+  )
+    throw new Error("Invalid curve tolerance/work budget");
   const entities = data["entities"];
   if (!Array.isArray(entities) || entities.length === 0)
     throw new Error("entities must be a nonempty array of references");
@@ -188,10 +203,14 @@ const uniqueSources = (
   return [...sources.values()];
 };
 
+const hasCurveTolerance = (input: CadMethodBuildInput): boolean =>
+  isJsonObject(input.data) && Object.hasOwn(input.data, "tolerance");
+
 const curveReferencePlan = (
   input: CadMethodBuildInput,
   snapshot: CadAliasSnapshot,
-  observedSlots?: readonly CurveKindObservationSlot[]
+  observedSlots?: readonly CurveKindObservationSlot[],
+  includeToleranceParser = hasCurveTolerance(input)
 ): CurveReferencePlan => {
   const rawReferences = curveReferences(input);
   const references =
@@ -261,10 +280,10 @@ const curveReferencePlan = (
       ),
       basic_reference_serializer: null,
     };
-    return contextProjector(
-      [...new Set([...requestedMembers, ...queryContextMembers])],
-      methodBindings
-    );
+    const members = [...new Set([...requestedMembers, ...queryContextMembers])];
+    return includeToleranceParser
+      ? contextProjector(members, methodBindings)
+      : cadEntityContextMethodProjection(members, methodBindings);
   };
   const basicPlan = cadObservedBasicReferenceSourcePlan(
     references,
@@ -293,11 +312,6 @@ const curveReferencePlan = (
 
 const methodDefinitions = [
   {
-    symbol: "_model_fields",
-    sourceId: "curve.inspect.model-fields",
-    dependencies: [],
-  },
-  {
     symbol: "_sketch_target",
     sourceId: "curve.inspect.sketch-target",
     dependencies: [{ symbol: "_cad_cast" }],
@@ -311,11 +325,6 @@ const methodDefinitions = [
     symbol: "_curve_reference",
     sourceId: "curve.inspect.reference",
     dependencies: [{ symbol: "_cad_cast" }],
-  },
-  {
-    symbol: "_curve_observed_slots",
-    sourceId: "curve.inspect.observed-slots",
-    dependencies: [],
   },
   {
     symbol: "_curve_alias_shapes",
@@ -373,9 +382,9 @@ const methodDefinitions = [
     ],
   },
   {
-    symbol: "_curve_limits",
-    sourceId: "curve.inspect.limits",
-    dependencies: [{ symbol: "math" }, { symbol: "time" }],
+    symbol: "_curve_tolerance",
+    sourceId: "curve.inspect.tolerance",
+    dependencies: [{ symbol: "math" }],
   },
   {
     symbol: "_curve_evidence",
@@ -402,10 +411,8 @@ const methodDefinitions = [
     symbol: "curve_inspect",
     sourceId: "curve.inspect.handler",
     dependencies: [
-      { symbol: "_model_fields" },
       { symbol: "_sketch_target" },
       { symbol: "_model_entities" },
-      { symbol: "_curve_limits" },
       { symbol: "_curve_evidence" },
       { symbol: "_curve_result" },
     ],
@@ -443,6 +450,12 @@ const methodSources = [
     symbol,
   })),
   {
+    id: "curve.inspect.math",
+    filename: "src/cad/methods/shared/entity-context.py",
+    symbol: "math",
+    importName: "math",
+  },
+  {
     id: "curve.inspect.time",
     filename,
     symbol: "time",
@@ -451,6 +464,11 @@ const methodSources = [
 ];
 const methodSourceDefinitions = [
   ...methodDefinitions,
+  {
+    symbol: "math",
+    sourceId: "curve.inspect.math",
+    dependencies: [],
+  },
   {
     symbol: "time",
     sourceId: "curve.inspect.time",
@@ -585,6 +603,9 @@ const prepareKindObservation = (
   const resolverSymbol = plan.queryComposition
     ? "_curve_reference_resolver"
     : "_cad_basic_reference_resolver";
+  const contextClass = hasCurveTolerance(input)
+    ? "_CadQueryContext"
+    : "CadContext";
   const constructorArguments = [resolverSymbol];
   if (
     plan.basic.aliasSnapshotExpression !== undefined ||
@@ -608,14 +629,15 @@ const prepareKindObservation = (
           "_curve_basic_reference_resolver = _cad_basic_reference_resolver",
         ]
       : []),
-    `ctx = _CadQueryContext(_cad_cast('adsk.core.Document', doc), design, ${constructorArguments.join(", ")})`,
+    `ctx = ${contextClass}(_cad_cast('adsk.core.Document', doc), design, ${constructorArguments.join(", ")})`,
     ...(plan.queryComposition?.roots.includes("_cad_context_proxy")
       ? ["setattr(ctx, '_proxy', ctx.proxy)"]
       : []),
     "ctx.assert_identity()",
     ...cadAliasObservationGuardLines(snapshot),
-    "_model_fields(data, ('schemaVersion', 'sketch', 'frame', 'entities'), ('tolerance', 'maxSamples', 'budgetMs'))",
-    "_curve_limits(ctx, data)",
+    ...(hasCurveTolerance(input)
+      ? ["_curve_tolerance(ctx, data['tolerance'])"]
+      : []),
     "references = [data['sketch'], *_cad_cast('list[object]', data['entities'])]",
     "slots: list[JsonRecord] = []",
     "for reference in references:",
@@ -639,8 +661,7 @@ const prepareKindObservation = (
     documentBinding: "__swarm_document__",
     roots: [
       ...wrapperRoots,
-      "_model_fields",
-      "_curve_limits",
+      ...(hasCurveTolerance(input) ? ["_curve_tolerance"] : []),
       "_cad_kind",
       ...plan.basic.roots,
       ...(plan.queryComposition?.roots ?? []),
@@ -890,10 +911,17 @@ const buildWrapper = (
     );
   const plan = curveReferencePlan(input, snapshot, observedSlots);
   const data = dataWithObservedKinds(input, observedSlots);
+  const inputData = curveData(input).data;
   const aliasShapes = observedAliasShapes(input, snapshot, observedSlots);
   const needsAliasShapeMap = plan.basic.roots.includes(
     "_curve_basic_reference_name_alias"
   );
+  const maximum = Object.hasOwn(inputData, "maxSamples")
+    ? (inputData["maxSamples"] as number)
+    : 2000;
+  const budgetMs = Object.hasOwn(inputData, "budgetMs")
+    ? (inputData["budgetMs"] as number)
+    : 10000;
   const constructorArguments = [
     plan.queryComposition
       ? "_curve_reference_resolver"
@@ -907,13 +935,13 @@ const buildWrapper = (
   if (plan.basic.trackProfileSelections) constructorArguments.push("True");
   const pinPlan = documentPinPlan(input);
   const { document } = input;
+  const contextClass = hasCurveTolerance(input)
+    ? "_CadQueryContext"
+    : "CadContext";
   return [
     "import adsk.core",
     `data = _cad_cast('JsonObject', json.loads(${JSON.stringify(JSON.stringify(data))}))`,
     `expected_slots = _cad_cast('list[JsonRecord]', json.loads(${JSON.stringify(JSON.stringify(observedSlots))}))`,
-    ...(plan.queryComposition
-      ? ["_curve_observed_slots = expected_slots"]
-      : []),
     ...(needsAliasShapeMap
       ? [
           `_curve_alias_shapes = _cad_cast('dict[str, str]', json.loads(${JSON.stringify(JSON.stringify(aliasShapes))}))`,
@@ -930,13 +958,18 @@ const buildWrapper = (
           "_curve_basic_reference_resolver = _cad_basic_reference_resolver",
         ]
       : []),
-    `ctx = _CadQueryContext(_cad_cast('adsk.core.Document', doc), design, ${constructorArguments.join(", ")})`,
+    `ctx = ${contextClass}(_cad_cast('adsk.core.Document', doc), design, ${constructorArguments.join(", ")})`,
     ...(plan.queryComposition?.roots.includes("_cad_context_proxy")
       ? ["setattr(ctx, '_proxy', ctx.proxy)"]
       : []),
     "ctx.assert_identity()",
     ...cadAliasObservationGuardLines(snapshot),
-    "result = curve_inspect(ctx, data, expected_slots)",
+    ...(hasCurveTolerance(input)
+      ? ["tolerance = _curve_tolerance(ctx, data['tolerance'])"]
+      : ["tolerance = 0.0001"]),
+    `maximum = ${JSON.stringify(maximum)}`,
+    `deadline = time.monotonic() + ${JSON.stringify(budgetMs / 1000)}`,
+    "result = curve_inspect(ctx, data, expected_slots, tolerance, maximum, deadline)",
     "ctx.assert_identity()",
     "print(json.dumps(result, allow_nan=False))",
     "",
@@ -956,9 +989,8 @@ export const createCadCurveInspectMethod = (
       "curve_inspect",
       ...plan.basic.roots,
       ...(plan.queryComposition?.roots ?? []),
-      ...(plan.queryComposition
-        ? ["_curve_reference_resolver", "_curve_observed_slots"]
-        : []),
+      ...(plan.queryComposition ? ["_curve_reference_resolver"] : []),
+      ...(hasCurveTolerance(input) ? ["_curve_tolerance"] : []),
       ...(observedSlots === undefined ? [] : aliasGuardRoots(snapshot)),
       ...(observedSlots !== undefined &&
       plan.basic.roots.includes("_curve_basic_reference_name_alias")

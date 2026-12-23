@@ -186,22 +186,23 @@ test("curve.inspect compiles a pinned caller with the method handler", () => {
 test("the emitted token-reference payload contains only its required source closure", () => {
   const source = prepare().request.code;
   const shape = inspectPayload(source);
+  assert.equal(shape.functions.includes("_model_fields"), false);
+  assert.equal(shape.functions.includes("_curve_limits"), false);
+  assert.doesNotMatch(source, /_curve_observed_slots/);
+  assert.doesNotMatch(source, /_expression_text|def length\(/);
   assert.deepEqual(shape, {
     imports: [
       "import json",
       "from typing import cast as _cad_cast",
       "import math",
       "import time",
-      "import re",
       "from typing import cast as _cad_document_cast",
       "import adsk.fusion as _cad_document_fusion",
       "import adsk.core",
     ],
     functions: [
-      "_model_fields",
       "_sketch_target",
       "_model_entities",
-      "_curve_limits",
       "_curve_distance",
       "_curve_xyz",
       "_curve_segment_distance",
@@ -226,12 +227,6 @@ test("the emitted token-reference payload contains only its required source clos
         "resolve",
         "_cad_resolve_basic_reference",
       ],
-      _CadQueryContext: [
-        "_expression_text",
-        "_expression_require_explicit_units",
-        "_expression_dimensional",
-        "length",
-      ],
     },
     classBranches: {
       CadContext: {
@@ -240,22 +235,14 @@ test("the emitted token-reference payload contains only its required source clos
         resolve: 1,
         _cad_resolve_basic_reference: 0,
       },
-      _CadQueryContext: {
-        _expression_text: 1,
-        _expression_require_explicit_units: 1,
-        _expression_dimensional: 3,
-        length: 0,
-      },
     },
     branches: {
-      _model_fields: 1,
       _sketch_target: 2,
       _model_entities: 4,
-      _curve_limits: 2,
       _curve_distance: 0,
       _curve_xyz: 0,
       _curve_segment_distance: 0,
-      _curve_intersections: 4,
+      _curve_intersections: 5,
       _curve_reference: 0,
       _curve_evidence: 8,
       _sketch_identity: 0,
@@ -289,14 +276,14 @@ test("payload-minimum assertions reject added methods, imports, and branches", (
   );
   assert.notDeepEqual(inspectPayload(`${source}\nimport random\n`), shape);
   const branchMutation = source.replace(
-    '    tolerance = ctx.length(data.get("tolerance", "0.001 mm"))',
-    '    if False:\n        pass\n    tolerance = ctx.length(data.get("tolerance", "0.001 mm"))'
+    "        for l, j, c, d in segments[index + 1 :]:",
+    "        if False:\n            pass\n        for l, j, c, d in segments[index + 1 :]:"
   );
   assert.notEqual(branchMutation, source);
   assert.notDeepEqual(inspectPayload(branchMutation), shape);
   const classBranchMutation = source.replace(
-    "    def length(self, expression: object) -> float:\n        return self._expression_dimensional(expression, 'cm')",
-    "    def length(self, expression: object) -> float:\n        if False:\n            pass\n        return self._expression_dimensional(expression, 'cm')"
+    "    def assert_identity(self) -> None:\n        if not self.doc.isValid",
+    "    def assert_identity(self) -> None:\n        if False:\n            pass\n        if not self.doc.isValid"
   );
   assert.notEqual(classBranchMutation, source);
   assert.notDeepEqual(inspectPayload(classBranchMutation), shape);
@@ -343,6 +330,7 @@ test("unobserved aliases fail closed and declared queries get an exact plan", ()
     /_curve_query_dispatch|_for_plan_[0-9]+/
   );
   assert.match(query.request.code, /_curve_reference_resolver/);
+  assert.doesNotMatch(query.request.code, /_curve_observed_slots/);
   assert.doesNotMatch(
     query.request.code,
     /basic_reference_serializer|_curve_query_serializer|lambda _ctx, _entity: \{\}/
@@ -407,6 +395,93 @@ test("unobserved aliases fail closed and declared queries get an exact plan", ()
     ).length,
     1
   );
+});
+
+test("default limits omit runtime input validation and expression parsing", () => {
+  const prepared = prepare();
+  const source = prepared.request.code;
+  const shape = inspectPayload(source);
+  assert.equal(shape.functions.includes("_model_fields"), false);
+  assert.equal(shape.functions.includes("_curve_limits"), false);
+  assert.equal(
+    shape.classes["_CadQueryContext"]?.includes("length") ?? false,
+    false
+  );
+  assert.doesNotMatch(source, /_expression_(?:text|dimensional)/);
+  assert.match(source, /tolerance = 0\.0001/);
+});
+
+test("input shape and fixed limits are rejected before Python payload preparation", () => {
+  const invalidInputs: readonly [JsonValue, RegExp][] = [
+    [
+      { ...(fixture.input as object), schemaVersion: 2 } as JsonValue,
+      /requires version 1 and sketch frame/,
+    ],
+    [
+      { ...(fixture.input as object), frame: "world" } as JsonValue,
+      /requires version 1 and sketch frame/,
+    ],
+    [
+      { ...(fixture.input as object), maxSamples: true } as JsonValue,
+      /Invalid curve tolerance\/work budget/,
+    ],
+    [
+      { ...(fixture.input as object), maxSamples: 1 } as JsonValue,
+      /Invalid curve tolerance\/work budget/,
+    ],
+    [
+      { ...(fixture.input as object), budgetMs: 120001 } as JsonValue,
+      /Invalid curve tolerance\/work budget/,
+    ],
+    [
+      { ...(fixture.input as object), budgetMs: null } as JsonValue,
+      /Invalid curve tolerance\/work budget/,
+    ],
+  ];
+  for (const [data, error] of invalidInputs)
+    assert.throws(() => prepare(data), error);
+
+  const customLimits = prepare({
+    ...(fixture.input as object),
+    maxSamples: 77,
+    budgetMs: 2500,
+  } as JsonValue).request.code;
+  assert.match(customLimits, /maximum = 77/);
+  assert.match(customLimits, /deadline = time\.monotonic\(\) \+ 2\.5/);
+  assert.doesNotMatch(customLimits, /_curve_limits|_model_fields/);
+});
+
+test("custom tolerance retains only the selected expression conversion", async () => {
+  const prepared = prepare({
+    ...(fixture.input as object),
+    tolerance: "0.001 mm",
+  } as JsonValue);
+  const source = prepared.request.code;
+  const shape = inspectPayload(source);
+  assert.ok(shape.functions.includes("_curve_tolerance"));
+  assert.ok(shape.classes["_CadQueryContext"]?.includes("length"));
+  assert.match(
+    source,
+    /tolerance = _curve_tolerance\(ctx, data\['tolerance'\]\)/
+  );
+  assert.equal(shape.functions.includes("_model_fields"), false);
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding,
+    [],
+    typeCheckPrelude(prepared)
+  );
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  const checked = await admission.check(
+    admission.prepare(native.admissionCode)
+  );
+  assert.equal(checked.report.status, "passed", JSON.stringify(checked.report));
+  assert.deepEqual(checked.report.diagnostics, []);
 });
 
 test("observed curve queries use ROOT192 composition and pass strict admission", async () => {
@@ -882,6 +957,10 @@ test("runtime kind observation binds token references and emits a kind-specific 
     "__swarm_document__"
   );
   assert.match(observation.prepared.request.code, /_cad_kind/);
+  assert.doesNotMatch(
+    observation.prepared.request.code,
+    /_model_fields|_curve_limits|_curve_tolerance|_expression_text/
+  );
   assert.doesNotMatch(
     observation.prepared.request.code,
     /_curve_query_serializer|_curve_observed_slots/
