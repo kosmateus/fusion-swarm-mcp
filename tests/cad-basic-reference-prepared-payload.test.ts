@@ -581,9 +581,15 @@ test(
         reference: { kind: "body", token: "body-token" },
         snapshot: {},
         expectedKind: "body",
-        required: ["_cad_basic_reference_token"],
+        required: ["_cad_basic_reference_token_candidates"],
         candidate: null,
         excluded: [
+          "_cad_basic_reference_token",
+          "_cad_items",
+          "_cad_owner",
+          "_cad_entity_proxy",
+          "_cad_kind",
+          "_CAD_KINDS",
           "_cad_basic_reference_profile",
           "_cad_basic_reference_name_alias",
           "_cad_basic_reference_origin_xy",
@@ -692,6 +698,295 @@ test(
       );
       await admission.check(admission.prepare(native.admissionCode));
     }
+  }
+);
+
+test(
+  "prepared token-only Caller and Native payloads omit path and scope branches",
+  { timeout: 120_000 },
+  async () => {
+    const prepared = prepareUnqualified({
+      kind: "body",
+      token: "body-token",
+    });
+    const code = prepared.request.code;
+    const payloadSymbols = new Set(symbols(code));
+    const resolver = functionSource(code, "_cad_basic_reference_resolver");
+
+    assert.ok(payloadSymbols.has("_cad_basic_reference_token_candidates"));
+    assert.ok(payloadSymbols.has("_cad_unique"));
+    assert.ok(payloadSymbols.has("_cad_type"));
+    for (const unnecessary of [
+      "_cad_basic_reference_token",
+      "_cad_basic_reference_token_path",
+      "_cad_basic_reference_token_scope",
+      "_cad_basic_reference_token_proxy",
+      "_cad_basic_reference_input",
+      "_cad_basic_reference_scope",
+      "_cad_items",
+      "_cad_owner",
+      "_cad_entity_proxy",
+      "_cad_kind",
+      "_CAD_KINDS",
+    ])
+      assert.equal(payloadSymbols.has(unnecessary), false, unnecessary);
+    assert.match(resolver, /_cad_basic_reference_token_candidates/);
+    assert.match(resolver, /_cad_type/);
+    assert.match(resolver, /_cad_unique\(candidates, 'Entity token'\)/);
+    assert.doesNotMatch(
+      resolver,
+      /_cad_basic_reference_token_path|_cad_basic_reference_token_scope|_cad_basic_reference_token_proxy/
+    );
+    assert.doesNotMatch(
+      code,
+      /allOccurrences|createForAssemblyContext|data\.get\('path'\)|data\['component'\]|data\['occurrence'\]/
+    );
+    assert.ok(!classMethods(code).includes("_scope"));
+    assert.match(code, /ctx\.assert_identity\(\)/);
+
+    const native = preparePinnedPython(
+      code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding,
+      [],
+      prepared.typeCheckPrelude
+    );
+    for (const unnecessary of [
+      "_cad_basic_reference_token",
+      "_cad_items",
+      "_cad_owner",
+      "_cad_entity_proxy",
+      "_cad_kind",
+    ])
+      assert.equal(
+        symbols(native.code).includes(unnecessary),
+        false,
+        unnecessary
+      );
+    const admission = createPythonAdmission({
+      typingRoot: pythonTypingRoot,
+    });
+    const checked = await admission.check(
+      admission.prepare(native.admissionCode)
+    );
+    assert.equal(checked.report.status, "passed");
+    assert.deepEqual(checked.report.diagnostics, []);
+  }
+);
+
+test("untyped token-only references do not carry a kind-discovery helper", () => {
+  const prepared = prepareUnqualified({ token: "opaque-token" });
+  const code = prepared.request.code;
+  const payloadSymbols = new Set(symbols(code));
+
+  assert.ok(payloadSymbols.has("_cad_basic_reference_token_candidates"));
+  assert.ok(payloadSymbols.has("_cad_unique"));
+  for (const unnecessary of [
+    "_cad_basic_reference_token",
+    "_cad_type",
+    "_cad_kind",
+    "_CAD_KINDS",
+    "_cad_items",
+    "_cad_owner",
+    "_cad_entity_proxy",
+    "_cad_basic_reference_scope",
+  ])
+    assert.equal(payloadSymbols.has(unnecessary), false, unnecessary);
+  assert.doesNotMatch(
+    functionSource(code, "_cad_basic_reference_resolver"),
+    /_cad_type|_cad_kind|component|occurrence|path/
+  );
+});
+
+test(
+  "token path and explicit component select only their required guards",
+  { timeout: 120_000 },
+  async () => {
+    const pathReference = {
+      kind: "body",
+      token: "body-token",
+      path: "Assembly:1+Part:1",
+    };
+    const path = planFor(pathReference, {}, "body");
+    const pathSymbols = new Set(
+      planPayloadDependencies(path.definitions, path.roots, {})
+    );
+    assert.ok(pathSymbols.has("_cad_basic_reference_token_path"));
+    assert.ok(!pathSymbols.has("_cad_items"));
+    assert.ok(!pathSymbols.has("_cad_basic_reference_token_scope"));
+    assert.ok(!pathSymbols.has("_cad_owner"));
+    assert.ok(!pathSymbols.has("_cad_entity_proxy"));
+    assert.match(path.resolverSource, /_cad_basic_reference_token_path/);
+    assert.doesNotMatch(path.resolverSource, /_cad_basic_reference_scope/);
+
+    const scopedReference = {
+      kind: "body",
+      token: "body-token",
+      component: { kind: "component", name: "Owner" },
+    };
+    const preparedPath = prepareFor(pathReference, {}, "body");
+    const preparedScope = prepareFor(scopedReference, { Owner: null }, "body");
+    const pathPayloadSymbols = new Set(symbols(preparedPath.request.code));
+    assert.equal(pathPayloadSymbols.has("_cad_items"), false);
+    const scoped = planFor(scopedReference, { Owner: null }, "body");
+    const scopeSymbols = new Set(
+      planPayloadDependencies(scoped.definitions, scoped.roots, {})
+    );
+    assert.ok(scopeSymbols.has("_cad_basic_reference_scope"));
+    assert.ok(scopeSymbols.has("_cad_basic_reference_token_body_scope"));
+    assert.ok(scopeSymbols.has("_cad_basic_reference_body_owner"));
+    assert.ok(!scopeSymbols.has("_cad_basic_reference_token_path"));
+    assert.ok(!scopeSymbols.has("_cad_basic_reference_token_proxy"));
+    assert.ok(!scopeSymbols.has("_cad_owner"));
+    assert.ok(!scopeSymbols.has("_cad_kind"));
+    assert.match(
+      scoped.resolverSource,
+      /_cad_basic_reference_token_body_scope/
+    );
+
+    const admission = createPythonAdmission({
+      typingRoot: pythonTypingRoot,
+    });
+    for (const [prepared, isPath] of [
+      [preparedPath, true],
+      [preparedScope, false],
+    ] as const) {
+      const code = prepared.request.code;
+      assert.match(code, /ctx\.assert_identity\(\)/);
+      const native = preparePinnedPython(
+        code,
+        prepared.request.document,
+        prepared.request.resultMode,
+        prepared.request.activateDocument,
+        prepared.request.documentBinding,
+        [],
+        prepared.typeCheckPrelude
+      );
+      if (isPath)
+        assert.equal(symbols(native.code).includes("_cad_items"), false);
+      const checked = await admission.check(
+        admission.prepare(native.admissionCode)
+      );
+      assert.equal(checked.report.status, "passed");
+      assert.deepEqual(checked.report.diagnostics, []);
+    }
+  }
+);
+
+test(
+  "prepared mixed-kind token arrays retain narrow type guards in Caller and Native",
+  { timeout: 120_000 },
+  async () => {
+    const prepared = prepareUnqualified(
+      [
+        { kind: "body", token: "body-token" },
+        { kind: "face", token: "face-token" },
+      ],
+      {}
+    );
+    const code = prepared.request.code;
+    const resolver = functionSource(code, "_cad_basic_reference_resolver");
+    const payloadSymbols = new Set(symbols(code));
+
+    assert.deepEqual(
+      functionBranches(code, "_cad_basic_reference_resolver").length,
+      2
+    );
+    assert.match(resolver, /kind == ['"]body['"]/);
+    assert.match(resolver, /kind == ['"]face['"]/);
+    assert.match(resolver, /_cad_type\(entity\) == ['"]BRepBody['"]/);
+    assert.match(resolver, /_cad_type\(entity\) == ['"]BRepFace['"]/);
+    assert.ok(payloadSymbols.has("_cad_basic_reference_token_candidates"));
+    assert.ok(payloadSymbols.has("_cad_type"));
+    assert.ok(payloadSymbols.has("_cad_unique"));
+    for (const unnecessary of [
+      "_cad_basic_reference_token",
+      "_cad_items",
+      "_cad_owner",
+      "_cad_entity_proxy",
+      "_cad_kind",
+      "_CAD_KINDS",
+    ])
+      assert.equal(payloadSymbols.has(unnecessary), false, unnecessary);
+
+    const native = preparePinnedPython(
+      code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding,
+      [],
+      prepared.typeCheckPrelude
+    );
+    const admission = createPythonAdmission({
+      typingRoot: pythonTypingRoot,
+    });
+    const checked = await admission.check(
+      admission.prepare(native.admissionCode)
+    );
+    assert.equal(checked.report.status, "passed");
+    assert.deepEqual(checked.report.diagnostics, []);
+  }
+);
+
+test(
+  "prepared occurrence token keeps only its required body scope and proxy guards",
+  { timeout: 120_000 },
+  async () => {
+    const prepared = prepareUnqualified({
+      kind: "body",
+      token: "body-token",
+      occurrence: { kind: "occurrence", token: "occurrence-token" },
+    });
+    const code = prepared.request.code;
+    const payloadSymbols = new Set(symbols(code));
+
+    for (const required of [
+      "_cad_basic_reference_token_candidates",
+      "_cad_basic_reference_input",
+      "_cad_basic_reference_scope",
+      "_cad_basic_reference_token_body_scope",
+      "_cad_basic_reference_body_owner",
+      "_cad_type",
+      "_cad_unique",
+      "_cad_entity_proxy",
+      "_cad_require_result",
+    ])
+      assert.ok(payloadSymbols.has(required), required);
+    for (const unnecessary of [
+      "_cad_basic_reference_token",
+      "_cad_basic_reference_token_path",
+      "_cad_basic_reference_token_scope",
+      "_cad_basic_reference_token_proxy",
+      "_cad_items",
+      "_cad_owner",
+      "_cad_kind",
+      "_CAD_KINDS",
+    ])
+      assert.equal(payloadSymbols.has(unnecessary), false, unnecessary);
+    assert.match(code, /Component and occurrence contexts disagree/);
+    assert.match(code, /createForAssemblyContext/);
+    assert.match(code, /ctx\.assert_identity\(\)/);
+
+    const native = preparePinnedPython(
+      code,
+      prepared.request.document,
+      prepared.request.resultMode,
+      prepared.request.activateDocument,
+      prepared.request.documentBinding,
+      [],
+      prepared.typeCheckPrelude
+    );
+    const admission = createPythonAdmission({
+      typingRoot: pythonTypingRoot,
+    });
+    const checked = await admission.check(
+      admission.prepare(native.admissionCode)
+    );
+    assert.equal(checked.report.status, "passed");
+    assert.deepEqual(checked.report.diagnostics, []);
   }
 );
 
@@ -1127,6 +1422,8 @@ test(
       assert.equal(payloadSymbols.has("_cad_kind"), false);
       assert.equal(payloadSymbols.has("_CAD_KINDS"), false);
       assert.equal(payloadSymbols.has("_cad_type"), false);
+      if (fixture.kind === "component" || fixture.kind === "occurrence")
+        assert.equal(payloadSymbols.has("_cad_items"), false, fixture.kind);
       assert.equal(
         classMethods(prepared.request.code).includes("entities"),
         false
