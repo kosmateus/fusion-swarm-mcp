@@ -1,0 +1,84 @@
+{
+  "document": {
+    "name": "Swarm description profiles 20261204 v3",
+    "creationId": "7c7f945b-12c4-4ec2-ac03-2fd7e3e4f67d"
+  },
+  "cases": [
+    {
+      "id": "readonly-kind-component-root",
+      "requestId": "entity-list-offline-component-root",
+      "data": {
+        "kind": "component"
+      },
+      "callerSha256": "bf2569cae04df1e3ad6883bd624765ba333514d75b61c7b36667b2636c53ca67",
+      "nativeSha256": "b53b5b2510dd0abebc6e00ee2fa03868c688f2c3032bd963fcd2b0d0f3e50d10",
+      "admissionSha256": "fad96cce31a1703307bec4e7be814acdc058bd9b276d6173f6813fed34a626ca",
+      "typeCheckPreludeSha256": "e1784163573461d69f27c847c303913eff7fca87172717a15b6390fb5a872967",
+      "callerBytes": 6747,
+      "nativeBytes": 8285,
+      "typeCheckPreludeBytes": 698
+    },
+    {
+      "id": "readonly-default-root-enumeration",
+      "requestId": "entity-list-offline-default-root",
+      "data": {},
+      "callerSha256": "8044e5c85f5b6b520429f9d3871033670e09afdc8a2b265ef53f965f7826a3ad",
+      "nativeSha256": "c3da8630c806a4c66e4d6a220e2dcb9708f71b9e507c8a342155a0124ed925f0",
+      "admissionSha256": "aa8ed5a8f138d479117b423ebd3efb48129aa486a56fe359d66810968a8ef946",
+      "typeCheckPreludeSha256": "ae58e295feeb2f24e1e8f8eb23d9ffa9f53807de030a3c38bee63507cc38ad7a",
+      "callerBytes": 16933,
+      "nativeBytes": 19105,
+      "typeCheckPreludeBytes": 932
+    },
+    {
+      "id": "readonly-kind-occurrence-root",
+      "requestId": "entity-list-offline-occurrence-root",
+      "data": {
+        "kind": "occurrence"
+      },
+      "callerSha256": "87b78113184f26909fce517a4b0623e5d9a5b7e9056ce883b937aeec0e8dc9ca",
+      "nativeSha256": "7ad42b4bae4c2b55544283adb2ddac669d7bc8ad5d77640a03b30b4b551f6bcb",
+      "admissionSha256": "034bf7ba422b261ce0d6bdbdd33ceb684d91d2d3bcf238acfee79031ea5ce0be",
+      "typeCheckPreludeSha256": "54604d2ffce2bc6238eacc981e4e23668bd95a2a1e06626f87e72b561bf58875",
+      "callerBytes": 7832,
+      "nativeBytes": 9341,
+      "typeCheckPreludeBytes": 1479
+    },
+    {
+      "id": "readonly-kind-parameter-root",
+      "requestId": "entity-list-offline-parameter-root",
+      "data": {
+        "kind": "parameter"
+      },
+      "callerSha256": "063e4e9fb954d21bafc0d0c338675367ed42cd8524b3e36ceb0b3f67da3ba3cf",
+      "nativeSha256": "99a0eccdcbe91b1ea23319399309bca09f5f50130ee40d12299520626d9e647f",
+      "admissionSha256": "5bcb2b0c2a49bf7bffef3c78feb4b1bf0aa480a6af7378b4d852a510f645547e",
+      "typeCheckPreludeSha256": "bdc2ed74d7c4df09accdf350575913696b40f7a0642ccfd4c6390f68683eb19f",
+      "callerBytes": 8888,
+      "nativeBytes": 10416,
+      "typeCheckPreludeBytes": 1041
+    },
+    {
+      "id": "readonly-body-in-component-query-scope",
+      "requestId": "entity-list-offline-component-query-body",
+      "data": {
+        "kind": "body",
+        "component": {
+          "query": {
+            "kind": "component",
+            "filters": {
+              "name": "Qualification Component"
+            }
+          }
+        }
+      },
+      "callerSha256": "c4e4c444e42dd46c0cac1a68f07dc0c1e4c47944dab0360c3f2461caa6c10841",
+      "nativeSha256": "92a85029a17df4f76267b662adb1850e99bf8d3460c8ec19a612e04e4bf528b6",
+      "admissionSha256": "223d9369310adb6191e7b452431c35dd7dae61417374555f59026e9741bba910",
+      "typeCheckPreludeSha256": "08da709dee5f209b026bd09f469516d6ea68fce34b06c21017c79d7f1c5f8b8c",
+      "callerBytes": 12389,
+      "nativeBytes": 14154,
+      "typeCheckPreludeBytes": 1403
+    }
+  ]
+}
