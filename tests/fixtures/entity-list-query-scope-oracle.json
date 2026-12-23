@@ -1,0 +1,96 @@
+{
+  "format": "fusion-swarm.entity-list.query-scope-oracle.v1",
+  "operation": "entity.list",
+  "input": {
+    "kind": "body",
+    "component": {
+      "query": {
+        "kind": "component",
+        "filters": {
+          "name": "Qualification Component"
+        }
+      }
+    }
+  },
+  "query": {
+    "kind": "component",
+    "filters": {
+      "name": "Qualification Component"
+    },
+    "expect": 1
+  },
+  "candidateNames": ["Root", "Qualification Component"],
+  "matches": ["Qualification Component"],
+  "fixture": {
+    "root": {
+      "name": "Root",
+      "entityToken": "root-token",
+      "isValid": true,
+      "boundingBox": {
+        "min": [-1, 0, 2],
+        "max": [3, 4, 5]
+      }
+    },
+    "components": [
+      {
+        "useRoot": true
+      },
+      {
+        "name": "Qualification Component",
+        "entityToken": "component-token-qualification",
+        "isValid": true,
+        "boundingBox": {
+          "min": [0, 0, 0],
+          "max": [1, 2, 3]
+        },
+        "bodies": [
+          {
+            "name": "Qualification Component Wire",
+            "entityToken": "body-token-qualification-wire",
+            "objectType": "adsk::fusion::BRepBody",
+            "isValid": true,
+            "isVisible": true,
+            "isSolid": false,
+            "boundingBox": {
+              "min": [0, 0, 0],
+              "max": [1, 2, 3]
+            },
+            "area": 6,
+            "volume": 0
+          }
+        ]
+      }
+    ]
+  },
+  "result": {
+    "entities": [
+      {
+        "token": "body-token-qualification-wire",
+        "kind": "body",
+        "name": "Qualification Component Wire",
+        "component": {
+          "token": "component-token-qualification",
+          "kind": "component",
+          "name": "Qualification Component"
+        },
+        "objectType": "adsk::fusion::BRepBody",
+        "isValid": true,
+        "isVisible": true,
+        "isSolid": false,
+        "boundingBox": {
+          "min": [0, 0, 0],
+          "max": [1, 2, 3],
+          "units": "cm"
+        },
+        "area": {
+          "value": 6,
+          "units": "cm^2"
+        },
+        "volume": {
+          "value": 0,
+          "units": "cm^3"
+        }
+      }
+    ]
+  }
+}
