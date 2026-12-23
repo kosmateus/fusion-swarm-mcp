@@ -1,0 +1,47 @@
+{
+  "qualification": "NOTQUALIFIED",
+  "baseCommit": "13a03f82cf8d9f67c7569f8292488accfc98b34a",
+  "methodSourceBlobs": {
+    "src/cad/methods/measure-draft.ts": "ef8890dc8bb699c9b5e600fdbfc8850123ecd432",
+    "src/cad/methods/measure-draft.py": "8ea13ccb137c03d20d1666b3901299bb719abcaf"
+  },
+  "offlineFixture": {
+    "path": "tests/fixtures/measure-draft-input.json",
+    "documentName": "Measure draft offline fixture",
+    "creationId": "measure-draft-offline-179",
+    "isLiveFusionDocument": false
+  },
+  "sdkDefinitions": {
+    "repositoryCommit": "07814d19ac63bb3ff0d55e3d35517cf3a71bad8c",
+    "snapshotSha256": "43a7177b224960338bd8650ffd175f777a228ef9f4ac74979dda3ca14a044467"
+  },
+  "variants": {
+    "analytic": {
+      "callerSha256": "d6b5b404a470b556ef37aa6738bc243f752121a4e1cdccbade8e8b8c87c2cd79",
+      "callerBytes": 13323,
+      "nativeWireSha256": "35dcb5921858318a063abaf1e62e3cb554427c38114bd39856f4d03516543cae",
+      "nativeBytes": 15659,
+      "typePreludeSha256": "51854a3688441190c4eff9b737b96d8e2e92aceb0f3c3fd0a605d0c49020704c",
+      "strictAdmission": "passed"
+    },
+    "native": {
+      "callerSha256": "31ae909fb50eec8b5d403b599fde2506a847ebcc3788b116a22af4386b7c0f25",
+      "callerBytes": 5728,
+      "nativeWireSha256": "cb270c680a0ae9baa1ae01e0a6799b0aab7e639746f37f145615d220417b7e1d",
+      "nativeBytes": 7639,
+      "typePreludeSha256": "1a3457f972bcc890259b8e106d700b68c338f222aad6bd3bfe0c027ab40fdd0c",
+      "strictAdmission": "passed"
+    }
+  },
+  "rootGrant": {
+    "status": "pending",
+    "requiredFor": [
+      "liveFusionExecution",
+      "exactTargetReadback",
+      "fixtureCleanup"
+    ]
+  },
+  "liveFusionExecution": "not-run; offline-only stage",
+  "exactTargetReadback": "not-run; no live document was created or modified",
+  "fixtureCleanup": "not-applicable; no live fixture was created"
+}
