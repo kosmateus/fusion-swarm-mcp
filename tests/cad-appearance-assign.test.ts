@@ -4,9 +4,14 @@ import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
-import { createCadRuntime, loadCadMethodModules } from "../src/cad";
+import {
+  createCadObservedBuildFence,
+  createCadRuntime,
+  loadCadMethodModules,
+} from "../src/cad";
 import { cadMethod } from "../src/cad/methods/appearance-assign";
 import type { DocumentPin, JsonValue } from "../src/contracts";
+import type { CadObservedRoot } from "../src/cad/observed-advance";
 import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
 
@@ -35,6 +40,8 @@ const qualificationManifest = JSON.parse(
   readonly payloadCandidates: readonly {
     readonly id: string;
     readonly input: JsonValue;
+    readonly observedAliases?: Readonly<Record<string, string | null>>;
+    readonly rootRequestId?: string;
     readonly request: {
       readonly requestId: string;
       readonly activateDocument: boolean;
@@ -62,6 +69,35 @@ const prepare = (data: JsonValue, requestId = "appearance-assign-offline") =>
     document,
     requestId,
   });
+
+const prepareObservedAlias = (
+  data: JsonValue,
+  aliases: Readonly<Record<string, string | null>>,
+  rootRequestId: string
+) => {
+  const root: CadObservedRoot = {
+    clientId: "appearance-assign-offline",
+    requestId: rootRequestId,
+    buildId: "appearance-assign-build",
+    input: { operation: "appearance.assign", data, document },
+  };
+  const plannerFactory = cadMethod.createObservedPlanner;
+  assert.ok(plannerFactory);
+  const planner = plannerFactory({
+    sourceRoot,
+    build: createCadObservedBuildFence(root.buildId),
+  });
+  assert.equal(planner.next(root, []).kind, "observe");
+  const observation: JsonValue = {
+    stdout: JSON.stringify({ version: 1, document, aliases }),
+    stderr: "",
+    returnValue: null,
+  };
+  const final = planner.next(root, [observation]);
+  assert.equal(final.kind, "execute");
+  if (final.kind !== "execute") throw new Error("Expected final execution");
+  return final.prepared;
+};
 
 const pythonHarness = (code: string, fixture: object = {}) => String.raw`
 import contextlib, io, json, sys, types
@@ -92,6 +128,13 @@ class Attribute:
     def __init__(self, value):
         self.value = value
 
+class ComponentAttributes:
+    def itemByName(self, group, name):
+        aliases = fixture.get("aliases", {})
+        if group == "fmcad.aliases" and name in aliases:
+            return Attribute(aliases[name])
+        return None
+
 class Attributes:
     def __init__(self, values=()):
         self.values = {
@@ -113,7 +156,7 @@ class Component:
         self.constructionPlanes = Items()
         self.constructionAxes = Items()
         self.constructionPoints = Items()
-        self.attributes = types.SimpleNamespace(itemByName=lambda *_: None)
+        self.attributes = ComponentAttributes()
 
 class Body:
     objectType = "adsk::fusion::BRepBody"
@@ -209,6 +252,7 @@ outcome.update({
     "activeIsPeer": app.activeDocument is peer,
     "bodyAppearance": body.appearance.id if body.appearance is not None else None,
     "childBodyAppearance": child_body.appearance.id if child_body.appearance is not None else None,
+    "occurrenceAppearance": occurrence.appearance.id if occurrence.appearance is not None else None,
     "bodyMaterial": body.material,
     "copyCount": local_styles.copyCount,
 })
@@ -230,6 +274,20 @@ const withoutDefinition = (code: string, symbol: string) =>
     ),
     ""
   );
+
+const pythonClassMethods = (code: string, className: string): string[] => {
+  const start = code.indexOf(`class ${className}:\n`);
+  assert.notEqual(start, -1, `missing ${className} class`);
+  const bodyStart = start + `class ${className}:\n`.length;
+  const nextTopLevel = code.slice(bodyStart).search(/\n(?=\S)/);
+  const body =
+    nextTopLevel === -1
+      ? code.slice(bodyStart)
+      : code.slice(bodyStart, bodyStart + nextTopLevel);
+  return [...body.matchAll(/^ {4}def ([A-Za-z_]\w*)\(/gm)].map(
+    ([, method]) => method!
+  );
+};
 
 const localReference = { kind: "body", token: "body-token" };
 const localData = { refs: [localReference], id: "Local:Visual" };
@@ -269,7 +327,13 @@ test("NOT_QUALIFIED manifest binds the exact offline caller, Native, and request
   );
 
   for (const candidate of qualificationManifest.payloadCandidates) {
-    const prepared = prepare(candidate.input, candidate.request.requestId);
+    const prepared = candidate.observedAliases
+      ? prepareObservedAlias(
+          candidate.input,
+          candidate.observedAliases,
+          candidate.rootRequestId!
+        )
+      : prepare(candidate.input, candidate.request.requestId);
     const native = preparePinnedPython(
       prepared.request.code,
       prepared.request.document,
@@ -373,6 +437,22 @@ test("appearance.assign selects exact local, library, and cascade payloads", () 
   )?.[0];
   assert.ok(handler);
   assert.doesNotMatch(handler, /if _cad_kind\(entity\) == "component"/);
+  assert.deepEqual(pythonClassMethods(local.request.code, "CadContext"), [
+    "__init__",
+    "assert_identity",
+    "resolve",
+    "_cad_resolve_basic_reference",
+    "ref",
+  ]);
+  assert.deepEqual(pythonClassMethods(named.request.code, "CadContext"), [
+    "__init__",
+    "assert_identity",
+    "proxy",
+    "entities",
+    "resolve",
+    "_cad_resolve_basic_reference",
+    "ref",
+  ]);
 
   assert.match(named.request.code, /def _cad_basic_reference_name\(/);
   assert.doesNotMatch(named.request.code, /def _cad_basic_reference_token\(/);
@@ -398,14 +478,189 @@ test("appearance.assign selects exact local, library, and cascade payloads", () 
   assert.ok(!libraryUnits.has("appearance.assign.local-copy"));
   assert.doesNotMatch(library.request.code, /_appearance_assign_local_style/);
 
-  assert.match(query.request.code, /_reference_query_resolve_for_plan_0/);
-  assert.match(query.request.code, /query = \{\*\*query, 'expect': 1\}/);
+  assert.match(query.request.code, /_reference_query_resolve_composed/);
+  assert.match(
+    query.request.code,
+    /Reference query changed after observed planning/
+  );
   assert.match(query.request.code, /setattr\(ctx, "_proxy", ctx\.proxy\)/);
   assert.doesNotMatch(query.request.code, /def _entity_query\(/);
+  assert.deepEqual(pythonClassMethods(query.request.code, "CadContext"), [
+    "__init__",
+    "assert_identity",
+    "proxy",
+    "resolve",
+    "_cad_resolve_basic_reference",
+    "ref",
+  ]);
   assert.doesNotMatch(
     query.request.code,
     /_reference_query_candidates_occurrence/
   );
+});
+
+test("appearance.assign resolves an exact component-selection query before mutation", async () => {
+  const prepared = prepare({
+    refs: [
+      {
+        query: {
+          kind: "component",
+          filters: { name: "Child" },
+        },
+      },
+    ],
+    id: "Local:Visual",
+  });
+  const code = prepared.request.code;
+
+  assert.match(code, /_reference_query_resolve_composed/);
+  assert.match(code, /_component_global_candidates/);
+  assert.match(code, /getattr\(entity, 'name', None\) == normalized\['name'\]/);
+  assert.doesNotMatch(code, /def _entity_query\(/);
+  assert.doesNotMatch(code, /def _component_instance_candidates\(/);
+  assert.doesNotMatch(
+    code,
+    /def _component_(?:position|bbox|level|adjacency)_/
+  );
+  assert.deepEqual(pythonClassMethods(code, "CadContext"), [
+    "__init__",
+    "assert_identity",
+    "proxy",
+    "resolve",
+    "_cad_resolve_basic_reference",
+    "ref",
+  ]);
+  assert.doesNotMatch(
+    code,
+    /_reference_query_candidates_(?:body|occurrence_scoped)|_component_(?:position|bbox|level|adjacency)_/
+  );
+
+  const run = runPython(code);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const outcome = JSON.parse(run.stdout);
+  assert.equal(outcome.error, undefined, JSON.stringify(outcome));
+  assert.equal(outcome.bodyAppearance, null);
+  assert.equal(outcome.childBodyAppearance, "Local:Visual");
+  assert.equal(outcome.activeIsPeer, true);
+});
+
+test("appearance.assign observes query aliases and checks their raw bytes before mutation", async () => {
+  const data = { refs: ["ChildQuery"], id: "Local:Visual" };
+  const aliasValue = JSON.stringify({
+    query: { kind: "component", filters: { name: "Child" } },
+  });
+  const prepared = prepareObservedAlias(
+    data,
+    { ChildQuery: aliasValue },
+    "appearance-assign-observed-root"
+  );
+
+  const run = runPython(prepared.request.code, {
+    aliases: { ChildQuery: aliasValue },
+  });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const outcome = JSON.parse(run.stdout);
+  assert.equal(outcome.error, undefined, JSON.stringify(outcome));
+  assert.equal(outcome.childBodyAppearance, "Local:Visual");
+
+  const changedAlias = runPython(prepared.request.code, {
+    aliases: {
+      ChildQuery: JSON.stringify({
+        query: { kind: "component", filters: { name: "Body" } },
+      }),
+    },
+  });
+  assert.equal(
+    changedAlias.status,
+    0,
+    changedAlias.stdout + changedAlias.stderr
+  );
+  const changedOutcome = JSON.parse(changedAlias.stdout);
+  assert.equal(changedOutcome.errorType, "RuntimeError");
+  assert.equal(changedOutcome.bodyAppearance, null);
+  assert.equal(changedOutcome.childBodyAppearance, null);
+
+  const admission = createPythonAdmission({
+    typingRoot: path.resolve(sourceRoot, "runtime/python/typing"),
+  });
+  await admission.check(admission.prepare(prepared.request.code));
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding
+  );
+  await admission.check(admission.prepare(native.code));
+});
+
+test("appearance.assign resolves occurrence queries as instance targets", async () => {
+  const prepared = prepare({
+    refs: [
+      {
+        query: {
+          kind: "occurrence",
+          filters: { name: "Child:1" },
+        },
+      },
+    ],
+    id: "Local:Visual",
+  });
+  const code = prepared.request.code;
+  assert.match(code, /_reference_query_resolve_composed/);
+  assert.match(code, /_reference_query_candidates_occurrence_scoped/);
+  assert.doesNotMatch(code, /_component_global_candidates/);
+  assert.deepEqual(pythonClassMethods(code, "CadContext"), [
+    "__init__",
+    "assert_identity",
+    "proxy",
+    "resolve",
+    "_cad_resolve_basic_reference",
+    "ref",
+  ]);
+  assert.doesNotMatch(
+    code,
+    /_reference_query_candidates_(?:body|component)|_component_(?:position|bbox|level|adjacency)_/
+  );
+
+  const run = runPython(code);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const outcome = JSON.parse(run.stdout);
+  assert.equal(outcome.error, undefined, JSON.stringify(outcome));
+  assert.equal(outcome.occurrenceAppearance, "Local:Visual");
+  assert.equal(outcome.childBodyAppearance, null);
+});
+
+test("appearance.assign rejects a query changed after planning before mutation", () => {
+  const prepared = prepare({
+    refs: [{ query: { kind: "body", filters: { name: "Body" } } }],
+    id: "Local:Visual",
+  });
+  const marker =
+    '_appearance_assign_data = _cad_cast("JsonObject", json.loads(';
+  const markerIndex = prepared.request.code.indexOf(marker);
+  assert.notEqual(markerIndex, -1);
+  const valueStart = markerIndex + marker.length;
+  const valueEnd = prepared.request.code.indexOf("))", valueStart);
+  assert.notEqual(valueEnd, -1);
+  const data = JSON.parse(
+    JSON.parse(prepared.request.code.slice(valueStart, valueEnd))
+  ) as { refs: [{ query: { filters: { name: string } } }]; id: string };
+  data.refs[0].query.filters.name = "Peer";
+  const code =
+    prepared.request.code.slice(0, valueStart) +
+    JSON.stringify(JSON.stringify(data)) +
+    prepared.request.code.slice(valueEnd);
+
+  const run = runPython(code);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const outcome = JSON.parse(run.stdout);
+  assert.equal(outcome.errorType, "ValueError");
+  assert.match(
+    outcome.error,
+    /Reference query changed after observed planning/
+  );
+  assert.equal(outcome.bodyAppearance, null);
 });
 
 test("appearance.assign changes only requested visual state and returns actual before/after", () => {
@@ -648,6 +903,14 @@ test("appearance.assign variants pass strict caller and Native Python admission"
     },
     {
       refs: [{ query: { kind: "body", filters: { name: "Body" } } }],
+      id: "Local:Visual",
+    },
+    {
+      refs: [{ query: { kind: "component", filters: { name: "Child" } } }],
+      id: "Local:Visual",
+    },
+    {
+      refs: [{ query: { kind: "occurrence", filters: { name: "Child:1" } } }],
       id: "Local:Visual",
     },
     {

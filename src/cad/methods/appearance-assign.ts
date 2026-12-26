@@ -35,14 +35,7 @@ import {
   cadEntityContextMethodProjection,
   cadEntityContextSources,
 } from "./shared/entity-context";
-import {
-  cadEntityQueryDefinitions,
-  cadEntityQuerySources,
-} from "./shared/entity-query";
-import {
-  cadReferenceQueryPlan,
-  cadReferenceQueryResolverSource,
-} from "./shared/reference-query-plan";
+import { cadReferenceQueryComposition } from "./shared/reference-query-composer";
 
 const filename = "src/cad/methods/appearance-assign.py";
 
@@ -269,12 +262,6 @@ const documentPlan = (input: CadMethodBuildInput) =>
     knownPinDictionary: true,
   });
 
-interface QueryEntry {
-  readonly query: JsonValue;
-  readonly plan: ReturnType<typeof cadReferenceQueryPlan>;
-  readonly suffix: number;
-}
-
 type ResolverCapability = "name" | "origin" | "query" | "root" | "token";
 
 const origins = new Set(["root", "XY", "XZ", "YZ", "X", "Y", "Z", "origin"]);
@@ -400,7 +387,7 @@ const resolverSource = (
             : "_cad_basic_reference_name(_cad_cast('CadContextNameInterface', ctx), data, ref_kind, component, occurrence, ctx.resolve)";
     return [
       `    if ref == json.loads(${literal}):`,
-      "        data, ref_kind, component, occurrence = _cad_basic_reference_input(_cad_cast('CadContextScopeInterface', ctx), ref, kind)",
+      "        data, ref_kind, component, occurrence = _cad_basic_reference_input(_cad_cast('CadContextScopeInterface', ctx), _cad_cast('str | JsonObject', ref), kind)",
       `        entity = ${resolve}`,
       "        if ref_kind and _cad_kind(entity) != ref_kind:",
       "            raise ValueError('Expected %s, got %s' % (ref_kind, _cad_kind(entity)))",
@@ -410,7 +397,7 @@ const resolverSource = (
   const queryBranch = queryMode
     ? [
         "    if isinstance(ref, dict) and 'query' in ref:",
-        "        return _appearance_assign_query_resolver(ctx, _cad_cast('JsonObject', ref), kind)",
+        "        return _reference_query_resolve_composed(ctx, _cad_cast('JsonObject', ref), kind)",
       ].join("\n")
     : "";
   return [
@@ -422,10 +409,10 @@ const resolverSource = (
   ].join("\n");
 };
 
-const referenceQueryEntries = (
+const referenceQueries = (
   input: CadMethodBuildInput,
   aliases: CadAliasSnapshot = {}
-): readonly QueryEntry[] => {
+): readonly JsonValue[] => {
   const { refs } = readInput(input.data);
   const entries = new Map<string, JsonValue>();
   for (const ref of refs) {
@@ -447,22 +434,7 @@ const referenceQueryEntries = (
       if (key !== undefined && !entries.has(key)) entries.set(key, query);
     }
   }
-  return [...entries.values()].map((query, suffix) => ({
-    query,
-    plan: cadReferenceQueryPlan(query),
-    suffix,
-  }));
-};
-
-const querySource = (entry: QueryEntry): string => {
-  if (entry.plan.componentSelection)
-    throw new Error(
-      "appearance.assign cannot yet establish an exact component-query payload"
-    );
-  return cadReferenceQueryResolverSource(entry.plan).replace(
-    /\b(_reference_query_[A-Za-z0-9_]*_for_plan)\b/g,
-    `$1_${entry.suffix}`
-  );
+  return [...entries.values()];
 };
 
 const uniqueDefinitions = (
@@ -522,14 +494,18 @@ const aliasRoots = (aliases: CadAliasSnapshot): readonly string[] => {
 const createMethod = (aliases: CadAliasSnapshot = {}): CadMethodModule => {
   const buildInputPlan = (input: CadMethodBuildInput) => {
     const options = readInput(input.data);
-    const queries = referenceQueryEntries(input, aliases);
+    const queries = referenceQueries(input, aliases);
+    const queryComposition = queries.length
+      ? cadReferenceQueryComposition(queries)
+      : undefined;
     const references = referenceClosure(input, aliases);
     const docPlan = documentPlan(input);
-    const queryMode = queries.length > 0;
-    const queryRoots = queries.flatMap(({ plan }) => plan.roots);
-    const queryNeedsProxy = queries.some(({ plan }) =>
-      plan.definitions.some(({ symbol }) => symbol === "_cad_context_proxy")
-    );
+    const queryMode = queryComposition !== undefined;
+    const queryRoots = queryComposition?.roots ?? [];
+    const queryNeedsProxy =
+      queryComposition?.definitions.some(
+        ({ symbol }) => symbol === "_cad_context_proxy"
+      ) ?? false;
     const capabilities = new Set(references.map(resolverCapability));
     const contextMembers = new Set(["ref", "resolve"]);
     if (capabilities.has("name")) contextMembers.add("entities");
@@ -567,21 +543,21 @@ const createMethod = (aliases: CadAliasSnapshot = {}): CadMethodModule => {
       ...cadDocumentPinDefinitions,
       ...contextPlan.definitions,
       ...withoutContextClasses(cadEntityContextDefinitions),
-      ...(queryMode ? [...cadEntityQueryDefinitions] : []),
       ...cadEntityAliasDefinitions,
       ...assignDefinitions,
-      ...queries.flatMap(({ plan }) => withoutContextClasses(plan.definitions)),
+      ...(queryComposition
+        ? withoutContextClasses(queryComposition.definitions)
+        : []),
     ]);
     const sources = uniqueSources([
       ...cadDocumentPinSources,
       ...contextPlan.sources,
       ...withoutContextClassSources(cadEntityContextSources),
-      ...(queryMode ? [...cadEntityQuerySources] : []),
       ...cadEntityAliasSources,
       ...assignSources,
-      ...queries.flatMap(({ plan }) =>
-        withoutContextClassSources(plan.sources)
-      ),
+      ...(queryComposition
+        ? withoutContextClassSources(queryComposition.sources)
+        : []),
     ]);
     const roots = [
       "appearance_assign",
@@ -611,40 +587,11 @@ const createMethod = (aliases: CadAliasSnapshot = {}): CadMethodModule => {
         : `_cad_document_cast("_CadPinApplication[${documentType}]", app)`,
       pin: docPlan.conditions.documentPinNarrowNameCID ? pinLiteral : "pin",
     });
-    const generatedQueries = queries.map(querySource).join("\n");
-    const dispatcher =
-      queryMode && queries.length
-        ? [
-            'def _appearance_assign_query_resolver(ctx: object, ref: "JsonObject", kind: str | None = None) -> "adsk.core.Base":',
-            "    query = ref.get('query')",
-            "    if isinstance(query, dict) and 'expect' not in query and query.get('unique') is not True:",
-            "        query = {**query, 'expect': 1}",
-            ...queries
-              .map(({ query }) => {
-                const normalized = isRecord(query)
-                  ? {
-                      ...query,
-                      ...(!Object.hasOwn(query, "expect") &&
-                      query["unique"] !== true
-                        ? { expect: 1 }
-                        : {}),
-                    }
-                  : query;
-                return `    if query == json.loads(${JSON.stringify(JSON.stringify(normalized))}):`;
-              })
-              .flatMap((line, index) => [
-                line,
-                `        return _reference_query_resolve_for_plan_${queries[index]!.suffix}(ctx, ref, kind)`,
-              ]),
-            "    raise ValueError('Reference query changed after appearance.assign planning')",
-            "",
-          ].join("\n")
-        : "";
     const documentData = JSON.stringify(input.data);
     const aliasLiteral = JSON.stringify(aliases);
     const aliasGuards = cadAliasObservationGuardLines(aliases);
     const aliasArgument = Object.keys(aliases).length
-      ? `json.loads(${JSON.stringify(aliasLiteral)})`
+      ? `_cad_cast("Mapping[str, str | None]", json.loads(${JSON.stringify(aliasLiteral)}))`
       : undefined;
     const contextArguments = [
       "doc",
@@ -656,8 +603,7 @@ const createMethod = (aliases: CadAliasSnapshot = {}): CadMethodModule => {
     ];
     const wrapper = [
       "import adsk.core",
-      generatedQueries,
-      dispatcher,
+      queryComposition?.resolverSource ?? "",
       resolverSource(references, queryMode),
       "app = adsk.core.Application.get()",
       ...(docPlan.conditions.documentPinNarrowNameCID
@@ -668,7 +614,7 @@ const createMethod = (aliases: CadAliasSnapshot = {}): CadMethodModule => {
       "design = _cad_document_design(doc)",
       queryMode
         ? contextPlan.roots[0] === "_CadQueryContext"
-          ? "ctx = _CadQueryContext(doc, design, _appearance_assign_query_resolver, _appearance_assign_basic_resolver)"
+          ? "ctx = _CadQueryContext(doc, design, _reference_query_resolve_composed, _appearance_assign_basic_resolver)"
           : `ctx = CadContext(${contextArguments.join(", ")})`
         : `ctx = CadContext(${contextArguments.join(", ")})`,
       ...(queryNeedsProxy ? ['setattr(ctx, "_proxy", ctx.proxy)'] : []),
@@ -689,7 +635,7 @@ const createMethod = (aliases: CadAliasSnapshot = {}): CadMethodModule => {
       roots: [...new Set(roots)],
       definitions,
       sources,
-      queries,
+      queryTypingSources: queryComposition?.typingSources ?? [],
       wrapper,
       queryMode,
       documentConditions: docPlan.conditions,
@@ -725,7 +671,7 @@ const createMethod = (aliases: CadAliasSnapshot = {}): CadMethodModule => {
           guard: "_APPEARANCE_ASSIGN_TYPE_CHECKING",
           typeOnly: true,
         },
-        ...plan.queries.flatMap(({ plan: query }) => query.typingSources),
+        ...plan.queryTypingSources,
       ]);
     },
     buildWrapper: (input) => buildInputPlan(input).wrapper,
