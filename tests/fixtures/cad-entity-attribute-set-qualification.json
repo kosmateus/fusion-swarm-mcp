@@ -1,0 +1,62 @@
+{
+  "qualificationStatus": "NOT_QUALIFIED",
+  "approved": false,
+  "scope": "offline-candidate-only",
+  "operation": "entity.attribute.set",
+  "document": {
+    "name": "Attribute-set offline fixture",
+    "creationId": "attribute-set-offline-creation",
+    "fileId": null,
+    "saved": false,
+    "owned": false
+  },
+  "reference": {
+    "kind": "body",
+    "token": "offline-body-token",
+    "name": "Offline body",
+    "component": {
+      "kind": "component",
+      "name": "root"
+    }
+  },
+  "offlineEvidence": {
+    "sdkCommit": "07814d19ac63bb3ff0d55e3d35517cf3a71bad8c",
+    "strictAdmission": "PASS",
+    "publicEntryPoints": ["CLI", "MCP"],
+    "implementedReferencePlans": [
+      "body-token-with-root-component",
+      "root-component"
+    ],
+    "preparedPayloadSha256": "bd8f93452b8bc02aa4c10866ee35aa5b517473d4d8b444484bb0c4440c7b5cc0"
+  },
+  "liveEvidence": {
+    "fusionExecuted": false,
+    "independentReadbackComplete": false,
+    "callerPayloadSha256": "PENDING",
+    "nativePayloadSha256": "PENDING",
+    "rpcPayloadSha256": "PENDING",
+    "hashesMatch": false
+  },
+  "ownedFixture": {
+    "created": false,
+    "readbackComplete": false,
+    "cleanupComplete": false,
+    "cleanupAllowed": false,
+    "cleanupGuards": [
+      "owned",
+      "exact name",
+      "exact creationId",
+      "fileId is null",
+      "saved is false"
+    ]
+  },
+  "grantBinding": {
+    "state": "PENDING",
+    "approved": false,
+    "grantDigest": null
+  },
+  "reviews": {
+    "payloadMinimum": "PENDING",
+    "architecture": "PENDING"
+  }
+}
