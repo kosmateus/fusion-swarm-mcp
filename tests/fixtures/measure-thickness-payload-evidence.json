@@ -1,0 +1,62 @@
+{
+  "qualification": "NOT_QUALIFIED",
+  "baseCommit": "13a03f82cf8d9f67c7569f8292488accfc98b34a",
+  "methodSourceBlobs": {
+    "src/cad/methods/measure-thickness.ts": "426374324bdce0589e8b3ad952ac8a7624e4909d55472867a30f0e7cebbcb6b0",
+    "src/cad/methods/measure-thickness.py": "3ea2168c8bf5ffb1c6f446bdb44add26c3bd76665fb69e36e43b70132d75cade"
+  },
+  "sourceSelection": {
+    "methodTypeScriptUtf8Bytes": 36735,
+    "methodPythonUtf8Bytes": 7923,
+    "selectedCallerUtf8Bytes": 14002,
+    "decodedExecutableUtf8Bytes": 14002
+  },
+  "sdkDefinitions": {
+    "repositoryCommit": "07814d19ac63bb3ff0d55e3d35517cf3a71bad8c",
+    "snapshotSha256": "43a7177b224960338bd8650ffd175f777a228ef9f4ac74979dda3ca14a044467"
+  },
+  "offlineFixture": {
+    "path": "tests/fixtures/measure-thickness-input.json",
+    "documentName": "Measure thickness offline fixture",
+    "creationId": "measure-thickness-offline-186",
+    "isLiveFusionDocument": false
+  },
+  "variants": {
+    "named_faces_alias_absent": {
+      "callerSha256": "c873802044e88fb28566021ea11ca0612655877b964cb34c554894eab27aa7e7",
+      "callerBytes": 14002,
+      "decodedExecutableSha256": "c873802044e88fb28566021ea11ca0612655877b964cb34c554894eab27aa7e7",
+      "decodedExecutableBytes": 14002,
+      "nativeWireSha256": "e15e061f0df56c555aa97d973cdad14b5cbfadef08ada97344e23f0ae2a634c5",
+      "nativeBytes": 15947,
+      "typePreludeSha256": "0904aa87e04f71f21231374ca08f0aa92f6accec8e70509d09c241431a6b7a50",
+      "strictAdmission": "passed",
+      "checkerElapsedMsRecorded": 1466.977068,
+      "publicIpc": {
+        "operationFrameSha256": "fe44df82c77fe20c955fe4430dc2416407a87f6b8527c1004bb9d18c46bf3c15",
+        "operationFrameBytes": 422,
+        "aliasObservationExecuteFrameSha256": "ce0b337eac6a0e935191ef0eb1f69d9cb2794a3f8fd8d1babad6196a0bc8fece",
+        "aliasObservationExecuteFrameBytes": 2809,
+        "measurementExecuteFrameSha256": "3e664022a688d852fa37ba9281d2a7024d52cfb607f0cdd5e27391dcfe897cfe",
+        "measurementExecuteFrameBytes": 14730,
+        "aliasObservationRpcSha256": "780280c00675d45a47e47e12d48fca2b54eae893e74c377a455086f63fbe60a1",
+        "aliasObservationRpcBytes": 4104,
+        "measurementRpcSha256": "a2d60d27a5e1bce26665b55a380c9d2db0dfdf6a2b41eeb1fdce433e987d7ef6",
+        "measurementRpcBytes": 16759
+      }
+    }
+  },
+  "rootGrant": {
+    "status": "pending",
+    "requiredFor": [
+      "liveFusionExecution",
+      "exactTargetReadback",
+      "fixtureCleanup"
+    ],
+    "privateGrantWasNotProvidedOffline": true
+  },
+  "liveFusionExecution": "not-run; offline-only stage",
+  "exactTargetReadback": "not-run; no live document was created or read",
+  "fixtureCleanup": "not-applicable; no live fixture was created",
+  "beforeAfterComparison": "not-claimed; no equivalent pre-migration public payload was captured in this worktree"
+}

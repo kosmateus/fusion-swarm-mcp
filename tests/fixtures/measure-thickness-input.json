@@ -1,0 +1,48 @@
+{
+  "document": {
+    "name": "Measure thickness offline fixture",
+    "creationId": "measure-thickness-offline-186"
+  },
+  "data": {
+    "a": {
+      "kind": "face",
+      "name": "Front face"
+    },
+    "b": {
+      "kind": "face",
+      "name": "Back face"
+    },
+    "angleTolerance": "0.001 deg",
+    "tolerance": "0.001 mm",
+    "units": "mm"
+  },
+  "aliases": {
+    "Front face": null,
+    "Back face": null
+  },
+  "offlineFixture": {
+    "ownerId": "offline-test-only:measure-thickness-qualification-kit",
+    "rootProduct": "DesignProductType",
+    "saved": false,
+    "isLiveFusionDocument": false,
+    "body": "Offline thickness body",
+    "faces": [
+      {
+        "name": "Front face",
+        "originCm": [0, 0, 0],
+        "normal": [0, 0, 2]
+      },
+      {
+        "name": "Back face",
+        "originCm": [0, 0, 0.5],
+        "normal": [0, 0, -3]
+      }
+    ]
+  },
+  "expectedOfflineMeasurement": {
+    "value": 5,
+    "units": "mm",
+    "dimension": "length",
+    "method": "selected parallel face separation"
+  }
+}
