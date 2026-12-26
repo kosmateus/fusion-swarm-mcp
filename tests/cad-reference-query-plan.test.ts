@@ -321,7 +321,8 @@ print(json.dumps([item.name for item in candidates]))
 test("a root sketch name query enumerates the selected member without forwarding layers", async () => {
   const plan = cadReferenceQueryPlan(
     { filters: { name: "Target sketch" } },
-    "sketch"
+    "sketch",
+    { occurrence: "none" }
   );
   const prepared = preparePlan(plan);
   assertPayload(
@@ -331,7 +332,6 @@ test("a root sketch name query enumerates the selected member without forwarding
       "sketches = component.sketches",
       "for index in range(sketches.count)",
       "sketches.item(index)",
-      "_cad_context_proxy(ctx, sketches.item(index), occurrence)",
       'def _reference_query_candidates_for_plan(ctx: object) -> "list[adsk.core.Base]":',
       'def _reference_query_filter_values_for_plan(data: "JsonObject")',
       'def _reference_query_reasons_for_plan(entity: "adsk.core.Base", filters: "JsonObject")',
@@ -341,6 +341,7 @@ test("a root sketch name query enumerates the selected member without forwarding
       "data.get('kind', \"sketch\")",
     ],
     [
+      "_cad_context_proxy",
       "def _reference_query_select",
       "def _reference_query_candidates_single",
       "def _reference_query_candidates_member",
@@ -378,22 +379,41 @@ class Context:
     occurrence = None
     def assert_identity(self):
         return None
-    def _proxy(self, entity, _occurrence):
-        return entity
 ctx = Context()
 matches, result = _reference_query_query_for_plan(
     ctx, {"filters": {"name": "Target sketch"}})
 resolved = _reference_query_resolve_for_plan(
     ctx, {"query": {"filters": {"name": "Target sketch"}}})
+ctx.occurrence = object()
+try:
+    _reference_query_query_for_plan(
+        ctx, {"filters": {"name": "Target sketch"}})
+except ValueError as error:
+    changed_context_rejected = str(error) == "Reference query context occurrence changed"
+else:
+    changed_context_rejected = False
 print(json.dumps([
     matches[0].name,
     resolved.name,
     result["success"],
     result["count"],
+    changed_context_rejected,
 ]))
 `
     ),
-    ["Target sketch", "Target sketch", true, 1]
+    ["Target sketch", "Target sketch", true, 1, true]
+  );
+});
+
+test("a root sketch query without a context guarantee retains occurrence proxy semantics", () => {
+  const prepared = preparePlan(
+    cadReferenceQueryPlan({ filters: { name: "Target sketch" } }, "sketch")
+  );
+  assert.ok(prepared.request.code.includes("def _cad_context_proxy("));
+  assert.ok(
+    prepared.request.code.includes(
+      "_cad_context_proxy(ctx, sketches.item(index), occurrence)"
+    )
   );
 });
 
