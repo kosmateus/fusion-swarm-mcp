@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "operation": "measure.thickness",
+  "qualification": "NOT_QUALIFIED",
+  "pending": false,
+  "executionBoundary": "offline-only",
+  "offlineEvidence": {
+    "inputFixture": "tests/fixtures/measure-thickness-input.json",
+    "payloadAndPublicHashEvidence": "tests/fixtures/measure-thickness-payload-evidence.json",
+    "methodTests": "tests/cad-measure-thickness-planner.test.ts",
+    "qualificationKitTests": "tests/cad-measure-thickness-qualification-kit.test.ts"
+  },
+  "ownedFixture": {
+    "modelOnly": true,
+    "ownerId": "offline-test-only:measure-thickness-qualification-kit",
+    "document": {
+      "name": "Measure thickness offline fixture",
+      "creationId": "measure-thickness-offline-186"
+    },
+    "rootProduct": "DesignProductType",
+    "nativeGeometryRequired": true,
+    "saved": false,
+    "isLiveFusionDocument": false
+  },
+  "offlineLifecycle": {
+    "identityFields": ["name", "creationId"],
+    "readback": "exact owner + name + creationId in in-memory model",
+    "cleanupCall": "close(False)",
+    "anchor": "in-memory document identity list unchanged"
+  },
+  "liveLifecycle": {
+    "targetAbsentBeforeCreate": "PENDING",
+    "targetAbsentAfterClose": "PENDING",
+    "anchorBefore": "PENDING",
+    "anchorAfterClose": "PENDING",
+    "exactTargetReadback": "PENDING",
+    "fixtureCleanup": "PENDING"
+  },
+  "publicCapture": {
+    "mode": "in-memory-only",
+    "operationFrameMethod": "cad-submit",
+    "executeFrameMethod": "submit",
+    "nativeRpcMethod": "tools/call",
+    "nativeTool": "execute_python",
+    "persistent": false,
+    "hashAlgorithm": "sha256"
+  },
+  "futureLiveBinding": {
+    "privateGrantPath": "PENDING",
+    "privateGrantSha256": "PENDING",
+    "grantOwner": "PENDING",
+    "runtimeSourceSha256": "PENDING",
+    "brokerInstanceId": "PENDING",
+    "nativeInstanceId": "PENDING",
+    "targetCreationId": "PENDING"
+  },
+  "unknownOutcome": {
+    "offlineClientBehavior": "no-replay-test",
+    "liveEvidence": "PENDING"
+  },
+  "liveFusionExecution": "not-run; offline-only stage",
+  "exactTargetReadback": "not-run; no live document was created or read",
+  "fixtureCleanup": "not-applicable; no live fixture was created"
+}
