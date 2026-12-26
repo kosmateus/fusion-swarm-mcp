@@ -6,10 +6,12 @@ import test from "node:test";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import type { CadObservedRoot } from "../src/cad/observed-advance";
+import { decodeBrokerIpcRequest } from "../src/ipc/protocol";
 import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
 
 const sourceRoot = path.resolve(__dirname, "../..");
+const fixtureOwner = "explode-plan-offline";
 const methods = loadCadMethodModules(
   path.resolve(__dirname, "../src/cad/methods")
 );
@@ -18,7 +20,7 @@ const explodeMethods = methods.filter(
 );
 const document: DocumentPin = {
   name: "Explode plan fixture",
-  creationId: "explode-plan-offline",
+  creationId: fixtureOwner,
 };
 const runtime = createCadRuntime({ sourceRoot, methods: explodeMethods });
 const admission = createPythonAdmission({
@@ -165,8 +167,13 @@ class Design:
         self.unitsManager = Units()
         self.parentDocument = None
         self.occurrences = []
+        self.components = [self.rootComponent]
+        self.allComponents = Items(self.components)
     def findEntityByToken(self, token):
-        return [item for item in self.occurrences if item.entityToken == token]
+        return [
+            item for item in [*self.components, *self.occurrences]
+            if item.entityToken == token
+        ]
 
 design = Design()
 cover_component = Component("component-cover", "Cover")
@@ -174,6 +181,8 @@ pcb_component = Component("component-pcb", "Pcb")
 cover = Occurrence("occ-cover", "Cover:1", cover_component, (0, 0, 0))
 pcb = Occurrence("occ-pcb", "Pcb:1", pcb_component, (1, 2, 3))
 design.occurrences = [cover, pcb]
+design.components = [design.rootComponent, cover_component, pcb_component]
+design.allComponents = Items(design.components)
 design.rootComponent.allOccurrences = Items(design.occurrences)
 
 class Document:
@@ -191,6 +200,15 @@ adsk.fusion.Design = types.SimpleNamespace(cast=lambda value: value if value is 
 app = types.SimpleNamespace(documents=Items([doc]), activeDocument=doc)
 adsk.core.Application = types.SimpleNamespace(get=lambda: app)
 
+def cleanup_guard(owner, creation_id):
+    return (
+        owner == ${JSON.stringify(fixtureOwner)}
+        and creation_id == doc.creationId
+        and design.parentDocument is doc
+        and not hasattr(doc, "dataFile")
+        and doc.allDocumentReferences.count == 0
+    )
+
 captured = io.StringIO()
 try:
     with contextlib.redirect_stdout(captured):
@@ -202,6 +220,19 @@ outcome["activeIsTarget"] = app.activeDocument is doc
 outcome["occurrenceTransforms"] = [
     cover.transform2.asArray(), pcb.transform2.asArray()]
 outcome["transformWrites"] = cover.transformWrites + pcb.transformWrites
+result_identity = outcome.get("result", {}).get("documentIdentity", {})
+outcome["fixtureOwnership"] = {
+    "owner": ${JSON.stringify(fixtureOwner)},
+    "creationId": doc.creationId,
+    "saved": hasattr(doc, "dataFile"),
+    "documentReferences": doc.allDocumentReferences.count,
+    "parentIsTarget": design.parentDocument is doc,
+    "readbackCreationId": result_identity.get("creationId"),
+    "readbackMatchesTarget": result_identity.get("creationId") == doc.creationId,
+    "cleanupPermitted": cleanup_guard(${JSON.stringify(fixtureOwner)}, doc.creationId),
+    "foreignCleanupRejected": not cleanup_guard("foreign-owner", doc.creationId),
+    "cleanupPerformed": False,
+}
 print(json.dumps(outcome))
 `;
 
@@ -222,6 +253,18 @@ const runPython = (
     readonly activeIsTarget: boolean;
     readonly occurrenceTransforms: readonly (readonly number[])[];
     readonly transformWrites: number;
+    readonly fixtureOwnership: {
+      readonly owner: string;
+      readonly creationId: string;
+      readonly saved: boolean;
+      readonly documentReferences: number;
+      readonly parentIsTarget: boolean;
+      readonly readbackCreationId?: string;
+      readonly readbackMatchesTarget: boolean;
+      readonly cleanupPermitted: boolean;
+      readonly foreignCleanupRejected: boolean;
+      readonly cleanupPerformed: boolean;
+    };
   };
 };
 
@@ -301,9 +344,9 @@ test("explode.plan prepares a read-only minimal plan payload", async () => {
   );
   assert.match(code, /def explode_plan\(/);
   assert.match(code, /def _explode_plan_model\(/);
-  assert.match(code, /def _explode_resolve_token_path_component\(/);
-  assert.doesNotMatch(code, /def _explode_resolve_token_path\(/);
-  assert.doesNotMatch(code, /def _explode_resolve_name|_cad_alias_snapshot/);
+  assert.match(code, /def _cad_basic_reference_resolver\(/);
+  assert.match(code, /def _cad_basic_reference_token_path\(/);
+  assert.doesNotMatch(code, /def _explode_resolve_|_cad_alias_snapshot/);
   assert.doesNotMatch(code, /def explode_render\(/);
   assert.doesNotMatch(code, /def _explode_frame_paths\(/);
   assert.doesNotMatch(
@@ -399,15 +442,15 @@ test("explode.plan observes absent occurrence aliases and emits only name lookup
     "Pcb:1": null,
   });
   const code = prepared.request.code;
-  assert.match(code, /def _explode_resolve_name_absent\(/);
-  assert.doesNotMatch(code, /def _explode_resolve_name_present\(/);
-  assert.doesNotMatch(code, /def _explode_resolve_token\(/);
+  assert.match(code, /def _cad_basic_reference_name_physical\(/);
+  assert.doesNotMatch(code, /def _cad_basic_reference_name_alias\(/);
+  assert.doesNotMatch(code, /def _cad_basic_reference_token_candidates\(/);
   assert.match(code, /_cad_alias_assert_absent/);
   const native = await checkObserved(prepared);
-  assert.match(native.code, /def _explode_resolve_name_absent\(/);
+  assert.match(native.code, /def _cad_basic_reference_name_physical\(/);
   assert.doesNotMatch(
     native.code,
-    /def _explode_resolve_name_present|def _explode_resolve_token\(|_reference_query_resolve_for_plan/
+    /def _cad_basic_reference_name_alias|def _cad_basic_reference_token_candidates|_reference_query_resolve_composed/
   );
 
   const execution = runPython(code);
@@ -444,14 +487,14 @@ test("explode.plan preserves observed alias targets and guards their raw snapsho
   };
   const prepared = prepareObserved(namedData, aliases);
   const code = prepared.request.code;
-  assert.match(code, /def _explode_resolve_name_present\(/);
-  assert.match(code, /def _explode_resolve_token\(/);
+  assert.match(code, /def _cad_basic_reference_name_alias\(/);
+  assert.match(code, /def _cad_basic_reference_token_candidates\(/);
   assert.match(code, /_cad_alias_assert_current/);
   assert.doesNotMatch(code, /_explode_resolve_token_path_component/);
   const native = await checkObserved(prepared);
-  assert.match(native.code, /def _explode_resolve_name_present\(/);
-  assert.match(native.code, /def _explode_resolve_token\(/);
-  assert.doesNotMatch(native.code, /def _explode_resolve_token_path_component/);
+  assert.match(native.code, /def _cad_basic_reference_name_alias\(/);
+  assert.match(native.code, /def _cad_basic_reference_token_candidates\(/);
+  assert.doesNotMatch(native.code, /_reference_query_resolve_composed/);
 
   const execution = runPython(code, aliases);
   assert.equal(execution.error, undefined);
@@ -489,17 +532,18 @@ test("explode.plan query references compile one exact occurrence-query profile",
   };
   const prepared = prepareObserved(queryData, {});
   const code = prepared.request.code;
-  assert.match(code, /def _reference_query_resolve_for_plan\(/);
+  assert.match(code, /def _reference_query_resolve_composed\(/);
+  assert.match(code, /def _reference_query_query_composed\(/);
   assert.match(code, /def _reference_query_candidates_occurrence_scoped\(/);
   assert.doesNotMatch(code, /def _reference_query_filter_adjacency_reasons\(/);
-  assert.doesNotMatch(code, /def _explode_resolve_name_absent\(/);
+  assert.doesNotMatch(code, /def _cad_basic_reference_name_physical\(/);
   const native = await checkObserved(prepared);
-  assert.match(native.code, /def _reference_query_resolve_for_plan\(/);
+  assert.match(native.code, /def _reference_query_resolve_composed\(/);
   assert.match(
     native.code,
     /def _reference_query_candidates_occurrence_scoped\(/
   );
-  assert.doesNotMatch(native.code, /def _explode_resolve_name_absent\(/);
+  assert.doesNotMatch(native.code, /def _cad_basic_reference_name_physical\(/);
 
   const execution = runPython(code);
   assert.equal(execution.error, undefined);
@@ -541,14 +585,17 @@ test("explode.plan resolves an observed alias whose exact target is an occurrenc
   };
   const prepared = prepareObserved(queryData, aliases);
   const code = prepared.request.code;
-  assert.match(code, /def _explode_resolve_name_present\(/);
-  assert.match(code, /def _reference_query_resolve_for_plan\(/);
-  assert.doesNotMatch(code, /def _explode_resolve_token\(/);
+  assert.match(code, /def _cad_basic_reference_name_alias\(/);
+  assert.match(code, /def _reference_query_resolve_composed\(/);
+  assert.doesNotMatch(code, /def _cad_basic_reference_token_candidates\(/);
   assert.doesNotMatch(code, /def _reference_query_filter_adjacency_reasons\(/);
   const native = await checkObserved(prepared);
-  assert.match(native.code, /def _explode_resolve_name_present\(/);
-  assert.match(native.code, /def _reference_query_resolve_for_plan\(/);
-  assert.doesNotMatch(native.code, /def _explode_resolve_token\(/);
+  assert.match(native.code, /def _cad_basic_reference_name_alias\(/);
+  assert.match(native.code, /def _reference_query_resolve_composed\(/);
+  assert.doesNotMatch(
+    native.code,
+    /def _cad_basic_reference_token_candidates\(/
+  );
 
   const execution = runPython(code, aliases);
   assert.equal(execution.error, undefined);
@@ -585,8 +632,8 @@ test("explode.plan keeps physical occurrence matches when an alias also resolves
   assert.equal(execution.transformWrites, 0);
 });
 
-test("explode.plan rejects query closures that need unresolved references or multiple profiles", () => {
-  const nestedQuery: JsonValue = {
+test("explode.plan composes nested references and mixed query profiles minimally", async () => {
+  const mixedProfiles: JsonValue = {
     ...sample,
     occurrences: [
       {
@@ -595,42 +642,121 @@ test("explode.plan rejects query closures that need unresolved references or mul
           kind: "occurrence",
           query: {
             kind: "occurrence",
-            scope: {
-              component: { token: "component-root", kind: "component" },
-            },
+            filters: { name: "Cover:1" },
           },
-        },
-      },
-    ],
-    disconnections: [],
-  };
-  assert.throws(
-    () => prepareObserved(nestedQuery, {}),
-    /without nested reference resolution/
-  );
-
-  const mixedProfiles: JsonValue = {
-    ...sample,
-    occurrences: [
-      {
-        ...(sample.occurrences[0] as Record<string, JsonValue>),
-        ref: {
-          kind: "occurrence",
-          query: { kind: "occurrence" },
         },
       },
       {
         ...(sample.occurrences[1] as Record<string, JsonValue>),
         ref: {
           kind: "occurrence",
-          query: { kind: "occurrence", instances: true },
+          query: {
+            kind: "occurrence",
+            instances: true,
+            scope: { occurrence: "Pcb:1" },
+            filters: { name: "Pcb:1" },
+          },
         },
       },
     ],
     disconnections: [],
   };
-  assert.throws(
-    () => prepareObserved(mixedProfiles, {}),
-    /one exact query-reference capability profile/
+  const prepared = prepareObserved(mixedProfiles, { "Pcb:1": null });
+  const code = prepared.request.code;
+  assert.match(code, /def _reference_query_resolve_composed\(/);
+  assert.match(code, /def _reference_query_candidates_occurrence_scoped\(/);
+  assert.match(code, /def _reference_query_candidates_occurrence_instances\(/);
+  assert.match(code, /def _reference_query_scope\(/);
+  assert.match(code, /def _cad_basic_reference_resolver\(/);
+  assert.match(code, /_cad_alias_assert_absent/);
+  assert.doesNotMatch(code, /_reference_query_filter_adjacency_reasons/);
+  assert.doesNotMatch(code, /def _entity_query\(/);
+
+  const native = await checkObserved(prepared);
+  assert.match(native.code, /def _reference_query_resolve_composed\(/);
+  assert.match(
+    native.code,
+    /def _reference_query_candidates_occurrence_instances\(/
   );
+  assert.doesNotMatch(native.code, /_reference_query_filter_adjacency_reasons/);
+
+  const execution = runPython(code);
+  assert.equal(execution.error, undefined);
+  assert.equal(execution.activeIsTarget, true);
+  assert.equal(execution.transformWrites, 0);
+  assert.equal(execution.result?.["status"], "pass");
+  assert.equal(execution.result?.["success"], true);
+  assert.deepEqual(execution.result?.["documentIdentity"], {
+    creationId: fixtureOwner,
+    name: document.name,
+  });
+  assert.deepEqual(execution.fixtureOwnership, {
+    owner: fixtureOwner,
+    creationId: fixtureOwner,
+    saved: false,
+    documentReferences: 0,
+    parentIsTarget: true,
+    readbackCreationId: fixtureOwner,
+    readbackMatchesTarget: true,
+    cleanupPermitted: true,
+    foreignCleanupRejected: true,
+    cleanupPerformed: false,
+  });
+
+  // These are serialization-only IPC captures. No broker, SDK or live grant is used.
+  const clientId = "explode-plan-offline-client";
+  const publicInput = {
+    requestId: "explode-plan-offline-public",
+    operation: "explode.plan",
+    data: mixedProfiles,
+    document,
+  };
+  const callerIpc = `${JSON.stringify({
+    version: 1,
+    method: "cad-submit",
+    clientId,
+    input: publicInput,
+  })}\n`;
+  const decodedCaller = decodeBrokerIpcRequest(JSON.parse(callerIpc));
+  assert.equal(decodedCaller.method, "cad-submit");
+  if (decodedCaller.method !== "cad-submit")
+    throw new Error("expected offline public CAD submit capture");
+  assert.deepEqual(decodedCaller.input, publicInput);
+
+  const rpcPayload = `${JSON.stringify({
+    version: 1,
+    method: "submit",
+    clientId,
+    input: prepared.request,
+  })}\n`;
+  const decodedRpc = decodeBrokerIpcRequest(JSON.parse(rpcPayload));
+  assert.equal(decodedRpc.method, "submit");
+  if (decodedRpc.method !== "submit")
+    throw new Error("expected offline prepared Native submit capture");
+  assert.equal(decodedRpc.input.code, code);
+  assert.deepEqual(decodedRpc.input.document, document);
+
+  const callerHash = createHash("sha256").update(code, "utf8").digest("hex");
+  const offlineEvidence = {
+    qualification: "NOT_QUALIFIED",
+    liveGrantDigest: null,
+    nativeDispatchCount: 0,
+    callerHash,
+    nativeSourceHash: native.sourceHash,
+    nativeWireHash: native.wireHash,
+    rpcSourceHash: createHash("sha256")
+      .update(decodedRpc.input.code, "utf8")
+      .digest("hex"),
+    rpcPayloadHash: createHash("sha256")
+      .update(rpcPayload, "utf8")
+      .digest("hex"),
+  };
+  assert.equal(offlineEvidence.qualification, "NOT_QUALIFIED");
+  assert.equal(offlineEvidence.liveGrantDigest, null);
+  assert.equal(offlineEvidence.nativeDispatchCount, 0);
+  assert.equal(offlineEvidence.callerHash, prepared.sourceHash);
+  assert.equal(offlineEvidence.nativeSourceHash, callerHash);
+  assert.equal(offlineEvidence.rpcSourceHash, callerHash);
+  assert.match(offlineEvidence.nativeWireHash, /^[a-f0-9]{64}$/);
+  assert.match(offlineEvidence.rpcPayloadHash, /^[a-f0-9]{64}$/);
 });

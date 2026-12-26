@@ -1,5 +1,10 @@
 import type { JsonValue } from "../../contracts";
 import {
+  cadObservedBasicReferenceSourcePlan,
+  type CadBasicReferenceContextProjector,
+  type CadBasicReferenceSourcePlan,
+} from "../basic-reference-plan";
+import {
   cadAliasObservationGuardLines,
   createCadAliasObservationPreparer,
 } from "../alias-observation-preparer";
@@ -8,6 +13,8 @@ import { cadObservedChildRequestId } from "../observed-advance";
 import type { CadObservedPlanner, CadObservedRoot } from "../observed-advance";
 import { reduceCadObservedAliasBatchPrefix } from "../observed-alias-prefix";
 import type { CadAliasSnapshot } from "../routing/alias-observations";
+import { cadObservedReferenceQueryComposition } from "./shared/reference-query-composer";
+import type { CadReferenceQueryComposition } from "./shared/reference-query-composer";
 import type {
   CadMethodBuildInput,
   CadMethodModule,
@@ -26,22 +33,9 @@ import {
   cadEntityContextMethodProjection,
   cadEntityContextSources,
 } from "./shared/entity-context";
-import {
-  cadObservedReferenceQueryPlans,
-  cadReferenceQueryResolverSource,
-} from "./shared/reference-query-plan";
-import type { CadReferenceQueryPlan } from "./shared/reference-query-plan";
+import { cadReferenceQueryLiteral } from "./shared/reference-query-plan";
 
 const filename = "src/cad/methods/explode-plan.py";
-
-const contextPlanFor = (aliases: CadAliasSnapshot, queryReferences = false) =>
-  cadEntityContextMethodProjection(["resolve", "ref", "length"], {
-    track_profile_selections: null,
-    ...(queryReferences ? {} : { track_reference_scope: null }),
-    ...(Object.keys(aliases).length === 0
-      ? { basic_reference_aliases: null }
-      : {}),
-  });
 
 const explodeDefinitions: readonly CadSourceDefinition[] = [
   {
@@ -136,53 +130,6 @@ const explodeDefinitions: readonly CadSourceDefinition[] = [
     dependencies: [{ symbol: "_cad_cast" }],
   },
   {
-    symbol: "_explode_resolve_token",
-    sourceId: "explode.plan.resolve-token",
-    dependencies: [{ symbol: "_cad_cast" }],
-  },
-  {
-    symbol: "_explode_resolve_token_path",
-    sourceId: "explode.plan.resolve-token-path",
-    dependencies: [{ symbol: "_cad_cast" }],
-  },
-  {
-    symbol: "_explode_resolve_token_component",
-    sourceId: "explode.plan.resolve-token-component",
-    dependencies: [{ symbol: "_cad_cast" }],
-  },
-  {
-    symbol: "_explode_resolve_token_path_component",
-    sourceId: "explode.plan.resolve-token-path-component",
-    dependencies: [{ symbol: "_cad_cast" }],
-  },
-  {
-    symbol: "_explode_occurrence_name_candidates",
-    sourceId: "explode.plan.occurrence-name-candidates",
-    dependencies: [{ symbol: "_cad_cast" }],
-  },
-  {
-    symbol: "_explode_resolve_name_absent",
-    sourceId: "explode.plan.resolve-name-absent",
-    dependencies: [
-      { symbol: "_cad_alias_assert_absent" },
-      { symbol: "_explode_occurrence_name_candidates" },
-    ],
-  },
-  {
-    symbol: "_explode_resolve_name_present",
-    sourceId: "explode.plan.resolve-name-present",
-    dependencies: [
-      { symbol: "_cad_alias_assert_current" },
-      { symbol: "_explode_json" },
-      { symbol: "_explode_occurrence_name_candidates" },
-    ],
-  },
-  {
-    symbol: "_explode_resolve_unplanned",
-    sourceId: "explode.plan.resolve-unplanned",
-    dependencies: [],
-  },
-  {
     symbol: "_ExplodeQueryContext",
     sourceId: "explode.plan.query-context",
     dependencies: [{ symbol: "_CadQueryContext" }, { symbol: "_cad_cast" }],
@@ -273,46 +220,6 @@ const explodeSources: readonly CadSourceReference[] = [
     symbol: "_explode_occurrence_reference",
   },
   {
-    id: "explode.plan.resolve-token",
-    filename,
-    symbol: "_explode_resolve_token",
-  },
-  {
-    id: "explode.plan.resolve-token-path",
-    filename,
-    symbol: "_explode_resolve_token_path",
-  },
-  {
-    id: "explode.plan.resolve-token-component",
-    filename,
-    symbol: "_explode_resolve_token_component",
-  },
-  {
-    id: "explode.plan.resolve-token-path-component",
-    filename,
-    symbol: "_explode_resolve_token_path_component",
-  },
-  {
-    id: "explode.plan.occurrence-name-candidates",
-    filename,
-    symbol: "_explode_occurrence_name_candidates",
-  },
-  {
-    id: "explode.plan.resolve-name-absent",
-    filename,
-    symbol: "_explode_resolve_name_absent",
-  },
-  {
-    id: "explode.plan.resolve-name-present",
-    filename,
-    symbol: "_explode_resolve_name_present",
-  },
-  {
-    id: "explode.plan.resolve-unplanned",
-    filename,
-    symbol: "_explode_resolve_unplanned",
-  },
-  {
     id: "explode.plan.query-context",
     filename,
     symbol: "_ExplodeQueryContext",
@@ -379,261 +286,44 @@ const referenceSlots = (data: JsonValue) => {
   return slots;
 };
 
-type ExplodeTokenResolver =
-  | "_explode_resolve_token"
-  | "_explode_resolve_token_path"
-  | "_explode_resolve_token_component"
-  | "_explode_resolve_token_path_component";
-
-type ExplodeNameResolver =
-  "_explode_resolve_name_absent" | "_explode_resolve_name_present";
-
-interface ExplodeReferenceProfile {
-  readonly resolver: string;
-  readonly roots: readonly string[];
-  readonly resolverSource?: string;
-  readonly queryPlan?: CadReferenceQueryPlan;
-}
-
 const referenceProfile = (
   data: JsonValue,
   aliases: CadAliasSnapshot,
-  queryPlans: readonly CadReferenceQueryPlan[]
-): ExplodeReferenceProfile => {
+  queryReferences = false,
+  queryContextScope = false
+): CadBasicReferenceSourcePlan => {
   const slots = referenceSlots(data);
   if (!slots.length)
     throw new Error("explode.plan requires at least one occurrence reference.");
-  const tokenResolvers = new Set<ExplodeTokenResolver>();
-  const nameResolvers = new Map<string, ExplodeNameResolver>();
-  const activeAliases = new Set<string>();
-  const visitedAliases = new Set<string>();
-  let usesQuery = false;
-
-  const addName = (name: string): void => {
-    if (!name)
-      throw new Error("explode.plan occurrence names must be nonempty text.");
-    if (activeAliases.has(name))
-      throw new Error("explode.plan contains a cyclic occurrence alias.");
-    if (visitedAliases.has(name)) return;
-    if (!Object.hasOwn(aliases, name))
-      throw new Error(
-        `explode.plan is missing the observed snapshot for occurrence name ${JSON.stringify(name)}.`
-      );
-    const snapshot = aliases[name];
-    if (snapshot !== null && typeof snapshot !== "string")
-      throw new Error("explode.plan observed an invalid occurrence alias.");
-    const aliasResolver =
-      snapshot === null
-        ? "_explode_resolve_name_absent"
-        : "_explode_resolve_name_present";
-    nameResolvers.set(name, aliasResolver);
-    if (snapshot !== null) {
-      activeAliases.add(name);
-      collectReference(JSON.parse(snapshot) as JsonValue);
-      activeAliases.delete(name);
-    }
-    visitedAliases.add(name);
-  };
-
-  const collectReference = (reference: JsonValue): void => {
-    if (typeof reference === "string") {
-      addName(reference);
-      return;
-    }
-    if (!record(reference))
-      throw new Error(
-        "explode.plan references must be occurrence objects or names."
-      );
-    if (reference["kind"] !== undefined && reference["kind"] !== "occurrence")
-      throw new Error("explode.plan reference kind must be occurrence.");
-
-    if (Object.hasOwn(reference, "query")) {
-      if (
-        Object.keys(reference).some((key) => key !== "kind" && key !== "query")
-      )
-        throw new Error(
-          "explode.plan query references cannot combine with other qualifiers."
-        );
-      usesQuery = true;
-      return;
-    }
-
-    if (Object.hasOwn(reference, "token")) {
-      const token = reference["token"];
-      if (typeof token !== "string" || !token)
-        throw new Error("Occurrence reference requires a nonempty token.");
-      if (
-        reference["name"] !== undefined &&
-        (typeof reference["name"] !== "string" || !reference["name"])
-      )
-        throw new Error("Occurrence reference name must be nonempty text.");
-      if (
-        Object.keys(reference).some(
-          (key) => !["token", "kind", "name", "path", "component"].includes(key)
+  const projectContext: CadBasicReferenceContextProjector = (
+    members,
+    constructorBindings
+  ) => {
+    const effectiveBindings = queryReferences
+      ? Object.fromEntries(
+          Object.entries(constructorBindings ?? {}).filter(
+            ([parameter]) => parameter !== "track_reference_scope"
+          )
         )
-      )
-        throw new Error(
-          "Occurrence token reference has unsupported qualifiers."
-        );
-      const occurrencePath = reference["path"];
-      const componentReference = reference["component"];
-      if (
-        occurrencePath !== undefined &&
-        (typeof occurrencePath !== "string" || !occurrencePath)
-      )
-        throw new Error("Occurrence path must be nonempty text.");
-      if (
-        componentReference !== undefined &&
-        (!record(componentReference) ||
-          componentReference["kind"] !== "component" ||
-          typeof componentReference["token"] !== "string" ||
-          !componentReference["token"] ||
-          (componentReference["name"] !== undefined &&
-            (typeof componentReference["name"] !== "string" ||
-              !componentReference["name"])) ||
-          Object.keys(componentReference).some(
-            (key) => !["kind", "token", "name"].includes(key)
-          ))
-      )
-        throw new Error(
-          "explode.plan requires component-qualified refs to include a component token."
-        );
-      tokenResolvers.add(
-        occurrencePath !== undefined
-          ? componentReference !== undefined
-            ? "_explode_resolve_token_path_component"
-            : "_explode_resolve_token_path"
-          : componentReference !== undefined
-            ? "_explode_resolve_token_component"
-            : "_explode_resolve_token"
-      );
-      return;
-    }
-
-    const name = reference["name"];
-    if (typeof name !== "string" || !name)
-      throw new Error(
-        "explode.plan references must contain an occurrence token or name."
-      );
-    if (Object.keys(reference).some((key) => !["kind", "name"].includes(key)))
-      throw new Error(
-        "explode.plan named occurrence references cannot include scope qualifiers."
-      );
-    addName(name);
+      : constructorBindings;
+    return cadEntityContextMethodProjection(
+      [
+        ...new Set([
+          ...members,
+          "ref",
+          "length",
+          ...(queryContextScope ? ["_scope"] : []),
+        ]),
+      ],
+      effectiveBindings
+    );
   };
-
-  for (const { reference } of slots) collectReference(reference);
-
-  const uniqueQueryPlans = new Map(
-    queryPlans.map((plan) => [JSON.stringify(plan), plan])
+  return cadObservedBasicReferenceSourcePlan(
+    slots.map(({ reference }) => reference),
+    aliases,
+    projectContext,
+    "occurrence"
   );
-  if (usesQuery && uniqueQueryPlans.size === 0)
-    throw new Error(
-      "explode.plan query references require complete host-owned alias observations."
-    );
-  if (!usesQuery && uniqueQueryPlans.size > 0)
-    throw new Error(
-      "explode.plan received a query plan for an input without query references."
-    );
-  if (uniqueQueryPlans.size > 1)
-    throw new Error(
-      "explode.plan currently requires one exact query-reference capability profile."
-    );
-  const queryPlan = uniqueQueryPlans.values().next().value as
-    CadReferenceQueryPlan | undefined;
-  if (
-    queryPlan !== undefined &&
-    (queryPlan.queryKind !== "occurrence" ||
-      queryPlan.requiresReferenceResolution ||
-      queryPlan.componentSelection !== undefined)
-  )
-    throw new Error(
-      "explode.plan query references require an occurrence query without nested reference resolution."
-    );
-
-  const resolverSymbols = [
-    ...tokenResolvers,
-    ...new Set(nameResolvers.values()),
-  ];
-  const needsDispatcher = resolverSymbols.length > 1 || nameResolvers.size > 1;
-  if (!needsDispatcher) {
-    return {
-      resolver: resolverSymbols[0] ?? "_explode_resolve_unplanned",
-      roots: [resolverSymbols[0] ?? "_explode_resolve_unplanned"],
-      ...(queryPlan === undefined
-        ? {}
-        : {
-            queryPlan,
-            resolverSource: cadReferenceQueryResolverSource(queryPlan),
-          }),
-    };
-  }
-
-  const lines = [
-    'def _explode_resolve_occurrence(ctx: "CadContext", ref: object, kind: str | None = None) -> "adsk.fusion.Occurrence":',
-    "    if kind is not None and kind != 'occurrence':",
-    "        raise ValueError('explode.plan references must be occurrences')",
-    "    if isinstance(ref, str):",
-    "        name = ref",
-  ];
-  for (const [index, [name, resolver]] of [...nameResolvers].entries())
-    lines.push(
-      `        ${index === 0 ? "if" : "elif"} name == ${JSON.stringify(name)}:`,
-      `            return ${resolver}(ctx, ref, kind)`
-    );
-  lines.push(
-    "        raise ValueError('Occurrence name was not part of its observed reference plan')"
-  );
-  lines.push(
-    "    if not isinstance(ref, dict):",
-    "        raise TypeError('Occurrence reference must be a name or reference object')",
-    "    reference = _cad_cast('JsonObject', ref)",
-    "    if 'token' in reference:"
-  );
-  for (const resolver of tokenResolvers) {
-    const wantsPath = resolver.includes("_path");
-    const wantsComponent = resolver.includes("_component");
-    const condition = [
-      wantsPath ? "'path' in reference" : "'path' not in reference",
-      wantsComponent
-        ? "'component' in reference"
-        : "'component' not in reference",
-    ].join(" and ");
-    lines.push(
-      `        if ${condition}:`,
-      `            return ${resolver}(ctx, reference, kind)`
-    );
-  }
-  lines.push(
-    "        raise ValueError('Occurrence token qualifiers were not part of its observed reference plan')",
-    "    if 'name' in reference:",
-    "        name = reference['name']"
-  );
-  for (const [index, [name, resolver]] of [...nameResolvers].entries())
-    lines.push(
-      `        ${index === 0 ? "if" : "elif"} name == ${JSON.stringify(name)}:`,
-      `            return ${resolver}(ctx, reference, kind)`
-    );
-  lines.push(
-    "        raise ValueError('Occurrence name was not part of its observed reference plan')"
-  );
-  lines.push(
-    "    raise ValueError('Occurrence reference was not part of its observed reference plan')"
-  );
-  return {
-    resolver: "_explode_resolve_occurrence",
-    roots: [...tokenResolvers, ...new Set(nameResolvers.values())],
-    resolverSource: lines.join("\n") + "\n",
-    ...(queryPlan === undefined
-      ? {}
-      : {
-          queryPlan,
-          resolverSource:
-            lines.join("\n") +
-            "\n" +
-            cadReferenceQueryResolverSource(queryPlan),
-        }),
-  };
 };
 
 const documentPlan = (document: CadMethodBuildInput["document"]) => {
@@ -647,9 +337,18 @@ const documentPlan = (document: CadMethodBuildInput["document"]) => {
 
 const methodFor = (
   aliases: CadAliasSnapshot,
-  queryPlans: readonly CadReferenceQueryPlan[] = []
+  queryComposition?: CadReferenceQueryComposition
 ): CadMethodModule => {
-  const contextPlan = contextPlanFor(aliases, queryPlans.length > 0);
+  const queryContextScope = Boolean(
+    queryComposition?.roots.some((symbol) =>
+      [
+        "_reference_query_scope",
+        "_reference_query_scope_body",
+        "_reference_query_scope_feature",
+        "_entity_frame_target",
+      ].includes(symbol)
+    )
+  );
   return {
     operation: "explode.plan",
     resultMode: "none",
@@ -657,16 +356,20 @@ const methodFor = (
     documentBinding: "__swarm_document__",
     roots: (input) => {
       const pin = documentPlan(input.document);
-      const reference = referenceProfile(input.data, aliases, queryPlans);
+      const reference = referenceProfile(
+        input.data,
+        aliases,
+        queryComposition !== undefined,
+        queryContextScope
+      );
       const aliasValues = Object.values(aliases);
       return [
         "explode_plan",
         "_cad_document_design",
         "_explode_json",
         ...reference.roots,
-        ...(reference.queryPlan?.roots ?? []),
-        ...(reference.queryPlan ? ["_ExplodeQueryContext"] : []),
-        ...contextPlan.roots,
+        ...(queryComposition?.roots ?? []),
+        ...(queryComposition ? ["_ExplodeQueryContext"] : []),
         ...pin.roots,
         ...(aliasValues.some((value) => value !== null)
           ? ["_cad_alias_assert_current"]
@@ -677,29 +380,60 @@ const methodFor = (
     conditions: (input) => documentPlan(input.document).conditions,
     definitions: uniqueDefinitions(
       cadDocumentPinDefinitions,
-      contextPlan.definitions,
       cadEntityContextDefinitions,
       explodeDefinitions,
-      ...queryPlans.map(({ definitions }) => definitions)
+      queryComposition?.definitions ?? []
     ),
     sources: uniqueSources(
       cadDocumentPinSources,
-      contextPlan.sources,
       cadEntityContextSources,
       explodeSources,
-      ...queryPlans.map(({ sources }) => sources)
+      queryComposition?.sources ?? []
     ),
-    typeCheckSources: uniqueSources(
-      cadDocumentPinTypingSources,
-      cadDocumentTypingSources.filter(({ symbol }) =>
-        ["_CAD_FUSION", "Callable", "_CadProducts"].includes(symbol)
+    selectSourcePlan: (input) => {
+      const reference = referenceProfile(
+        input.data,
+        aliases,
+        queryComposition !== undefined,
+        queryContextScope
+      );
+      return {
+        definitions: uniqueDefinitions(
+          cadDocumentPinDefinitions,
+          reference.definitions,
+          explodeDefinitions,
+          queryComposition?.definitions ?? []
+        ),
+        sources: uniqueSources(
+          cadDocumentPinSources,
+          reference.sources,
+          explodeSources,
+          queryComposition?.sources ?? []
+        ),
+      };
+    },
+    typeCheckSources: (input) =>
+      uniqueSources(
+        cadDocumentPinTypingSources,
+        cadDocumentTypingSources.filter(({ symbol }) =>
+          ["_CAD_FUSION", "Callable", "_CadProducts"].includes(symbol)
+        ),
+        referenceProfile(
+          input.data,
+          aliases,
+          queryComposition !== undefined,
+          queryContextScope
+        ).typeCheckSources,
+        queryComposition?.typingSources ?? []
       ),
-      contextPlan.typeCheckSources,
-      ...queryPlans.map(({ typingSources }) => typingSources)
-    ),
     buildWrapper: ({ data, document }: CadMethodBuildInput) => {
       const pin = documentPlan(document);
-      const reference = referenceProfile(data, aliases, queryPlans);
+      const reference = referenceProfile(
+        data,
+        aliases,
+        queryComposition !== undefined,
+        queryContextScope
+      );
       const selectionLines = pin.selectionLines({
         app: "app",
         pin: JSON.stringify(document),
@@ -707,12 +441,12 @@ const methodFor = (
       const aliasLiteral = pythonAliasMap(aliases);
       const aliasArgument =
         Object.keys(aliases).length > 0 ? `, ${aliasLiteral}` : "";
-      const contextName = reference.queryPlan
+      const contextName = queryComposition
         ? "_ExplodeQueryContext"
         : "_CadQueryContext";
-      const queryResolverSetup = reference.queryPlan
+      const queryResolverSetup = queryComposition
         ? [
-            "setattr(ctx, '_explode_query_resolver', _reference_query_resolve_for_plan)",
+            "setattr(ctx, '_explode_query_resolver', _reference_query_resolve_composed)",
           ]
         : [];
       return [
@@ -721,14 +455,15 @@ const methodFor = (
         ...selectionLines,
         'doc = _cad_document_cast("adsk.core.Document", doc)',
         "design = _cad_document_design(doc)",
-        ...(reference.resolverSource
-          ? [reference.resolverSource.trimEnd()]
+        reference.resolverSource.trimEnd(),
+        ...(queryComposition
+          ? [queryComposition.resolverSource.trimEnd()]
           : []),
-        `ctx = ${contextName}(doc, design, ${reference.resolver}, _explode_occurrence_reference${aliasArgument})`,
+        `ctx = ${contextName}(doc, design, _cad_basic_reference_resolver, _explode_occurrence_reference${aliasArgument})`,
         ...queryResolverSetup,
         "ctx.assert_identity()",
         ...cadAliasObservationGuardLines(aliases),
-        `data: "JsonObject" = ${JSON.stringify(data)}`,
+        `data: "JsonObject" = ${cadReferenceQueryLiteral(data)}`,
         "result = explode_plan(ctx, data)",
         "print(_explode_json.dumps(result, allow_nan=False))",
         "",
@@ -772,22 +507,17 @@ const cadMethod: CadMethodModule = {
           throw new Error(
             "explode.plan received an unexpected observed suffix."
           );
-        const queryPlans = referenceSlots(root.input.data).flatMap(
-          ({ reference, expectedKind }) =>
-            cadObservedReferenceQueryPlans(
-              reference,
-              prefix.snapshot,
-              expectedKind
-            )
-        );
-        if (queryPlans.length !== prefix.queries.length)
-          throw new Error(
-            "explode.plan observed query count changed during exact payload planning."
-          );
+        const queryComposition =
+          prefix.queries.length > 0
+            ? cadObservedReferenceQueryComposition(
+                referenceSlots(root.input.data),
+                prefix.snapshot
+              )
+            : undefined;
 
         const runtime = createCadRuntime({
           sourceRoot,
-          methods: [methodFor(prefix.snapshot, queryPlans)],
+          methods: [methodFor(prefix.snapshot, queryComposition)],
           detachTypeCheckSources: true,
         });
         const prepared = runtime.prepare({
