@@ -46,6 +46,17 @@
       "lintFormatTypecheck": "PASS",
       "qualityTests": "PASS: 18/18",
       "architectureTests": "PASS: 5/5; cycle and import-boundary checks pass",
+      "qualityInvocation": {
+        "command": "npm run quality",
+        "node": "/home/kamil/.nvm/versions/node/v24.15.0/bin/node",
+        "python": "/home/kamil/.local/share/fusion-swarm-mcp/python-envs/sheet-bends-py312/bin/python",
+        "environment": [
+          "FMCAD_PYTHON",
+          "FMCAD_REFERENCE_PYTHON",
+          "REFERENCE_TEST_PYTHON"
+        ],
+        "tmpdir": "unset"
+      },
       "fullProjectTest": "PASS: npm run quality; npm test 956/956, quality tests 18/18, architecture tests 5/5, cycle and import-boundary checks pass. Python environment: /home/kamil/.local/share/fusion-swarm-mcp/python-envs/sheet-bends-py312/bin/python.",
       "liveFusion": "NOT_RUN: explicitly outside this offline task",
       "exactTargetIndependentReadback": "PENDING",
