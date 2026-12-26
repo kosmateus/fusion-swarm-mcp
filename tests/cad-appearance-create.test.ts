@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
@@ -737,7 +738,9 @@ test("appearance.create offline qualification stays pending and binds typed cand
       arguments: { code: native.code, persistent: false },
     },
   };
-  const captureDirectory = mkdtempSync("/tmp/opencode/appearance-create-wire-");
+  const captureDirectory = mkdtempSync(
+    path.join(tmpdir(), "appearance-create-wire-")
+  );
   try {
     const captureWire = createWireCapture(captureDirectory);
     assert.ok(captureWire);
