@@ -1,0 +1,48 @@
+{
+  "formatVersion": 1,
+  "method": "definition.regenerate",
+  "beadsIssue": "fmcad-vns.15.100",
+  "oracleCommit": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+  "qualificationStatus": "NOT_QUALIFIED",
+  "offline": {
+    "status": "PASS",
+    "fixture": {
+      "kind": "synthetic-in-memory",
+      "path": "tests/fixtures/cad-definition-regenerate.py",
+      "liveFusionDocumentCreated": false,
+      "hostWritesAttempted": false,
+      "cloudSavesAttempted": false,
+      "cleanupVerified": true
+    },
+    "preparedCallerPayloads": [
+      {
+        "variant": "read-only",
+        "bytes": 16860,
+        "sha256": "7fd9f9383c550e2df14c7fdfadaf7271e6ffd28b1a8b1ab612c881d911a9478f"
+      },
+      {
+        "variant": "dry-run",
+        "bytes": 22032,
+        "sha256": "ab785d817a9ab04a7c8cea573fca8dfa9d252ab79bf5c080c32707bd695cd222"
+      },
+      {
+        "variant": "apply",
+        "bytes": 25351,
+        "sha256": "29cee51acf9312a32a14aa53ea64145eba61663036209d6ba0265ad8b1be53f2"
+      }
+    ]
+  },
+  "live": {
+    "grantBound": false,
+    "grantBinding": "PENDING",
+    "executionCompleted": false,
+    "exactTargetIndependentReadback": false,
+    "callerNativeRpcHashesMatched": false,
+    "nativePayloadSha256": "PENDING",
+    "rpcPayloadSha256": "PENDING",
+    "reviewer1": "PENDING",
+    "reviewer2": "PENDING",
+    "masterCi": "PENDING",
+    "ownedFixtureCleanup": "PENDING"
+  }
+}
