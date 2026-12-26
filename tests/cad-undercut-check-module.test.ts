@@ -155,8 +155,11 @@ test("Native preparation retains identity and receipt guards for the exact calle
 });
 
 test("strict Python admission accepts the exact prepared Native payload", async () => {
-  const pythonExecutable = process.env["FMCAD_PYTHON"];
-  assert.ok(pythonExecutable, "FMCAD_PYTHON must be set by the task runner");
+  const pythonExecutable =
+    process.env["REFERENCE_TEST_PYTHON"] ??
+    process.env["FMCAD_REFERENCE_PYTHON"] ??
+    process.env["FMCAD_PYTHON"] ??
+    "python3";
   const prepared = prepare({
     faces: [
       {
