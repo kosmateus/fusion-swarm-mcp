@@ -1,0 +1,681 @@
+{
+  "runtimeSourceSHA": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+  "oraclePaths": [
+    "src/catalog/checking.json",
+    "runtime/python/fmcad/application/checking.py",
+    "runtime/python/fmcad/adapters/fusion/checking.py",
+    "runtime/python/fmcad/domain/checking.py",
+    "tests/checking_test.py",
+    "tests/checking.test.ts",
+    "tests/integration/gm37-checking-evidence.test.js",
+    "tests/scenarios/gm37-cases.ts"
+  ],
+  "cases": [
+    {
+      "id": "scalar-declared",
+      "data": {
+        "schemaVersion": 1,
+        "checks": [
+          {
+            "id": "od",
+            "predicate": {
+              "kind": "scalar",
+              "actual": { "value": 25 },
+              "expected": { "min": 24, "max": 26 }
+            }
+          }
+        ]
+      },
+      "result": {
+        "status": "pass",
+        "success": true,
+        "checkPassed": true,
+        "executionSucceeded": true,
+        "outcomes": ["pass"],
+        "method": "declared-value comparison",
+        "items": [
+          {
+            "id": "od",
+            "status": "pass",
+            "outcome": "pass",
+            "actual": 25,
+            "expected": { "min": 24, "max": 26 },
+            "passed": true,
+            "method": "declared-value comparison"
+          }
+        ]
+      },
+      "requiredDefinitions": [
+        "_check_set",
+        "_check_set_scalar",
+        "_check_set_compare_scalar",
+        "_check_set_require_expected"
+      ],
+      "forbiddenDefinitions": [
+        "_check_set_vector",
+        "_check_set_count",
+        "_check_set_boolean",
+        "_check_set_dependency_gate",
+        "_check_set_source_effect",
+        "_check_set_approval_effect",
+        "checking_evidence_package",
+        "checking_deliver"
+      ],
+      "forbiddenCode": [
+        "statuses",
+        "dependsOn",
+        "_check_set_dependency_gate",
+        "_check_set_source_effect",
+        "_check_set_approval_effect",
+        "_check_set_source_approval_effect"
+      ]
+    },
+    {
+      "id": "vector",
+      "data": {
+        "schemaVersion": 1,
+        "checks": [
+          {
+            "id": "axis",
+            "predicate": {
+              "kind": "vector",
+              "actual": { "components": [1, 2, 3] },
+              "expected": { "components": [1, 2, 3], "tolerance": 0.1 }
+            }
+          }
+        ]
+      },
+      "result": {
+        "status": "pass",
+        "success": true,
+        "checkPassed": true,
+        "executionSucceeded": true,
+        "outcomes": ["pass"],
+        "method": "component-wise vector comparison",
+        "items": [
+          {
+            "id": "axis",
+            "status": "pass",
+            "outcome": "pass",
+            "actual": [1, 2, 3],
+            "expected": [1, 2, 3],
+            "passed": true,
+            "method": "component-wise vector comparison"
+          }
+        ]
+      },
+      "requiredDefinitions": [
+        "_check_set",
+        "_check_set_vector",
+        "_check_set_require_expected",
+        "_check_set_cast"
+      ],
+      "forbiddenDefinitions": [
+        "_check_set_scalar",
+        "_check_set_compare_scalar",
+        "_check_set_count",
+        "_check_set_boolean",
+        "_check_set_dependency_gate"
+      ],
+      "forbiddenCode": [
+        "statuses",
+        "dependsOn",
+        "_check_set_dependency_gate",
+        "_check_set_source_effect",
+        "_check_set_approval_effect",
+        "_check_set_source_approval_effect"
+      ]
+    },
+    {
+      "id": "scalar-equals-tolerance",
+      "data": {
+        "schemaVersion": 1,
+        "checks": [
+          {
+            "id": "diameter",
+            "predicate": {
+              "kind": "scalar",
+              "actual": { "value": 10.1 },
+              "expected": { "equals": 10 },
+              "tolerance": 0.1
+            }
+          }
+        ]
+      },
+      "result": {
+        "status": "pass",
+        "success": true,
+        "checkPassed": true,
+        "executionSucceeded": true,
+        "outcomes": ["pass"],
+        "items": [
+          {
+            "id": "diameter",
+            "status": "pass",
+            "outcome": "pass",
+            "actual": 10.1,
+            "expected": { "equals": 10 },
+            "passed": true,
+            "method": "declared-value comparison"
+          }
+        ]
+      },
+      "requiredDefinitions": [
+        "_check_set",
+        "_check_set_scalar",
+        "_check_set_compare_scalar",
+        "_check_set_require_expected",
+        "_check_set_cast"
+      ],
+      "forbiddenDefinitions": [
+        "_check_set_vector",
+        "_check_set_count",
+        "_check_set_boolean",
+        "_check_set_dependency_gate",
+        "_check_set_source_effect",
+        "_check_set_approval_effect"
+      ],
+      "forbiddenCode": [
+        "statuses",
+        "dependsOn",
+        "_check_set_dependency_gate",
+        "_check_set_source_effect",
+        "_check_set_approval_effect",
+        "_check_set_source_approval_effect"
+      ]
+    },
+    {
+      "id": "count",
+      "data": {
+        "schemaVersion": 1,
+        "checks": [
+          {
+            "id": "holes",
+            "predicate": {
+              "kind": "count",
+              "actual": { "count": 5 },
+              "expected": { "min": 4, "max": 6 }
+            }
+          }
+        ]
+      },
+      "result": {
+        "status": "pass",
+        "success": true,
+        "checkPassed": true,
+        "executionSucceeded": true,
+        "outcomes": ["pass"],
+        "method": "declared-value comparison",
+        "items": [
+          {
+            "id": "holes",
+            "status": "pass",
+            "outcome": "pass",
+            "actual": 5,
+            "expected": { "min": 4, "max": 6 },
+            "passed": true,
+            "method": "declared-value comparison"
+          }
+        ]
+      },
+      "requiredDefinitions": [
+        "_check_set",
+        "_check_set_count",
+        "_check_set_compare_scalar",
+        "_check_set_require_expected",
+        "_check_set_cast"
+      ],
+      "forbiddenDefinitions": [
+        "_check_set_scalar",
+        "_check_set_vector",
+        "_check_set_boolean",
+        "_check_set_dependency_gate"
+      ],
+      "forbiddenCode": [
+        "statuses",
+        "dependsOn",
+        "_check_set_dependency_gate",
+        "_check_set_source_effect",
+        "_check_set_approval_effect",
+        "_check_set_source_approval_effect"
+      ]
+    },
+    {
+      "id": "boolean",
+      "data": {
+        "schemaVersion": 1,
+        "checks": [
+          {
+            "id": "sealed",
+            "predicate": {
+              "kind": "boolean",
+              "actual": { "value": true },
+              "expected": true
+            }
+          }
+        ]
+      },
+      "result": {
+        "status": "pass",
+        "success": true,
+        "checkPassed": true,
+        "executionSucceeded": true,
+        "outcomes": ["pass"],
+        "method": "boolean equality",
+        "items": [
+          {
+            "id": "sealed",
+            "status": "pass",
+            "outcome": "pass",
+            "actual": true,
+            "expected": true,
+            "passed": true,
+            "method": "boolean equality"
+          }
+        ]
+      },
+      "requiredDefinitions": [
+        "_check_set",
+        "_check_set_boolean",
+        "_check_set_require_expected"
+      ],
+      "forbiddenDefinitions": [
+        "_check_set_scalar",
+        "_check_set_compare_scalar",
+        "_check_set_vector",
+        "_check_set_count"
+      ],
+      "forbiddenCode": [
+        "statuses",
+        "dependsOn",
+        "_check_set_dependency_gate",
+        "_check_set_source_effect",
+        "_check_set_approval_effect",
+        "_check_set_source_approval_effect"
+      ]
+    },
+    {
+      "id": "dependency-error-and-fail",
+      "data": {
+        "schemaVersion": 1,
+        "checks": [
+          {
+            "id": "tight",
+            "predicate": {
+              "kind": "scalar",
+              "actual": { "value": 25 },
+              "expected": { "min": 30 }
+            }
+          },
+          {
+            "id": "broken",
+            "predicate": { "kind": "unsupported" }
+          },
+          {
+            "id": "dependent",
+            "dependsOn": ["broken"],
+            "predicate": {
+              "kind": "boolean",
+              "actual": { "value": true },
+              "expected": true
+            }
+          }
+        ]
+      },
+      "result": {
+        "status": "blocked",
+        "success": false,
+        "checkPassed": false,
+        "executionSucceeded": false,
+        "outcomes": ["fail", "error", "notEvaluated"],
+        "failCount": 1,
+        "errorCount": 1,
+        "skippedCount": 1,
+        "items": [
+          {
+            "id": "tight",
+            "status": "fail",
+            "outcome": "fail",
+            "actual": 25,
+            "expected": { "min": 30 },
+            "passed": false,
+            "method": "declared-value comparison"
+          },
+          {
+            "id": "broken",
+            "status": "error",
+            "outcome": "error",
+            "reason": "invalid predicate"
+          },
+          {
+            "id": "dependent",
+            "status": "skipped",
+            "outcome": "notEvaluated",
+            "reason": "dependency 'broken' is error"
+          }
+        ]
+      },
+      "requiredDefinitions": [
+        "_check_set",
+        "_check_set_scalar",
+        "_check_set_compare_scalar",
+        "_check_set_dependency_gate"
+      ],
+      "forbiddenDefinitions": [
+        "_check_set_boolean",
+        "_check_set_vector",
+        "_check_set_count",
+        "_check_set_source_effect",
+        "_check_set_approval_effect"
+      ],
+      "forbiddenCode": [
+        "_check_set_source_effect",
+        "_check_set_approval_effect",
+        "_check_set_source_approval_effect"
+      ]
+    },
+    {
+      "id": "missing-and-stale-source",
+      "data": {
+        "schemaVersion": 1,
+        "checks": [
+          {
+            "id": "missing",
+            "predicate": { "kind": "scalar", "expected": { "equals": 1 } }
+          },
+          {
+            "id": "stale",
+            "predicate": {
+              "kind": "scalar",
+              "actual": { "value": 25 },
+              "expected": { "min": 24, "max": 26 }
+            },
+            "source": { "path": "drawing", "status": "ESTIMATED" }
+          }
+        ]
+      },
+      "result": {
+        "status": "unknown",
+        "success": true,
+        "checkPassed": false,
+        "executionSucceeded": true,
+        "outcomes": ["missing", "stale"],
+        "missingCount": 1,
+        "staleCount": 1,
+        "items": [
+          {
+            "id": "missing",
+            "status": "missing",
+            "outcome": "missing",
+            "reason": "no actual value or measurement declared"
+          },
+          {
+            "id": "stale",
+            "status": "stale",
+            "outcome": "stale",
+            "actual": 25,
+            "expected": { "min": 24, "max": 26 },
+            "passed": true,
+            "method": "declared-value comparison",
+            "source": { "path": "drawing", "status": "ESTIMATED" }
+          }
+        ]
+      },
+      "requiredDefinitions": [
+        "_check_set",
+        "_check_set_scalar",
+        "_check_set_compare_scalar",
+        "_check_set_source_effect"
+      ],
+      "forbiddenDefinitions": [
+        "_check_set_vector",
+        "_check_set_count",
+        "_check_set_boolean",
+        "_check_set_dependency_gate",
+        "_check_set_approval_effect"
+      ],
+      "forbiddenCode": [
+        "statuses",
+        "dependsOn",
+        "_check_set_dependency_gate",
+        "_check_set_approval_effect",
+        "_check_set_source_approval_effect"
+      ]
+    },
+    {
+      "id": "supplier-approval-stale",
+      "data": {
+        "schemaVersion": 1,
+        "checks": [
+          {
+            "id": "supplier-test",
+            "predicate": {
+              "kind": "boolean",
+              "actual": { "value": true },
+              "expected": true
+            },
+            "supplierApproval": { "supplier": "molder", "approved": false }
+          }
+        ]
+      },
+      "result": {
+        "status": "unknown",
+        "success": true,
+        "checkPassed": false,
+        "executionSucceeded": true,
+        "outcomes": ["stale"],
+        "staleCount": 1,
+        "items": [
+          {
+            "id": "supplier-test",
+            "status": "stale",
+            "outcome": "stale",
+            "actual": true,
+            "expected": true,
+            "passed": true,
+            "method": "boolean equality"
+          }
+        ]
+      },
+      "requiredDefinitions": [
+        "_check_set",
+        "_check_set_boolean",
+        "_check_set_approval_effect",
+        "_check_set_cast"
+      ],
+      "forbiddenDefinitions": [
+        "_check_set_scalar",
+        "_check_set_compare_scalar",
+        "_check_set_vector",
+        "_check_set_count",
+        "_check_set_source_effect"
+      ],
+      "forbiddenCode": [
+        "statuses",
+        "dependsOn",
+        "_check_set_dependency_gate",
+        "_check_set_source_effect",
+        "_check_set_source_approval_effect"
+      ]
+    },
+    {
+      "id": "missing-only",
+      "data": {
+        "schemaVersion": 1,
+        "checks": [
+          {
+            "id": "unmeasured",
+            "predicate": { "kind": "scalar", "expected": { "equals": 1 } }
+          }
+        ]
+      },
+      "result": {
+        "status": "unknown",
+        "success": true,
+        "checkPassed": false,
+        "executionSucceeded": true,
+        "outcomes": ["missing"],
+        "missingCount": 1,
+        "items": [
+          {
+            "id": "unmeasured",
+            "status": "missing",
+            "outcome": "missing",
+            "reason": "no actual value or measurement declared"
+          }
+        ]
+      },
+      "requiredDefinitions": ["_check_set"],
+      "forbiddenDefinitions": [
+        "_check_set_scalar",
+        "_check_set_compare_scalar",
+        "_check_set_vector",
+        "_check_set_count",
+        "_check_set_boolean",
+        "_check_set_dependency_gate"
+      ],
+      "forbiddenCode": [
+        "_CheckSetCallable",
+        "_check_set_dependency_gate",
+        "_check_set_source_effect",
+        "_check_set_approval_effect",
+        "_check_set_source_approval_effect"
+      ]
+    },
+    {
+      "id": "validation-errors",
+      "data": {
+        "schemaVersion": 1,
+        "checks": [
+          {
+            "id": "missing-expected",
+            "predicate": {
+              "kind": "scalar",
+              "actual": { "value": 1 }
+            }
+          },
+          {
+            "id": "bad-vector",
+            "predicate": {
+              "kind": "vector",
+              "actual": { "components": [1, 2] },
+              "expected": { "components": [1, 2, 3] }
+            }
+          },
+          {
+            "id": "bad-boolean",
+            "predicate": {
+              "kind": "boolean",
+              "actual": { "value": 1 },
+              "expected": true
+            }
+          }
+        ]
+      },
+      "result": {
+        "status": "blocked",
+        "success": false,
+        "checkPassed": false,
+        "executionSucceeded": false,
+        "outcomes": ["error", "error", "error"],
+        "errorCount": 3,
+        "items": [
+          {
+            "id": "missing-expected",
+            "status": "error",
+            "outcome": "error",
+            "reason": "ValueError: scalar predicate requires an expected interval/value"
+          },
+          {
+            "id": "bad-vector",
+            "status": "error",
+            "outcome": "error",
+            "reason": "ValueError: vector predicate component length mismatch"
+          },
+          {
+            "id": "bad-boolean",
+            "status": "error",
+            "outcome": "error",
+            "reason": "ValueError: boolean predicate requires boolean actual.value and expected"
+          }
+        ]
+      },
+      "requiredDefinitions": [
+        "_check_set",
+        "_check_set_scalar",
+        "_check_set_compare_scalar",
+        "_check_set_vector",
+        "_check_set_boolean",
+        "_check_set_require_expected",
+        "_check_set_cast"
+      ],
+      "forbiddenDefinitions": [
+        "_check_set_count",
+        "_check_set_dependency_gate",
+        "_check_set_source_effect",
+        "_check_set_approval_effect"
+      ],
+      "forbiddenCode": [
+        "statuses",
+        "dependsOn",
+        "_check_set_dependency_gate",
+        "_check_set_source_effect",
+        "_check_set_approval_effect",
+        "_check_set_source_approval_effect"
+      ]
+    }
+  ],
+  "qualification": {
+    "state": "DRAFT_NOT_QUALIFIED",
+    "qualified": false,
+    "rootGrant": "PENDING",
+    "grantBoundTo": "PENDING",
+    "liveFusion": {
+      "attempted": false,
+      "status": "PENDING",
+      "requestId": "PENDING",
+      "runtimeSourceSHA": "PENDING",
+      "payloadSHA256": "PENDING"
+    },
+    "ownedFixture": {
+      "kind": "UNSAVED",
+      "created": false,
+      "documentName": "PENDING",
+      "creationId": "PENDING",
+      "saved": false
+    },
+    "exactTargetReadback": {
+      "performed": false,
+      "independent": false,
+      "documentIdentity": "PENDING",
+      "operationResult": "PENDING"
+    },
+    "guardedCleanup": {
+      "required": true,
+      "performed": false,
+      "identityGuarded": false,
+      "status": "PENDING"
+    },
+    "forbiddenActions": {
+      "sdk": { "attempted": false, "status": "PENDING" },
+      "fusion": { "attempted": false, "status": "PENDING" },
+      "discovery": { "attempted": false, "status": "PENDING" },
+      "broker": { "attempted": false, "status": "PENDING" },
+      "queue": { "attempted": false, "status": "PENDING" },
+      "hostWrite": { "attempted": false, "status": "PENDING" },
+      "cloudSave": { "attempted": false, "status": "PENDING" }
+    },
+    "captures": {
+      "caller": { "captured": false, "sha256": "PENDING" },
+      "native": { "captured": false, "sha256": "PENDING" },
+      "rpc": { "captured": false, "sha256": "PENDING" },
+      "matchingPayloadHashes": false
+    },
+    "independentMinimumReview": {
+      "sessionId": "PENDING",
+      "sourceSHA": "PENDING",
+      "payloadSHA256": "PENDING",
+      "result": "PENDING"
+    }
+  }
+}
