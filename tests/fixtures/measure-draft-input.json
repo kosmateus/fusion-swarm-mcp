@@ -1,0 +1,51 @@
+{
+  "document": {
+    "name": "Measure draft offline fixture",
+    "creationId": "measure-draft-offline-179"
+  },
+  "data": {
+    "schemaVersion": 1,
+    "faces": [
+      {
+        "name": "wall",
+        "point": ["0 mm", "0 mm", "10 mm"],
+        "normal": [1, 0, 0]
+      },
+      {
+        "name": "drafted",
+        "point": ["0 mm", "0 mm", "10 mm"],
+        "normal": [0.9993908270190958, 0, 0.03489949670250097]
+      },
+      {
+        "name": "under",
+        "point": ["0 mm", "0 mm", "0 mm"],
+        "normal": [0, 0, -1]
+      }
+    ],
+    "pullDirections": [
+      {
+        "name": "eject",
+        "axis": [0, 0, 1]
+      },
+      [1, 0, 0]
+    ],
+    "minDraft": "1 deg",
+    "pullWallWindow": "30 deg",
+    "draftTolerance": "0.1 deg"
+  },
+  "expected": {
+    "faceCount": 3,
+    "pullCount": 2,
+    "violationCount": 2,
+    "demoldableByDraft": false,
+    "demoldableIsNotDraftAlone": true,
+    "signedDraftByFaceAndPull": {
+      "wall/eject": 0,
+      "drafted/eject": 2,
+      "under/eject": -90,
+      "wall/pull-1": 90,
+      "drafted/pull-1": 88,
+      "under/pull-1": 0
+    }
+  }
+}
