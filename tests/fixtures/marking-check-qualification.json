@@ -1,0 +1,614 @@
+{
+  "schemaVersion": 1,
+  "operationId": "marking.check",
+  "qualificationStatus": "NOT_QUALIFIED",
+  "oracle": {
+    "legacyRepository": "separately pinned legacy checkout",
+    "legacyCommit": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+    "legacyTestPath": "tests/marking_test.py",
+    "legacyCases": [
+      "test_check_max_derived_from_level_passes",
+      "test_check_min_not_derived_from_level_fails",
+      "test_check_arrow_matches_defined_flow",
+      "test_check_arrow_not_from_flow_fails",
+      "test_check_geometry_to_image_substitution_fails",
+      "test_check_missing_levels_is_unknown_not_fail"
+    ],
+    "contractSource": "src/catalog/inventory.ts#marking.check",
+    "scopeNote": "Legacy oracle cases are cited by their pinned test names. Zone and keepout expectations below come from the public marking.check contract, not from an oracle case that does not exist."
+  },
+  "existingCoverage": [
+    {
+      "cases": ["max-level-pass", "max-level-fail", "missing-level-unknown"],
+      "path": "tests/cad-marking-check.test.ts",
+      "test": "MIN/MAX checks preserve pass, fail, and unevaluable statuses",
+      "note": "The existing cases exercise MAX; the MIN pass/fail cases below are additional contract-based cases."
+    },
+    {
+      "cases": [
+        "flow-match",
+        "flow-mismatch",
+        "flow-missing-unknown",
+        "optical-zone-overlap",
+        "keepout-overlap",
+        "image-substitution"
+      ],
+      "path": "tests/cad-marking-check.test.ts",
+      "test": "arrow, protected-zone, keepout, and substitution rules are independently observable"
+    },
+    {
+      "cases": ["text-only-minimum", "arrow-only-minimum"],
+      "path": "tests/cad-marking-check.test.ts",
+      "tests": [
+        "marking.check emits only the helpers needed for a text annotation",
+        "source selection excludes unrelated helpers for an arrow-only flow input"
+      ]
+    },
+    {
+      "path": "tests/cad-marking-check-qualification.test.ts",
+      "test": "public MCP caller, Native wrapper, and offline RPC request hashes are captured without transport",
+      "scope": "synthetic in-process MCP operation port, compiled Caller/Native payloads, and a mocked final Native tools/call object; not transport or runtime proof"
+    }
+  ],
+  "sourceProfiles": {
+    "min-level": {
+      "functions": [
+        "_cad_document_design",
+        "_marking_check",
+        "_marking_check_assert_identity",
+        "_marking_check_dimensions",
+        "_marking_check_level_compare",
+        "_marking_check_length",
+        "_marking_check_mark_result",
+        "_marking_check_occupancy",
+        "_marking_check_point3",
+        "_marking_check_text_content"
+      ],
+      "classes": ["_CadProducts"],
+      "classMethods": { "_CadProducts": ["itemByProductType"] },
+      "imports": [
+        "from collections.abc import Callable",
+        "from typing import Protocol as _CAD_PROTOCOL",
+        "from typing import TYPE_CHECKING",
+        "from typing import cast as _cad_document_cast",
+        "import adsk.fusion as _cad_document_fusion",
+        "import json",
+        "import math",
+        "import re"
+      ]
+    },
+    "symbol-only": {
+      "functions": [
+        "_cad_document_design",
+        "_marking_check",
+        "_marking_check_assert_identity",
+        "_marking_check_dimensions",
+        "_marking_check_length",
+        "_marking_check_mark_result",
+        "_marking_check_occupancy",
+        "_marking_check_point3",
+        "_marking_check_text_content"
+      ],
+      "classes": ["_CadProducts"],
+      "classMethods": { "_CadProducts": ["itemByProductType"] },
+      "imports": [
+        "from collections.abc import Callable",
+        "from typing import Protocol as _CAD_PROTOCOL",
+        "from typing import TYPE_CHECKING",
+        "from typing import cast as _cad_document_cast",
+        "import adsk.fusion as _cad_document_fusion",
+        "import json",
+        "import math",
+        "import re"
+      ]
+    },
+    "protected-zone-only": {
+      "functions": [
+        "_cad_document_design",
+        "_marking_check",
+        "_marking_check_assert_identity",
+        "_marking_check_box_overlap",
+        "_marking_check_dimensions",
+        "_marking_check_length",
+        "_marking_check_mark_result",
+        "_marking_check_occupancy",
+        "_marking_check_point3",
+        "_marking_check_protected_zone",
+        "_marking_check_region",
+        "_marking_check_text_content"
+      ],
+      "classes": ["_CadProducts"],
+      "classMethods": { "_CadProducts": ["itemByProductType"] },
+      "imports": [
+        "from collections.abc import Callable",
+        "from typing import Protocol as _CAD_PROTOCOL",
+        "from typing import TYPE_CHECKING",
+        "from typing import cast as _cad_document_cast",
+        "import adsk.fusion as _cad_document_fusion",
+        "import json",
+        "import math",
+        "import re"
+      ]
+    },
+    "unprotected-zone-only": {
+      "functions": [
+        "_cad_document_design",
+        "_marking_check",
+        "_marking_check_assert_identity",
+        "_marking_check_dimensions",
+        "_marking_check_length",
+        "_marking_check_mark_result",
+        "_marking_check_occupancy",
+        "_marking_check_point3",
+        "_marking_check_region",
+        "_marking_check_text_content"
+      ],
+      "classes": ["_CadProducts"],
+      "classMethods": { "_CadProducts": ["itemByProductType"] },
+      "imports": [
+        "from collections.abc import Callable",
+        "from typing import Protocol as _CAD_PROTOCOL",
+        "from typing import TYPE_CHECKING",
+        "from typing import cast as _cad_document_cast",
+        "import adsk.fusion as _cad_document_fusion",
+        "import json",
+        "import math",
+        "import re"
+      ]
+    },
+    "keepout-only": {
+      "functions": [
+        "_cad_document_design",
+        "_marking_check",
+        "_marking_check_assert_identity",
+        "_marking_check_box_overlap",
+        "_marking_check_dimensions",
+        "_marking_check_keepout",
+        "_marking_check_length",
+        "_marking_check_mark_result",
+        "_marking_check_occupancy",
+        "_marking_check_point3",
+        "_marking_check_region",
+        "_marking_check_text_content"
+      ],
+      "classes": ["_CadProducts"],
+      "classMethods": { "_CadProducts": ["itemByProductType"] },
+      "imports": [
+        "from collections.abc import Callable",
+        "from typing import Protocol as _CAD_PROTOCOL",
+        "from typing import TYPE_CHECKING",
+        "from typing import cast as _cad_document_cast",
+        "import adsk.fusion as _cad_document_fusion",
+        "import json",
+        "import math",
+        "import re"
+      ]
+    }
+  },
+  "additionalCases": [
+    {
+      "id": "min-level-pass",
+      "basis": "public-contract: MIN is compared to computed levels.min",
+      "sourceProfile": "min-level",
+      "input": {
+        "schemaVersion": 1,
+        "marks": [
+          {
+            "id": "level-min",
+            "kind": "text",
+            "representation": "annotation",
+            "content": "MIN",
+            "position": ["0 mm", "0 mm", "0 mm"],
+            "dimensions": { "height": "3 mm" },
+            "reference": { "kind": "liquid-level", "bound": "min" },
+            "levelValue": "0 mm"
+          }
+        ],
+        "levels": { "min": "0 mm", "max": "20 mm" }
+      },
+      "expected": {
+        "status": "pass",
+        "violationKinds": [],
+        "unevaluableMarkIds": [],
+        "topLevelPassed": true
+      },
+      "wrapperIncludes": ["level_checks_0", "level_violations_0"],
+      "wrapperExcludes": [
+        "flow_checks_0",
+        "zone_checks_0_0",
+        "keepout_checks_0_0"
+      ]
+    },
+    {
+      "id": "min-level-fail",
+      "basis": "public-contract: MIN mismatch is a level violation",
+      "sourceProfile": "min-level",
+      "input": {
+        "schemaVersion": 1,
+        "marks": [
+          {
+            "id": "level-min",
+            "kind": "text",
+            "representation": "annotation",
+            "content": "MIN",
+            "position": ["0 mm", "0 mm", "0 mm"],
+            "dimensions": { "height": "3 mm" },
+            "reference": { "kind": "liquid-level", "bound": "min" },
+            "levelValue": "1 mm"
+          }
+        ],
+        "levels": { "min": "0 mm", "max": "20 mm" }
+      },
+      "expected": {
+        "status": "fail",
+        "violationKinds": ["level"],
+        "unevaluableMarkIds": [],
+        "topLevelPassed": false
+      },
+      "wrapperIncludes": ["level_checks_0", "level_violations_0"],
+      "wrapperExcludes": [
+        "flow_checks_0",
+        "zone_checks_0_0",
+        "keepout_checks_0_0"
+      ]
+    },
+    {
+      "id": "symbol-pass",
+      "basis": "public-contract: symbol is a declared marking kind",
+      "sourceProfile": "symbol-only",
+      "input": {
+        "schemaVersion": 1,
+        "marks": [
+          {
+            "id": "symbol-check",
+            "kind": "symbol",
+            "representation": "annotation",
+            "content": "▲",
+            "position": ["0 mm", "0 mm", "0 mm"],
+            "dimensions": { "height": "3 mm" }
+          }
+        ]
+      },
+      "expected": {
+        "status": "pass",
+        "violationKinds": [],
+        "unevaluableMarkIds": [],
+        "topLevelPassed": true
+      },
+      "wrapperIncludes": [
+        "_marking_check_text_content(mark_id_0, mark_input_0[\"content\"])",
+        "marks.append("
+      ],
+      "wrapperExcludes": [
+        "level_checks_0",
+        "flow_checks_0",
+        "zone_checks_0_0",
+        "keepout_checks_0_0"
+      ]
+    },
+    {
+      "id": "seal-zone-overlap-fail",
+      "basis": "public-contract: a mark may not overlap a seal protected zone",
+      "sourceProfile": "protected-zone-only",
+      "input": {
+        "schemaVersion": 1,
+        "marks": [
+          {
+            "id": "seal-label",
+            "kind": "text",
+            "representation": "annotation",
+            "content": "SEAL",
+            "position": ["0 mm", "0 mm", "0 mm"],
+            "dimensions": { "height": "10 mm" }
+          }
+        ],
+        "zones": [
+          {
+            "name": "seal-face",
+            "kind": "seal",
+            "region": {
+              "min": ["-5 mm", "-5 mm", "-5 mm"],
+              "max": ["5 mm", "5 mm", "5 mm"]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "status": "fail",
+        "violationKinds": ["zone"],
+        "unevaluableMarkIds": [],
+        "topLevelPassed": false
+      },
+      "wrapperIncludes": ["zone_checks_0_0", "_marking_check_protected_zone"],
+      "wrapperExcludes": ["flow_checks_0", "keepout_checks_0_0"]
+    },
+    {
+      "id": "seal-zone-disjoint-pass",
+      "basis": "public-contract: a mark outside a protected zone is not a violation",
+      "sourceProfile": "protected-zone-only",
+      "input": {
+        "schemaVersion": 1,
+        "marks": [
+          {
+            "id": "seal-label",
+            "kind": "text",
+            "representation": "annotation",
+            "content": "SEAL",
+            "position": ["0 mm", "0 mm", "0 mm"],
+            "dimensions": { "height": "3 mm" }
+          }
+        ],
+        "zones": [
+          {
+            "name": "seal-face",
+            "kind": "seal",
+            "region": {
+              "min": ["20 mm", "20 mm", "20 mm"],
+              "max": ["30 mm", "30 mm", "30 mm"]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "status": "pass",
+        "violationKinds": [],
+        "unevaluableMarkIds": [],
+        "topLevelPassed": true
+      },
+      "wrapperIncludes": ["zone_checks_0_0", "_marking_check_protected_zone"],
+      "wrapperExcludes": ["flow_checks_0", "keepout_checks_0_0"]
+    },
+    {
+      "id": "unprotected-zone-disjoint-pass",
+      "basis": "public-contract: non-protected region does not become a protected-zone violation",
+      "sourceProfile": "unprotected-zone-only",
+      "input": {
+        "schemaVersion": 1,
+        "marks": [
+          {
+            "id": "decorative-label",
+            "kind": "text",
+            "representation": "annotation",
+            "content": "LABEL",
+            "position": ["0 mm", "0 mm", "0 mm"],
+            "dimensions": { "height": "3 mm" }
+          }
+        ],
+        "zones": [
+          {
+            "name": "decorative-region",
+            "kind": "cosmetic",
+            "region": {
+              "min": ["20 mm", "20 mm", "20 mm"],
+              "max": ["30 mm", "30 mm", "30 mm"]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "status": "pass",
+        "violationKinds": [],
+        "unevaluableMarkIds": [],
+        "topLevelPassed": true
+      },
+      "wrapperIncludes": [],
+      "wrapperExcludes": [
+        "zone_checks_0_0",
+        "_marking_check_protected_zone",
+        "keepout_checks_0_0"
+      ]
+    },
+    {
+      "id": "keepout-disjoint-pass",
+      "basis": "public-contract: a mark outside a declared keepout is not a violation",
+      "sourceProfile": "keepout-only",
+      "input": {
+        "schemaVersion": 1,
+        "marks": [
+          {
+            "id": "connector-label",
+            "kind": "text",
+            "representation": "annotation",
+            "content": "CONNECTOR",
+            "position": ["0 mm", "0 mm", "0 mm"],
+            "dimensions": { "height": "3 mm" }
+          }
+        ],
+        "keepouts": [
+          {
+            "name": "connector-clearance",
+            "region": {
+              "min": ["20 mm", "20 mm", "20 mm"],
+              "max": ["30 mm", "30 mm", "30 mm"]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "status": "pass",
+        "violationKinds": [],
+        "unevaluableMarkIds": [],
+        "topLevelPassed": true
+      },
+      "wrapperIncludes": ["keepout_checks_0_0", "_marking_check_keepout"],
+      "wrapperExcludes": ["zone_checks_0_0", "_marking_check_protected_zone"]
+    },
+    {
+      "id": "optical-zone-overlap-fail",
+      "basis": "public-contract: a mark may not overlap an optical protected zone",
+      "sourceProfile": "protected-zone-only",
+      "input": {
+        "schemaVersion": 1,
+        "marks": [
+          {
+            "id": "optical-label",
+            "kind": "text",
+            "representation": "annotation",
+            "content": "OPTICAL",
+            "position": ["0 mm", "0 mm", "0 mm"],
+            "dimensions": { "height": "10 mm" }
+          }
+        ],
+        "zones": [
+          {
+            "name": "lens",
+            "kind": "optical",
+            "region": {
+              "min": ["-5 mm", "-5 mm", "-5 mm"],
+              "max": ["5 mm", "5 mm", "5 mm"]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "status": "fail",
+        "violationKinds": ["zone"],
+        "unevaluableMarkIds": [],
+        "topLevelPassed": false
+      },
+      "wrapperIncludes": ["zone_checks_0_0", "_marking_check_protected_zone"],
+      "wrapperExcludes": ["flow_checks_0", "keepout_checks_0_0"]
+    },
+    {
+      "id": "a-surface-zone-overlap-fail",
+      "basis": "public-contract: a mark may not overlap an a-surface protected zone",
+      "sourceProfile": "protected-zone-only",
+      "input": {
+        "schemaVersion": 1,
+        "marks": [
+          {
+            "id": "surface-label",
+            "kind": "text",
+            "representation": "annotation",
+            "content": "SURFACE",
+            "position": ["0 mm", "0 mm", "0 mm"],
+            "dimensions": { "height": "10 mm" }
+          }
+        ],
+        "zones": [
+          {
+            "name": "outer-surface",
+            "kind": "a-surface",
+            "region": {
+              "min": ["-5 mm", "-5 mm", "-5 mm"],
+              "max": ["5 mm", "5 mm", "5 mm"]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "status": "fail",
+        "violationKinds": ["zone"],
+        "unevaluableMarkIds": [],
+        "topLevelPassed": false
+      },
+      "wrapperIncludes": ["zone_checks_0_0", "_marking_check_protected_zone"],
+      "wrapperExcludes": ["flow_checks_0", "keepout_checks_0_0"]
+    },
+    {
+      "id": "keepout-overlap-fail",
+      "basis": "public-contract: a mark may not overlap a declared keepout",
+      "sourceProfile": "keepout-only",
+      "input": {
+        "schemaVersion": 1,
+        "marks": [
+          {
+            "id": "connector-label",
+            "kind": "text",
+            "representation": "annotation",
+            "content": "CONNECTOR",
+            "position": ["0 mm", "0 mm", "0 mm"],
+            "dimensions": { "height": "10 mm" }
+          }
+        ],
+        "keepouts": [
+          {
+            "name": "connector-clearance",
+            "region": {
+              "min": ["-5 mm", "-5 mm", "-5 mm"],
+              "max": ["5 mm", "5 mm", "5 mm"]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "status": "fail",
+        "violationKinds": ["keepout"],
+        "unevaluableMarkIds": [],
+        "topLevelPassed": false
+      },
+      "wrapperIncludes": ["keepout_checks_0_0", "_marking_check_keepout"],
+      "wrapperExcludes": ["zone_checks_0_0", "_marking_check_protected_zone"]
+    }
+  ],
+  "offlineFixture": {
+    "evidenceKind": "test-only synthetic Python API objects",
+    "ownedDocument": {
+      "name": "Marking check owned offline fixture",
+      "creationId": "offline-marking-check-owned-creation",
+      "isSaved": false,
+      "fileId": null,
+      "ownerToken": "offline-test-owner-only"
+    },
+    "protectedAnchor": {
+      "name": "Protected anchor",
+      "creationId": "offline-protected-anchor-creation",
+      "isSaved": true,
+      "marker": "must-remain-unchanged"
+    },
+    "actualFusionEvidence": "PENDING"
+  },
+  "offlineCapture": {
+    "evidenceKind": "test-only compiled values and synthetic JSON-RPC tools/call request object; not an HTTP or transport capture",
+    "actualTransportProof": false,
+    "callerSourceSha256": "45255245358b2cdb8517b267d1219c13a88df1fb76ef971659d3412c60d97a2c",
+    "nativeWireSha256": "d0f3739900cb61ba4b0aa352f23b185fecbe9bbab6ff2fc7d808b946f22602ec",
+    "nativeRpcFrameSha256": "a02c746f96464daabda3b72cd4b0e567ecacc075ff7816244fb55db820322d69"
+  },
+  "sharedGuardCoverage": [
+    {
+      "path": "tests/operation-request.test.ts",
+      "tests": [
+        "source-free public DTO detaches JSON and rejects code or typing context",
+        "typed IPC chooses the host compiler and cannot submit a forged checked intent"
+      ],
+      "scope": "existing offline typed IPC and source-free admission coverage"
+    },
+    {
+      "path": "tests/native-grant.test.ts",
+      "tests": [
+        "physical capability pins exact grant bytes and preserves exact target string",
+        "broker ports stay unavailable through asynchronous grant preparation and bind the actual send",
+        "concurrent physical turns keep the same pinned binding through asynchronous send",
+        "broker binding factory pins the physical child ID and exact canonical selector",
+        "application document discovery requires the private owner proof and binds exact runtime source"
+      ],
+      "scope": "existing synthetic/offline guard tests; not an actual runtime grant or instance proof"
+    },
+    {
+      "path": "tests/observed-cad-admission.test.ts",
+      "tests": [
+        "a lost child submit reply is reconciled by source identity and never replayed",
+        "raw IPC cannot replay an observed child request after adapter restart",
+        "cancel with an unknown child receipt after restart never replays the child"
+      ],
+      "scope": "existing synthetic/offline no-replay coverage; not a marking.check live execution"
+    }
+  ],
+  "actualRuntimeEvidence": {
+    "candidateHeadSha": "PENDING",
+    "runtimeSourceSha": "PENDING",
+    "privateGrant": "PENDING",
+    "brokerInstanceId": "PENDING",
+    "callerCaptureSha256": "PENDING",
+    "nativeWireCaptureSha256": "PENDING",
+    "nativeRpcCaptureSha256": "PENDING",
+    "receipt": "PENDING",
+    "exactTargetIndependentReadback": "PENDING",
+    "ownedUnsavedFixtureIdentity": "PENDING",
+    "guardedCloseFalse": "PENDING",
+    "ownedFixtureAbsentAfterClose": "PENDING",
+    "protectedAnchorUnchanged": "PENDING",
+    "actualUnknownNoReplay": "PENDING"
+  }
+}
