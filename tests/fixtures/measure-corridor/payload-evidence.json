@@ -1,0 +1,120 @@
+{
+  "qualification": "NOT_QUALIFIED",
+  "baseCommit": "13a03f82cf8d9f67c7569f8292488accfc98b34a",
+  "methodSourceBlobs": {
+    "src/cad/methods/measure-corridor.ts": "c57df890e239708a28c9272c1d16b37ba09ee3c8",
+    "src/cad/methods/measure-corridor.py": "887a04b4e6bef4edb01d0dab3b9f847d62f037db"
+  },
+  "offlineFixture": {
+    "name": "Measure corridor offline fixture",
+    "creationId": "measure-corridor-offline",
+    "ownerId": "offline-test-only:measure-corridor-176",
+    "saved": false,
+    "fileId": null,
+    "isLiveFusionDocument": false
+  },
+  "sdkDefinitions": {
+    "repositoryCommit": "07814d19ac63bb3ff0d55e3d35517cf3a71bad8c",
+    "snapshotSha256": "43a7177b224960338bd8650ffd175f777a228ef9f4ac74979dda3ca14a044467"
+  },
+  "variants": {
+    "noObstacles": {
+      "callerSha256": "d46b26237b8a295f3a98f443d827ee2ce7d61b140172a9bae629eedc00c138f3",
+      "callerBytes": 6150,
+      "typePreludeSha256": "f55f0b534d0193189b1a93d1b659add96d8d1643257f6fdd3eadd7dbd06c2c65",
+      "nativeWireSha256": "d82a8c8da0221f7ab614b18fa258b0f425795cb9f4de20867517056248897838",
+      "nativeBytes": 7771,
+      "rpcFrameSha256": "91fa4dc34d827e2855c1b2633aebd13403d82eaf0c7e04fdd1e2e8660707d37f",
+      "rpcFrameBytes": 6843,
+      "strictAdmission": "passed"
+    },
+    "obstacles": {
+      "callerSha256": "6cfa707e6121e00987593881b648a0539de90c15e538873682d4638121c8cf11",
+      "callerBytes": 8780,
+      "typePreludeSha256": "f55f0b534d0193189b1a93d1b659add96d8d1643257f6fdd3eadd7dbd06c2c65",
+      "nativeWireSha256": "4deada612de134720cc09504762047e9af6c6a909be3d39a12c8b6134c83096a",
+      "nativeBytes": 10567,
+      "rpcFrameSha256": "21059ad90651517da3fbe75f83105c6ea85289dbd4696b3500a8b940e4a3bd9d",
+      "rpcFrameBytes": 9637,
+      "strictAdmission": "passed"
+    },
+    "sectionsOnly": {
+      "callerSha256": "adb0d8ee1327e4eb62be0dde94432610d1f92f378e11d1e5e926dae2bc39081d",
+      "callerBytes": 7509,
+      "typePreludeSha256": "f55f0b534d0193189b1a93d1b659add96d8d1643257f6fdd3eadd7dbd06c2c65",
+      "nativeWireSha256": "b69473da3c32ba02a87eee17c152392ad937561363bbed058b06fd504070a8b5",
+      "nativeBytes": 9205,
+      "rpcFrameSha256": "7f6ad27d3d0273f16925e99461ed465865f2336ff0bbb7ec06d2c97d7906ff8f",
+      "rpcFrameBytes": 8278,
+      "strictAdmission": "passed"
+    },
+    "minimumWithoutObstacles": {
+      "callerSha256": "3ed825c129506136f86a48f682709d9dde1334b3983163f304b1ed09e83cc8f0",
+      "callerBytes": 6306,
+      "typePreludeSha256": "f55f0b534d0193189b1a93d1b659add96d8d1643257f6fdd3eadd7dbd06c2c65",
+      "nativeWireSha256": "b7d1f5c7cca9ae504f50804c31404e0efe3f56b5991bfed98340fb6952260337",
+      "nativeBytes": 7942,
+      "rpcFrameSha256": "c818f46a6d3a336e877985674fc0b2823dd2aa4b4a835787e40bb557fbefeed5",
+      "rpcFrameBytes": 7026,
+      "strictAdmission": "passed"
+    },
+    "obstaclesAndSections": {
+      "callerSha256": "88d5a5a9b6f13dd498b69fe766bfdbf06140c2c08d3deebc3535c644d0b05253",
+      "callerBytes": 10145,
+      "typePreludeSha256": "f55f0b534d0193189b1a93d1b659add96d8d1643257f6fdd3eadd7dbd06c2c65",
+      "nativeWireSha256": "d8098b6d756a0be85b5e98156f553f3f2465f43442d99de5e1ca7c52a1556aa4",
+      "nativeBytes": 12011,
+      "rpcFrameSha256": "859e6c4e88fd8a46e8ba17b6fb72157c26fcc62a4c8fe66f09528c32434492ae",
+      "rpcFrameBytes": 11092,
+      "strictAdmission": "passed"
+    },
+    "sourceConflictMinimal": {
+      "callerSha256": "1765de6cd20cd85c254de0500775dd864217bba5cc907ebef97763c15284808e",
+      "callerBytes": 8707,
+      "typePreludeSha256": "f55f0b534d0193189b1a93d1b659add96d8d1643257f6fdd3eadd7dbd06c2c65",
+      "nativeWireSha256": "572a80ca1ef023e1a3af1b6c0f1105324e1322fb476044cca8ab98b35817fe21",
+      "nativeBytes": 10466,
+      "rpcFrameSha256": "37e14cd650fe1fbc75e1df149c22ecdaf267f7ee367809bbe82bfe5d244875cc",
+      "rpcFrameBytes": 9548,
+      "strictAdmission": "passed"
+    }
+  },
+  "rootGrant": {
+    "status": "pending",
+    "pending": true,
+    "issued": false,
+    "binding": null,
+    "grantDigest": null,
+    "requiredFor": [
+      "liveFusionExecution",
+      "liveExactTargetReadback",
+      "liveFixtureCleanup",
+      "sequentialReviews",
+      "masterIntegration"
+    ]
+  },
+  "liveFusionExecution": {
+    "status": "not-run",
+    "pending": true,
+    "performed": false,
+    "requestId": null,
+    "receipt": null,
+    "sourceHash": null,
+    "runtimeHash": null,
+    "payloadHash": null
+  },
+  "liveExactTargetReadback": {
+    "status": "not-run",
+    "pending": true,
+    "performed": false,
+    "targetIdentity": null,
+    "readback": null
+  },
+  "liveFixtureCleanup": {
+    "status": "not-run",
+    "pending": true,
+    "performed": false,
+    "targetIdentity": null,
+    "cleanupReceipt": null
+  }
+}

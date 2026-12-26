@@ -1,0 +1,156 @@
+{
+  "sourceCommit": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+  "sourcePaths": [
+    "src/catalog/containment.json",
+    "runtime/python/fmcad/adapters/fusion/containment.py",
+    "tests/containment_test.py",
+    "tests/scenarios/gm20-containment-declarations.ts",
+    "tests/live-engineering-analytics.js"
+  ],
+  "sourceContract": {
+    "declaration": {
+      "path": "src/catalog/containment.json#measure.corridor",
+      "gitBlob": "17c40552b180b097a00ef3f039e13b0f83fb8bdd"
+    },
+    "handler": {
+      "path": "runtime/python/fmcad/adapters/fusion/containment.py#_measure_corridor",
+      "gitBlob": "209dbd25c89a79ffd09e6dcfcbd419794053a58d",
+      "rule": "distance = _polyline_distance(centerline, point); clearance = distance - radius; intrudes = clearance < minimum"
+    },
+    "historicalLiveAssertion": {
+      "path": "tests/live-engineering-analytics.js",
+      "scenario": "declared-analytic-draft-region-corridor-and-wall-map",
+      "assertionLine": 409,
+      "assertedClearanceCm": 0.1,
+      "gitBlob": "3240b2fa42773874465e884a6f0d2906ce95376d"
+    },
+    "sourceDerivedMinimalExample": {
+      "input": {
+        "schemaVersion": 1,
+        "frame": "component",
+        "method": "analytic",
+        "units": "mm",
+        "path": [
+          ["0 mm", "0 mm", "0 mm"],
+          ["20 mm", "0 mm", "0 mm"]
+        ],
+        "radius": "2 mm",
+        "obstacles": [{ "point": ["3 mm", "0 mm", "0 mm"] }],
+        "minimumClearance": "1.5 mm"
+      },
+      "expected": {
+        "arcLength": 2,
+        "occupancy": [
+          {
+            "obstacle": [0.3, 0, 0],
+            "distanceToCenterline": 0,
+            "clearance": -0.2,
+            "intrudes": true
+          }
+        ],
+        "minimumClearance": 0.15,
+        "minClearance": -0.2,
+        "intrusions": 1
+      }
+    }
+  },
+  "cases": {
+    "clearance": {
+      "input": {
+        "schemaVersion": 1,
+        "path": [
+          ["0 mm", "0 mm", "0 mm"],
+          ["0 mm", "10 mm", "0 mm"],
+          ["0 mm", "20 mm", "0 mm"]
+        ],
+        "radius": "2 mm",
+        "obstacles": [
+          { "point": ["3 mm", "5 mm", "0 mm"] },
+          { "point": ["0.5 mm", "5 mm", "0 mm"] }
+        ],
+        "minimumClearance": "0.5 mm"
+      },
+      "expected": {
+        "arcLength": 2,
+        "occupancy": [
+          {
+            "obstacle": [0.3, 0.5, 0],
+            "clearance": 0.1,
+            "intrudes": false,
+            "distanceToCenterline": 0.3
+          },
+          {
+            "obstacle": [0.05, 0.5, 0],
+            "clearance": -0.15,
+            "intrudes": true,
+            "distanceToCenterline": 0.05
+          }
+        ],
+        "minimumClearance": 0.05,
+        "minClearance": -0.15,
+        "intrusions": 1
+      }
+    },
+    "sections": {
+      "input": {
+        "schemaVersion": 1,
+        "path": [
+          ["0 mm", "0 mm", "0 mm"],
+          ["20 mm", "0 mm", "0 mm"]
+        ],
+        "radius": "2 mm",
+        "obstacles": [
+          { "name": "near", "point": ["3 mm", "0 mm", "0 mm"] },
+          { "name": "clear", "point": ["10 mm", "5 mm", "0 mm"] }
+        ],
+        "minimumClearance": "1.5 mm",
+        "sections": [{ "station": "10 mm" }]
+      },
+      "expected": {
+        "arcLength": 2,
+        "occupancy": [
+          {
+            "obstacle": [0.3, 0, 0],
+            "clearance": -0.2,
+            "intrudes": true,
+            "distanceToCenterline": 0
+          },
+          {
+            "obstacle": [1, 0.5, 0],
+            "clearance": 0.3,
+            "intrudes": false,
+            "distanceToCenterline": 0.5
+          }
+        ],
+        "minimumClearance": 0.15,
+        "minClearance": -0.2,
+        "intrusions": 1,
+        "sections": [
+          {
+            "station": 1,
+            "position": [1, 0, 0],
+            "radius": 0.2,
+            "clearance": "0 mm"
+          }
+        ]
+      }
+    },
+    "empty": {
+      "input": {
+        "path": [
+          ["0 mm", "0 mm", "0 mm"],
+          ["0 mm", "0 mm", "0 mm"]
+        ],
+        "radius": "2 mm"
+      },
+      "expected": {
+        "arcLength": 0,
+        "occupancy": [],
+        "minimumClearance": 0,
+        "minClearance": null,
+        "intrusions": 0,
+        "sections": []
+      }
+    }
+  }
+}
