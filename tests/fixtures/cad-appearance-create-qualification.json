@@ -1,0 +1,45 @@
+{
+  "state": "PENDING",
+  "approved": false,
+  "scope": "offline-only",
+  "operation": "appearance.create",
+  "document": {
+    "name": "FMCAD_APPEARANCE_CREATE_OFFLINE",
+    "creationId": "appearance-create-offline-anchor",
+    "fileId": null,
+    "saved": false,
+    "owned": true
+  },
+  "anchor": {
+    "sourceId": "appearance-create-library-source",
+    "libraryId": "appearance-create-library-anchor",
+    "copyName": "FMCAD Appearance Create Offline Copy"
+  },
+  "readback": {
+    "targetIdentity": "name+creationId",
+    "createdIdentity": "actual returned appearance ID",
+    "required": true
+  },
+  "cleanup": {
+    "call": "close(False)",
+    "guard": [
+      "owned",
+      "exact name",
+      "exact creationId",
+      "fileId is null",
+      "saved is false"
+    ],
+    "verifyAbsentByCreationId": true
+  },
+  "hashes": {
+    "kind": "offline-candidate-only",
+    "caller": "computed from prepared caller UTF-8 bytes",
+    "native": "computed from prepared Native wrapper UTF-8 bytes",
+    "rpc": "computed from deterministic execute_python tools/call JSON"
+  },
+  "grantBinding": {
+    "state": "PENDING",
+    "approved": false,
+    "grantDigest": null
+  }
+}
