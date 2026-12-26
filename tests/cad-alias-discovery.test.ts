@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import {
   decodeCadAliasObservation,
+  discoverCadReferenceGraph,
   discoverCadReferenceObservations,
 } from "../src/cad/routing/alias-observations";
 
@@ -27,6 +28,65 @@ test("alias capabilities follow raw target graphs without replacing physical nam
   );
 });
 
+test("top-level reference arrays collect alias observations for every root", () => {
+  const references = [
+    { kind: "body", name: "Body" },
+    { kind: "face", name: "Face", component: "Owner" },
+  ];
+
+  assert.deepEqual(discoverCadReferenceObservations(references, {}), {
+    missing: ["Body", "Face", "Owner"],
+    queries: [],
+  });
+  assert.deepEqual(
+    discoverCadReferenceObservations(references, {
+      Body: null,
+      Face: null,
+      Owner: null,
+    }),
+    { missing: [], queries: [] }
+  );
+});
+
+test("reference graph exposes hidden aliases and normalized references from canonical traversal", () => {
+  const query = { kind: "sketch", scope: { component: "part" } };
+  assert.deepEqual(
+    discoverCadReferenceGraph(
+      { kind: "profile", sketch: "sketch-alias", index: 0 },
+      {
+        "sketch-alias": JSON.stringify({ query }),
+        part: null,
+      },
+      "profile"
+    ),
+    {
+      missing: [],
+      queries: [query],
+      references: [
+        {
+          reference: {
+            kind: "profile",
+            sketch: "sketch-alias",
+            index: 0,
+          },
+          expectedKind: "profile",
+        },
+        {
+          reference: { name: "sketch-alias" },
+          expectedKind: "sketch",
+          parentIndex: 0,
+        },
+        { reference: { query }, parentIndex: 1 },
+        {
+          reference: "part",
+          expectedKind: "component",
+          parentIndex: 2,
+        },
+      ],
+    }
+  );
+});
+
 test("only resolver reference slots contribute alias observations", () => {
   const result = discoverCadReferenceObservations(
     {
@@ -42,6 +102,14 @@ test("only resolver reference slots contribute alias observations", () => {
   assert.deepEqual(
     discoverCadReferenceObservations({ token: [], name: "real-name" }, {}),
     { missing: ["real-name"], queries: [] }
+  );
+  assert.deepEqual(
+    discoverCadReferenceObservations(
+      { kind: "face", name: "stale-name", component: "unreachable" },
+      {},
+      "body"
+    ),
+    { missing: [], queries: [] }
   );
 });
 
