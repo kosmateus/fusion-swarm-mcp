@@ -1,0 +1,499 @@
+{
+  "schema": "service-path-check.offline-qualification.v1",
+  "qualification": "OFFLINE_ONLY_NOT_QUALIFIED",
+  "document": {
+    "name": "Service path-check offline fixture",
+    "creationId": "service-path-check-offline",
+    "ownerId": "offline-service-path-check-test-owner",
+    "saved": false,
+    "fileId": null
+  },
+  "protectedAnchor": {
+    "name": "Service path-check offline fixture",
+    "creationId": "service-path-check-protected-anchor",
+    "marker": "must-remain-unchanged"
+  },
+  "oracle": {
+    "kind": "frozen-independent-result-expectations",
+    "notDerivedFromGeneratedPayload": true,
+    "basis": "GM27 local assembly-sequence/service/tool/fixture geometry and explicit test cases",
+    "liveFusionReadback": "PENDING"
+  },
+  "commonResult": {
+    "schemaVersion": 1,
+    "operation": "service.path-check",
+    "documentIdentity": {
+      "name": "Service path-check offline fixture"
+    },
+    "units": {
+      "length": "cm",
+      "angle": "rad"
+    },
+    "frame": {
+      "space": "component",
+      "component": {
+        "kind": "component",
+        "name": "root"
+      }
+    },
+    "associativity": "snapshot",
+    "warnings": [],
+    "method": "GM27 local assembly-sequence/service/tool/fixture geometry recipe",
+    "limitations": [
+      "An exploded endpoint is not a feasible insertion path; swept access is sampled along the withdrawal and reported as bounds, never a continuous proof.",
+      "Flexible media (wires/hoses) are never rigidized into assembly joints; they are recorded as disconnection prerequisites only.",
+      "A cylindrical tool envelope is a simplification, not a full fingers/grip model."
+    ],
+    "provenance": {
+      "requirement": "GM27",
+      "source": "docs/ASSEMBLY_SEQUENCE.md"
+    },
+    "affected": []
+  },
+  "cases": [
+    {
+      "id": "obstacle-free-default-samples",
+      "input": {
+        "part": {
+          "outline": [
+            ["0 mm", "0 mm"],
+            ["10 mm", "0 mm"],
+            ["10 mm", "20 mm"]
+          ]
+        },
+        "direction": [0, 1],
+        "distance": "30 mm"
+      },
+      "expected": {
+        "status": "pass",
+        "success": true,
+        "feasible": true,
+        "blocked": false,
+        "minClearance": null,
+        "blockers": [],
+        "samples": 20,
+        "clearanceAtStations": {
+          "all": null,
+          "length": 21
+        },
+        "sweptBounds": {
+          "min": [0, 0],
+          "max": [1, 5]
+        },
+        "withdrawalDistance": 3
+      }
+    },
+    {
+      "id": "historical-tank-wall-withdrawal",
+      "input": {
+        "schemaVersion": 1,
+        "part": {
+          "name": "tank",
+          "outline": [
+            ["-10 mm", "0 mm"],
+            ["10 mm", "0 mm"],
+            ["10 mm", "20 mm"],
+            ["-10 mm", "20 mm"]
+          ]
+        },
+        "direction": [0, 1],
+        "distance": "30 mm",
+        "obstacles": [
+          {
+            "name": "wall",
+            "outline": [
+              ["15 mm", "0 mm"],
+              ["30 mm", "0 mm"],
+              ["30 mm", "50 mm"],
+              ["15 mm", "50 mm"]
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "status": "pass",
+        "success": true,
+        "feasible": true,
+        "blocked": false,
+        "minClearance": 0.5,
+        "blockers": [],
+        "samples": 20,
+        "clearanceAtStations": {
+          "all": 0.5,
+          "length": 21
+        },
+        "sweptBounds": {
+          "min": [-1, 0],
+          "max": [1, 5]
+        },
+        "withdrawalDistance": 3
+      }
+    },
+    {
+      "id": "historical-trapped-part",
+      "input": {
+        "schemaVersion": 1,
+        "part": {
+          "name": "plug",
+          "outline": [
+            ["-5 mm", "0 mm"],
+            ["5 mm", "0 mm"],
+            ["5 mm", "10 mm"],
+            ["-5 mm", "10 mm"]
+          ]
+        },
+        "direction": [0, 1],
+        "distance": "20 mm",
+        "obstacles": [
+          {
+            "name": "cage",
+            "outline": [
+              ["-3 mm", "12 mm"],
+              ["3 mm", "12 mm"],
+              ["3 mm", "30 mm"],
+              ["-3 mm", "30 mm"]
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "status": "fail",
+        "success": false,
+        "feasible": false,
+        "blocked": true,
+        "minClearance": -0.2,
+        "blockers": ["cage"],
+        "samples": 20,
+        "clearanceAtStations": {
+          "values": [
+            0.2, 0.1, 0, -0.1, -0.2, -0.2, -0.2, -0.2, -0.2, -0.2, -0.2, -0.1,
+            0, 0.1, 0.2, 0.2, 0.2, 0.2, 0.2, 0.1, 0
+          ]
+        },
+        "sweptBounds": {
+          "min": [-0.5, 0],
+          "max": [0.5, 3]
+        },
+        "withdrawalDistance": 2
+      }
+    },
+    {
+      "id": "spanned-late-obstacle",
+      "input": {
+        "part": {
+          "outline": [
+            ["0 mm", "0 mm"],
+            ["5 mm", "0 mm"],
+            ["5 mm", "5 mm"]
+          ]
+        },
+        "direction": [1, 0],
+        "distance": "20 mm",
+        "obstacles": [
+          {
+            "name": "late obstacle",
+            "outline": [
+              ["30 mm", "0 mm"],
+              ["40 mm", "0 mm"],
+              ["40 mm", "10 mm"]
+            ],
+            "span": ["5 mm", "15 mm"]
+          }
+        ]
+      },
+      "expected": {
+        "status": "pass",
+        "success": true,
+        "feasible": true,
+        "blocked": false,
+        "minClearance": 1,
+        "blockers": [],
+        "samples": 20,
+        "clearanceAtStations": {
+          "values": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            2,
+            1.9,
+            1.8,
+            1.7,
+            1.6,
+            1.5,
+            1.4,
+            1.3,
+            1.2,
+            1.1,
+            1,
+            null,
+            null,
+            null,
+            null,
+            null
+          ]
+        },
+        "sweptBounds": {
+          "min": [0, 0],
+          "max": [2.5, 0.5]
+        },
+        "withdrawalDistance": 2
+      }
+    },
+    {
+      "id": "normalized-non-unit-direction",
+      "input": {
+        "part": {
+          "outline": [
+            ["0 mm", "0 mm"],
+            ["10 mm", "0 mm"],
+            ["10 mm", "10 mm"]
+          ]
+        },
+        "direction": [3, 4],
+        "distance": "10 mm"
+      },
+      "expected": {
+        "status": "pass",
+        "success": true,
+        "feasible": true,
+        "blocked": false,
+        "minClearance": null,
+        "blockers": [],
+        "samples": 20,
+        "clearanceAtStations": {
+          "all": null,
+          "length": 21
+        },
+        "sweptBounds": {
+          "min": [0, 0],
+          "max": [1.6, 1.8]
+        },
+        "withdrawalDistance": 1
+      }
+    },
+    {
+      "id": "span-not-active-in-sampled-path",
+      "input": {
+        "part": {
+          "outline": [
+            ["0 mm", "0 mm"],
+            ["10 mm", "0 mm"],
+            ["10 mm", "10 mm"]
+          ]
+        },
+        "direction": [0, 1],
+        "distance": "20 mm",
+        "samples": 4,
+        "obstacles": [
+          {
+            "name": "not yet present",
+            "outline": [
+              ["20 mm", "20 mm"],
+              ["30 mm", "20 mm"],
+              ["30 mm", "30 mm"]
+            ],
+            "span": ["30 mm", "40 mm"]
+          }
+        ]
+      },
+      "expected": {
+        "status": "pass",
+        "success": true,
+        "feasible": true,
+        "blocked": false,
+        "minClearance": null,
+        "blockers": [],
+        "samples": 4,
+        "clearanceAtStations": {
+          "all": null,
+          "length": 5
+        },
+        "sweptBounds": {
+          "min": [0, 0],
+          "max": [1, 3]
+        },
+        "withdrawalDistance": 2
+      }
+    },
+    {
+      "id": "minimum-clearance-threshold-failure",
+      "input": {
+        "schemaVersion": 1,
+        "part": {
+          "name": "tank",
+          "outline": [
+            ["-10 mm", "0 mm"],
+            ["10 mm", "0 mm"],
+            ["10 mm", "20 mm"],
+            ["-10 mm", "20 mm"]
+          ]
+        },
+        "direction": [0, 1],
+        "distance": "30 mm",
+        "obstacles": [
+          {
+            "name": "wall",
+            "outline": [
+              ["15 mm", "0 mm"],
+              ["30 mm", "0 mm"],
+              ["30 mm", "50 mm"],
+              ["15 mm", "50 mm"]
+            ]
+          }
+        ],
+        "minimumClearance": "6 mm",
+        "samples": 4
+      },
+      "expected": {
+        "status": "fail",
+        "success": false,
+        "feasible": false,
+        "blocked": true,
+        "minClearance": 0.5,
+        "blockers": ["wall"],
+        "samples": 4,
+        "clearanceAtStations": {
+          "all": 0.5,
+          "length": 5
+        },
+        "sweptBounds": {
+          "min": [-1, 0],
+          "max": [1, 5]
+        },
+        "withdrawalDistance": 3
+      }
+    },
+    {
+      "id": "multiple-obstacles-mixed-spans",
+      "input": {
+        "part": {
+          "outline": [
+            ["0 mm", "0 mm"],
+            ["10 mm", "0 mm"],
+            ["10 mm", "10 mm"],
+            ["0 mm", "10 mm"]
+          ]
+        },
+        "direction": [1, 0],
+        "distance": "20 mm",
+        "minimumClearance": "1 mm",
+        "samples": 2,
+        "obstacles": [
+          {
+            "name": "end wall",
+            "outline": [
+              ["30 mm", "0 mm"],
+              ["40 mm", "0 mm"],
+              ["40 mm", "10 mm"],
+              ["30 mm", "10 mm"]
+            ]
+          },
+          {
+            "name": "mid wall",
+            "outline": [
+              ["15 mm", "0 mm"],
+              ["25 mm", "0 mm"],
+              ["25 mm", "10 mm"],
+              ["15 mm", "10 mm"]
+            ],
+            "span": ["5 mm", "15 mm"]
+          }
+        ]
+      },
+      "expected": {
+        "status": "fail",
+        "success": false,
+        "feasible": false,
+        "blocked": true,
+        "minClearance": 0,
+        "blockers": ["end wall", "mid wall"],
+        "samples": 2,
+        "clearanceAtStations": {
+          "values": [2, 0, 0]
+        },
+        "sweptBounds": {
+          "min": [0, 0],
+          "max": [3, 1]
+        },
+        "withdrawalDistance": 2
+      }
+    }
+  ],
+  "offlineCaptures": {
+    "kind": "generated-in-process-byte-captures",
+    "sha256Pins": [
+      {
+        "caseId": "obstacle-free-default-samples",
+        "callerSource": "14cbec62bf47190f1d23dce075d992a20abb0f269d03eb3af8487cdf42b21c5c",
+        "nativeWire": "d44b754c674dce594fa016f53f9cb2e2183899592346a58264f414c4d595ad1b",
+        "publicIpcFrame": "ceecf7d2b90b0ddd7d6b0730dad742026affb511711ada500c35bff88fddf05c",
+        "rpcBody": "daef03a8c9373ad4c980a5c1ea94e413fa29c7df53099aa5fa4d771fe1900df9"
+      },
+      {
+        "caseId": "historical-tank-wall-withdrawal",
+        "callerSource": "4127d69f87dcecc0b62547e1aa63cc4b7b725d0a25aa80da63892f816c5cc208",
+        "nativeWire": "25ac8ae31fc182dbf1840cc71431da1b7cfe3001ec3d74041ac50e8831553337",
+        "publicIpcFrame": "bc8599cd6c217ba18808c586c3dd028db47806813cd50730ad2c01356a482a9a",
+        "rpcBody": "28898a3998996a161710d3d5aa194a7130334d53871225e765873353770353b0"
+      },
+      {
+        "caseId": "historical-trapped-part",
+        "callerSource": "1ccac0f42420d7e7e8f0700f1bfa550b13395e776e731781ef2d7e0e99adbdba",
+        "nativeWire": "5e10d464d71c20a58840127f7021dd305d97c740c6068f008d3cdbc95e51003b",
+        "publicIpcFrame": "a6850a61bd143a784092ee90c5a69132d02e4a43bbe0939f42759c2ea6182b21",
+        "rpcBody": "74512a7715d3fac0846414eda7f433794945ab4903e125b85b358fe09dbf8a38"
+      },
+      {
+        "caseId": "spanned-late-obstacle",
+        "callerSource": "b34186386c5e64eff5b43771dd985e133ca0c4b91bbad719b3c2f0661fcc2f9b",
+        "nativeWire": "378a7ffe45ff2c632a5df6c5ba0d827b18146778481ecf2f77ff790b0a17654a",
+        "publicIpcFrame": "c3f5b478379ce9206e161577c8785a803e7e8d85685ea3f05710745a82bce6c2",
+        "rpcBody": "9125b9f79dc69df34fe2ef789d941520e675973154aed9087f338c64e80d02c2"
+      },
+      {
+        "caseId": "normalized-non-unit-direction",
+        "callerSource": "bd5887a98d1a4b975ea216a6a8af30447bd5582bf5c9f3d620d27cd23df34fff",
+        "nativeWire": "38eac0d842f5975d3f0b637009b3f907d058e061c83a73ec3ca1f6b282079bd7",
+        "publicIpcFrame": "22bf21f16eb15994a5d5f59328cf5d383a7ecad6e2ff50c76d10eb99541ac940",
+        "rpcBody": "da04a02330c702b54d50b778484e3ae0e3c8b2f540d62a8a38baf913584553d8"
+      },
+      {
+        "caseId": "span-not-active-in-sampled-path",
+        "callerSource": "c32cb747e4d5b5dd1b4f2b807198537e1ede2d6c4fa0206d809474448c5ba3df",
+        "nativeWire": "4dd6cea863e3f9a29be52bbf7c92cd8e0c3186e280f89a58e33b8ae6009b1104",
+        "publicIpcFrame": "264dce88ba423ab5043bc06afd0a0bcc16a2eb9988b6e6483b343edafcd09bbc",
+        "rpcBody": "35067ce874a1d76da002aa39c575e9c174afacdd9c11fbc69bb3445e4f79233e"
+      },
+      {
+        "caseId": "minimum-clearance-threshold-failure",
+        "callerSource": "6e1d73b18407e9b66dd419411607b89719594c8b68b71e64f351c5d854b1a990",
+        "nativeWire": "bc69237c3b67a8dd59ca40400f11591929536b86eb1a004daa0fce4a445f63a8",
+        "publicIpcFrame": "06738e4c9623c743ac5c19a18e67fc1fa2980982a694775ac603fcf23e602f47",
+        "rpcBody": "66f3afcb60166fa02e8ea92e0e32b8a00e076c4371b2d0faa8b656f19bb7ba80"
+      },
+      {
+        "caseId": "multiple-obstacles-mixed-spans",
+        "callerSource": "eebdbbea0e325f7aae18028a165b9747220170d533fb92b555657eb6c2009764",
+        "nativeWire": "dea25eff595dd99f7130765b0f18b7e3c82ffc2b71cd41dae8cab1cafc326847",
+        "publicIpcFrame": "5c2d546e36e5085d377bb0030d040982b4ec581de5030b5d9c1cd639b971809a",
+        "rpcBody": "049db96e9854b7402d85168f62a9a58a4f3fcaf6e7e985df0a899153de88c4b4"
+      }
+    ],
+    "actualTransportProof": false
+  },
+  "liveEvidence": {
+    "privatePhysicalGrant": "PENDING",
+    "approvedGrant": "PENDING",
+    "liveDocumentPin": "PENDING",
+    "liveSourceBinding": "PENDING",
+    "brokerInstanceBinding": "PENDING",
+    "actualCallerNativeRpcTransportCapture": "PENDING",
+    "unknownOutcomeNoReplay": "PENDING",
+    "liveFusionExactTargetReadback": "PENDING",
+    "ownedFixtureCleanup": "PENDING",
+    "independentCodeReviews": "PENDING",
+    "masterDelivery": "PENDING"
+  }
+}
