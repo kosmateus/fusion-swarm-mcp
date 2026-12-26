@@ -79,6 +79,32 @@ test("a no-occurrence sketch composition omits proxy code from Caller and Native
   assert.equal(checked.report.status, "passed");
 });
 
+test("direct occurrence candidates omit the unused selector alias from Caller and Native", async () => {
+  const prepared = prepare([
+    { kind: "occurrence", filters: { name: "Base:1" } },
+  ]);
+  const native = nativePayload(prepared);
+  for (const code of [prepared.request.code, native.code]) {
+    assert.ok(
+      code.includes(
+        "return _reference_query_candidates_occurrence_scoped(ctx, component, occurrence, None)"
+      )
+    );
+    assert.ok(
+      !code.includes(
+        "_reference_query_select = _reference_query_candidates_occurrence_scoped"
+      )
+    );
+  }
+  const admission = createPythonAdmission({
+    typingRoot: path.join(sourceRoot, "runtime/python/typing"),
+  });
+  const checked = await admission.check(
+    admission.prepare(native.admissionCode)
+  );
+  assert.equal(checked.report.status, "passed");
+});
+
 test("distinct body and plane queries retain their own candidates and dispatch", async () => {
   const prepared = prepare([body, plane]);
   const code = prepared.request.code;
