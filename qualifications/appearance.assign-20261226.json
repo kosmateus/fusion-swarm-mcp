@@ -1,0 +1,342 @@
+{
+  "schemaVersion": 1,
+  "operation": "appearance.assign",
+  "status": "NOT_QUALIFIED",
+  "qualification": {
+    "offlineStatus": "INCOMPLETE",
+    "liveStatus": "PENDING",
+    "approved": false,
+    "rootGrantBinding": {
+      "status": "PENDING",
+      "grantId": null,
+      "authorized": false
+    },
+    "independentPayloadReview": "PENDING",
+    "draftPublicationIntent": "Draft PR only; no live qualification or merge approval is implied.",
+    "checks": {
+      "methodBuild": "PASS",
+      "targetedMethodTests": "PASS: 11/11",
+      "strictSdkAdmission": "PASS: caller and Native candidates for body token, name, body query, attribute-constrained body query, component direct, component cascade, and library",
+      "perInputMinimum": "INCOMPLETE: selected roots and several whole definitions are tested, but exact function-interior/class/import minimum has not been independently reviewed; component-selection reference queries currently fail closed before SDK admission.",
+      "publicContractCoverage": "INCOMPLETE: local/library assignment and direct/component-cascade targets are covered; component-kind reference queries remain unsupported by the current method-owned query source composer.",
+      "checkerMeasurements": {
+        "measuredAt": "2026-12-26T21:47:06Z",
+        "typingSnapshotSha256": "43a7177b224960338bd8650ffd175f777a228ef9f4ac74979dda3ca14a044467",
+        "milliseconds": {
+          "body-token-local": { "caller": 4793.633, "native": 6043.318 },
+          "name-local": { "caller": 5460.594, "native": 6215.956 },
+          "body-query-local": { "caller": 5688.419, "native": 5867.081 },
+          "component-direct-local": {
+            "caller": 4174.118,
+            "native": 3986.666
+          },
+          "component-children-local": {
+            "caller": 3160.858,
+            "native": 3141.089
+          },
+          "body-token-library": { "caller": 2225.126, "native": 2419.915 },
+          "body-attribute-query-local": {
+            "measuredAt": "2026-12-26T22:15:25.287Z",
+            "caller": 1638.45,
+            "native": 1649.453
+          }
+        }
+      },
+      "baselineComparison": "NOT_MEASURED: appearance.assign is absent from the pinned candidate base, so no comparable previous public payload exists.",
+      "lintFormatTypecheck": "PASS",
+      "qualityTests": "PASS: 18/18",
+      "architectureTests": "PASS: 5/5; cycle and import-boundary checks pass",
+      "fullProjectTest": "PASS: npm run quality; npm test 956/956, quality tests 18/18, architecture tests 5/5, cycle and import-boundary checks pass. Python environment: /home/kamil/.local/share/fusion-swarm-mcp/python-envs/sheet-bends-py312/bin/python.",
+      "liveFusion": "NOT_RUN: explicitly outside this offline task",
+      "exactTargetIndependentReadback": "PENDING",
+      "ownedFixtureCleanup": "PENDING",
+      "ci": "NOT_STARTED"
+    }
+  },
+  "source": {
+    "baseCommit": "13a03f82cf8d9f67c7569f8292488accfc98b34a",
+    "contractAndRuntimeOracle": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+    "branch": "feat/appearance-assign-35-20261226",
+    "candidateSourceTreeSha256": "4916deeabf0ec20e1ca580f4341053a9dbe98ff3419f1e4b554d150852901220",
+    "sourceFileUtf8Bytes": {
+      "src/cad/methods/appearance-assign.ts": 27125,
+      "src/cad/methods/appearance-assign.py": 15207,
+      "tests/cad-appearance-assign.test.ts": 23926
+    },
+    "files": [
+      "src/cad/methods/appearance-assign.ts",
+      "src/cad/methods/appearance-assign.py",
+      "tests/cad-appearance-assign.test.ts"
+    ]
+  },
+  "fixtureKit": {
+    "status": "TEMPLATE_ONLY",
+    "document": {
+      "nameTemplate": "Appearance assign fixture",
+      "creationId": null,
+      "pinMustBeCapturedAtLiveRun": true,
+      "saved": false
+    },
+    "model": [
+      {
+        "kind": "root-component",
+        "nameTemplate": "Root",
+        "bodyNameTemplate": "Body"
+      },
+      {
+        "kind": "child-component",
+        "nameTemplate": "Child",
+        "bodyNameTemplate": "Child body",
+        "occurrencePathTemplate": "Root+Child:1"
+      }
+    ],
+    "appearanceSources": {
+      "localId": "Must be selected from a fresh appearance.list result; the offline ID is not a Fusion fixture",
+      "libraryIdAndAppearanceId": "Must be selected from exact loaded-library and appearance.list results; do not assume offline fixture IDs"
+    },
+    "readback": {
+      "status": "PENDING",
+      "mustBeIndependentOfAssignResult": true,
+      "targetIdentity": [
+        "grant-bound document creationId",
+        "exact target body's entityToken"
+      ],
+      "observations": [
+        "read the target body's actual appearance.id through a separate exact-target read",
+        "record physical material before and after to confirm it was not changed",
+        "for component cascade, read both the direct body and nested child body independently"
+      ]
+    },
+    "cleanup": {
+      "status": "PENDING",
+      "guard": "Close without saving only if both document name and creationId match the live grant-bound owned fixture. On any mismatch, abort cleanup.",
+      "evidenceRequired": [
+        "owned document identity before close",
+        "unsaved state",
+        "close-without-save outcome"
+      ]
+    }
+  },
+  "payloadHashSemantics": {
+    "caller": "SHA-256 of exact caller Python source, UTF-8",
+    "native": "SHA-256 and UTF-8 byte length of preparePinnedPython(...).code; native.sourceSha256 must equal caller SHA-256",
+    "rpcCandidate": "SHA-256 and UTF-8 byte length of JSON.stringify(ExecuteRequest with code replaced by the Native wrapper). This is an offline candidate serialization only, not a captured or transmitted RPC request.",
+    "liveHashesMustBeRegenerated": true,
+    "reason": "The live document creationId and the actual transport request do not exist in this offline candidate."
+  },
+  "payloadCandidates": [
+    {
+      "id": "body-token-local",
+      "input": {
+        "refs": [{ "kind": "body", "token": "body-token" }],
+        "id": "Local:Visual"
+      },
+      "request": {
+        "requestId": "appearance-assign-body-token-local",
+        "activateDocument": false,
+        "documentBinding": "__swarm_document__",
+        "resultMode": "none"
+      },
+      "caller": {
+        "utf8Bytes": 25680,
+        "sha256": "15417dbef7cb6784135312f9b75bd2b569e30dba214bddd46da819d02c6eb7ef"
+      },
+      "native": {
+        "utf8Bytes": 27979,
+        "sourceSha256": "15417dbef7cb6784135312f9b75bd2b569e30dba214bddd46da819d02c6eb7ef",
+        "wireSha256": "4856c01c64883c4536de68d33be1781558821684c9c93dc4ebdc558e01f5fbb0"
+      },
+      "rpcCandidate": {
+        "utf8Bytes": 29793,
+        "sha256": "a3bdf43df9d188363b5e23b075e02e4f02e6a98168583324ea10fb9517f17a09",
+        "transmitted": false
+      }
+    },
+    {
+      "id": "name-local",
+      "input": { "refs": ["Body"], "id": "Local:Visual" },
+      "request": {
+        "requestId": "appearance-assign-name-local",
+        "activateDocument": false,
+        "documentBinding": "__swarm_document__",
+        "resultMode": "none"
+      },
+      "caller": {
+        "utf8Bytes": 30687,
+        "sha256": "ca737c2fea78732eb6585e9fc8fc82863b317457453585c335db5091a86480fe"
+      },
+      "native": {
+        "utf8Bytes": 33062,
+        "sourceSha256": "ca737c2fea78732eb6585e9fc8fc82863b317457453585c335db5091a86480fe",
+        "wireSha256": "f11f1721ce0124ff72741c8f15ca1743ac207363da49a4f4a4a3ae6f7de1b262"
+      },
+      "rpcCandidate": {
+        "utf8Bytes": 34922,
+        "sha256": "73b5e46fb1b0332d65c4ffcb0b33a81d69d301f2d8112f6bc4366d8a6243cf8e",
+        "transmitted": false
+      }
+    },
+    {
+      "id": "body-query-local",
+      "input": {
+        "refs": [
+          {
+            "query": {
+              "kind": "body",
+              "filters": { "name": "Body" }
+            }
+          }
+        ],
+        "id": "Local:Visual"
+      },
+      "request": {
+        "requestId": "appearance-assign-body-query-local",
+        "activateDocument": false,
+        "documentBinding": "__swarm_document__",
+        "resultMode": "none"
+      },
+      "caller": {
+        "utf8Bytes": 30727,
+        "sha256": "42412d12e6bf384805e051c5d9f625a12032fd39456963b1baba4da3004a9875"
+      },
+      "native": {
+        "utf8Bytes": 33269,
+        "sourceSha256": "42412d12e6bf384805e051c5d9f625a12032fd39456963b1baba4da3004a9875",
+        "wireSha256": "0a33b6f1a9ce90e8158548b4af2940d547146cb711a12d1ec9a12efeb97a2cb5"
+      },
+      "rpcCandidate": {
+        "utf8Bytes": 35446,
+        "sha256": "42bd56b2581942a1c51047fd5561d0be21afaf25fa92a2a48ea482f6a3ee6026",
+        "transmitted": false
+      }
+    },
+    {
+      "id": "component-direct-local",
+      "input": {
+        "refs": [{ "kind": "component", "token": "component-root" }],
+        "id": "Local:Visual",
+        "includeChildren": false
+      },
+      "request": {
+        "requestId": "appearance-assign-component-direct-local",
+        "activateDocument": false,
+        "documentBinding": "__swarm_document__",
+        "resultMode": "none"
+      },
+      "caller": {
+        "utf8Bytes": 26264,
+        "sha256": "0659c7d4d7df22fa71f5b325332eea484df3ea436b66e4be54c116979cd5c2d5"
+      },
+      "native": {
+        "utf8Bytes": 28593,
+        "sourceSha256": "0659c7d4d7df22fa71f5b325332eea484df3ea436b66e4be54c116979cd5c2d5",
+        "wireSha256": "dec413ca21bfbb5d740c46158ac00d2dbda8b505ea90989b2e876bc7561562f6"
+      },
+      "rpcCandidate": {
+        "utf8Bytes": 30459,
+        "sha256": "15d282af4ebcb6d9b8e10fd13fd4754bcf570db64166f66f18641e1be0b52d34",
+        "transmitted": false
+      }
+    },
+    {
+      "id": "component-children-local",
+      "input": {
+        "refs": [{ "kind": "component", "token": "component-root" }],
+        "id": "Local:Visual",
+        "includeChildren": true
+      },
+      "request": {
+        "requestId": "appearance-assign-component-children-local",
+        "activateDocument": false,
+        "documentBinding": "__swarm_document__",
+        "resultMode": "none"
+      },
+      "caller": {
+        "utf8Bytes": 26392,
+        "sha256": "8284de67650a7557143f297a4281b54cc39b9528d56542a6f784f008e7c5bf78"
+      },
+      "native": {
+        "utf8Bytes": 28717,
+        "sourceSha256": "8284de67650a7557143f297a4281b54cc39b9528d56542a6f784f008e7c5bf78",
+        "wireSha256": "f6cdee871877f000acef6beae70172863c99d285faac42318a3ef4102440fd98"
+      },
+      "rpcCandidate": {
+        "utf8Bytes": 30573,
+        "sha256": "a16d7ba153042d4047a38002d44273d8305cac9ca55867b20088f961322b6fb1",
+        "transmitted": false
+      }
+    },
+    {
+      "id": "body-token-library",
+      "input": {
+        "refs": [{ "kind": "body", "token": "body-token" }],
+        "id": "Vendor:Visual",
+        "library": "Vendor:Exact"
+      },
+      "request": {
+        "requestId": "appearance-assign-body-token-library",
+        "activateDocument": false,
+        "documentBinding": "__swarm_document__",
+        "resultMode": "none"
+      },
+      "caller": {
+        "utf8Bytes": 26787,
+        "sha256": "b0261122e6be2cd7d079c2030d29079d5aad55d459833e7fd8a108b9a72e1b5b"
+      },
+      "native": {
+        "utf8Bytes": 29138,
+        "sourceSha256": "b0261122e6be2cd7d079c2030d29079d5aad55d459833e7fd8a108b9a72e1b5b",
+        "wireSha256": "9ebe4474a2853f7d6ed0ec6fc674409510ba13c02a948790fabf10230d325149"
+      },
+      "rpcCandidate": {
+        "utf8Bytes": 31030,
+        "sha256": "a1744f3cc892c53858b9221b1861cb731d72dbcd9f91e84084c1ca90fffea1bf",
+        "transmitted": false
+      }
+    },
+    {
+      "id": "body-attribute-query-local",
+      "input": {
+        "refs": [
+          {
+            "query": {
+              "kind": "body",
+              "filters": {
+                "name": "Body",
+                "attributes": [
+                  {
+                    "group": "fixture.roles",
+                    "name": "appearance",
+                    "value": "apply",
+                    "owner": "native"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "id": "Local:Visual"
+      },
+      "request": {
+        "requestId": "appearance-assign-body-attribute-query-local",
+        "activateDocument": false,
+        "documentBinding": "__swarm_document__",
+        "resultMode": "none"
+      },
+      "caller": {
+        "utf8Bytes": 38095,
+        "sha256": "e4eac2f9812eaa7af71234f95d2ce035df5f6789d08956a89e1bc5c25b8c5c40"
+      },
+      "native": {
+        "utf8Bytes": 40901,
+        "sourceSha256": "e4eac2f9812eaa7af71234f95d2ce035df5f6789d08956a89e1bc5c25b8c5c40",
+        "wireSha256": "c71908b25d18b920f0bbffbf7a0b9a705d09ae14e492f5f8fe0c225985a24594"
+      },
+      "rpcCandidate": {
+        "utf8Bytes": 43478,
+        "sha256": "b3a12ebb996cd02fed6daed04a68e70a26b3ad00b2e6d61c127199d93ea310c1",
+        "transmitted": false
+      }
+    }
+  ]
+}
