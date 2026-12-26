@@ -1,0 +1,775 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { resolve } from "node:path";
+import test from "node:test";
+import { createCadRuntime } from "../src/cad/compiler";
+import {
+  cadMeasureCheckPlan,
+  type CadMeasureCheckPlan,
+} from "../src/cad/methods/shared/check-measure-plan";
+import type {
+  CadMethodBuildInput,
+  CadMethodModule,
+  CadSourceDefinition,
+  CadSourceReference,
+} from "../src/cad/types";
+import type { DocumentPin, JsonValue } from "../src/contracts";
+import { createPythonAdmission } from "../src/python";
+import { preparePinnedPython } from "../src/runtime/python";
+import { createWireCapture } from "../src/runtime/wire-capture";
+
+const sourceRoot = resolve(__dirname, "../..");
+const oracle = JSON.parse(
+  fs.readFileSync(
+    resolve(sourceRoot, "tests/fixtures/check-measure-oracle.json"),
+    "utf8"
+  )
+) as {
+  readonly pinnedCommit: string;
+  readonly test: string;
+  readonly check: JsonValue;
+  readonly actual: Record<string, unknown>;
+  readonly expectedResult: Record<string, unknown>;
+};
+
+const document: DocumentPin = {
+  name: "Check/measure oracle fixture",
+  creationId: "check-measure-oracle",
+};
+
+const record = (
+  value: JsonValue
+): value is Readonly<Record<string, JsonValue>> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const checksFrom = (data: JsonValue): JsonValue => {
+  if (!record(data) || !Array.isArray(data["checks"]))
+    throw new TypeError("test consumer data requires a checks array");
+  return data["checks"];
+};
+
+const pythonLiteral = (value: JsonValue): string =>
+  `_cad_cast("JsonObject", json.loads(${JSON.stringify(JSON.stringify(value))}))`;
+
+const buildWrapper = (
+  plan: ReturnType<typeof cadMeasureCheckPlan>,
+  fixtureMeasure = false
+): string => {
+  if (plan.entries.length === 0) return 'print("[]")\n';
+  const lines = [
+    ...(plan.queryPlans.length ? [] : ["import json"]),
+    'ctx: "_MeasureContext" = _measure_check_fixture_context',
+    '_cad_cast("Callable[[], None]", getattr(ctx, "assert_identity"))()',
+    ...plan.aliasGuards,
+    ...(fixtureMeasure
+      ? [
+          'def _measure_check_fixture_measure(ctx: "_MeasureContext", data: "JsonObject") -> "JsonObject":',
+          '    measure = _cad_cast("Callable[[JsonObject], JsonObject]", getattr(ctx, "measure"))',
+          "    return measure(data)",
+        ]
+      : []),
+    'results: list["JsonObject"] = []',
+    ...plan.entries.map(
+      (entry) =>
+        `results.append(_measure_check(ctx, ${pythonLiteral(entry.check)}, ${JSON.stringify(entry.operation)}, ${JSON.stringify(entry.dimension)}, ${fixtureMeasure ? "_measure_check_fixture_measure" : entry.symbol}, _measure_check_value_${entry.dimension}, ${JSON.stringify(entry.internalUnits)}))`
+    ),
+    ...plan.aliasGuards,
+    '_cad_cast("Callable[[], None]", getattr(ctx, "assert_identity"))()',
+    "print(json.dumps(results, allow_nan=False))",
+    "",
+  ];
+  return lines.join("\n");
+};
+
+const consumerMethod = (
+  aliases: Readonly<Record<string, string | null>> = {},
+  fixtureMeasure = false,
+  mutatePlan?: (plan: CadMeasureCheckPlan) => CadMeasureCheckPlan
+): CadMethodModule => {
+  const planFor = ({ data }: CadMethodBuildInput) => {
+    const plan = cadMeasureCheckPlan(checksFrom(data), aliases);
+    return mutatePlan?.(plan) ?? plan;
+  };
+  return {
+    operation: "test.measure.check",
+    resultMode: "none",
+    activateDocument: false,
+    documentBinding: "__swarm_document__",
+    roots: (input) => planFor(input).roots,
+    conditions: {},
+    definitions: [],
+    sources: [],
+    typingSources: (input) => planFor(input).typingSources,
+    typeCheckSources: (input) => planFor(input).typeCheckSources,
+    selectSourcePlan: (
+      input
+    ): {
+      readonly definitions: readonly CadSourceDefinition[];
+      readonly sources: readonly CadSourceReference[];
+    } => {
+      const plan = planFor(input);
+      return { definitions: plan.definitions, sources: plan.sources };
+    },
+    buildWrapper: (input) => buildWrapper(planFor(input), fixtureMeasure),
+  };
+};
+
+const runtimeFor = (
+  aliases: Readonly<Record<string, string | null>> = {},
+  fixtureMeasure = false,
+  mutatePlan?: (plan: CadMeasureCheckPlan) => CadMeasureCheckPlan
+) =>
+  createCadRuntime({
+    sourceRoot,
+    detachTypeCheckSources: true,
+    methods: [consumerMethod(aliases, fixtureMeasure, mutatePlan)],
+  });
+
+const check = (
+  operation: string,
+  data: JsonValue,
+  bounds: Record<string, JsonValue> = { min: "0 mm" }
+): JsonValue =>
+  ({
+    measurement: { operation, data },
+    ...bounds,
+  }) satisfies JsonValue;
+
+const prepare = (
+  checks: JsonValue,
+  aliases: Readonly<Record<string, string | null>> = {},
+  requestId = "check-measure-closure",
+  mutatePlan?: (plan: CadMeasureCheckPlan) => CadMeasureCheckPlan
+) =>
+  runtimeFor(aliases, false, mutatePlan).prepare({
+    operation: "test.measure.check",
+    data: { checks },
+    document,
+    requestId,
+  });
+
+const fixtureTypePrelude = (prepared: ReturnType<typeof prepare>): string => {
+  if (!prepared.typeCheckPrelude)
+    throw new Error("measurement plan needs its type-check prelude");
+  return [
+    prepared.typeCheckPrelude,
+    "from typing import cast as _measure_check_fixture_cast",
+    "_measure_check_fixture_context: _MeasureContext = _measure_check_fixture_cast(_MeasureContext, None)",
+  ].join("\n");
+};
+
+const measureFunctions = (source: string): string[] =>
+  [
+    ...source.matchAll(
+      /^def (_measure[A-Za-z_0-9]*|_(?:volume|mass)[A-Za-z_0-9]*)\(/gm
+    ),
+  ]
+    .map((match) => match[1] ?? "")
+    .sort();
+
+const functionBody = (source: string, name: string): string => {
+  const start = source.search(new RegExp(`^def ${name}\\(`, "m"));
+  assert.notEqual(start, -1, `missing ${name}`);
+  const next = source
+    .slice(start + 1)
+    .search(/^(?:def |class |_[A-Z][A-Z_0-9]*\s*=)/m);
+  return source.slice(start, next < 0 ? undefined : start + next + 1);
+};
+
+const assertLineOrder = (
+  source: string,
+  name: string,
+  patterns: readonly RegExp[]
+): void => {
+  const body = functionBody(source, name);
+  const indices = patterns.map((pattern) => {
+    const index = body.search(pattern);
+    assert.notEqual(index, -1, `${name} is missing ${pattern}`);
+    return index;
+  });
+  assert.deepEqual(
+    indices,
+    [...indices].sort((a, b) => a - b),
+    name
+  );
+};
+
+const fixtureHarness = String.raw`
+import json, sys, types
+
+request = json.load(sys.stdin)
+adsk = types.ModuleType("adsk")
+adsk.__path__ = []
+fusion = types.ModuleType("adsk.fusion")
+fusion.CalculationAccuracy = types.SimpleNamespace(HighCalculationAccuracy=1)
+adsk.fusion = fusion
+sys.modules.update({"adsk": adsk, "adsk.fusion": fusion})
+
+class FixtureContext:
+    def __init__(self, value_map, actual):
+        self.value_map = value_map
+        self.actual = actual
+        self.events = []
+        self.root = types.SimpleNamespace(
+            attributes=types.SimpleNamespace(itemByName=lambda group, name: None)
+        )
+    def assert_identity(self):
+        self.events.append("identity")
+    def _expression(self, expression, units, unitless=False):
+        self.events.append(("expression", expression, units))
+        return expression, self.value_map[expression]
+    def measure(self, data):
+        self.events.append(("measure", data))
+        return self.actual
+
+ctx = FixtureContext(request["valueMap"], request["actual"])
+scope = {"__name__": "__main__", "_measure_check_fixture_context": ctx}
+exec(compile(request["code"], "<check-measure-fixture>", "exec"), scope)
+print(json.dumps(ctx.events, allow_nan=False))
+`;
+
+const runFixture = (
+  code: string,
+  actual: Record<string, unknown>,
+  valueMap: Readonly<Record<string, number>>
+): { readonly result: unknown; readonly events: unknown[] } => {
+  const execution = spawnSync(
+    process.env["REFERENCE_TEST_PYTHON"] ??
+      process.env["FMCAD_PYTHON"] ??
+      "python3",
+    ["-I", "-S", "-B", "-c", fixtureHarness],
+    {
+      input: JSON.stringify({ code, actual, valueMap }),
+      encoding: "utf8",
+      timeout: 15_000,
+    }
+  );
+  assert.equal(execution.error, undefined, execution.error?.message);
+  assert.equal(execution.status, 0, execution.stdout + execution.stderr);
+  const lines = execution.stdout.trim().split("\n");
+  return {
+    result: JSON.parse(lines[0] ?? "null") as unknown,
+    events: JSON.parse(lines[1] ?? "[]") as unknown[],
+  };
+};
+
+const checkAdmission = async (
+  admission: ReturnType<typeof createPythonAdmission>,
+  source: string
+): Promise<void> => {
+  try {
+    await admission.check(admission.prepare(source));
+  } catch (error) {
+    const details =
+      error instanceof Error && "pythonCheck" in error
+        ? error["pythonCheck"]
+        : error;
+    const diagnostics = (
+      details as {
+        readonly diagnostics?: readonly {
+          readonly line: number;
+          readonly message: string;
+        }[];
+      }
+    ).diagnostics;
+    const sourceLines = source.split(/\r?\n/);
+    const lines = diagnostics?.map(
+      ({ line, message }) =>
+        `${line}: ${sourceLines[line - 1] ?? "<line unavailable>"} — ${message}`
+    );
+    assert.fail(
+      `strict Python admission failed: ${JSON.stringify(lines ?? details, null, 2)}`
+    );
+  }
+};
+
+test("check/measure closure is the exact union of concrete operation variants", async () => {
+  const empty = prepare([]);
+  assert.deepEqual(measureFunctions(empty.request.code), []);
+  assert.doesNotMatch(
+    empty.request.code,
+    /measure_check|measure_(?:diameter|radius)/
+  );
+
+  const cases: ReadonlyArray<{
+    readonly name: string;
+    readonly check: JsonValue;
+    readonly required: readonly string[];
+    readonly forbidden: readonly string[];
+  }> = [
+    {
+      name: "diameter",
+      check: check("measure.diameter", {
+        ref: { kind: "face", token: "face-token" },
+      }),
+      required: ["_measure_diameter", "_measure_geometry"],
+      forbidden: [
+        "_measure_radius",
+        "_measure_area_by_entity_kind",
+        "_measure_volume",
+      ],
+    },
+    {
+      name: "radius",
+      check: check("measure.radius", {
+        ref: { kind: "edge", token: "edge-token" },
+      }),
+      required: ["_measure_radius", "_measure_geometry"],
+      forbidden: ["_measure_diameter", "_measure_length"],
+    },
+    {
+      name: "distance minimum",
+      check: check("measure.distance", {
+        a: { kind: "face", token: "a" },
+        b: { kind: "face", token: "b" },
+      }),
+      required: ["_measure_distance_minimum", "_measure_manager_arguments"],
+      forbidden: [
+        "_measure_projected_common",
+        "_measure_point_coordinates",
+        "_measure_distance_axial",
+      ],
+    },
+    {
+      name: "distance projected coordinate/reference",
+      check: check("measure.distance", {
+        mode: "projected",
+        a: ["0 mm", "0 mm", "0 mm"],
+        b: { kind: "point", token: "point-token" },
+        direction: [1, 0, 0],
+        space: "assembly",
+      }),
+      required: [
+        "_measure_distance_projected_coordinates_reference",
+        "_measure_distance_projected",
+        "_measure_point_coordinates",
+        "_measure_point_reference",
+      ],
+      forbidden: [
+        "_measure_distance_minimum",
+        "_measure_distance_axial",
+        "_measure_point_coordinates_coordinates",
+      ],
+    },
+    {
+      name: "distance axial references",
+      check: check("measure.distance", {
+        mode: "axial",
+        a: { kind: "point", token: "point-a" },
+        b: { kind: "point", token: "point-b" },
+        direction: [0, 0, 1],
+        space: "component local",
+      }),
+      required: [
+        "_measure_distance_axial_reference_reference",
+        "_measure_distance_axial",
+        "_measure_point_reference",
+      ],
+      forbidden: ["_measure_distance_projected", "_measure_distance_minimum"],
+    },
+    {
+      name: "angle without c",
+      check: check("measure.angle", {
+        a: { kind: "edge", token: "edge-a" },
+        b: { kind: "edge", token: "edge-b" },
+      }),
+      required: ["_measure_angle_two_points"],
+      forbidden: ["_measure_angle_three_points"],
+    },
+    {
+      name: "angle with c",
+      check: check("measure.angle", {
+        a: { kind: "point", token: "point-a" },
+        b: { kind: "point", token: "point-b" },
+        c: { kind: "point", token: "point-c" },
+      }),
+      required: ["_measure_angle_three_points"],
+      forbidden: ["_measure_angle_two_points"],
+    },
+    {
+      name: "finite edge length",
+      check: check("measure.length", {
+        ref: { kind: "edge", token: "edge-token" },
+      }),
+      required: ["_measure_length_edge"],
+      forbidden: ["_measure_area_by_entity_kind", "_measure_volume"],
+    },
+    {
+      name: "face area",
+      check: check("measure.area", {
+        ref: { kind: "face", token: "face-token" },
+      }),
+      required: ["_measure_area_face"],
+      forbidden: [
+        "_measure_area_profile",
+        "_measure_area_physical",
+        "_measure_area_by_entity_kind",
+      ],
+    },
+    {
+      name: "profile area",
+      check: check("measure.area", {
+        ref: { kind: "profile", token: "profile-token" },
+      }),
+      required: ["_measure_area_profile"],
+      forbidden: [
+        "_measure_area_face",
+        "_measure_area_physical",
+        "_measure_area_by_entity_kind",
+      ],
+    },
+    {
+      name: "untyped area",
+      check: check("measure.area", { ref: { token: "unknown-token" } }),
+      required: ["_measure_area_by_entity_kind"],
+      forbidden: ["_measure_area_face", "_measure_area_profile"],
+    },
+    {
+      name: "volume body",
+      check: check("measure.volume", {
+        ref: { kind: "body", token: "body-token" },
+      }),
+      required: ["_measure_volume"],
+      forbidden: ["_volume_by_entity_kind", "_measure_mass"],
+    },
+    {
+      name: "untyped mass",
+      check: check("measure.mass", { ref: { token: "unknown-token" } }),
+      required: ["_mass_by_entity_kind"],
+      forbidden: ["_measure_mass", "_volume_by_entity_kind"],
+    },
+    {
+      name: "thickness",
+      check: check("measure.thickness", {
+        a: { kind: "face", token: "face-a" },
+        b: { kind: "face", token: "face-b" },
+      }),
+      required: ["_measure_thickness_parallel_planes"],
+      forbidden: ["_measure_thickness_unsupported_mode"],
+    },
+    {
+      name: "unsupported thickness mode",
+      check: check("measure.thickness", {
+        a: { kind: "face", token: "face-a" },
+        b: { kind: "face", token: "face-b" },
+        mode: "globalMinimum",
+      }),
+      required: ["_measure_thickness_unsupported_mode"],
+      forbidden: [
+        "_measure_thickness_parallel_planes",
+        "_measure_manager_arguments",
+        "_measure_geometry",
+      ],
+    },
+  ];
+
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  for (const candidate of cases) {
+    const prepared = prepare([candidate.check]);
+    const names = measureFunctions(prepared.request.code);
+    for (const name of candidate.required)
+      assert.ok(names.includes(name), `${candidate.name}: missing ${name}`);
+    for (const name of candidate.forbidden)
+      assert.ok(!names.includes(name), `${candidate.name}: leaked ${name}`);
+  }
+  const allVariants = prepare(cases.map(({ check: candidate }) => candidate));
+  await checkAdmission(
+    admission,
+    `${fixtureTypePrelude(allVariants)}\n${allVariants.request.code}`
+  );
+
+  const diameterCode = prepare([cases[0]!.check]).request.code;
+  const diameterBody = functionBody(diameterCode, "_measure_diameter");
+  assert.match(diameterBody, /_measure_geometry\(entity\)/);
+  assert.match(diameterBody, /getattr\(geometry, "radius"\).*\* 2/);
+  assert.doesNotMatch(diameterBody, /measureManager|getPhysicalProperties/);
+
+  const faceAreaCode = prepare([cases[8]!.check]).request.code;
+  const faceAreaBody = functionBody(faceAreaCode, "_measure_area_face");
+  assert.match(faceAreaBody, /getattr\(entity, "area"\)/);
+  assert.doesNotMatch(
+    faceAreaBody,
+    /areaProperties|getPhysicalProperties|_cad_kind/
+  );
+  assert.doesNotMatch(faceAreaCode, /^import adsk(?:\.|$)/m);
+
+  const volumeCode = prepare([cases[11]!.check]).request.code;
+  const volumeBody = functionBody(volumeCode, "_measure_volume");
+  assert.match(volumeBody, /getPhysicalProperties/);
+  assert.match(volumeBody, /properties\.volume/);
+  assert.doesNotMatch(volumeBody, /properties\.(?:area|mass)|_cad_kind/);
+  assert.match(volumeCode, /^import adsk\.fusion$/m);
+
+  const mixed = prepare([cases[0]!.check, cases[8]!.check, cases[12]!.check]);
+  const mixedFunctions = measureFunctions(mixed.request.code);
+  assert.ok(mixedFunctions.includes("_measure_diameter"));
+  assert.ok(mixedFunctions.includes("_measure_area_face"));
+  assert.ok(mixedFunctions.includes("_mass_by_entity_kind"));
+  assert.ok(!mixedFunctions.includes("_measure_radius"));
+  assert.ok(!mixedFunctions.includes("_measure_volume"));
+});
+
+test("unknown nested operations and unobserved aliases fail without widening", async () => {
+  assert.throws(
+    () => cadMeasureCheckPlan([check("measure.section", { body: "BodyA" })]),
+    /nine scalar measure operations/
+  );
+  assert.throws(
+    () => cadMeasureCheckPlan([check("measure.volume", { ref: "body-alias" })]),
+    /requires observed aliases: body-alias/
+  );
+
+  const aliases = {
+    "body-alias": JSON.stringify({ kind: "body", token: "body-token" }),
+  };
+  const prepared = prepare(
+    [check("measure.volume", { ref: "body-alias" })],
+    aliases
+  );
+  assert.ok(
+    measureFunctions(prepared.request.code).includes("_measure_volume")
+  );
+  assert.ok(
+    !measureFunctions(prepared.request.code).includes("_volume_by_entity_kind")
+  );
+  assert.deepEqual(
+    prepared.request.code.match(/_cad_alias_assert_current\([^\n]+/g),
+    [
+      '_cad_alias_assert_current(ctx.root, "body-alias", "{\\"kind\\":\\"body\\",\\"token\\":\\"body-token\\"}")',
+      '_cad_alias_assert_current(ctx.root, "body-alias", "{\\"kind\\":\\"body\\",\\"token\\":\\"body-token\\"}")',
+    ]
+  );
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  assert.ok(prepared.typeCheckPrelude);
+  await checkAdmission(
+    admission,
+    `${fixtureTypePrelude(prepared)}\n${prepared.request.code}`
+  );
+});
+
+test("negative dependency mutations expose missing code instead of widening", async () => {
+  const volumeCheck = check("measure.volume", {
+    ref: { kind: "body", token: "body-token" },
+  });
+  const withoutDependency =
+    (symbol: string, dependency: string) =>
+    (plan: CadMeasureCheckPlan): CadMeasureCheckPlan => ({
+      ...plan,
+      definitions: plan.definitions.map((definition) =>
+        definition.symbol === symbol
+          ? {
+              ...definition,
+              dependencies: definition.dependencies.filter(
+                (candidate) => candidate.symbol !== dependency
+              ),
+            }
+          : definition
+      ),
+    });
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  for (const [symbol, dependency, missing] of [
+    ["_measure_volume", "_measure_space", /def _measure_space\(/],
+    [
+      "_measure_check_value_volume",
+      "_MEASURE_CHECK_VOLUME_UNITS",
+      /^_MEASURE_CHECK_VOLUME_UNITS =/m,
+    ],
+  ] as const) {
+    const prepared = prepare(
+      [volumeCheck],
+      {},
+      `check-measure-missing-${dependency}`,
+      withoutDependency(symbol, dependency)
+    );
+    assert.doesNotMatch(prepared.request.code, missing);
+    const source = [
+      prepared.typeCheckPrelude,
+      "from typing import cast as _measure_check_fixture_cast",
+      "_measure_check_fixture_context: _MeasureContext = _measure_check_fixture_cast(_MeasureContext, None)",
+      prepared.request.code,
+    ].join("\n");
+    await assert.rejects(admission.check(admission.prepare(source)));
+  }
+});
+
+test("query references merge only their observed query source plan", async () => {
+  const query = {
+    query: {
+      kind: "body",
+    },
+  } satisfies JsonValue;
+  const prepared = prepare([check("measure.volume", { ref: query })]);
+  assert.match(prepared.request.code, /def _reference_query_candidates_body\(/);
+  assert.match(prepared.request.code, /def _entity_resolve_reference_impl\(/);
+  assert.doesNotMatch(
+    prepared.request.code,
+    /def _reference_query_candidates_(?:member|profile|point)\(/
+  );
+  assert.doesNotMatch(prepared.request.code, /def _entity_query\(/);
+  assert.doesNotMatch(prepared.request.code, /def _entity_stats\(/);
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  await checkAdmission(
+    admission,
+    `${fixtureTypePrelude(prepared)}\n${prepared.request.code}`
+  );
+
+  const aliasQuery = JSON.stringify({ query: { kind: "body" } });
+  const aliased = prepare([check("measure.volume", { ref: "body-query" })], {
+    "body-query": aliasQuery,
+  });
+  assert.match(aliased.request.code, /def _reference_query_candidates_body\(/);
+  assert.doesNotMatch(
+    aliased.request.code,
+    /def _reference_query_candidates_(?:member|profile|point)\(/
+  );
+  assert.match(
+    aliased.request.code,
+    /_cad_alias_assert_current\(ctx\.root, "body-query",/
+  );
+});
+
+test("pinned check oracle and validation/measurement ordering are preserved", () => {
+  assert.equal(oracle.pinnedCommit, "d4d5b6d127a89b9b05b325f235b4a56e478176ab");
+  assert.equal(
+    oracle.test,
+    "tests/measure_test.py#test_check_uses_external_dimensional_limits"
+  );
+  const prepared = runtimeFor({ BodyA: null }, true).prepare({
+    operation: "test.measure.check",
+    data: { checks: [oracle.check] },
+    document,
+    requestId: "check-measure-oracle",
+  });
+  const result = runFixture(prepared.request.code, oracle.actual, {
+    "1 cm^3": 1,
+    "1 mm^3": 0.001,
+  });
+  assert.deepEqual((result.result as unknown[])[0], oracle.expectedResult);
+  assert.deepEqual(
+    result.events.filter(
+      (event) => Array.isArray(event) && event[0] === "measure"
+    ).length,
+    1
+  );
+  const measureEvent = result.events.findIndex(
+    (event) => Array.isArray(event) && event[0] === "measure"
+  );
+  const expressionEvent = result.events.findIndex(
+    (event) => Array.isArray(event) && event[0] === "expression"
+  );
+  assert.ok(measureEvent >= 0 && expressionEvent > measureEvent);
+
+  const code = fs.readFileSync(
+    resolve(sourceRoot, "src/cad/methods/shared/check-measure.py"),
+    "utf8"
+  );
+  assertLineOrder(code, "_measure_check", [
+    /_measure_check_fields\(/,
+    /if spec\["operation"\] != operation:/,
+    /actual = measure\(ctx, _cad_cast\("JsonObject", spec\["data"\]\)\)/,
+    /if values\.get\("tolerance", 0\) < 0:/,
+    /if low is not None and high is not None and low > high:/,
+  ]);
+  assertLineOrder(code, "_measure_distance_minimum", [
+    /_measure_check_fields\(/,
+    /_measure_check_value_length\(0, data\)/,
+    /if "direction" in data or "space" in data:/,
+    /app\.measureManager\.measureMinimumDistance/,
+  ]);
+  assertLineOrder(code, "_measure_thickness_parallel_planes", [
+    /_measure_check_fields\(/,
+    /ctx\.resolve\(data\[key\], "face"\)/,
+    /measureMinimumDistance/,
+    /_measure_check_value_length\(value, data\)/,
+  ]);
+});
+
+test("prepared caller, Native wrapper, RPC code and SHA-256 evidence match", async () => {
+  const prepared = prepare(
+    [check("measure.volume", { ref: { kind: "body", token: "body-token" } })],
+    {},
+    "check-measure-wire"
+  );
+  const caller = prepared.request.code;
+  const callerHash = createHash("sha256").update(caller, "utf8").digest("hex");
+  assert.equal(prepared.artifact.sha256, callerHash);
+  assert.equal(prepared.sourceHash, callerHash);
+  assert.ok(prepared.typeCheckPrelude);
+  const typeCheckPrelude = fixtureTypePrelude(prepared);
+
+  const native = preparePinnedPython(
+    caller,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding,
+    [],
+    typeCheckPrelude
+  );
+  assert.equal(native.sourceHash, callerHash);
+  assert.equal(
+    native.wireHash,
+    createHash("sha256").update(native.code, "utf8").digest("hex")
+  );
+  assert.match(native.code, /DOCUMENT_IDENTITY_MISMATCH/);
+  assert.match(native.code, /_swarm_assert_target\(\)/);
+  assert.ok(native.code.includes(JSON.stringify(caller)));
+  assert.ok(native.code.includes(JSON.stringify(callerHash)));
+
+  const directory = fs.mkdtempSync(
+    path.join(os.tmpdir(), "check-measure-wire-")
+  );
+  try {
+    const capture = createWireCapture(directory);
+    assert.ok(capture);
+    capture({
+      jsonrpc: "2.0",
+      id: "check-measure-wire",
+      method: "tools/call",
+      params: {
+        name: "execute_python",
+        arguments: { code: native.code, persistent: false },
+      },
+    });
+    const files = fs.readdirSync(directory);
+    assert.equal(files.length, 2);
+    const rpcFile = files.find((name) => name.endsWith(".rpc.json"));
+    const codeFile = files.find((name) => name.endsWith(".py"));
+    assert.ok(rpcFile && codeFile);
+    const rpcBytes = fs.readFileSync(path.join(directory, rpcFile));
+    const codeBytes = fs.readFileSync(path.join(directory, codeFile));
+    assert.equal(codeBytes.toString("utf8"), native.code);
+    assert.equal(
+      createHash("sha256").update(codeBytes).digest("hex"),
+      native.wireHash
+    );
+    assert.equal(
+      path.basename(rpcFile, ".rpc.json"),
+      createHash("sha256").update(rpcBytes).digest("hex")
+    );
+    assert.equal(
+      JSON.parse(rpcBytes.toString("utf8")).params.arguments.code,
+      native.code
+    );
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+
+  const admission = createPythonAdmission({
+    typingRoot: resolve(sourceRoot, "runtime/python/typing"),
+  });
+  await checkAdmission(admission, `${typeCheckPrelude}\n${caller}`);
+  await checkAdmission(admission, native.admissionCode);
+});

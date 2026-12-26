@@ -1,0 +1,60 @@
+{
+  "pinnedCommit": "d4d5b6d127a89b9b05b325f235b4a56e478176ab",
+  "test": "tests/measure_test.py#test_check_uses_external_dimensional_limits",
+  "check": {
+    "measurement": {
+      "operation": "measure.volume",
+      "data": {
+        "ref": "BodyA"
+      }
+    },
+    "expected": "1 cm^3",
+    "tolerance": "1 mm^3",
+    "source": "test specification"
+  },
+  "actual": {
+    "value": 1000,
+    "units": "mm3",
+    "dimension": "volume",
+    "ref": {
+      "kind": "body",
+      "name": "BodyA"
+    },
+    "method": "physical properties, high calculation accuracy",
+    "context": {
+      "space": "component local",
+      "component": {
+        "kind": "component",
+        "name": "root"
+      }
+    }
+  },
+  "expectedResult": {
+    "id": null,
+    "source": "test specification",
+    "actual": {
+      "value": 1000,
+      "units": "mm3",
+      "dimension": "volume",
+      "ref": {
+        "kind": "body",
+        "name": "BodyA"
+      },
+      "method": "physical properties, high calculation accuracy",
+      "context": {
+        "space": "component local",
+        "component": {
+          "kind": "component",
+          "name": "root"
+        }
+      }
+    },
+    "acceptance": {
+      "min": 999,
+      "max": 1001,
+      "units": "mm3"
+    },
+    "passed": true,
+    "status": "pass"
+  }
+}
