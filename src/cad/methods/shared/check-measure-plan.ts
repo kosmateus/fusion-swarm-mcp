@@ -90,6 +90,24 @@ const operations = {
 type MeasureOperation = keyof typeof operations;
 type MeasureDimension = (typeof operations)[MeasureOperation]["dimension"];
 
+const unitFactors: Readonly<
+  Record<MeasureDimension, Readonly<Record<string, number>>>
+> = {
+  length: { mm: 10, cm: 1, m: 0.01, in: 1 / 2.54 },
+  angle: { deg: 180 / Math.PI, rad: 1 },
+  area: { mm2: 100, cm2: 1, m2: 0.0001 },
+  volume: { mm3: 1000, cm3: 1, m3: 0.000001 },
+  mass: { kg: 1, g: 1000 },
+};
+
+const defaultUnits: Readonly<Record<MeasureDimension, string>> = {
+  length: "mm",
+  angle: "deg",
+  area: "mm2",
+  volume: "mm3",
+  mass: "kg",
+};
+
 export interface CadMeasureCheckReference {
   readonly path: string;
   readonly value: JsonValue;
@@ -101,6 +119,9 @@ export interface CadMeasureCheckEntry {
   readonly dimension: MeasureDimension;
   readonly internalUnits: string;
   readonly symbol: string;
+  readonly checkSymbol: string;
+  readonly outputUnit: string;
+  readonly outputFactor: number;
   readonly check: Readonly<Record<string, JsonValue>>;
   readonly data: Readonly<Record<string, JsonValue>>;
   readonly references: readonly CadMeasureCheckReference[];
@@ -230,19 +251,56 @@ const operationPlan = (
   };
 };
 
+const outputUnitFor = (
+  dimension: MeasureDimension,
+  data: RecordValue
+): { readonly unit: string; readonly factor: number } => {
+  const value = Object.hasOwn(data, "units")
+    ? data["units"]
+    : defaultUnits[dimension];
+  if (
+    typeof value !== "string" ||
+    !Object.hasOwn(unitFactors[dimension], value)
+  )
+    throw new Error(`Unsupported ${dimension} units: ${String(value)}`);
+  return { unit: value, factor: unitFactors[dimension][value]! };
+};
+
+const checkSymbol = (check: RecordValue): string => {
+  if (Object.hasOwn(check, "expected"))
+    return Object.hasOwn(check, "tolerance")
+      ? "_measure_check_expected_tolerance"
+      : "_measure_check_expected";
+  if (Object.hasOwn(check, "min"))
+    return Object.hasOwn(check, "max")
+      ? "_measure_check_min_max"
+      : "_measure_check_min";
+  return "_measure_check_max";
+};
+
 const variantSymbol = (
   operation: MeasureOperation,
   data: RecordValue,
   aliases: CadAliasSnapshot
 ): string => {
   if (operation === "measure.distance") {
-    const mode = data["mode"] ?? "minimum";
-    if (mode === "minimum") return "_measure_distance_minimum";
+    const mode = Object.hasOwn(data, "mode") ? data["mode"] : "minimum";
+    if (mode === "minimum")
+      return Object.hasOwn(data, "direction") || Object.hasOwn(data, "space")
+        ? "_measure_distance_minimum_invalid_options"
+        : "_measure_distance_minimum";
     if (mode === "projected" || mode === "axial") {
+      if (
+        !Object.hasOwn(data, "direction") ||
+        (data["space"] !== "assembly" && data["space"] !== "component local")
+      )
+        return "_measure_distance_projected_invalid_space";
       const points = [data["a"], data["b"]].map((point) =>
         Array.isArray(point) ? "coordinates" : "reference"
       );
-      return `_measure_distance_${mode}_${points.join("_")}`;
+      const space =
+        data["space"] === "assembly" ? "assembly" : "component_local";
+      return `_measure_distance_${mode}_${points.join("_")}_${space}`;
     }
     return "_measure_distance_unsupported_mode";
   }
@@ -251,7 +309,8 @@ const variantSymbol = (
       ? "_measure_angle_three_points"
       : "_measure_angle_two_points";
   if (operation === "measure.thickness")
-    return (data["mode"] ?? "parallelPlanes") === "parallelPlanes"
+    return (Object.hasOwn(data, "mode") ? data["mode"] : "parallelPlanes") ===
+      "parallelPlanes"
       ? "_measure_thickness_parallel_planes"
       : "_measure_thickness_unsupported_mode";
   if (operation === "measure.area") {
@@ -279,25 +338,47 @@ const variantSymbol = (
   return operations[operation].symbol;
 };
 
-const sourceDependencies: Readonly<Record<string, readonly string[]>> = {
-  _measure_check: [
-    "_measure_check_fields",
-    "_measure_check_expression",
-    "_cad_cast",
-  ],
+const sourceDependencies: Record<string, readonly string[]> = {
   _measure_check_fields: ["_cad_cast"],
   _measure_check_expression: ["_cad_cast"],
+  _measure_check_actual: ["_measure_check_fields", "_cad_cast"],
+  _measure_check_finish: [],
+  _measure_check_min: [
+    "_measure_check_actual",
+    "_measure_check_expression",
+    "_measure_check_finish",
+    "_cad_cast",
+  ],
+  _measure_check_max: [
+    "_measure_check_actual",
+    "_measure_check_expression",
+    "_measure_check_finish",
+    "_cad_cast",
+  ],
+  _measure_check_min_max: [
+    "_measure_check_actual",
+    "_measure_check_expression",
+    "_measure_check_finish",
+    "_cad_cast",
+  ],
+  _measure_check_expected: [
+    "_measure_check_actual",
+    "_measure_check_expression",
+    "_measure_check_finish",
+    "_cad_cast",
+  ],
+  _measure_check_expected_tolerance: [
+    "_measure_check_actual",
+    "_measure_check_expression",
+    "_measure_check_finish",
+    "_cad_cast",
+  ],
+  _measure_check_value: ["_measure_check_math"],
   _measure_check_math: [],
-  _MEASURE_CHECK_LENGTH_UNITS: [],
-  _MEASURE_CHECK_ANGLE_UNITS: [],
-  _MEASURE_CHECK_AREA_UNITS: [],
-  _MEASURE_CHECK_VOLUME_UNITS: [],
-  _MEASURE_CHECK_MASS_UNITS: [],
   _measure_diameter: [
     "_measure_check_fields",
     "_cad_cast",
     "_measure_space",
-    "_measure_check_value_length",
     "_measure_geometry",
     "_measure_scalar_result",
   ],
@@ -305,7 +386,6 @@ const sourceDependencies: Readonly<Record<string, readonly string[]>> = {
     "_measure_check_fields",
     "_cad_cast",
     "_measure_space",
-    "_measure_check_value_length",
     "_measure_geometry",
     "_measure_scalar_result",
   ],
@@ -319,91 +399,34 @@ const sourceDependencies: Readonly<Record<string, readonly string[]>> = {
     "_cad_entity_proxy",
   ],
   _measure_scalar_result: ["_cad_cast"],
-  _measure_projected_common: [
-    "_cad_cast",
-    "_measure_space",
-    "_cad_owner",
-    "_cad_direction",
-  ],
-  _measure_distance_projected: [
-    "_measure_projected_common",
-    "_measure_check_value_length",
-  ],
-  _measure_distance_axial: [
-    "_measure_projected_common",
-    "_measure_check_value_length",
-  ],
+  _measure_projected_value: ["_cad_cast", "_cad_direction"],
+  _measure_distance_projected: ["_measure_projected_value"],
+  _measure_distance_axial: ["_measure_projected_value"],
   _measure_point_coordinates: ["_cad_cast"],
   _measure_point_reference: ["_cad_cast", "_measure_geometry"],
   _measure_distance_minimum: [
     "_measure_check_fields",
     "_cad_cast",
-    "_measure_check_value_length",
-    "_MEASURE_CHECK_LENGTH_UNITS",
     "_measure_space",
     "_measure_manager_arguments",
     "_cad_require_result",
   ],
-  _measure_distance_projected_coordinates_coordinates: [
-    "_measure_check_fields",
-    "_measure_check_value_length",
-    "_measure_distance_projected",
-    "_measure_point_coordinates",
+  _measure_distance_minimum_invalid_options: ["_measure_check_fields"],
+  _measure_distance_projected_invalid_space: ["_measure_check_fields"],
+  _measure_distance_unsupported_mode: ["_measure_check_fields"],
+  _measure_projected_context_coordinates_assembly: ["_cad_cast"],
+  _measure_projected_context_coordinates_component_local: ["_cad_cast"],
+  _measure_projected_context_one_assembly: ["_measure_space"],
+  _measure_projected_context_one_component_local: [
+    "_measure_space",
+    "_cad_cast",
+    "_cad_owner",
   ],
-  _measure_distance_projected_coordinates_reference: [
-    "_measure_check_fields",
-    "_measure_check_value_length",
-    "_measure_distance_projected",
-    "_measure_point_coordinates",
-    "_measure_point_reference",
-  ],
-  _measure_distance_projected_reference_coordinates: [
-    "_measure_check_fields",
-    "_measure_check_value_length",
-    "_measure_distance_projected",
-    "_measure_point_reference",
-    "_measure_point_coordinates",
-  ],
-  _measure_distance_projected_reference_reference: [
-    "_measure_check_fields",
-    "_measure_check_value_length",
-    "_measure_distance_projected",
-    "_measure_point_reference",
-  ],
-  _measure_distance_axial_coordinates_coordinates: [
-    "_measure_check_fields",
-    "_measure_check_value_length",
-    "_measure_distance_axial",
-    "_measure_point_coordinates",
-  ],
-  _measure_distance_axial_coordinates_reference: [
-    "_measure_check_fields",
-    "_measure_check_value_length",
-    "_measure_distance_axial",
-    "_measure_point_coordinates",
-    "_measure_point_reference",
-  ],
-  _measure_distance_axial_reference_coordinates: [
-    "_measure_check_fields",
-    "_measure_check_value_length",
-    "_measure_distance_axial",
-    "_measure_point_reference",
-    "_measure_point_coordinates",
-  ],
-  _measure_distance_axial_reference_reference: [
-    "_measure_check_fields",
-    "_measure_check_value_length",
-    "_measure_distance_axial",
-    "_measure_point_reference",
-  ],
-  _measure_distance_unsupported_mode: [
-    "_measure_check_fields",
-    "_measure_check_value_length",
-  ],
+  _measure_projected_context_two_assembly: ["_measure_space"],
+  _measure_projected_context_two_component_local: ["_measure_space"],
   _measure_angle_two_points: [
     "_measure_check_fields",
     "_cad_cast",
-    "_measure_check_value_angle",
     "_measure_space",
     "_measure_manager_arguments",
     "_cad_require_result",
@@ -411,7 +434,6 @@ const sourceDependencies: Readonly<Record<string, readonly string[]>> = {
   _measure_angle_three_points: [
     "_measure_check_fields",
     "_cad_cast",
-    "_measure_check_value_angle",
     "_measure_space",
     "_measure_manager_arguments",
     "_cad_require_result",
@@ -420,7 +442,6 @@ const sourceDependencies: Readonly<Record<string, readonly string[]>> = {
     "_measure_check_fields",
     "_cad_cast",
     "_measure_space",
-    "_measure_check_value_length",
     "_cad_kind",
     "_measure_scalar_result",
   ],
@@ -428,21 +449,18 @@ const sourceDependencies: Readonly<Record<string, readonly string[]>> = {
     "_measure_check_fields",
     "_cad_cast",
     "_measure_space",
-    "_measure_check_value_length",
     "_measure_scalar_result",
   ],
   _measure_area_face: [
     "_measure_check_fields",
     "_cad_cast",
     "_measure_space",
-    "_measure_check_value_area",
     "_measure_scalar_result",
   ],
   _measure_area_profile: [
     "_measure_check_fields",
     "_cad_cast",
     "_measure_space",
-    "_measure_check_value_area",
     "_measure_scalar_result",
     "adsk",
   ],
@@ -450,7 +468,6 @@ const sourceDependencies: Readonly<Record<string, readonly string[]>> = {
     "_measure_check_fields",
     "_cad_cast",
     "_measure_space",
-    "_measure_check_value_area",
     "_measure_scalar_result",
     "adsk",
   ],
@@ -458,21 +475,15 @@ const sourceDependencies: Readonly<Record<string, readonly string[]>> = {
     "_measure_check_fields",
     "_cad_cast",
     "_measure_space",
-    "_measure_check_value_area",
     "_measure_scalar_result",
     "_cad_kind",
     "adsk",
   ],
-  _measure_area_unsupported_kind: [
-    "_measure_check_fields",
-    "_measure_space",
-    "_measure_check_value_area",
-  ],
+  _measure_area_unsupported_kind: ["_measure_check_fields", "_measure_space"],
   _measure_volume: [
     "_measure_check_fields",
     "_cad_cast",
     "_measure_space",
-    "_measure_check_value_volume",
     "_measure_scalar_result",
     "adsk",
   ],
@@ -480,21 +491,15 @@ const sourceDependencies: Readonly<Record<string, readonly string[]>> = {
     "_measure_check_fields",
     "_cad_cast",
     "_measure_space",
-    "_measure_check_value_volume",
     "_measure_scalar_result",
     "_cad_kind",
     "adsk",
   ],
-  _volume_unsupported_kind: [
-    "_measure_check_fields",
-    "_measure_space",
-    "_measure_check_value_volume",
-  ],
+  _volume_unsupported_kind: ["_measure_check_fields", "_measure_space"],
   _measure_mass: [
     "_measure_check_fields",
     "_cad_cast",
     "_measure_space",
-    "_measure_check_value_mass",
     "_measure_scalar_result",
     "adsk",
   ],
@@ -502,55 +507,68 @@ const sourceDependencies: Readonly<Record<string, readonly string[]>> = {
     "_measure_check_fields",
     "_cad_cast",
     "_measure_space",
-    "_measure_check_value_mass",
     "_measure_scalar_result",
     "_cad_kind",
     "adsk",
   ],
-  _mass_unsupported_kind: [
-    "_measure_check_fields",
-    "_measure_space",
-    "_measure_check_value_mass",
-  ],
+  _mass_unsupported_kind: ["_measure_check_fields", "_measure_space"],
   _measure_thickness_parallel_planes: [
     "_measure_check_fields",
     "_cad_cast",
     "_measure_space",
     "_measure_geometry",
     "_measure_check_expression",
-    "_measure_check_value_length",
     "_measure_manager_arguments",
     "_cad_require_result",
     "_measure_check_math",
     "_cad_direction",
   ],
   _measure_thickness_unsupported_mode: ["_measure_check_fields"],
-  _measure_check_value_length: [
-    "_cad_cast",
-    "_measure_check_math",
-    "_MEASURE_CHECK_LENGTH_UNITS",
-  ],
-  _measure_check_value_angle: [
-    "_cad_cast",
-    "_measure_check_math",
-    "_MEASURE_CHECK_ANGLE_UNITS",
-  ],
-  _measure_check_value_area: [
-    "_cad_cast",
-    "_measure_check_math",
-    "_MEASURE_CHECK_AREA_UNITS",
-  ],
-  _measure_check_value_volume: [
-    "_cad_cast",
-    "_measure_check_math",
-    "_MEASURE_CHECK_VOLUME_UNITS",
-  ],
-  _measure_check_value_mass: [
-    "_cad_cast",
-    "_measure_check_math",
-    "_MEASURE_CHECK_MASS_UNITS",
-  ],
 };
+
+const projectedPointVariants = [
+  {
+    name: "coordinates_coordinates",
+    context: "_measure_projected_context_coordinates",
+    pointA: "_measure_point_coordinates",
+    pointB: "_measure_point_coordinates",
+  },
+  {
+    name: "coordinates_reference",
+    context: "_measure_projected_context_one",
+    pointA: "_measure_point_coordinates",
+    pointB: "_measure_point_reference",
+  },
+  {
+    name: "reference_coordinates",
+    context: "_measure_projected_context_one",
+    pointA: "_measure_point_reference",
+    pointB: "_measure_point_coordinates",
+  },
+  {
+    name: "reference_reference",
+    context: "_measure_projected_context_two",
+    pointA: "_measure_point_reference",
+    pointB: "_measure_point_reference",
+  },
+] as const;
+
+for (const mode of ["projected", "axial"] as const) {
+  const operationHelper = `_measure_distance_${mode}`;
+  for (const pointVariant of projectedPointVariants) {
+    const pointDependencies = [
+      "_measure_check_fields",
+      operationHelper,
+      pointVariant.pointA,
+      pointVariant.pointB,
+    ];
+    for (const space of ["assembly", "component_local"] as const) {
+      sourceDependencies[
+        `_measure_distance_${mode}_${pointVariant.name}_${space}`
+      ] = [...pointDependencies, `${pointVariant.context}_${space}`];
+    }
+  }
+}
 
 const sourceReferences: readonly CadSourceReference[] = Object.keys(
   sourceDependencies
@@ -586,12 +604,9 @@ const rootsFor = (
 ): readonly string[] => {
   if (!entries.length) return [];
   return [
-    "_measure_check",
+    "_measure_check_value",
     ...new Set(
-      entries.flatMap(({ operation, symbol }) => [
-        symbol,
-        `_measure_check_value_${operations[operation].dimension}`,
-      ])
+      entries.flatMap(({ symbol, checkSymbol }) => [checkSymbol, symbol])
     ),
   ];
 };
@@ -685,11 +700,15 @@ export const cadMeasureCheckPlan = (
       throw new TypeError(`check ${index}.measurement.data must be an object`);
     const definition = operations[operation];
     exactFields(data, definition.required, definition.optional, operation);
+    const outputUnit = outputUnitFor(dimension, data);
     return {
       operation,
       dimension,
       internalUnits,
       symbol: variantSymbol(operation, data, aliases),
+      checkSymbol: checkSymbol(value),
+      outputUnit: outputUnit.unit,
+      outputFactor: outputUnit.factor,
       check: value,
       data,
       references: referencesFor(operation, data, aliases),

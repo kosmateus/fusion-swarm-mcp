@@ -8,25 +8,6 @@ class _MeasureContext(Protocol):
     def resolve(self, ref: object, kind: str | None = None) -> CadEntity: ...
 
 
-_MEASURE_CHECK_LENGTH_UNITS = {
-    "mm": 10.0,
-    "cm": 1.0,
-    "m": 0.01,
-    "in": 1 / 2.54,
-}
-_MEASURE_CHECK_ANGLE_UNITS = {
-    "deg": 180 / _measure_check_math.pi,
-    "rad": 1.0,
-}
-_MEASURE_CHECK_AREA_UNITS = {"mm2": 100.0, "cm2": 1.0, "m2": 0.0001}
-_MEASURE_CHECK_VOLUME_UNITS = {
-    "mm3": 1000.0,
-    "cm3": 1.0,
-    "m3": 0.000001,
-}
-_MEASURE_CHECK_MASS_UNITS = {"kg": 1.0, "g": 1000.0}
-
-
 def _measure_check_fields(
     data: object, required: "tuple[str, ...]", optional: "tuple[str, ...]"
 ) -> None:
@@ -57,59 +38,36 @@ def _measure_check_expression(
     )(expression, units, False)[1]
 
 
-def _measure_check(
+def _measure_check_actual(
     ctx: "_MeasureContext",
     data: "JsonObject",
     operation: str,
     dimension: str,
-    measure: "Callable[[_MeasureContext, JsonObject], JsonObject]",
-    convert: "Callable[[float, JsonObject], JsonObject]",
-    internal_units: str,
-) -> "JsonObject":
-    _measure_check_fields(
-        data,
-        ("measurement",),
-        ("min", "max", "expected", "tolerance", "id", "source"),
-    )
+    measure: "Callable[[_MeasureContext, JsonObject, Callable[[float], JsonObject]], JsonObject]",
+    convert: "Callable[[float], JsonObject]",
+    required: "tuple[str, ...]",
+    optional: "tuple[str, ...]",
+) -> "tuple[JsonObject, str, float]":
+    _measure_check_fields(data, required, optional)
     spec = _cad_cast("JsonObject", data["measurement"])
     _measure_check_fields(spec, ("operation", "data"), ())
     if spec["operation"] != operation:
         raise ValueError("check requires a scalar measure operation")
-    if not any(key in data for key in ("min", "max", "expected")):
-        raise ValueError("Supply min/max or expected with an optional tolerance")
-    if ("expected" in data and ("min" in data or "max" in data)) or (
-        "tolerance" in data and "expected" not in data
-    ):
-        raise ValueError("Use expected/tolerance OR min/max")
-
-    actual = measure(ctx, _cad_cast("JsonObject", spec["data"]))
+    actual = measure(ctx, _cad_cast("JsonObject", spec["data"]), convert)
     if _cad_cast("str", actual["dimension"]) != dimension:
         raise RuntimeError("Scalar measurement returned the wrong dimension")
     units = _cad_cast("str", actual["units"])
-    values = {
-        key: _cad_cast(
-            "float",
-            convert(
-                _measure_check_expression(ctx, data[key], internal_units),
-                {"units": units},
-            )["value"],
-        )
-        for key in ("min", "max", "expected", "tolerance")
-        if key in data
-    }
-    if values.get("tolerance", 0) < 0:
-        raise ValueError("tolerance must be nonnegative")
-    if "expected" in values:
-        low = values["expected"] - values.get("tolerance", 0)
-        high = values["expected"] + values.get("tolerance", 0)
-    else:
-        low, high = values.get("min"), values.get("max")
-    if low is not None and high is not None and low > high:
-        raise ValueError("min exceeds max")
-    actual_value = _cad_cast("float", actual["value"])
-    passed = (low is None or actual_value >= low) and (
-        high is None or actual_value <= high
-    )
+    return actual, units, _cad_cast("float", actual["value"])
+
+
+def _measure_check_finish(
+    data: "JsonObject",
+    actual: "JsonObject",
+    units: str,
+    low: float | None,
+    high: float | None,
+    passed: bool,
+) -> "JsonObject":
     return {
         "id": data.get("id"),
         "source": data.get("source"),
@@ -120,54 +78,136 @@ def _measure_check(
     }
 
 
-def _measure_check_value_length(value: float, data: "JsonObject") -> "JsonObject":
-    units = _cad_cast("str", data.get("units", "mm"))
-    if units not in _MEASURE_CHECK_LENGTH_UNITS:
-        raise ValueError("Unsupported length units: %s" % units)
-    converted = float(value) * _MEASURE_CHECK_LENGTH_UNITS[units]
+def _measure_check_min(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    operation: str,
+    dimension: str,
+    measure: "Callable[[_MeasureContext, JsonObject, Callable[[float], JsonObject]], JsonObject]",
+    convert: "Callable[[float], JsonObject]",
+    internal_units: str,
+) -> "JsonObject":
+    actual, units, actual_value = _measure_check_actual(
+        ctx, data, operation, dimension, measure, convert,
+        ("measurement", "min"), ("id", "source")
+    )
+    minimum = _cad_cast(
+        "float", convert(_measure_check_expression(ctx, data["min"], internal_units))["value"]
+    )
+    return _measure_check_finish(
+        data, actual, units, minimum, None, actual_value >= minimum
+    )
+
+
+def _measure_check_max(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    operation: str,
+    dimension: str,
+    measure: "Callable[[_MeasureContext, JsonObject, Callable[[float], JsonObject]], JsonObject]",
+    convert: "Callable[[float], JsonObject]",
+    internal_units: str,
+) -> "JsonObject":
+    actual, units, actual_value = _measure_check_actual(
+        ctx, data, operation, dimension, measure, convert,
+        ("measurement", "max"), ("id", "source")
+    )
+    maximum = _cad_cast(
+        "float", convert(_measure_check_expression(ctx, data["max"], internal_units))["value"]
+    )
+    return _measure_check_finish(
+        data, actual, units, None, maximum, actual_value <= maximum
+    )
+
+
+def _measure_check_min_max(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    operation: str,
+    dimension: str,
+    measure: "Callable[[_MeasureContext, JsonObject, Callable[[float], JsonObject]], JsonObject]",
+    convert: "Callable[[float], JsonObject]",
+    internal_units: str,
+) -> "JsonObject":
+    actual, units, actual_value = _measure_check_actual(
+        ctx, data, operation, dimension, measure, convert,
+        ("measurement", "min", "max"), ("id", "source")
+    )
+    minimum = _cad_cast(
+        "float", convert(_measure_check_expression(ctx, data["min"], internal_units))["value"]
+    )
+    maximum = _cad_cast(
+        "float", convert(_measure_check_expression(ctx, data["max"], internal_units))["value"]
+    )
+    if minimum > maximum:
+        raise ValueError("min exceeds max")
+    return _measure_check_finish(
+        data, actual, units, minimum, maximum,
+        actual_value >= minimum and actual_value <= maximum
+    )
+
+
+def _measure_check_expected(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    operation: str,
+    dimension: str,
+    measure: "Callable[[_MeasureContext, JsonObject, Callable[[float], JsonObject]], JsonObject]",
+    convert: "Callable[[float], JsonObject]",
+    internal_units: str,
+) -> "JsonObject":
+    actual, units, actual_value = _measure_check_actual(
+        ctx, data, operation, dimension, measure, convert,
+        ("measurement", "expected"), ("id", "source")
+    )
+    expected = _cad_cast(
+        "float",
+        convert(_measure_check_expression(ctx, data["expected"], internal_units))["value"],
+    )
+    return _measure_check_finish(
+        data, actual, units, expected, expected,
+        actual_value >= expected and actual_value <= expected
+    )
+
+
+def _measure_check_expected_tolerance(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    operation: str,
+    dimension: str,
+    measure: "Callable[[_MeasureContext, JsonObject, Callable[[float], JsonObject]], JsonObject]",
+    convert: "Callable[[float], JsonObject]",
+    internal_units: str,
+) -> "JsonObject":
+    actual, units, actual_value = _measure_check_actual(
+        ctx, data, operation, dimension, measure, convert,
+        ("measurement", "expected", "tolerance"), ("id", "source")
+    )
+    expected = _cad_cast(
+        "float",
+        convert(_measure_check_expression(ctx, data["expected"], internal_units))["value"],
+    )
+    tolerance = _cad_cast(
+        "float",
+        convert(_measure_check_expression(ctx, data["tolerance"], internal_units))["value"],
+    )
+    if tolerance < 0:
+        raise ValueError("tolerance must be nonnegative")
+    low = expected - tolerance
+    high = expected + tolerance
+    return _measure_check_finish(
+        data, actual, units, low, high,
+        actual_value >= low and actual_value <= high
+    )
+
+
+def _measure_check_value(
+    value: float, factor: float, units: str, dimension: str
+) -> "JsonObject":
+    converted = float(value) * factor
     if not _measure_check_math.isfinite(converted):
         raise ValueError("Measurement is non-finite")
-    return {"value": converted, "units": units, "dimension": "length"}
-
-
-def _measure_check_value_angle(value: float, data: "JsonObject") -> "JsonObject":
-    units = _cad_cast("str", data.get("units", "deg"))
-    if units not in _MEASURE_CHECK_ANGLE_UNITS:
-        raise ValueError("Unsupported angle units: %s" % units)
-    converted = float(value) * _MEASURE_CHECK_ANGLE_UNITS[units]
-    if not _measure_check_math.isfinite(converted):
-        raise ValueError("Measurement is non-finite")
-    return {"value": converted, "units": units, "dimension": "angle"}
-
-
-def _measure_check_value_area(value: float, data: "JsonObject") -> "JsonObject":
-    units = _cad_cast("str", data.get("units", "mm2"))
-    if units not in _MEASURE_CHECK_AREA_UNITS:
-        raise ValueError("Unsupported area units: %s" % units)
-    converted = float(value) * _MEASURE_CHECK_AREA_UNITS[units]
-    if not _measure_check_math.isfinite(converted):
-        raise ValueError("Measurement is non-finite")
-    return {"value": converted, "units": units, "dimension": "area"}
-
-
-def _measure_check_value_volume(value: float, data: "JsonObject") -> "JsonObject":
-    units = _cad_cast("str", data.get("units", "mm3"))
-    if units not in _MEASURE_CHECK_VOLUME_UNITS:
-        raise ValueError("Unsupported volume units: %s" % units)
-    converted = float(value) * _MEASURE_CHECK_VOLUME_UNITS[units]
-    if not _measure_check_math.isfinite(converted):
-        raise ValueError("Measurement is non-finite")
-    return {"value": converted, "units": units, "dimension": "volume"}
-
-
-def _measure_check_value_mass(value: float, data: "JsonObject") -> "JsonObject":
-    units = _cad_cast("str", data.get("units", "kg"))
-    if units not in _MEASURE_CHECK_MASS_UNITS:
-        raise ValueError("Unsupported mass units: %s" % units)
-    converted = float(value) * _MEASURE_CHECK_MASS_UNITS[units]
-    if not _measure_check_math.isfinite(converted):
-        raise ValueError("Measurement is non-finite")
-    return {"value": converted, "units": units, "dimension": "mass"}
+    return {"value": converted, "units": units, "dimension": dimension}
 
 
 def _measure_space(
@@ -269,12 +309,14 @@ def _measure_scalar_result(
 
 
 def _measure_diameter(
-    ctx: "_MeasureContext", data: "JsonObject"
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    _measure_check_value_length(0, data)
+    convert(0)
     geometry = _measure_geometry(entity)
     geometry_type = geometry.objectType.split("::")[-1]
     if geometry_type not in ("Cylinder", "Circle3D", "Arc3D", "Sphere"):
@@ -286,16 +328,20 @@ def _measure_diameter(
         ctx,
         entity,
         context,
-        _measure_check_value_length(value, data),
+        convert(value),
         "analytic " + geometry_type,
     )
 
 
-def _measure_radius(ctx: "_MeasureContext", data: "JsonObject") -> "JsonObject":
+def _measure_radius(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
+) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    _measure_check_value_length(0, data)
+    convert(0)
     geometry = _measure_geometry(entity)
     geometry_type = geometry.objectType.split("::")[-1]
     if geometry_type not in ("Cylinder", "Circle3D", "Arc3D", "Sphere"):
@@ -306,20 +352,18 @@ def _measure_radius(ctx: "_MeasureContext", data: "JsonObject") -> "JsonObject":
         ctx,
         entity,
         context,
-        _measure_check_value_length(_cad_cast("float", getattr(geometry, "radius")), data),
+        convert(_cad_cast("float", getattr(geometry, "radius"))),
         "analytic " + geometry_type,
     )
 
 
 def _measure_distance_minimum(
-    ctx: "_MeasureContext", data: "JsonObject"
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("a", "b"), ("mode", "direction", "units", "space"))
-    _measure_check_value_length(0, data)
-    if "direction" in data or "space" in data:
-        raise ValueError(
-            "Minimum mode uses entity contexts; direction/space only apply to point projection modes"
-        )
+    convert(0)
     entities = [ctx.resolve(data[key]) for key in ("a", "b")]
     context = _measure_space(ctx, entities)
     arguments, occurrence = _measure_manager_arguments(ctx, entities)
@@ -328,10 +372,8 @@ def _measure_distance_minimum(
         app.measureManager.measureMinimumDistance(*arguments),
         "Minimum distance",
     )
-    result = _measure_check_value_length(
-        _cad_cast("float", getattr(measured, "value")), data
-    )
-    scale = _MEASURE_CHECK_LENGTH_UNITS[_cad_cast("str", result["units"])]
+    result = convert(_cad_cast("float", getattr(measured, "value")))
+    scale = _cad_cast("float", convert(1)["value"])
     points = [measured.positionOne.copy(), measured.positionTwo.copy()]
     if occurrence is not None:
         inverse = occurrence.transform2.copy()
@@ -350,6 +392,20 @@ def _measure_distance_minimum(
         context=context,
     )
     return result
+
+
+def _measure_distance_minimum_invalid_options(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
+) -> "JsonObject":
+    _measure_check_fields(
+        data, ("a", "b"), ("mode", "direction", "units", "space")
+    )
+    convert(0)
+    raise ValueError(
+        "Minimum mode uses entity contexts; direction/space only apply to point projection modes"
+    )
 
 
 def _measure_point_coordinates(
@@ -371,183 +427,387 @@ def _measure_point_reference(
     return _cad_cast("adsk.core.Point3D", geometry), entity
 
 
-def _measure_projected_common(
+def _measure_projected_context_coordinates_assembly(
     ctx: "_MeasureContext",
-    data: "JsonObject",
-    point_a: "Callable[[_MeasureContext, JsonValue], tuple[adsk.core.Point3D, CadEntity | None]]",
-    point_b: "Callable[[_MeasureContext, JsonValue], tuple[adsk.core.Point3D, CadEntity | None]]",
-) -> "tuple[JsonObject, list[float], float]":
-    if "direction" not in data or data.get("space") not in (
-        "assembly",
-        "component local",
-    ):
-        raise ValueError(
-            "Point projection requires direction and explicit space: assembly or component local"
-        )
-    space = _cad_cast("str", data["space"])
-    points = [point_a(ctx, data["a"]), point_b(ctx, data["b"])]
-    entities = [entity for _, entity in points if entity is not None]
-    if entities:
-        context = _measure_space(ctx, entities)
-    else:
-        ref = _cad_cast(
-            "Callable[[adsk.core.Base], JsonRecord]", getattr(ctx, "ref")
-        )
-        selected_component = (
-            _cad_cast("adsk.fusion.Component", getattr(ctx, "root"))
-            if space == "assembly"
-            else _cad_cast("adsk.fusion.Component", getattr(ctx, "component"))
-        )
-        context = _cad_cast(
-            "JsonObject", {"space": space, "component": ref(selected_component)}
-        )
-    if context["space"] != space:
+) -> "JsonObject":
+    ref = _cad_cast(
+        "Callable[[adsk.core.Base], JsonRecord]", getattr(ctx, "ref")
+    )
+    root = _cad_cast("adsk.fusion.Component", getattr(ctx, "root"))
+    return {"space": "assembly", "component": ref(root)}
+
+
+def _measure_projected_context_coordinates_component_local(
+    ctx: "_MeasureContext",
+) -> "JsonObject":
+    ref = _cad_cast(
+        "Callable[[adsk.core.Base], JsonRecord]", getattr(ctx, "ref")
+    )
+    component = _cad_cast("adsk.fusion.Component", getattr(ctx, "component"))
+    return {"space": "component local", "component": ref(component)}
+
+
+def _measure_projected_context_one_assembly(
+    ctx: "_MeasureContext", entity: "CadEntity"
+) -> "JsonObject":
+    context = _measure_space(ctx, [entity])
+    if context["space"] != "assembly":
         raise ValueError("Explicit point space disagrees with reference context")
-    if len(entities) < 2 and space == "component local":
-        component = _cad_cast(
-            "adsk.fusion.Component", getattr(ctx, "component")
+    return context
+
+
+def _measure_projected_context_one_component_local(
+    ctx: "_MeasureContext", entity: "CadEntity"
+) -> "JsonObject":
+    context = _measure_space(ctx, [entity])
+    if context["space"] != "component local":
+        raise ValueError("Explicit point space disagrees with reference context")
+    component = _cad_cast("adsk.fusion.Component", getattr(ctx, "component"))
+    if _cad_owner(entity) != component:
+        raise ValueError(
+            "Coordinate arrays use the selected component; point refs must use that same component"
         )
-        if any(_cad_owner(entity) != component for entity in entities):
-            raise ValueError(
-                "Coordinate arrays use the selected component; point refs must use that same component"
-            )
+    return context
+
+
+def _measure_projected_context_two_assembly(
+    ctx: "_MeasureContext", entities: "Sequence[CadEntity]"
+) -> "JsonObject":
+    context = _measure_space(ctx, entities)
+    if context["space"] != "assembly":
+        raise ValueError("Explicit point space disagrees with reference context")
+    return context
+
+
+def _measure_projected_context_two_component_local(
+    ctx: "_MeasureContext", entities: "Sequence[CadEntity]"
+) -> "JsonObject":
+    context = _measure_space(ctx, entities)
+    if context["space"] != "component local":
+        raise ValueError("Explicit point space disagrees with reference context")
+    return context
+
+
+def _measure_projected_value(
+    data: "JsonObject",
+    point_a: "adsk.core.Point3D",
+    point_b: "adsk.core.Point3D",
+) -> "tuple[list[float], float]":
     direction = _cad_direction(data["direction"])
     delta = [
         second - first
         for first, second in zip(
-            (points[0][0].x, points[0][0].y, points[0][0].z),
-            (points[1][0].x, points[1][0].y, points[1][0].z),
+            (point_a.x, point_a.y, point_a.z),
+            (point_b.x, point_b.y, point_b.z),
         )
     ]
     projected = _cad_cast(
         "float", sum(first * second for first, second in zip(delta, direction))
     )
-    return context, direction, projected
+    return direction, projected
 
 
 def _measure_distance_projected(
-    ctx: "_MeasureContext",
     data: "JsonObject",
-    point_a: "Callable[[_MeasureContext, JsonValue], tuple[adsk.core.Point3D, CadEntity | None]]",
-    point_b: "Callable[[_MeasureContext, JsonValue], tuple[adsk.core.Point3D, CadEntity | None]]",
+    context: "JsonObject",
+    point_a: "adsk.core.Point3D",
+    point_b: "adsk.core.Point3D",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
-    context, direction, projected = _measure_projected_common(
-        ctx, data, point_a, point_b
-    )
-    result = _measure_check_value_length(abs(projected), data)
+    direction, projected = _measure_projected_value(data, point_a, point_b)
+    result = convert(abs(projected))
     result.update(direction=direction, mode="projected", context=context)
     return result
 
 
 def _measure_distance_axial(
-    ctx: "_MeasureContext",
     data: "JsonObject",
-    point_a: "Callable[[_MeasureContext, JsonValue], tuple[adsk.core.Point3D, CadEntity | None]]",
-    point_b: "Callable[[_MeasureContext, JsonValue], tuple[adsk.core.Point3D, CadEntity | None]]",
+    context: "JsonObject",
+    point_a: "adsk.core.Point3D",
+    point_b: "adsk.core.Point3D",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
-    context, direction, projected = _measure_projected_common(
-        ctx, data, point_a, point_b
-    )
-    result = _measure_check_value_length(projected, data)
+    direction, projected = _measure_projected_value(data, point_a, point_b)
+    result = convert(projected)
     result.update(direction=direction, mode="axial", context=context)
     return result
 
 
-def _measure_distance_projected_coordinates_coordinates(
-    ctx: "_MeasureContext", data: "JsonObject"
+def _measure_distance_projected_coordinates_coordinates_assembly(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
-    _measure_check_fields(data, ("a", "b"), ("mode", "direction", "units", "space"))
-    _measure_check_value_length(0, data)
-    return _measure_distance_projected(
-        ctx, data, _measure_point_coordinates, _measure_point_coordinates
+    _measure_check_fields(
+        data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
+    convert(0)
+    point_a, _ = _measure_point_coordinates(ctx, data["a"])
+    point_b, _ = _measure_point_coordinates(ctx, data["b"])
+    context = _measure_projected_context_coordinates_assembly(ctx)
+    return _measure_distance_projected(data, context, point_a, point_b, convert)
 
 
-def _measure_distance_projected_coordinates_reference(
-    ctx: "_MeasureContext", data: "JsonObject"
+def _measure_distance_projected_coordinates_coordinates_component_local(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
-    _measure_check_fields(data, ("a", "b"), ("mode", "direction", "units", "space"))
-    _measure_check_value_length(0, data)
-    return _measure_distance_projected(
-        ctx, data, _measure_point_coordinates, _measure_point_reference
+    _measure_check_fields(
+        data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
+    convert(0)
+    point_a, _ = _measure_point_coordinates(ctx, data["a"])
+    point_b, _ = _measure_point_coordinates(ctx, data["b"])
+    context = _measure_projected_context_coordinates_component_local(ctx)
+    return _measure_distance_projected(data, context, point_a, point_b, convert)
 
 
-def _measure_distance_projected_reference_coordinates(
-    ctx: "_MeasureContext", data: "JsonObject"
+def _measure_distance_projected_coordinates_reference_assembly(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
-    _measure_check_fields(data, ("a", "b"), ("mode", "direction", "units", "space"))
-    _measure_check_value_length(0, data)
-    return _measure_distance_projected(
-        ctx, data, _measure_point_reference, _measure_point_coordinates
+    _measure_check_fields(
+        data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
+    convert(0)
+    point_a, _ = _measure_point_coordinates(ctx, data["a"])
+    point_b, entity = _measure_point_reference(ctx, data["b"])
+    context = _measure_projected_context_one_assembly(ctx, entity)
+    return _measure_distance_projected(data, context, point_a, point_b, convert)
 
 
-def _measure_distance_projected_reference_reference(
-    ctx: "_MeasureContext", data: "JsonObject"
+def _measure_distance_projected_coordinates_reference_component_local(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
-    _measure_check_fields(data, ("a", "b"), ("mode", "direction", "units", "space"))
-    _measure_check_value_length(0, data)
-    return _measure_distance_projected(
-        ctx, data, _measure_point_reference, _measure_point_reference
+    _measure_check_fields(
+        data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
+    convert(0)
+    point_a, _ = _measure_point_coordinates(ctx, data["a"])
+    point_b, entity = _measure_point_reference(ctx, data["b"])
+    context = _measure_projected_context_one_component_local(ctx, entity)
+    return _measure_distance_projected(data, context, point_a, point_b, convert)
 
 
-def _measure_distance_axial_coordinates_coordinates(
-    ctx: "_MeasureContext", data: "JsonObject"
+def _measure_distance_projected_reference_coordinates_assembly(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
-    _measure_check_fields(data, ("a", "b"), ("mode", "direction", "units", "space"))
-    _measure_check_value_length(0, data)
-    return _measure_distance_axial(
-        ctx, data, _measure_point_coordinates, _measure_point_coordinates
+    _measure_check_fields(
+        data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
+    convert(0)
+    point_a, entity = _measure_point_reference(ctx, data["a"])
+    point_b, _ = _measure_point_coordinates(ctx, data["b"])
+    context = _measure_projected_context_one_assembly(ctx, entity)
+    return _measure_distance_projected(data, context, point_a, point_b, convert)
 
 
-def _measure_distance_axial_coordinates_reference(
-    ctx: "_MeasureContext", data: "JsonObject"
+def _measure_distance_projected_reference_coordinates_component_local(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
-    _measure_check_fields(data, ("a", "b"), ("mode", "direction", "units", "space"))
-    _measure_check_value_length(0, data)
-    return _measure_distance_axial(
-        ctx, data, _measure_point_coordinates, _measure_point_reference
+    _measure_check_fields(
+        data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
+    convert(0)
+    point_a, entity = _measure_point_reference(ctx, data["a"])
+    point_b, _ = _measure_point_coordinates(ctx, data["b"])
+    context = _measure_projected_context_one_component_local(ctx, entity)
+    return _measure_distance_projected(data, context, point_a, point_b, convert)
 
 
-def _measure_distance_axial_reference_coordinates(
-    ctx: "_MeasureContext", data: "JsonObject"
+def _measure_distance_projected_reference_reference_assembly(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
-    _measure_check_fields(data, ("a", "b"), ("mode", "direction", "units", "space"))
-    _measure_check_value_length(0, data)
-    return _measure_distance_axial(
-        ctx, data, _measure_point_reference, _measure_point_coordinates
+    _measure_check_fields(
+        data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
+    convert(0)
+    point_a, entity_a = _measure_point_reference(ctx, data["a"])
+    point_b, entity_b = _measure_point_reference(ctx, data["b"])
+    context = _measure_projected_context_two_assembly(ctx, [entity_a, entity_b])
+    return _measure_distance_projected(data, context, point_a, point_b, convert)
 
 
-def _measure_distance_axial_reference_reference(
-    ctx: "_MeasureContext", data: "JsonObject"
+def _measure_distance_projected_reference_reference_component_local(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
+) -> "JsonObject":
+    _measure_check_fields(
+        data, ("a", "b", "mode", "direction", "space"), ("units",)
+    )
+    convert(0)
+    point_a, entity_a = _measure_point_reference(ctx, data["a"])
+    point_b, entity_b = _measure_point_reference(ctx, data["b"])
+    context = _measure_projected_context_two_component_local(
+        ctx, [entity_a, entity_b]
+    )
+    return _measure_distance_projected(data, context, point_a, point_b, convert)
+
+
+def _measure_distance_axial_coordinates_coordinates_assembly(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
+) -> "JsonObject":
+    _measure_check_fields(
+        data, ("a", "b", "mode", "direction", "space"), ("units",)
+    )
+    convert(0)
+    point_a, _ = _measure_point_coordinates(ctx, data["a"])
+    point_b, _ = _measure_point_coordinates(ctx, data["b"])
+    context = _measure_projected_context_coordinates_assembly(ctx)
+    return _measure_distance_axial(data, context, point_a, point_b, convert)
+
+
+def _measure_distance_axial_coordinates_coordinates_component_local(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
+) -> "JsonObject":
+    _measure_check_fields(
+        data, ("a", "b", "mode", "direction", "space"), ("units",)
+    )
+    convert(0)
+    point_a, _ = _measure_point_coordinates(ctx, data["a"])
+    point_b, _ = _measure_point_coordinates(ctx, data["b"])
+    context = _measure_projected_context_coordinates_component_local(ctx)
+    return _measure_distance_axial(data, context, point_a, point_b, convert)
+
+
+def _measure_distance_axial_coordinates_reference_assembly(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
+) -> "JsonObject":
+    _measure_check_fields(
+        data, ("a", "b", "mode", "direction", "space"), ("units",)
+    )
+    convert(0)
+    point_a, _ = _measure_point_coordinates(ctx, data["a"])
+    point_b, entity = _measure_point_reference(ctx, data["b"])
+    context = _measure_projected_context_one_assembly(ctx, entity)
+    return _measure_distance_axial(data, context, point_a, point_b, convert)
+
+
+def _measure_distance_axial_coordinates_reference_component_local(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
+) -> "JsonObject":
+    _measure_check_fields(
+        data, ("a", "b", "mode", "direction", "space"), ("units",)
+    )
+    convert(0)
+    point_a, _ = _measure_point_coordinates(ctx, data["a"])
+    point_b, entity = _measure_point_reference(ctx, data["b"])
+    context = _measure_projected_context_one_component_local(ctx, entity)
+    return _measure_distance_axial(data, context, point_a, point_b, convert)
+
+
+def _measure_distance_axial_reference_coordinates_assembly(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
+) -> "JsonObject":
+    _measure_check_fields(
+        data, ("a", "b", "mode", "direction", "space"), ("units",)
+    )
+    convert(0)
+    point_a, entity = _measure_point_reference(ctx, data["a"])
+    point_b, _ = _measure_point_coordinates(ctx, data["b"])
+    context = _measure_projected_context_one_assembly(ctx, entity)
+    return _measure_distance_axial(data, context, point_a, point_b, convert)
+
+
+def _measure_distance_axial_reference_coordinates_component_local(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
+) -> "JsonObject":
+    _measure_check_fields(
+        data, ("a", "b", "mode", "direction", "space"), ("units",)
+    )
+    convert(0)
+    point_a, entity = _measure_point_reference(ctx, data["a"])
+    point_b, _ = _measure_point_coordinates(ctx, data["b"])
+    context = _measure_projected_context_one_component_local(ctx, entity)
+    return _measure_distance_axial(data, context, point_a, point_b, convert)
+
+
+def _measure_distance_axial_reference_reference_assembly(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
+) -> "JsonObject":
+    _measure_check_fields(
+        data, ("a", "b", "mode", "direction", "space"), ("units",)
+    )
+    convert(0)
+    point_a, entity_a = _measure_point_reference(ctx, data["a"])
+    point_b, entity_b = _measure_point_reference(ctx, data["b"])
+    context = _measure_projected_context_two_assembly(ctx, [entity_a, entity_b])
+    return _measure_distance_axial(data, context, point_a, point_b, convert)
+
+
+def _measure_distance_axial_reference_reference_component_local(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
+) -> "JsonObject":
+    _measure_check_fields(
+        data, ("a", "b", "mode", "direction", "space"), ("units",)
+    )
+    convert(0)
+    point_a, entity_a = _measure_point_reference(ctx, data["a"])
+    point_b, entity_b = _measure_point_reference(ctx, data["b"])
+    context = _measure_projected_context_two_component_local(
+        ctx, [entity_a, entity_b]
+    )
+    return _measure_distance_axial(data, context, point_a, point_b, convert)
+
+
+def _measure_distance_projected_invalid_space(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("a", "b"), ("mode", "direction", "units", "space"))
-    _measure_check_value_length(0, data)
-    return _measure_distance_axial(
-        ctx, data, _measure_point_reference, _measure_point_reference
+    convert(0)
+    raise ValueError(
+        "Point projection requires direction and explicit space: assembly or component local"
     )
 
 
 def _measure_distance_unsupported_mode(
-    ctx: "_MeasureContext", data: "JsonObject"
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("a", "b"), ("mode", "direction", "units", "space"))
-    _measure_check_value_length(0, data)
+    convert(0)
     raise ValueError(
         "Distance mode must be minimum, projected (unsigned), or axial (signed point separation)"
     )
 
 
 def _measure_angle_two_points(
-    ctx: "_MeasureContext", data: "JsonObject"
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("a", "b"), ("c", "units"))
-    _measure_check_value_angle(0, data)
+    convert(0)
     entities = [ctx.resolve(data[key]) for key in ("a", "b")]
     context = _measure_space(ctx, entities)
     arguments, _ = _measure_manager_arguments(ctx, entities)
@@ -555,9 +815,7 @@ def _measure_angle_two_points(
     measured = _cad_require_result(
         app.measureManager.measureAngle(*arguments), "Measure angle"
     )
-    result = _measure_check_value_angle(
-        _cad_cast("float", getattr(measured, "value")), data
-    )
+    result = convert(_cad_cast("float", getattr(measured, "value")))
     result.update(
         context=context,
         method="Fusion measureAngle; second point is apex for three-point input",
@@ -566,10 +824,12 @@ def _measure_angle_two_points(
 
 
 def _measure_angle_three_points(
-    ctx: "_MeasureContext", data: "JsonObject"
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("a", "b", "c"), ("units",))
-    _measure_check_value_angle(0, data)
+    convert(0)
     entities = [ctx.resolve(data[key]) for key in ("a", "b", "c")]
     context = _measure_space(ctx, entities)
     arguments, _ = _measure_manager_arguments(ctx, entities)
@@ -577,9 +837,7 @@ def _measure_angle_three_points(
     measured = _cad_require_result(
         app.measureManager.measureAngle(*arguments), "Measure angle"
     )
-    result = _measure_check_value_angle(
-        _cad_cast("float", getattr(measured, "value")), data
-    )
+    result = convert(_cad_cast("float", getattr(measured, "value")))
     result.update(
         context=context,
         method="Fusion measureAngle; second point is apex for three-point input",
@@ -587,11 +845,15 @@ def _measure_angle_three_points(
     return result
 
 
-def _measure_length(ctx: "_MeasureContext", data: "JsonObject") -> "JsonObject":
+def _measure_length(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
+) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    _measure_check_value_length(0, data)
+    convert(0)
     if _cad_kind(entity) == "edge" or (
         hasattr(entity, "parentSketch") and hasattr(entity, "length")
     ):
@@ -602,52 +864,56 @@ def _measure_length(ctx: "_MeasureContext", data: "JsonObject") -> "JsonObject":
         ctx,
         entity,
         context,
-        _measure_check_value_length(value, data),
+        convert(value),
         "length",
     )
 
 
 def _measure_length_edge(
-    ctx: "_MeasureContext", data: "JsonObject"
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    _measure_check_value_length(0, data)
+    convert(0)
     return _measure_scalar_result(
         ctx,
         entity,
         context,
-        _measure_check_value_length(
-            _cad_cast("float", getattr(entity, "length")), data
-        ),
+        convert(_cad_cast("float", getattr(entity, "length"))),
         "length",
     )
 
 
-def _measure_area_face(ctx: "_MeasureContext", data: "JsonObject") -> "JsonObject":
+def _measure_area_face(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
+) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    _measure_check_value_area(0, data)
+    convert(0)
     return _measure_scalar_result(
         ctx,
         entity,
         context,
-        _measure_check_value_area(
-            _cad_cast("float", getattr(entity, "area")), data
-        ),
+        convert(_cad_cast("float", getattr(entity, "area"))),
         "area",
     )
 
 
 def _measure_area_profile(
-    ctx: "_MeasureContext", data: "JsonObject"
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    _measure_check_value_area(0, data)
+    convert(0)
     profile = _cad_cast("adsk.fusion.Profile", entity)
     value = profile.areaProperties(
         _cad_cast(
@@ -659,18 +925,20 @@ def _measure_area_profile(
         ctx,
         entity,
         context,
-        _measure_check_value_area(value, data),
+        convert(value),
         "profile area, high calculation accuracy",
     )
 
 
 def _measure_area_physical(
-    ctx: "_MeasureContext", data: "JsonObject"
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    _measure_check_value_area(0, data)
+    convert(0)
     physical_properties = _cad_cast(
         "Callable[[adsk.fusion.CalculationAccuracy], adsk.fusion.PhysicalProperties]",
         getattr(entity, "getPhysicalProperties"),
@@ -685,18 +953,20 @@ def _measure_area_physical(
         ctx,
         entity,
         context,
-        _measure_check_value_area(properties.area, data),
+        convert(properties.area),
         "physical properties, high calculation accuracy",
     )
 
 
 def _measure_area_by_entity_kind(
-    ctx: "_MeasureContext", data: "JsonObject"
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    _measure_check_value_area(0, data)
+    convert(0)
     kind = _cad_kind(entity)
     if kind == "face":
         value = _cad_cast("float", getattr(entity, "area"))
@@ -725,25 +995,31 @@ def _measure_area_by_entity_kind(
     else:
         raise ValueError("area requires a face, profile, body, component, or occurrence")
     return _measure_scalar_result(
-        ctx, entity, context, _measure_check_value_area(value, data), method
+        ctx, entity, context, convert(value), method
     )
 
 
 def _measure_area_unsupported_kind(
-    ctx: "_MeasureContext", data: "JsonObject"
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    _measure_check_value_area(0, data)
+    convert(0)
     raise ValueError("area requires a face, profile, body, component, or occurrence")
 
 
-def _measure_volume(ctx: "_MeasureContext", data: "JsonObject") -> "JsonObject":
+def _measure_volume(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
+) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    _measure_check_value_volume(0, data)
+    convert(0)
     physical_properties = _cad_cast(
         "Callable[[adsk.fusion.CalculationAccuracy], adsk.fusion.PhysicalProperties]",
         getattr(entity, "getPhysicalProperties"),
@@ -758,18 +1034,20 @@ def _measure_volume(ctx: "_MeasureContext", data: "JsonObject") -> "JsonObject":
         ctx,
         entity,
         context,
-        _measure_check_value_volume(properties.volume, data),
+        convert(properties.volume),
         "physical properties, high calculation accuracy",
     )
 
 
 def _volume_by_entity_kind(
-    ctx: "_MeasureContext", data: "JsonObject"
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    _measure_check_value_volume(0, data)
+    convert(0)
     kind = _cad_kind(entity)
     if kind not in ("body", "component", "occurrence"):
         raise ValueError("volume requires a body, component, or occurrence")
@@ -787,26 +1065,32 @@ def _volume_by_entity_kind(
         ctx,
         entity,
         context,
-        _measure_check_value_volume(properties.volume, data),
+        convert(properties.volume),
         "physical properties, high calculation accuracy",
     )
 
 
 def _volume_unsupported_kind(
-    ctx: "_MeasureContext", data: "JsonObject"
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     _measure_space(ctx, [entity])
-    _measure_check_value_volume(0, data)
+    convert(0)
     raise ValueError("volume requires a body, component, or occurrence")
 
 
-def _measure_mass(ctx: "_MeasureContext", data: "JsonObject") -> "JsonObject":
+def _measure_mass(
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
+) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    _measure_check_value_mass(0, data)
+    convert(0)
     physical_properties = _cad_cast(
         "Callable[[adsk.fusion.CalculationAccuracy], adsk.fusion.PhysicalProperties]",
         getattr(entity, "getPhysicalProperties"),
@@ -821,7 +1105,7 @@ def _measure_mass(ctx: "_MeasureContext", data: "JsonObject") -> "JsonObject":
         ctx,
         entity,
         context,
-        _measure_check_value_mass(properties.mass, data),
+        convert(properties.mass),
         "physical properties, high calculation accuracy",
     )
     result["limitations"] = [
@@ -831,12 +1115,14 @@ def _measure_mass(ctx: "_MeasureContext", data: "JsonObject") -> "JsonObject":
 
 
 def _mass_by_entity_kind(
-    ctx: "_MeasureContext", data: "JsonObject"
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    _measure_check_value_mass(0, data)
+    convert(0)
     kind = _cad_kind(entity)
     if kind not in ("body", "component", "occurrence"):
         raise ValueError("mass requires a body, component, or occurrence")
@@ -854,7 +1140,7 @@ def _mass_by_entity_kind(
         ctx,
         entity,
         context,
-        _measure_check_value_mass(properties.mass, data),
+        convert(properties.mass),
         "physical properties, high calculation accuracy",
     )
     result["limitations"] = [
@@ -864,17 +1150,21 @@ def _mass_by_entity_kind(
 
 
 def _mass_unsupported_kind(
-    ctx: "_MeasureContext", data: "JsonObject"
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     _measure_space(ctx, [entity])
-    _measure_check_value_mass(0, data)
+    convert(0)
     raise ValueError("mass requires a body, component, or occurrence")
 
 
 def _measure_thickness_parallel_planes(
-    ctx: "_MeasureContext", data: "JsonObject"
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(
         data,
@@ -937,7 +1227,7 @@ def _measure_thickness_parallel_planes(
         raise ValueError(
             "Faces are coincident or have no normal overlap within tolerance"
         )
-    result = _measure_check_value_length(value, data)
+    result = convert(value)
     result.update(
         context=context,
         method="selected parallel face separation",
@@ -949,7 +1239,9 @@ def _measure_thickness_parallel_planes(
 
 
 def _measure_thickness_unsupported_mode(
-    ctx: "_MeasureContext", data: "JsonObject"
+    ctx: "_MeasureContext",
+    data: "JsonObject",
+    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(
         data,

@@ -67,16 +67,19 @@ const buildWrapper = (
     ...plan.aliasGuards,
     ...(fixtureMeasure
       ? [
-          'def _measure_check_fixture_measure(ctx: "_MeasureContext", data: "JsonObject") -> "JsonObject":',
+          'def _measure_check_fixture_measure(ctx: "_MeasureContext", data: "JsonObject", convert: "Callable[[float], JsonObject]") -> "JsonObject":',
           '    measure = _cad_cast("Callable[[JsonObject], JsonObject]", getattr(ctx, "measure"))',
           "    return measure(data)",
         ]
       : []),
     'results: list["JsonObject"] = []',
-    ...plan.entries.map(
-      (entry) =>
-        `results.append(_measure_check(ctx, ${pythonLiteral(entry.check)}, ${JSON.stringify(entry.operation)}, ${JSON.stringify(entry.dimension)}, ${fixtureMeasure ? "_measure_check_fixture_measure" : entry.symbol}, _measure_check_value_${entry.dimension}, ${JSON.stringify(entry.internalUnits)}))`
-    ),
+    ...plan.entries.map((entry) => {
+      const measure = fixtureMeasure
+        ? "_measure_check_fixture_measure"
+        : entry.symbol;
+      const converter = `(lambda value: _measure_check_value(value, ${entry.outputFactor}, ${JSON.stringify(entry.outputUnit)}, ${JSON.stringify(entry.dimension)}))`;
+      return `results.append(${entry.checkSymbol}(ctx, ${pythonLiteral(entry.check)}, ${JSON.stringify(entry.operation)}, ${JSON.stringify(entry.dimension)}, ${measure}, ${converter}, ${JSON.stringify(entry.internalUnits)}))`;
+    }),
     ...plan.aliasGuards,
     '_cad_cast("Callable[[], None]", getattr(ctx, "assert_identity"))()',
     "print(json.dumps(results, allow_nan=False))",
@@ -306,8 +309,17 @@ test("check/measure closure is the exact union of concrete operation variants", 
       check: check("measure.diameter", {
         ref: { kind: "face", token: "face-token" },
       }),
-      required: ["_measure_diameter", "_measure_geometry"],
+      required: [
+        "_measure_check_min",
+        "_measure_check_value",
+        "_measure_diameter",
+        "_measure_geometry",
+      ],
       forbidden: [
+        "_measure_check_max",
+        "_measure_check_min_max",
+        "_measure_check_expected",
+        "_measure_check_expected_tolerance",
         "_measure_radius",
         "_measure_area_by_entity_kind",
         "_measure_volume",
@@ -344,15 +356,18 @@ test("check/measure closure is the exact union of concrete operation variants", 
         space: "assembly",
       }),
       required: [
-        "_measure_distance_projected_coordinates_reference",
+        "_measure_distance_projected_coordinates_reference_assembly",
         "_measure_distance_projected",
         "_measure_point_coordinates",
         "_measure_point_reference",
+        "_measure_projected_context_one_assembly",
       ],
       forbidden: [
         "_measure_distance_minimum",
         "_measure_distance_axial",
-        "_measure_point_coordinates_coordinates",
+        "_measure_distance_projected_coordinates_coordinates_assembly",
+        "_measure_projected_context_two_assembly",
+        "_measure_projected_context_coordinates_assembly",
       ],
     },
     {
@@ -365,11 +380,17 @@ test("check/measure closure is the exact union of concrete operation variants", 
         space: "component local",
       }),
       required: [
-        "_measure_distance_axial_reference_reference",
+        "_measure_distance_axial_reference_reference_component_local",
         "_measure_distance_axial",
         "_measure_point_reference",
+        "_measure_projected_context_two_component_local",
       ],
-      forbidden: ["_measure_distance_projected", "_measure_distance_minimum"],
+      forbidden: [
+        "_measure_distance_projected",
+        "_measure_distance_minimum",
+        "_measure_projected_context_one_component_local",
+        "_measure_projected_context_coordinates_component_local",
+      ],
     },
     {
       name: "angle without c",
@@ -478,6 +499,173 @@ test("check/measure closure is the exact union of concrete operation variants", 
     for (const name of candidate.forbidden)
       assert.ok(!names.includes(name), `${candidate.name}: leaked ${name}`);
   }
+
+  const expectedOnly = prepare([
+    check(
+      "measure.length",
+      { ref: { kind: "edge", token: "edge-token" } },
+      {
+        expected: "4 mm",
+      }
+    ),
+  ]);
+  const expectedOnlyNames = measureFunctions(expectedOnly.request.code);
+  assert.ok(expectedOnlyNames.includes("_measure_check_expected"));
+  assert.ok(!expectedOnlyNames.includes("_measure_check_min"));
+  assert.ok(!expectedOnlyNames.includes("_measure_check_expected_tolerance"));
+
+  const expectedTolerance = prepare([
+    check(
+      "measure.length",
+      { ref: { kind: "edge", token: "edge-token" } },
+      {
+        expected: "4 mm",
+        tolerance: "0.1 mm",
+      }
+    ),
+  ]);
+  const expectedToleranceNames = measureFunctions(
+    expectedTolerance.request.code
+  );
+  assert.ok(
+    expectedToleranceNames.includes("_measure_check_expected_tolerance")
+  );
+  assert.ok(!expectedToleranceNames.includes("_measure_check_expected"));
+  assert.ok(!expectedToleranceNames.includes("_measure_check_min_max"));
+
+  const checkShapes = [
+    check(
+      "measure.length",
+      { ref: { kind: "edge", token: "edge-token" } },
+      { min: "0.4 cm" }
+    ),
+    check(
+      "measure.length",
+      { ref: { kind: "edge", token: "edge-token" } },
+      { max: "0.6 cm" }
+    ),
+    check(
+      "measure.length",
+      { ref: { kind: "edge", token: "edge-token" } },
+      { min: "0.4 cm", max: "0.6 cm" }
+    ),
+    check(
+      "measure.length",
+      { ref: { kind: "edge", token: "edge-token" } },
+      { expected: "0.5 cm" }
+    ),
+    check(
+      "measure.length",
+      { ref: { kind: "edge", token: "edge-token" } },
+      { expected: "0.5 cm", tolerance: "0.1 cm" }
+    ),
+  ];
+  const allCheckShapes = prepare(checkShapes);
+  await checkAdmission(
+    admission,
+    `${fixtureTypePrelude(allCheckShapes)}\n${allCheckShapes.request.code}`
+  );
+  const fixtureCheckShapes = runtimeFor({}, true).prepare({
+    operation: "test.measure.check",
+    data: { checks: checkShapes },
+    document,
+    requestId: "check-shape-behavior",
+  });
+  const shapeResults = runFixture(
+    fixtureCheckShapes.request.code,
+    { value: 5, units: "mm", dimension: "length" },
+    { "0.4 cm": 0.4, "0.5 cm": 0.5, "0.6 cm": 0.6, "0.1 cm": 0.1 }
+  ).result as Array<{
+    readonly acceptance: {
+      readonly min: number | null;
+      readonly max: number | null;
+      readonly units: string;
+    };
+    readonly status: string;
+  }>;
+  assert.deepEqual(
+    shapeResults.map(({ acceptance, status }) => [acceptance, status]),
+    [
+      [{ min: 4, max: null, units: "mm" }, "pass"],
+      [{ min: null, max: 6, units: "mm" }, "pass"],
+      [{ min: 4, max: 6, units: "mm" }, "pass"],
+      [{ min: 5, max: 5, units: "mm" }, "pass"],
+      [{ min: 4, max: 6, units: "mm" }, "pass"],
+    ]
+  );
+
+  for (const [dimension, units, factor] of [
+    ["length", "cm", 1],
+    ["length", "mm", 10],
+    ["angle", "rad", 1],
+    ["area", "m2", 0.0001],
+    ["volume", "mm3", 1000],
+    ["mass", "g", 1000],
+  ] as const) {
+    const operation = {
+      length: "measure.length",
+      angle: "measure.angle",
+      area: "measure.area",
+      volume: "measure.volume",
+      mass: "measure.mass",
+    }[dimension];
+    const data =
+      operation === "measure.angle"
+        ? {
+            a: { kind: "edge", token: "a" },
+            b: { kind: "edge", token: "b" },
+            units,
+          }
+        : {
+            ref: {
+              kind: dimension === "length" ? "edge" : "body",
+              token: "ref",
+            },
+            units,
+          };
+    const code = prepare([check(operation, data)]).request.code;
+    assert.match(
+      code,
+      new RegExp(
+        `_measure_check_value\\(value, ${JSON.stringify(factor)}, ${JSON.stringify(units)}, ${JSON.stringify(dimension)}\\)`
+      )
+    );
+    assert.doesNotMatch(
+      code,
+      /_MEASURE_CHECK_.*UNITS|_measure_check_value_(?:length|angle|area|volume|mass)/
+    );
+  }
+
+  const explicitNullDistance = prepare([
+    check("measure.distance", {
+      a: { kind: "face", token: "a" },
+      b: { kind: "face", token: "b" },
+      mode: null,
+    }),
+  ]);
+  assert.ok(
+    measureFunctions(explicitNullDistance.request.code).includes(
+      "_measure_distance_unsupported_mode"
+    )
+  );
+  assert.ok(
+    !measureFunctions(explicitNullDistance.request.code).includes(
+      "_measure_distance_minimum"
+    )
+  );
+  const explicitNullThickness = prepare([
+    check("measure.thickness", {
+      a: { kind: "face", token: "a" },
+      b: { kind: "face", token: "b" },
+      mode: null,
+    }),
+  ]);
+  assert.ok(
+    measureFunctions(explicitNullThickness.request.code).includes(
+      "_measure_thickness_unsupported_mode"
+    )
+  );
+
   const allVariants = prepare(cases.map(({ check: candidate }) => candidate));
   await checkAdmission(
     admission,
@@ -580,9 +768,9 @@ test("negative dependency mutations expose missing code instead of widening", as
   for (const [symbol, dependency, missing] of [
     ["_measure_volume", "_measure_space", /def _measure_space\(/],
     [
-      "_measure_check_value_volume",
-      "_MEASURE_CHECK_VOLUME_UNITS",
-      /^_MEASURE_CHECK_VOLUME_UNITS =/m,
+      "_measure_check_value",
+      "_measure_check_math",
+      /^import math as _measure_check_math$/m,
     ],
   ] as const) {
     const prepared = prepare(
@@ -675,24 +863,35 @@ test("pinned check oracle and validation/measurement ordering are preserved", ()
     resolve(sourceRoot, "src/cad/methods/shared/check-measure.py"),
     "utf8"
   );
-  assertLineOrder(code, "_measure_check", [
+  assertLineOrder(code, "_measure_check_actual", [
     /_measure_check_fields\(/,
     /if spec\["operation"\] != operation:/,
-    /actual = measure\(ctx, _cad_cast\("JsonObject", spec\["data"\]\)\)/,
-    /if values\.get\("tolerance", 0\) < 0:/,
-    /if low is not None and high is not None and low > high:/,
+    /actual = measure\(ctx, _cad_cast\("JsonObject", spec\["data"\]\), convert\)/,
+    /if _cad_cast\("str", actual\["dimension"\]\) != dimension:/,
+  ]);
+  assertLineOrder(code, "_measure_check_expected_tolerance", [
+    /actual, units, actual_value = _measure_check_actual/,
+    /data\["expected"\]/,
+    /data\["tolerance"\]/,
+    /if tolerance < 0:/,
+  ]);
+  assertLineOrder(code, "_measure_check_min_max", [
+    /actual, units, actual_value = _measure_check_actual/,
+    /data\["min"\]/,
+    /data\["max"\]/,
+    /if minimum > maximum:/,
   ]);
   assertLineOrder(code, "_measure_distance_minimum", [
     /_measure_check_fields\(/,
-    /_measure_check_value_length\(0, data\)/,
-    /if "direction" in data or "space" in data:/,
+    /convert\(0\)/,
+    /ctx\.resolve\(data\[key\]\)/,
     /app\.measureManager\.measureMinimumDistance/,
   ]);
   assertLineOrder(code, "_measure_thickness_parallel_planes", [
     /_measure_check_fields\(/,
     /ctx\.resolve\(data\[key\], "face"\)/,
     /measureMinimumDistance/,
-    /_measure_check_value_length\(value, data\)/,
+    /result = convert\(value\)/,
   ]);
 });
 
