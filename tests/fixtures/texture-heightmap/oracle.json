@@ -1,0 +1,175 @@
+{
+  "cases": [
+    {
+      "id": "strips-tiled",
+      "pattern": "strips",
+      "tileable": true,
+      "methodFunctions": [
+        "_texture_heightmap_fields",
+        "_texture_heightmap_path",
+        "_texture_heightmap_rows_tiled",
+        "_texture_heightmap_sample_strips",
+        "_texture_heightmap_output",
+        "_texture_heightmap_png",
+        "texture_heightmap"
+      ]
+    },
+    {
+      "id": "strips-untiled",
+      "pattern": "strips",
+      "tileable": false,
+      "methodFunctions": [
+        "_texture_heightmap_fields",
+        "_texture_heightmap_path",
+        "_texture_heightmap_rows_untiled",
+        "_texture_heightmap_sample_strips",
+        "_texture_heightmap_output",
+        "_texture_heightmap_png",
+        "texture_heightmap"
+      ]
+    },
+    {
+      "id": "grooves-tiled",
+      "pattern": "grooves",
+      "tileable": true,
+      "methodFunctions": [
+        "_texture_heightmap_fields",
+        "_texture_heightmap_path",
+        "_texture_heightmap_rows_tiled",
+        "_texture_heightmap_sample_grooves",
+        "_texture_heightmap_output",
+        "_texture_heightmap_png",
+        "texture_heightmap"
+      ]
+    },
+    {
+      "id": "grooves-untiled",
+      "pattern": "grooves",
+      "tileable": false,
+      "methodFunctions": [
+        "_texture_heightmap_fields",
+        "_texture_heightmap_path",
+        "_texture_heightmap_rows_untiled",
+        "_texture_heightmap_sample_grooves",
+        "_texture_heightmap_output",
+        "_texture_heightmap_png",
+        "texture_heightmap"
+      ]
+    },
+    {
+      "id": "waves-tiled",
+      "pattern": "waves",
+      "tileable": true,
+      "methodFunctions": [
+        "_texture_heightmap_fields",
+        "_texture_heightmap_path",
+        "_texture_heightmap_rows_tiled",
+        "_texture_heightmap_sample_waves",
+        "_texture_heightmap_output",
+        "_texture_heightmap_png",
+        "texture_heightmap"
+      ]
+    },
+    {
+      "id": "waves-untiled",
+      "pattern": "waves",
+      "tileable": false,
+      "methodFunctions": [
+        "_texture_heightmap_fields",
+        "_texture_heightmap_path",
+        "_texture_heightmap_rows_untiled",
+        "_texture_heightmap_sample_waves",
+        "_texture_heightmap_output",
+        "_texture_heightmap_png",
+        "texture_heightmap"
+      ]
+    },
+    {
+      "id": "noise-tiled",
+      "pattern": "noise",
+      "tileable": true,
+      "imports": [
+        "adsk.core",
+        "binascii",
+        "hashlib",
+        "json",
+        "math",
+        "pathlib.Path",
+        "struct",
+        "typing.Protocol",
+        "typing.TYPE_CHECKING",
+        "typing.cast",
+        "zlib"
+      ],
+      "methodFunctions": [
+        "_texture_heightmap_fields",
+        "_texture_heightmap_hash01",
+        "_texture_heightmap_path",
+        "_texture_heightmap_rows_tiled_noise",
+        "_texture_heightmap_sample_noise",
+        "_texture_heightmap_value_noise",
+        "_texture_heightmap_output",
+        "_texture_heightmap_png",
+        "texture_heightmap"
+      ]
+    },
+    {
+      "id": "noise-untiled",
+      "pattern": "noise",
+      "tileable": false,
+      "imports": [
+        "adsk.core",
+        "binascii",
+        "hashlib",
+        "json",
+        "math",
+        "pathlib.Path",
+        "struct",
+        "typing.Protocol",
+        "typing.TYPE_CHECKING",
+        "typing.cast",
+        "zlib"
+      ],
+      "methodFunctions": [
+        "_texture_heightmap_fields",
+        "_texture_heightmap_hash01",
+        "_texture_heightmap_path",
+        "_texture_heightmap_rows_untiled_noise",
+        "_texture_heightmap_sample_noise",
+        "_texture_heightmap_value_noise",
+        "_texture_heightmap_output",
+        "_texture_heightmap_png",
+        "texture_heightmap"
+      ]
+    }
+  ],
+  "sharedFunctions": [
+    "_cad_document_pin_fields",
+    "_cad_document_target_identity",
+    "_cad_output_regular_target",
+    "_cad_output_require_missing"
+  ],
+  "imports": [
+    "adsk.core",
+    "binascii",
+    "collections.abc.Callable",
+    "hashlib",
+    "json",
+    "math",
+    "pathlib.Path",
+    "struct",
+    "typing.Protocol",
+    "typing.TYPE_CHECKING",
+    "typing.cast",
+    "zlib"
+  ],
+  "validationOnlyImports": [
+    "adsk.core",
+    "json",
+    "math",
+    "pathlib.Path",
+    "typing.Protocol",
+    "typing.TYPE_CHECKING",
+    "typing.cast"
+  ]
+}
