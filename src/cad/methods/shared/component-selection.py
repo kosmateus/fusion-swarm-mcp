@@ -7,7 +7,7 @@ if _CAD_TYPE_CHECKING:
     import adsk.core
     import adsk.fusion
 
-    class CadContext(Protocol):
+    class _CadComponentSelectionContext(Protocol):
         @property
         def root(self) -> 'adsk.fusion.Component': ...
 
@@ -40,11 +40,11 @@ _COMPONENT_FILTER_FIELDS = (
 _COMPONENT_GEOMETRY_INVALID: tuple[str, ...] = ()
 
 
-def _component_scope_root(ctx: "CadContext") -> tuple["JsonObject", "adsk.fusion.Component", "adsk.fusion.Occurrence | None"]:
+def _component_scope_root(ctx: "_CadComponentSelectionContext") -> tuple["JsonObject", "adsk.fusion.Component", "adsk.fusion.Occurrence | None"]:
     return {}, ctx.root, None
 
 
-def _component_scope(ctx: "CadContext", data: "JsonObject") -> tuple["JsonObject", "adsk.fusion.Component", "adsk.fusion.Occurrence | None"]:
+def _component_scope(ctx: "_CadComponentSelectionContext", data: "JsonObject") -> tuple["JsonObject", "adsk.fusion.Component", "adsk.fusion.Occurrence | None"]:
     scope = _entity_json_object(data.get('scope', {}), 'scope')
     _entity_fields(scope, optional=('component', 'occurrence'))
     if 'scope' in data and any(key in data for key in ('component', 'occurrence')):
@@ -53,7 +53,7 @@ def _component_scope(ctx: "CadContext", data: "JsonObject") -> tuple["JsonObject
     return scope, component, occurrence
 
 
-def _component_scope_target(ctx: "CadContext", data: "JsonObject") -> tuple["JsonObject", "adsk.fusion.Component | None", "adsk.fusion.Occurrence | None", "adsk.core.Base"]:
+def _component_scope_target(ctx: "_CadComponentSelectionContext", data: "JsonObject") -> tuple["JsonObject", "adsk.fusion.Component | None", "adsk.fusion.Occurrence | None", "adsk.core.Base"]:
     scope = _entity_json_object(data.get('scope', {}), 'scope')
     _entity_fields(scope, optional=('component', 'occurrence', 'body', 'feature'))
     if 'scope' in data and any(key in data for key in ('component', 'occurrence')):
@@ -90,7 +90,7 @@ def _component_scope_target(ctx: "CadContext", data: "JsonObject") -> tuple["Jso
     raise ValueError('Component target scope requires body or feature')
 
 
-def _component_global_candidates(ctx: "CadContext", component: "adsk.fusion.Component", occurrence: "adsk.fusion.Occurrence | None") -> list["adsk.core.Base"]:
+def _component_global_candidates(ctx: "_CadComponentSelectionContext", component: "adsk.fusion.Component", occurrence: "adsk.fusion.Occurrence | None") -> list["adsk.core.Base"]:
     if component != ctx.root or occurrence is not None:
         raise ValueError('Global component candidates require root scope')
     collection = ctx.design.allComponents
@@ -106,7 +106,7 @@ def _component_scoped_candidate(component: "adsk.fusion.Component") -> list["ads
     return [component]
 
 
-def _component_instance_candidates(ctx: "CadContext", component: "adsk.fusion.Component", occurrence: "adsk.fusion.Occurrence | None") -> list["adsk.core.Base"]:
+def _component_instance_candidates(ctx: "_CadComponentSelectionContext", component: "adsk.fusion.Component", occurrence: "adsk.fusion.Occurrence | None") -> list["adsk.core.Base"]:
     if occurrence is not None:
         contexts: list["adsk.fusion.Occurrence | None"] = [
             item for item in _cad_items(ctx.root.allOccurrences)
@@ -139,7 +139,7 @@ def _component_target_single_candidate(component: "adsk.fusion.Component | None"
     raise ValueError('Feature scope supports feature/body/face/edge/vertex')
 
 
-def _component_target_instance_candidates(ctx: "CadContext", component: "adsk.fusion.Component | None", occurrence: "adsk.fusion.Occurrence | None", target: "adsk.core.Base") -> list["adsk.core.Base"]:
+def _component_target_instance_candidates(ctx: "_CadComponentSelectionContext", component: "adsk.fusion.Component | None", occurrence: "adsk.fusion.Occurrence | None", target: "adsk.core.Base") -> list["adsk.core.Base"]:
     if occurrence is not None:
         contexts: list["adsk.fusion.Occurrence | None"] = [
             item for item in _cad_items(ctx.root.allOccurrences)
@@ -176,21 +176,21 @@ def _component_filter_values(filters: "Mapping[str, object]", validators: "Seque
     return {key: validate(filters[key]) for key, validate in validators}
 
 
-def _component_linear_tolerance(ctx: "CadContext", filters: "JsonObject") -> float:
+def _component_linear_tolerance(ctx: "_CadComponentSelectionContext", filters: "JsonObject") -> float:
     tolerance = ctx.length(filters.get('tolerance', '0.001 mm'))
     if tolerance < 0:
         raise ValueError('Tolerances must be nonnegative; angleTolerance must be at most 90 deg')
     return tolerance
 
 
-def _component_angular_tolerance(ctx: "CadContext", filters: "JsonObject") -> float:
+def _component_angular_tolerance(ctx: "_CadComponentSelectionContext", filters: "JsonObject") -> float:
     angle_tolerance = ctx.angle(filters.get('angleTolerance', '0.01 deg'))
     if not 0 <= angle_tolerance <= 1.5707963267948966:
         raise ValueError('Tolerances must be nonnegative; angleTolerance must be at most 90 deg')
     return angle_tolerance
 
 
-def _component_tolerance_values(ctx: "CadContext", filters: "JsonObject") -> tuple[float, float]:
+def _component_tolerance_values(ctx: "_CadComponentSelectionContext", filters: "JsonObject") -> tuple[float, float]:
     tolerance = ctx.length(filters.get('tolerance', '0.001 mm'))
     angle_tolerance = ctx.angle(filters.get('angleTolerance', '0.01 deg'))
     if tolerance < 0 or not 0 <= angle_tolerance <= 1.5707963267948966:
@@ -198,7 +198,7 @@ def _component_tolerance_values(ctx: "CadContext", filters: "JsonObject") -> tup
     return tolerance, angle_tolerance
 
 
-def _component_nonnegative_interval(ctx: "CadContext", value: object, label: str) -> tuple[int | float | None, int | float | None]:
+def _component_nonnegative_interval(ctx: "_CadComponentSelectionContext", value: object, label: str) -> tuple[int | float | None, int | float | None]:
     def scalar(item: object) -> float:
         number = ctx.length(item)
         if number < 0:
@@ -207,15 +207,15 @@ def _component_nonnegative_interval(ctx: "CadContext", value: object, label: str
     return _entity_interval_limits(value, label, scalar)
 
 
-def _component_signed_interval(ctx: "CadContext", value: object, label: str) -> tuple[int | float | None, int | float | None]:
+def _component_signed_interval(ctx: "_CadComponentSelectionContext", value: object, label: str) -> tuple[int | float | None, int | float | None]:
     return _entity_interval_limits(value, label, ctx.length)
 
 
-def _component_position_filter(ctx: "CadContext", value: object) -> list[float]:
+def _component_position_filter(ctx: "_CadComponentSelectionContext", value: object) -> list[float]:
     return _cad_xyz(ctx.point(value))
 
 
-def _component_bbox_filter(ctx: "CadContext", value: object) -> dict[str, object]:
+def _component_bbox_filter(ctx: "_CadComponentSelectionContext", value: object) -> dict[str, object]:
     box = _entity_json_object(_cad_cast("JsonValue", value), 'bbox')
     _entity_fields(box, ('min', 'max'), ('mode',))
     mode = box.get('mode', 'inside')
@@ -231,7 +231,7 @@ def _component_bbox_filter(ctx: "CadContext", value: object) -> dict[str, object
     return result
 
 
-def _component_level_filter(ctx: "CadContext", value: object) -> dict[str, object]:
+def _component_level_filter(ctx: "_CadComponentSelectionContext", value: object) -> dict[str, object]:
     level = _entity_json_object(_cad_cast("JsonValue", value), 'level')
     _entity_fields(level, ('axis', 'value'), ('at',))
     axis = level['axis']
@@ -263,7 +263,7 @@ def _component_reason(_entity: "adsk.core.Base", reason: str) -> list[str]:
     return [reason]
 
 
-def _component_adjacency_filter(ctx: "CadContext", value: object, pre_validators: "Sequence[tuple[str, Callable[[object], object]]]", post_validators: "Sequence[tuple[str, Callable[[object], object]]]", count_interval: "Callable[[object, str], tuple[int | None, int | None]]") -> dict[str, object]:
+def _component_adjacency_filter(ctx: "_CadComponentSelectionContext", value: object, pre_validators: "Sequence[tuple[str, Callable[[object], object]]]", post_validators: "Sequence[tuple[str, Callable[[object], object]]]", count_interval: "Callable[[object, str], tuple[int | None, int | None]]") -> dict[str, object]:
     adjacency = _entity_json_object(_cad_cast("JsonValue", value), 'adjacency')
     _entity_fields(adjacency, ('kind',), ('filters', 'expect', 'refs'))
     kind = adjacency['kind']
@@ -287,7 +287,7 @@ def _component_adjacency_filter(ctx: "CadContext", value: object, pre_validators
     return {'kind': kind, 'filters': normalized_filters, 'expect': expected}
 
 
-def _component_adjacency_filter_without_refs(ctx: "CadContext", value: object, pre_validators: "Sequence[tuple[str, Callable[[object], object]]]", post_validators: "Sequence[tuple[str, Callable[[object], object]]]", count_interval: "Callable[[object, str], tuple[int | None, int | None]]") -> dict[str, object]:
+def _component_adjacency_filter_without_refs(ctx: "_CadComponentSelectionContext", value: object, pre_validators: "Sequence[tuple[str, Callable[[object], object]]]", post_validators: "Sequence[tuple[str, Callable[[object], object]]]", count_interval: "Callable[[object, str], tuple[int | None, int | None]]") -> dict[str, object]:
     adjacency = _entity_json_object(_cad_cast("JsonValue", value), 'adjacency')
     _entity_fields(adjacency, ('kind',), ('filters', 'expect'))
     kind = adjacency['kind']
@@ -350,7 +350,7 @@ def _component_transform_bounds(matrix: "Sequence[int | float]", bounds: "tuple[
     )
 
 
-def _component_bounds_in_root_frame(ctx: "CadContext", entity: "adsk.core.Base") -> "tuple[list[int | float], list[int | float]] | None":
+def _component_bounds_in_root_frame(ctx: "_CadComponentSelectionContext", entity: "adsk.core.Base") -> "tuple[list[int | float], list[int | float]] | None":
     bounds = _component_bounds(entity)
     if bounds is None:
         return None
@@ -359,7 +359,7 @@ def _component_bounds_in_root_frame(ctx: "CadContext", entity: "adsk.core.Base")
     return _component_transform_bounds(matrix, bounds)
 
 
-def _component_bounds_in_target_frame(ctx: "CadContext", entity: "adsk.core.Base", target: "tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None, list[int | float]]") -> "tuple[list[int | float], list[int | float]] | None":
+def _component_bounds_in_target_frame(ctx: "_CadComponentSelectionContext", entity: "adsk.core.Base", target: "tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None, list[int | float]]") -> "tuple[list[int | float], list[int | float]] | None":
     bounds = _component_bounds(entity)
     if bounds is None:
         return None
@@ -425,11 +425,11 @@ def _component_query_fields(data: "JsonObject", count_interval: "Callable[[objec
     return count_interval(data.get('expect', default_expect), 'expect')
 
 
-def _component_query_identity(ctx: "CadContext") -> None:
+def _component_query_identity(ctx: "_CadComponentSelectionContext") -> None:
     ctx.assert_identity()
 
 
-def _component_frame_scope_target(ctx: "CadContext", frame_value: "JsonValue") -> "tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None, list[int | float]]":
+def _component_frame_scope_target(ctx: "_CadComponentSelectionContext", frame_value: "JsonValue") -> "tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None, list[int | float]]":
     if not isinstance(frame_value, dict):
         raise ValueError('frame must be context, component, root, or a frame descriptor')
     frame = _entity_json_object(frame_value, 'frame')
@@ -441,7 +441,7 @@ def _component_frame_scope_target(ctx: "CadContext", frame_value: "JsonValue") -
     return component, occurrence, _cad_cast("list[int | float]", list(_ENTITY_IDENTITY))
 
 
-def _component_frame_datum_target(ctx: "CadContext", frame_value: "JsonValue") -> "tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None, list[int | float]]":
+def _component_frame_datum_target(ctx: "_CadComponentSelectionContext", frame_value: "JsonValue") -> "tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None, list[int | float]]":
     if not isinstance(frame_value, dict):
         raise ValueError('frame must be context, component, root, or a frame descriptor')
     frame = _entity_json_object(frame_value, 'frame')
@@ -468,7 +468,7 @@ def _component_frame_datum_target(ctx: "CadContext", frame_value: "JsonValue") -
     return component, occurrence, local
 
 
-def _component_frame_sketch_target(ctx: "CadContext", frame_value: "JsonValue") -> "tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None, list[int | float]]":
+def _component_frame_sketch_target(ctx: "_CadComponentSelectionContext", frame_value: "JsonValue") -> "tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None, list[int | float]]":
     if not isinstance(frame_value, dict):
         raise ValueError('frame must be context, component, root, or a frame descriptor')
     frame = _entity_json_object(frame_value, 'frame')
@@ -491,7 +491,7 @@ def _component_frame_sketch_target(ctx: "CadContext", frame_value: "JsonValue") 
     return component, occurrence, _entity_matrix(local)
 
 
-def _component_frame_invalid_name(_ctx: "CadContext", _frame: "JsonValue") -> "tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None, list[int | float]]":
+def _component_frame_invalid_name(_ctx: "_CadComponentSelectionContext", _frame: "JsonValue") -> "tuple[adsk.fusion.Component, adsk.fusion.Occurrence | None, list[int | float]]":
     raise ValueError('frame must be context, component, root, or a frame descriptor')
 
 
