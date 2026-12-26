@@ -21,6 +21,14 @@
       "callerBytes": 13323,
       "nativeWireSha256": "35dcb5921858318a063abaf1e62e3cb554427c38114bd39856f4d03516543cae",
       "nativeBytes": 15659,
+      "publicIpc": {
+        "operationFrameSha256": "19b2de0b1e425c3d559601aa2118528009d8d115407e69e5ebaad83cc2bba884",
+        "operationFrameBytes": 660,
+        "executeFrameSha256": "d86205289cc4cad027eeec5c157fba9df730fa943f54ff68f593ea0b3f05d882",
+        "executeFrameBytes": 14416,
+        "rpcSha256": "7285109d6d271d577cb1e94b888b7522a362d16b830a627bccc4323ff6bb2a7b",
+        "rpcBytes": 17223
+      },
       "typePreludeSha256": "51854a3688441190c4eff9b737b96d8e2e92aceb0f3c3fd0a605d0c49020704c",
       "strictAdmission": "passed"
     },
@@ -29,6 +37,14 @@
       "callerBytes": 5728,
       "nativeWireSha256": "cb270c680a0ae9baa1ae01e0a6799b0aab7e639746f37f145615d220417b7e1d",
       "nativeBytes": 7639,
+      "publicIpc": {
+        "operationFrameSha256": "92b0021a871fc253bc3b3463aea1070811212ec492500f9208a1905668cd04fd",
+        "operationFrameBytes": 676,
+        "executeFrameSha256": "ed7c1348dce7ed0d2f9531528fb7724f3b91317b7100faf517d63c4af88e871f",
+        "executeFrameBytes": 6394,
+        "rpcSha256": "b7bafbe3226e7e6be1936295ff81169a23d9fdae691744a896d2a62844423e66",
+        "rpcBytes": 8558
+      },
       "typePreludeSha256": "1a3457f972bcc890259b8e106d700b68c338f222aad6bd3bfe0c027ab40fdd0c",
       "strictAdmission": "passed"
     }

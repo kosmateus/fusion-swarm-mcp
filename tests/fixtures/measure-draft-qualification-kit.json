@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "operation": "measure.draft",
+  "qualification": "NOTQUALIFIED",
+  "executionBoundary": "offline-only",
+  "offlineEvidence": {
+    "casesFixture": "tests/fixtures/measure-draft-input.json",
+    "payloadAndPublicHashEvidence": "tests/fixtures/measure-draft-payload-evidence.json",
+    "methodTests": "tests/cad-measure-draft.test.ts",
+    "qualificationKitTests": "tests/cad-measure-draft-qualification-kit.test.ts"
+  },
+  "variants": {
+    "analytic": {
+      "inputFixture": "tests/fixtures/measure-draft-input.json",
+      "method": "analytic",
+      "expectedStatus": "pass"
+    },
+    "native": {
+      "inputFixture": "tests/fixtures/measure-draft-input.json",
+      "method": "native",
+      "expectedStatus": "blocked"
+    }
+  },
+  "ownedFixture": {
+    "modelOnly": true,
+    "ownerId": "offline-test-only:measure-draft-qualification-kit",
+    "document": {
+      "name": "Measure draft offline fixture",
+      "creationId": "measure-draft-offline-179"
+    },
+    "rootProduct": "DesignProductType",
+    "nativeGeometryRequired": false,
+    "saved": false,
+    "isLiveFusionDocument": false
+  },
+  "lifecycle": {
+    "targetAbsentBeforeCreate": "PENDING",
+    "identityFields": ["name", "creationId"],
+    "closeCall": "close(False)",
+    "targetAbsentAfterClose": "PENDING",
+    "anchorBefore": "PENDING",
+    "anchorAfterClose": "PENDING"
+  },
+  "publicCapture": {
+    "mode": "in-memory-only",
+    "operationFrameMethod": "cad-submit",
+    "executeFrameMethod": "submit",
+    "nativeRpcMethod": "tools/call",
+    "nativeTool": "execute_python",
+    "hashAlgorithm": "sha256"
+  },
+  "futureLiveBinding": {
+    "privateGrantPath": "PENDING",
+    "privateGrantSha256": "PENDING",
+    "grantOwner": "PENDING",
+    "runtimeSourceSha256": "PENDING",
+    "brokerInstanceId": "PENDING",
+    "nativeInstanceId": "PENDING",
+    "targetCreationId": "PENDING"
+  },
+  "unknownOutcome": {
+    "offlineClientBehavior": "no-replay-test",
+    "liveEvidence": "PENDING"
+  }
+}

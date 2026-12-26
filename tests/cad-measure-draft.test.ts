@@ -134,24 +134,31 @@ class Design:
         return value if isinstance(value, Design) else None
 
 class Products:
-    def __init__(self, design):
+    def __init__(self, design, document):
         self.design = design
+        self.document = document
 
     def itemByProductType(self, product_type):
-        trace["productLookups"].append(product_type)
+        trace["productLookups"].append({
+            "name": self.document.name,
+            "creationId": self.document.creationId,
+            "productType": product_type,
+        })
         return self.design if product_type == "DesignProductType" else None
 
 class Document:
     def __init__(self, entry, design):
         self.name = entry["name"]
         self.creationId = entry["creationId"]
+        self.ownerId = entry.get("ownerId")
+        self.saved = entry.get("saved", False)
         self.allDocumentReferences = types.SimpleNamespace(count=0)
         file_id = entry.get("fileId")
         self.dataFile = (
             None if file_id is None else
             types.SimpleNamespace(id=file_id, versionNumber=entry.get("version", 1))
         )
-        self.products = Products(design)
+        self.products = Products(design, self)
 
 design = Design()
 documents = [Document(item, design) for item in request["actualDocuments"]]
@@ -170,6 +177,25 @@ adsk.core = core
 adsk.fusion = fusion
 sys.modules.update({"adsk": adsk, "adsk.core": core, "adsk.fusion": fusion})
 
+expected = request["expectedDocument"]
+def exact_target(document):
+    return (
+        document.name == expected["name"]
+        and document.creationId == expected["creationId"]
+    )
+def identity_snapshot(document):
+    return {
+        "name": document.name,
+        "creationId": document.creationId,
+        "ownerId": document.ownerId,
+        "saved": document.saved,
+        "fileId": document.dataFile.id if document.dataFile else None,
+    }
+anchor_before = [
+    identity_snapshot(document) for document in documents
+    if not exact_target(document)
+]
+
 capture = io.StringIO()
 try:
     with contextlib.redirect_stdout(capture):
@@ -184,6 +210,17 @@ except Exception as error:
         "message": str(error),
         "trace": trace,
     }
+targets = [document for document in documents if exact_target(document)]
+anchor_after = [
+    identity_snapshot(document) for document in documents
+    if not exact_target(document)
+]
+response["readback"] = {
+    "exactTargetCount": len(targets),
+    "target": identity_snapshot(targets[0]) if len(targets) == 1 else None,
+    "anchorBefore": anchor_before,
+    "anchorAfter": anchor_after,
+}
 json.dump(response, sys.stdout, allow_nan=False)
 `;
 
@@ -194,10 +231,11 @@ const executePrepared = (
       name: fixture.document.name,
       creationId: fixture.document.creationId,
     },
-  ]
+  ],
+  expectedDocument = fixture.document
 ) => {
   const result = spawnSync(python, ["-I", "-S", "-B", "-c", executionHarness], {
-    input: JSON.stringify({ code, actualDocuments }),
+    input: JSON.stringify({ code, actualDocuments, expectedDocument }),
     encoding: "utf8",
   });
   assert.equal(result.status, 0, result.stderr);
@@ -206,8 +244,18 @@ const executePrepared = (
     message?: string;
     payload?: Record<string, unknown>;
     trace: {
-      productLookups: string[];
+      productLookups: {
+        name: string;
+        creationId: string;
+        productType: string;
+      }[];
       unitCalls: [string, string][];
+    };
+    readback: {
+      exactTargetCount: number;
+      target: Record<string, unknown> | null;
+      anchorBefore: Record<string, unknown>[];
+      anchorAfter: Record<string, unknown>[];
     };
   };
 };
@@ -546,6 +594,56 @@ test("document pins remain bound to exact identity, file ID, and version", () =>
   ]);
   assert.equal(wrongVersion.error, "ValueError");
   assert.match(wrongVersion.message!, /document\.version mismatch/);
+});
+
+test("offline independent readback selects the exact owned unsaved target and preserves anchors", () => {
+  const prepared = prepare();
+  const anchorDocuments = [
+    {
+      name: "Lookalike offline document",
+      creationId: "measure-draft-lookalike-not-target",
+      ownerId: "offline-test-only:foreign",
+      saved: true,
+    },
+    {
+      name: "Untouched offline anchor",
+      creationId: "offline-test-only-anchor-179",
+      ownerId: "offline-test-only:anchor",
+      saved: false,
+    },
+  ];
+  const target = {
+    name: fixture.document.name,
+    creationId: fixture.document.creationId,
+    ownerId: "offline-test-only:measure-draft-qualification-kit",
+    saved: false,
+  };
+  const response = executePrepared(prepared.request.code, [
+    ...anchorDocuments,
+    target,
+  ]);
+
+  assert.equal(response.error, undefined);
+  assert.deepEqual(response.trace.productLookups, [
+    {
+      name: target.name,
+      creationId: target.creationId,
+      productType: "DesignProductType",
+    },
+  ]);
+  assert.deepEqual(response.readback.target, {
+    ...target,
+    fileId: null,
+  });
+  assert.equal(response.readback.exactTargetCount, 1);
+  assert.deepEqual(response.readback.anchorBefore, [
+    ...anchorDocuments.map((document) => ({ ...document, fileId: null })),
+  ]);
+  assert.deepEqual(
+    response.readback.anchorAfter,
+    response.readback.anchorBefore
+  );
+  assert.doesNotMatch(prepared.request.code, /\.save(?:As)?\(|\.close\(/);
 });
 
 test("typed IPC request, Native wrapper, and detached type prelude bind the same bytes", async () => {
