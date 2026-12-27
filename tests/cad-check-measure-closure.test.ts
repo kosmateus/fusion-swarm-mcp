@@ -528,6 +528,11 @@ test("check/measure closure is the exact union of concrete operation variants", 
     oneReferenceSpace.request.code,
     "_measure_space_one"
   );
+  const pointOwnerBody = functionBody(
+    oneReferenceSpace.request.code,
+    "_measure_point_owner"
+  );
+  assert.match(oneSpaceBody, /_measure_point_owner\(entity\)/);
   assert.match(
     oneSpaceBody,
     /occurrence not in _cad_items\(root\.allOccurrences\)/
@@ -536,13 +541,59 @@ test("check/measure closure is the exact union of concrete operation variants", 
   assert.doesNotMatch(oneSpaceBody, /_cad_kind\(entity\)/);
   assert.match(oneSpaceBody, /owner == root/);
   assert.doesNotMatch(oneSpaceBody, /len\(owners\) > 1/);
+  assert.doesNotMatch(
+    oneReferenceSpace.request.code,
+    /def _cad_owner|_CAD_KINDS|def _cad_kind/
+  );
+  assert.match(pointOwnerBody, /nativeObject/);
+  assert.match(pointOwnerBody, /ConstructionPoint.*SketchPoint/s);
+  assert.match(pointOwnerBody, /parentComponent/);
+  assert.match(pointOwnerBody, /getattr\(native, "body"\)/);
+  assert.match(pointOwnerBody, /parentSketch/);
+  const ownerBehavior = spawnSync(
+    process.env["REFERENCE_TEST_PYTHON"] ??
+      process.env["FMCAD_PYTHON"] ??
+      "python3",
+    ["-I", "-S", "-B", "-"],
+    {
+      input: [
+        "import json",
+        "from types import SimpleNamespace",
+        "from typing import cast as _cad_cast",
+        pointOwnerBody,
+        "construction_owner = object()",
+        'construction = SimpleNamespace(objectType="adsk::fusion::ConstructionPoint", component=construction_owner)',
+        "vertex_owner = object()",
+        'vertex = SimpleNamespace(objectType="adsk::fusion::BRepVertex", body=SimpleNamespace(parentComponent=vertex_owner))',
+        "sketch_owner = object()",
+        "sketch = SimpleNamespace(parentComponent=sketch_owner)",
+        'sketch_point = SimpleNamespace(objectType="adsk::fusion::SketchPoint", parentSketch=sketch)',
+        "proxy = SimpleNamespace(nativeObject=construction)",
+        "print(json.dumps([",
+        "_measure_point_owner(construction) is construction_owner,",
+        "_measure_point_owner(vertex) is vertex_owner,",
+        "_measure_point_owner(sketch_point) is sketch_owner,",
+        "_measure_point_owner(proxy) is construction_owner,",
+        "]))",
+      ].join("\n"),
+      encoding: "utf8",
+      timeout: 15_000,
+    }
+  );
+  assert.equal(ownerBehavior.error, undefined, ownerBehavior.error?.message);
+  assert.equal(
+    ownerBehavior.status,
+    0,
+    ownerBehavior.stdout + ownerBehavior.stderr
+  );
+  assert.deepEqual(JSON.parse(ownerBehavior.stdout), [true, true, true, true]);
   const oneReferenceLocal = prepare([cases[4]!.check]);
   assert.match(
     functionBody(
       oneReferenceLocal.request.code,
       "_measure_projected_context_one_component_local"
     ),
-    /_cad_owner\(entity\) != component/
+    /_measure_point_owner\(entity\) != component/
   );
 
   const noConverterCases = [

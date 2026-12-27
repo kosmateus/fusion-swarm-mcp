@@ -400,7 +400,8 @@ const sourceDependencies: Record<string, readonly string[]> = {
     "_measure_scalar_result",
   ],
   _measure_space: ["_cad_cast", "_cad_kind", "_cad_items", "_cad_owner"],
-  _measure_space_one: ["_cad_cast", "_cad_items", "_cad_owner"],
+  _measure_point_owner: ["_cad_cast"],
+  _measure_space_one: ["_cad_cast", "_cad_items", "_measure_point_owner"],
   _measure_geometry: ["_cad_cast"],
   _measure_manager_arguments: [
     "_cad_cast",
@@ -431,7 +432,7 @@ const sourceDependencies: Record<string, readonly string[]> = {
   _measure_projected_context_one_component_local: [
     "_measure_space_one",
     "_cad_cast",
-    "_cad_owner",
+    "_measure_point_owner",
   ],
   _measure_projected_context_two_assembly: ["_measure_space"],
   _measure_projected_context_two_component_local: ["_measure_space"],

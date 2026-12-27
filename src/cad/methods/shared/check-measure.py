@@ -259,13 +259,39 @@ def _measure_space_one(
                 "Assembly context must be a root-context occurrence; resolve its full occurrence path"
             )
         return {"space": "assembly", "component": ref(root)}
-    owner = _cad_owner(entity)
+    owner = _measure_point_owner(entity)
     if owner is None:
         return {"space": "component local", "component": ref(root)}
     return {
         "space": "assembly" if owner == root else "component local",
         "component": ref(owner),
     }
+
+
+def _measure_point_owner(
+    entity: "CadEntity",
+) -> "adsk.fusion.Component | None":
+    native = _cad_cast(
+        "adsk.core.Base", getattr(entity, "nativeObject", None) or entity
+    )
+    kind = native.objectType.split("::")[-1]
+    if kind in ("ConstructionPoint", "SketchPoint") and hasattr(
+        native, "component"
+    ):
+        return _cad_cast("adsk.fusion.Component", getattr(native, "component"))
+    if hasattr(native, "parentComponent"):
+        return _cad_cast("adsk.fusion.Component", getattr(native, "parentComponent"))
+    if hasattr(native, "body"):
+        body = _cad_cast("adsk.fusion.BRepBody", getattr(native, "body"))
+        return _cad_cast("adsk.fusion.Component", getattr(body, "parentComponent"))
+    parent_sketch = _cad_cast(
+        "adsk.fusion.Sketch | None", getattr(native, "parentSketch", None)
+    )
+    if parent_sketch is not None:
+        return _cad_cast(
+            "adsk.fusion.Component", getattr(parent_sketch, "parentComponent")
+        )
+    return None
 
 
 def _measure_geometry(entity: "CadEntity") -> "adsk.core.Base":
@@ -481,7 +507,7 @@ def _measure_projected_context_one_component_local(
     if context["space"] != "component local":
         raise ValueError("Explicit point space disagrees with reference context")
     component = _cad_cast("adsk.fusion.Component", getattr(ctx, "component"))
-    if _cad_owner(entity) != component:
+    if _measure_point_owner(entity) != component:
         raise ValueError(
             "Coordinate arrays use the selected component; point refs must use that same component"
         )
