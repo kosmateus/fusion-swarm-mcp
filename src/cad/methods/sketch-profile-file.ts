@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { extname, isAbsolute, resolve } from "node:path";
 import type { JsonValue } from "../../contracts";
 import type {
@@ -25,6 +25,7 @@ const lengthFactors: Readonly<Record<string, number>> = {
   ft: 30.48,
 };
 const statuses = ["CONFIRMED", "ESTIMATED", "OPEN", "DERIVED"] as const;
+const maximumSourceBytes = 16 * 1024 * 1024;
 type SourceStatus = (typeof statuses)[number];
 type InputRecord = Record<string, JsonValue>;
 type Point = [number, number, number];
@@ -61,6 +62,7 @@ interface SketchSelector {
 interface ProfilePlan {
   readonly selector: SketchSelector;
   readonly geometry: readonly ProfileGeometry[];
+  readonly inputIntersectionCheck: boolean;
   readonly loops: readonly LoopPlan[];
   readonly sampleMap: readonly Record<string, unknown>[];
   readonly provenance: Readonly<Record<string, unknown>>;
@@ -73,7 +75,7 @@ interface ProfilePlan {
 
 export interface SketchProfileFileSourcePort {
   fileSize(filename: string): number;
-  readFile(filename: string): Uint8Array;
+  readFile(filename: string, maximumBytes: number): Uint8Array;
 }
 
 const isRecord = (value: unknown): value is InputRecord =>
@@ -224,6 +226,29 @@ const sourceProperty = (value: unknown, key: string): unknown =>
     ? Reflect.get(value, key)
     : undefined;
 
+const readFileBounded = (
+  filename: string,
+  maximumBytes: number
+): Uint8Array => {
+  const descriptor = openSync(filename, "r");
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    while (total <= maximumBytes) {
+      const buffer = Buffer.alloc(
+        Math.min(64 * 1024, maximumBytes + 1 - total)
+      );
+      const length = readSync(descriptor, buffer, 0, buffer.length, null);
+      if (length === 0) break;
+      chunks.push(buffer.subarray(0, length));
+      total += length;
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    closeSync(descriptor);
+  }
+};
+
 const readSource = (
   data: InputRecord,
   sourcePort: SketchProfileFileSourcePort
@@ -247,10 +272,18 @@ const readSource = (
     if (typeof source !== "string" || !source.trim())
       throw new Error("source must be a path");
     const filename = resolve(baseDir || process.cwd(), source);
-    if (sourcePort.fileSize(filename) > 16 * 1024 * 1024)
+    if (sourcePort.fileSize(filename) > maximumSourceBytes)
       throw new Error("Source exceeds 16 MiB budget");
-    const bytes = sourcePort.readFile(filename);
-    const raw = Buffer.from(bytes).toString("utf8");
+    const bytes = sourcePort.readFile(filename, maximumSourceBytes);
+    if (bytes.byteLength > maximumSourceBytes)
+      throw new Error("Source exceeds 16 MiB budget");
+    let raw: string;
+    try {
+      raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      throw new Error("Source must be valid UTF-8");
+    }
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
     const format = data["format"] || extname(filename).slice(1).toLowerCase();
     let rows: readonly SourceRow[];
     if (format === "csv") {
@@ -282,7 +315,7 @@ const readSource = (
     return {
       rows,
       filename,
-      sha256: createHash("sha256").update(raw).digest("hex"),
+      sha256,
     };
   }
   if (!Array.isArray(data["records"]))
@@ -303,6 +336,69 @@ const readSource = (
     filename: null,
     sha256: createHash("sha256").update(raw).digest("hex"),
   };
+};
+
+const profileSegmentsOverlap = (
+  start: Point,
+  end: Point,
+  otherStart: Point,
+  otherEnd: Point,
+  tolerance: number
+): boolean => {
+  const deltaX = end[0] - start[0];
+  const deltaY = end[1] - start[1];
+  const length = Math.hypot(deltaX, deltaY);
+  if (length <= 1e-12) return false;
+  const unitX = deltaX / length;
+  const unitY = deltaY / length;
+  const perpendicular = (point: Point) =>
+    Math.abs(deltaX * (point[1] - start[1]) - deltaY * (point[0] - start[0])) /
+    length;
+  if (
+    perpendicular(otherStart) > tolerance ||
+    perpendicular(otherEnd) > tolerance
+  )
+    return false;
+  const project = (point: Point) =>
+    (point[0] - start[0]) * unitX + (point[1] - start[1]) * unitY;
+  const otherFirst = project(otherStart);
+  const otherLast = project(otherEnd);
+  return (
+    Math.min(length, Math.max(otherFirst, otherLast)) -
+      Math.max(0, Math.min(otherFirst, otherLast)) >
+    1e-12
+  );
+};
+
+const needsInputIntersectionCheck = (
+  loops: readonly (readonly Point[])[],
+  closed: boolean,
+  tolerance: number
+): boolean => {
+  for (let curve = 0; curve < loops.length; curve++) {
+    const points = loops[curve]!;
+    const segments = points.slice(1).map((end, index) => ({
+      start: points[index]!,
+      end,
+    }));
+    for (let first = 0; first < segments.length; first++) {
+      for (let second = first + 1; second < segments.length; second++) {
+        const adjacent =
+          second - first === 1 ||
+          (closed && first === 0 && second === segments.length - 1);
+        const a = segments[first]!;
+        const b = segments[second]!;
+        if (adjacent) {
+          if (profileSegmentsOverlap(a.start, a.end, b.start, b.end, tolerance))
+            return true;
+        } else {
+          return true;
+        }
+      }
+    }
+    if (loops.slice(curve + 1).some((other) => other.length > 1)) return true;
+  }
+  return false;
 };
 
 const prepareProfile = (
@@ -426,6 +522,7 @@ const prepareProfile = (
   const geometry: ProfileGeometry[] = [];
   const loops: LoopPlan[] = [];
   const sampleMap: Record<string, unknown>[] = [];
+  const inputPolylines: Point[][] = [];
   for (const [id, samples] of byLoop) {
     if (samples.length < (closed ? 4 : 2))
       throw new Error("Insufficient loop samples");
@@ -458,6 +555,7 @@ const prepareProfile = (
         throw new Error("Winding undefined for zero-area loop");
       if (area > 0 !== (winding === "ccw")) samples.reverse();
     }
+    inputPolylines.push(samples.map(({ point }) => [...point]));
     const start = geometry.length;
     if (interpolation === "spline") {
       geometry.push({
@@ -494,6 +592,11 @@ const prepareProfile = (
   return {
     selector,
     geometry,
+    inputIntersectionCheck: needsInputIntersectionCheck(
+      inputPolylines,
+      closed,
+      tolerance
+    ),
     loops,
     sampleMap,
     provenance: {
@@ -554,6 +657,22 @@ const profileDefinitions: readonly CadSourceDefinition[] = [
     dependencies: [
       { symbol: "_sketch_profile_distance" },
       { symbol: "_sketch_profile_segment_distance" },
+      { symbol: "_sketch_profile_segments_overlap" },
+      { symbol: "_sketch_profile_time" },
+    ],
+  },
+  {
+    symbol: "_sketch_profile_segments_overlap",
+    sourceId: "sketch.profile-file.segments-overlap",
+    dependencies: [{ symbol: "_sketch_profile_math" }],
+  },
+  {
+    symbol: "_sketch_profile_single_intersections",
+    sourceId: "sketch.profile-file.single-intersections",
+    dependencies: [
+      { symbol: "_sketch_profile_distance" },
+      { symbol: "_sketch_profile_segment_distance" },
+      { symbol: "_sketch_profile_segments_overlap" },
       { symbol: "_sketch_profile_time" },
     ],
   },
@@ -598,11 +717,38 @@ const profileDefinitions: readonly CadSourceDefinition[] = [
     symbol: "_sketch_profile_inspection",
     sourceId: "sketch.profile-file.inspection",
     dependencies: [
+      { symbol: "_sketch_profile_core" },
       { symbol: "_sketch_profile_fusion" },
+      { symbol: "_sketch_profile_cast" },
       { symbol: "_sketch_profile_math" },
       { symbol: "_sketch_profile_time" },
       { symbol: "_sketch_profile_distance" },
       { symbol: "_sketch_profile_intersections" },
+      { symbol: "_sketch_profile_entity_ref" },
+    ],
+  },
+  {
+    symbol: "_sketch_profile_inspection_line",
+    sourceId: "sketch.profile-file.inspection-line",
+    dependencies: [
+      { symbol: "_sketch_profile_core" },
+      { symbol: "_sketch_profile_fusion" },
+      { symbol: "_sketch_profile_time" },
+      { symbol: "_sketch_profile_cast" },
+      { symbol: "_sketch_profile_entity_ref" },
+    ],
+  },
+  {
+    symbol: "_sketch_profile_inspection_spline_single",
+    sourceId: "sketch.profile-file.inspection-spline-single",
+    dependencies: [
+      { symbol: "_sketch_profile_core" },
+      { symbol: "_sketch_profile_fusion" },
+      { symbol: "_sketch_profile_cast" },
+      { symbol: "_sketch_profile_math" },
+      { symbol: "_sketch_profile_time" },
+      { symbol: "_sketch_profile_distance" },
+      { symbol: "_sketch_profile_single_intersections" },
       { symbol: "_sketch_profile_entity_ref" },
     ],
   },
@@ -644,6 +790,14 @@ const profileSources: readonly CadSourceReference[] = [
       "_sketch_profile_segment_distance",
       "sketch.profile-file.segment-distance",
     ],
+    [
+      "_sketch_profile_segments_overlap",
+      "sketch.profile-file.segments-overlap",
+    ],
+    [
+      "_sketch_profile_single_intersections",
+      "sketch.profile-file.single-intersections",
+    ],
     ["_sketch_profile_intersections", "sketch.profile-file.intersections"],
     ["_sketch_profile_sketch_ref", "sketch.profile-file.sketch-ref"],
     ["_sketch_profile_entity_ref", "sketch.profile-file.entity-ref"],
@@ -657,6 +811,11 @@ const profileSources: readonly CadSourceReference[] = [
       "sketch.profile-file.create-splines-closed",
     ],
     ["_sketch_profile_inspection", "sketch.profile-file.inspection"],
+    ["_sketch_profile_inspection_line", "sketch.profile-file.inspection-line"],
+    [
+      "_sketch_profile_inspection_spline_single",
+      "sketch.profile-file.inspection-spline-single",
+    ],
   ].map(([symbol, id]) => ({
     id: id!,
     filename,
@@ -679,11 +838,24 @@ const typeCheckSources = [
 
 const pythonString = (value: string): string => JSON.stringify(value);
 
+const geometryFunction = (plan: ProfilePlan): string =>
+  plan.interpolation === "lines"
+    ? "_sketch_profile_create_lines"
+    : plan.closed
+      ? "_sketch_profile_create_splines_closed"
+      : "_sketch_profile_create_splines_open";
+
+const inspectionFunction = (plan: ProfilePlan): string =>
+  plan.geometry.length === 1
+    ? plan.interpolation === "lines"
+      ? "_sketch_profile_inspection_line"
+      : "_sketch_profile_inspection_spline_single"
+    : "_sketch_profile_inspection";
+
 const buildWrapper = (
-  { data, document }: CadMethodBuildInput,
-  sourcePort: SketchProfileFileSourcePort
+  { document }: CadMethodBuildInput,
+  plan: ProfilePlan
 ): string => {
-  const plan = prepareProfile(data, sourcePort);
   const pin = JSON.stringify(document);
   const payload = JSON.stringify({
     geometry: plan.geometry,
@@ -702,43 +874,11 @@ const buildWrapper = (
       ? []
       : [`candidate.name == ${pythonString(plan.selector.name)}`]),
   ].join(" and ");
-  const createGeometry =
-    plan.interpolation === "lines"
-      ? "_sketch_profile_create_lines"
-      : plan.closed
-        ? "_sketch_profile_create_splines_closed"
-        : "_sketch_profile_create_splines_open";
-  const lines = [
-    "import json",
-    `pin: dict[str, object] = ${pin}`,
-    "application = _sketch_profile_core.Application.get()",
-    ...pinPlan.selectionLines({ app: "application", pin: "pin" }),
-    "design = _cad_document_design(doc)",
-    "root = design.rootComponent",
-    "sketches = root.sketches",
-    "sketch_matches: list[_sketch_profile_fusion.Sketch] = []",
-    "for index in range(len(sketches)):",
-    "    candidate = sketches.item(index)",
-    `    if ${selector}:`,
-    "        sketch_matches.append(candidate)",
-    "if len(sketch_matches) != 1:",
-    '    raise ValueError("Sketch reference must resolve to one root-component sketch")',
-    "sketch = sketch_matches[0]",
-    "if not sketch.isValid or sketch.parentComponent != root:",
-    '    raise ValueError("Sketch edits require a native sketch in the selected component")',
-    `_profile_payload = _sketch_profile_cast("dict[str, object]", json.loads(${pythonString(payload)}))`,
-    '_profile_geometry = _sketch_profile_cast("list[dict[str, object]]", _profile_payload["geometry"])',
-    '_profile_loops = _sketch_profile_cast("list[dict[str, object]]", _profile_payload["loops"])',
-    '_profile_samples = _sketch_profile_cast("list[dict[str, object]]", _profile_payload["sampleMap"])',
-    `_sketch_profile_deadline = _sketch_profile_time.monotonic() + ${budgetMsSeconds(plan.budgetMs)}`,
-    "input_lines = [",
-    "    [_sketch_profile_cast('list[float]', sample['point']) for sample in _profile_samples if sample['loop'] == loop['id']]",
-    "    for loop in _profile_loops",
-    "]",
-    `if _sketch_profile_intersections(input_lines, ${plan.tolerance}, _sketch_profile_deadline):`,
-    '    raise ValueError("Input polyline contains self-intersections or near contacts")',
-    `created = ${createGeometry}(sketch, _profile_geometry)`,
-    `inspection = _sketch_profile_inspection(created, ${plan.tolerance / 10}, ${plan.maximum}, _sketch_profile_deadline)`,
+  const createGeometry = geometryFunction(plan);
+  const inspection = inspectionFunction(plan);
+  const operationLines = [
+    `${createGeometry}(sketch, _profile_geometry, created)`,
+    `inspection = ${inspection}(created, ${plan.tolerance / 10}, ${plan.maximum}, _sketch_profile_deadline)`,
     '_inspection_polylines = _sketch_profile_cast("list[list[list[float]]]", inspection["polylines"])',
     '_stroke_tolerance = _sketch_profile_cast(float, inspection["strokeTolerance"])',
     "deviations: list[dict[str, object]] = []",
@@ -793,6 +933,54 @@ const buildWrapper = (
     '    "inspection": inspection,',
     "}",
     "print(json.dumps(result, allow_nan=False))",
+  ];
+  const lines = [
+    "import json",
+    `pin: dict[str, object] = ${pin}`,
+    "application = _sketch_profile_core.Application.get()",
+    ...pinPlan.selectionLines({ app: "application", pin: "pin" }),
+    "design = _cad_document_design(doc)",
+    "root = design.rootComponent",
+    "sketches = root.sketches",
+    "sketch_matches: list[_sketch_profile_fusion.Sketch] = []",
+    "for index in range(len(sketches)):",
+    "    candidate = sketches.item(index)",
+    `    if ${selector}:`,
+    "        sketch_matches.append(candidate)",
+    "if len(sketch_matches) != 1:",
+    '    raise ValueError("Sketch reference must resolve to one root-component sketch")',
+    "sketch = sketch_matches[0]",
+    "if not sketch.isValid or sketch.parentComponent != root:",
+    '    raise ValueError("Sketch edits require a native sketch in the selected component")',
+    `_profile_payload = _sketch_profile_cast("dict[str, object]", json.loads(${pythonString(payload)}))`,
+    '_profile_geometry = _sketch_profile_cast("list[dict[str, object]]", _profile_payload["geometry"])',
+    '_profile_loops = _sketch_profile_cast("list[dict[str, object]]", _profile_payload["loops"])',
+    '_profile_samples = _sketch_profile_cast("list[dict[str, object]]", _profile_payload["sampleMap"])',
+    `_sketch_profile_deadline = _sketch_profile_time.monotonic() + ${budgetMsSeconds(plan.budgetMs)}`,
+    ...(plan.inputIntersectionCheck
+      ? [
+          "input_lines = [",
+          "    [_sketch_profile_cast('list[float]', sample['point']) for sample in _profile_samples if sample['loop'] == loop['id']]",
+          "    for loop in _profile_loops",
+          "]",
+          `if _sketch_profile_intersections(input_lines, ${plan.tolerance}, _sketch_profile_deadline):`,
+          '    raise ValueError("Input polyline contains self-intersections or near contacts")',
+        ]
+      : []),
+    "created: list[_sketch_profile_fusion.SketchCurve] = []",
+    "try:",
+    ...operationLines.map((line) => `    ${line}`),
+    "except Exception as error:",
+    "    cleanup_failed = False",
+    "    for entity in reversed(created):",
+    "        try:",
+    "            if entity.isValid and not entity.deleteMe():",
+    "                cleanup_failed = True",
+    "        except Exception:",
+    "            cleanup_failed = True",
+    "    if cleanup_failed:",
+    '        raise RuntimeError("Could not remove all partially created sketch curves") from error',
+    "    raise",
     "",
   ];
   return lines.join("\n");
@@ -803,44 +991,46 @@ const budgetMsSeconds = (budgetMs: number): string =>
 
 export const createSketchProfileFileMethod = (
   sourcePort: SketchProfileFileSourcePort
-): CadMethodModule => ({
-  operation: "sketch.profile-file",
-  resultMode: "none",
-  activateDocument: false,
-  documentBinding: "__swarm_document__",
-  roots: ({ data, document }) => {
-    const interpolation =
-      (isRecord(data) ? data["interpolation"] : undefined) ?? "lines";
-    if (!oneOf(["lines", "spline"], interpolation))
-      throw new Error("interpolation must be lines or spline");
-    const closed =
-      isRecord(data) && typeof data["closed"] === "boolean"
-        ? data["closed"]
-        : false;
-    const createGeometry =
-      interpolation === "lines"
-        ? "_sketch_profile_create_lines"
-        : closed
-          ? "_sketch_profile_create_splines_closed"
-          : "_sketch_profile_create_splines_open";
-    return [
-      ...documentPlan(document).roots,
-      "_cad_document_design",
-      "_sketch_profile_intersections",
-      "_sketch_profile_inspection",
-      "_sketch_profile_sketch_ref",
-      "_sketch_profile_entity_ref",
-      createGeometry,
-    ];
-  },
-  conditions: ({ document }) => documentPlan(document).conditions,
-  definitions: [...cadDocumentPinDefinitions, ...profileDefinitions],
-  sources: [...cadDocumentPinSources, ...profileSources],
-  typeCheckSources,
-  buildWrapper: (input) => buildWrapper(input, sourcePort),
-});
+): CadMethodModule => {
+  const planCache = new WeakMap<CadMethodBuildInput, ProfilePlan>();
+  const planFor = (input: CadMethodBuildInput): ProfilePlan => {
+    const cached = planCache.get(input);
+    if (cached) return cached;
+    const plan = prepareProfile(input.data, sourcePort);
+    planCache.set(input, plan);
+    return plan;
+  };
+  return {
+    operation: "sketch.profile-file",
+    resultMode: "none",
+    activateDocument: false,
+    documentBinding: "__swarm_document__",
+    roots: (input) => {
+      const plan = planFor(input);
+      return [
+        ...documentPlan(input.document).roots,
+        "_cad_document_design",
+        "_sketch_profile_cast",
+        "_sketch_profile_time",
+        "_sketch_profile_segment_distance",
+        "_sketch_profile_sketch_ref",
+        "_sketch_profile_entity_ref",
+        ...(plan.inputIntersectionCheck
+          ? ["_sketch_profile_intersections"]
+          : []),
+        inspectionFunction(plan),
+        geometryFunction(plan),
+      ];
+    },
+    conditions: ({ document }) => documentPlan(document).conditions,
+    definitions: [...cadDocumentPinDefinitions, ...profileDefinitions],
+    sources: [...cadDocumentPinSources, ...profileSources],
+    typeCheckSources,
+    buildWrapper: (input) => buildWrapper(input, planFor(input)),
+  };
+};
 
 export const cadMethod = createSketchProfileFileMethod({
   fileSize: (path) => statSync(path).size,
-  readFile: (path) => readFileSync(path),
+  readFile: (path, maximumBytes) => readFileBounded(path, maximumBytes),
 });

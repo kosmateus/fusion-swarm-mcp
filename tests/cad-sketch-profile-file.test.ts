@@ -61,17 +61,34 @@ const profilePayload = (code: string): Record<string, unknown> => {
   return JSON.parse(JSON.parse(encoded)) as Record<string, unknown>;
 };
 
-const runPython = (code: string) => {
+interface FakeFusionOptions {
+  readonly failClosedSetter?: boolean;
+  readonly failCreationAfterFirst?: boolean;
+  readonly failDelete?: boolean;
+  readonly failStrokes?: boolean;
+  readonly catchErrors?: boolean;
+}
+
+const runPython = (code: string, options: FakeFusionOptions = {}) => {
   const encoded = Buffer.from(code, "utf8").toString("base64");
   return spawnSync(
     "python3",
-    ["-I", "-S", "-B", "-c", fakeFusionHarness(encoded)],
+    ["-I", "-S", "-B", "-c", fakeFusionHarness(encoded, options)],
     { encoding: "utf8" }
   );
 };
 
-const fakeFusionHarness = (encoded: string) => `
+const fakeFusionHarness = (
+  encoded: string,
+  options: FakeFusionOptions = {}
+) => `
 import base64, json, math, sys, types
+
+FAIL_CLOSED_SETTER = ${options.failClosedSetter === true ? "True" : "False"}
+FAIL_CREATION_AFTER_FIRST = ${options.failCreationAfterFirst === true ? "True" : "False"}
+FAIL_DELETE = ${options.failDelete === true ? "True" : "False"}
+FAIL_STROKES = ${options.failStrokes === true ? "True" : "False"}
+created_curves = []
 
 class Vector:
     def __init__(self, x, y, z=0.0):
@@ -88,6 +105,8 @@ class Evaluator:
     def getParameterExtents(self):
         return True, 0.0, 1.0
     def getStrokes(self, start, end, tolerance):
+        if FAIL_STROKES:
+            return False, self.points
         return True, self.points
     def getCurvature(self, parameter):
         return True, Vector(1.0, 0.0), 0.0
@@ -105,7 +124,23 @@ class SketchCurve:
         self.entityToken = "curve-" + str(SketchCurve.next_token)
         self.objectType = object_type
         self.geometry = Curve3D(points)
-        self.isClosed = False
+        self._isClosed = False
+        self.isValid = True
+        created_curves.append(self)
+    @property
+    def isClosed(self):
+        return self._isClosed
+    @isClosed.setter
+    def isClosed(self, value):
+        if value and FAIL_CLOSED_SETTER:
+            raise RuntimeError("closed setter failed")
+        self._isClosed = value
+    def deleteMe(self):
+        if FAIL_DELETE:
+            return False
+        self.isValid = False
+        created_curves.remove(self)
+        return True
 
 class ObjectCollection:
     @staticmethod
@@ -120,6 +155,8 @@ class SketchLines:
     def __init__(self):
         self.created = []
     def addByTwoPoints(self, start, end):
+        if FAIL_CREATION_AFTER_FIRST and created_curves:
+            raise RuntimeError("second creation failed")
         curve = SketchCurve([start, end], "adsk::fusion::SketchLine")
         self.created.append(curve)
         return curve
@@ -215,7 +252,15 @@ sys.modules.update({"adsk": adsk, "adsk.core": adsk.core, "adsk.fusion": adsk.fu
 design = Design()
 doc = Document(design)
 application = Application(Documents(doc))
-exec(compile(base64.b64decode(${JSON.stringify(encoded)}), "<sketch-profile-file>", "exec"), {"__swarm_document__": doc})
+source = compile(base64.b64decode(${JSON.stringify(encoded)}), "<sketch-profile-file>", "exec")
+${
+  options.catchErrors === true
+    ? `try:
+    exec(source, {"__swarm_document__": doc})
+except Exception as error:
+    print(json.dumps({"error": str(error), "created": len(created_curves)}))`
+    : `exec(source, {"__swarm_document__": doc})`
+}
 `;
 
 test("sketch.profile-file preserves contract preflight order and accepted aliases", () => {
@@ -355,6 +400,36 @@ test("source files stay host-side and keep exact row and hash provenance", () =>
       [0, 1]
     );
     assert.ok(!jsonPrepared.request.code.includes('"points":[{"x":0'));
+
+    const bomPath = join(directory, "points-bom.json");
+    const bomBytes = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from(
+        JSON.stringify({
+          data: {
+            points: [
+              { x: 0, y: 0 },
+              { x: 2, y: 3 },
+            ],
+          },
+        }),
+        "utf8"
+      ),
+    ]);
+    writeFileSync(bomPath, bomBytes);
+    const bomInput: ProfileData = {
+      ...base,
+      source: "points-bom.json",
+      baseDir: directory,
+      recordsPath: "data.points",
+    };
+    delete bomInput["records"];
+    const bomPayload = profilePayload(prepare(bomInput).request.code);
+    const bomProvenance = bomPayload["provenance"] as Record<string, unknown>;
+    assert.equal(
+      bomProvenance["sha256"],
+      createHash("sha256").update(bomBytes).digest("hex")
+    );
   } finally {
     rmSync(directory, { recursive: true });
   }
@@ -386,16 +461,47 @@ test("CSV source size is checked before host file reads", () => {
     /Source exceeds 16 MiB budget/
   );
   assert.equal(readAttempted, false);
+
+  let maximumBytes = 0;
+  const changedDuringRead = createSketchProfileFileMethod({
+    fileSize: () => 1,
+    readFile: (_filename, maximum) => {
+      maximumBytes = maximum;
+      return new Uint8Array(maximum + 1);
+    },
+  });
+  const changedRuntime = createCadRuntime({
+    sourceRoot,
+    methods: [changedDuringRead],
+  });
+  assert.throws(
+    () =>
+      changedRuntime.prepare({
+        operation: "sketch.profile-file",
+        document,
+        data: input,
+      }),
+    /Source exceeds 16 MiB budget/
+  );
+  assert.equal(maximumBytes, 16 * 1024 * 1024);
 });
 
 test("concrete inputs emit only the selected geometry constructors", () => {
   const lineCode = prepare(base).request.code;
   assert.match(lineCode, /def _sketch_profile_create_lines/);
+  assert.match(lineCode, /def _sketch_profile_inspection_line/);
   for (const unnecessary of [
     "def _sketch_profile_create_splines_open",
     "def _sketch_profile_create_splines_closed",
+    "def _sketch_profile_inspection(",
+    "def _sketch_profile_inspection_spline_single",
     "SketchFittedSplines",
     "isClosed = True",
+    "getCurvature",
+    "getFirstDerivative",
+    "for sample in range(65)",
+    "groups: list[list[int]]",
+    "_sketch_profile_intersections(input_lines",
   ])
     assert.ok(!lineCode.includes(unnecessary), unnecessary);
 
@@ -404,11 +510,20 @@ test("concrete inputs emit only the selected geometry constructors", () => {
     interpolation: "spline",
   }).request.code;
   assert.match(openSplineCode, /def _sketch_profile_create_splines_open/);
+  assert.match(openSplineCode, /def _sketch_profile_inspection_spline_single/);
+  assert.match(openSplineCode, /def _sketch_profile_single_intersections/);
   for (const unnecessary of [
     "def _sketch_profile_create_lines",
     "def _sketch_profile_create_splines_closed",
+    "def _sketch_profile_inspection(",
+    "def _sketch_profile_inspection_line",
     "SketchLines",
     "isClosed = True",
+    "groups: list[list[int]]",
+    "_sketch_profile_intersections(input_lines",
+    "def _sketch_profile_intersections(",
+    "other_curve",
+    "shared =",
   ])
     assert.ok(!openSplineCode.includes(unnecessary), unnecessary);
 
@@ -424,10 +539,22 @@ test("concrete inputs emit only the selected geometry constructors", () => {
     ],
   }).request.code;
   assert.match(closedSplineCode, /def _sketch_profile_create_splines_closed/);
+  assert.match(
+    closedSplineCode,
+    /def _sketch_profile_inspection_spline_single/
+  );
+  assert.match(closedSplineCode, /def _sketch_profile_single_intersections/);
   for (const unnecessary of [
     "def _sketch_profile_create_lines",
     "def _sketch_profile_create_splines_open",
+    "def _sketch_profile_inspection(",
+    "def _sketch_profile_inspection_line",
     "SketchLines",
+    "groups: list[list[int]]",
+    "_sketch_profile_intersections(input_lines",
+    "def _sketch_profile_intersections(",
+    "other_curve",
+    "shared =",
   ])
     assert.ok(!closedSplineCode.includes(unnecessary), unnecessary);
   assert.match(closedSplineCode, /entity\.isClosed = True/);
@@ -445,6 +572,85 @@ test("concrete inputs emit only the selected geometry constructors", () => {
     byToken,
     /candidate\.entityToken == "sketch-profile-token" and candidate\.name == "Profile"/
   );
+});
+
+test("retrace of adjacent line segments is rejected before geometry creation", () => {
+  const prepared = prepare({
+    ...base,
+    records: [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 0, y: 0 },
+    ],
+  });
+  const execution = runPython(prepared.request.code, { catchErrors: true });
+  assert.equal(execution.status, 0, execution.stderr);
+  assert.deepEqual(JSON.parse(execution.stdout), {
+    error: "Input polyline contains self-intersections or near contacts",
+    created: 0,
+  });
+});
+
+test("failed creation and inspection remove every partial curve", () => {
+  const partialLines = prepare({
+    ...base,
+    records: [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 10, y: 5 },
+    ],
+  });
+  const creationFailure = runPython(partialLines.request.code, {
+    failCreationAfterFirst: true,
+    catchErrors: true,
+  });
+  assert.equal(creationFailure.status, 0, creationFailure.stderr);
+  assert.deepEqual(JSON.parse(creationFailure.stdout), {
+    error: "second creation failed",
+    created: 0,
+  });
+
+  const inspectionFailure = runPython(prepare(base).request.code, {
+    failStrokes: true,
+    catchErrors: true,
+  });
+  assert.equal(inspectionFailure.status, 0, inspectionFailure.stderr);
+  assert.deepEqual(JSON.parse(inspectionFailure.stdout), {
+    error: "Curve stroke evaluation failed",
+    created: 0,
+  });
+
+  const cleanupFailure = runPython(prepare(base).request.code, {
+    failDelete: true,
+    failStrokes: true,
+    catchErrors: true,
+  });
+  assert.equal(cleanupFailure.status, 0, cleanupFailure.stderr);
+  assert.deepEqual(JSON.parse(cleanupFailure.stdout), {
+    error: "Could not remove all partially created sketch curves",
+    created: 1,
+  });
+
+  const closed = prepare({
+    ...base,
+    closed: true,
+    interpolation: "spline",
+    records: [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 10, y: 10 },
+      { x: 0, y: 0 },
+    ],
+  });
+  const setterFailure = runPython(closed.request.code, {
+    failClosedSetter: true,
+    catchErrors: true,
+  });
+  assert.equal(setterFailure.status, 0, setterFailure.stderr);
+  assert.deepEqual(JSON.parse(setterFailure.stdout), {
+    error: "closed setter failed",
+    created: 0,
+  });
 });
 
 test("caller and Native payload preserve hashes and pass pinned SDK admission", async () => {
