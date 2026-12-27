@@ -74,6 +74,8 @@ const buildWrapper = (
       : []),
     'results: list["JsonObject"] = []',
     ...plan.entries.map((entry) => {
+      if (entry.checkSymbol === undefined)
+        return `results.append(${entry.symbol}(ctx, ${pythonLiteral(entry.data)}))`;
       const measure = fixtureMeasure
         ? "_measure_check_fixture_measure"
         : entry.symbol;
@@ -500,6 +502,88 @@ test("check/measure closure is the exact union of concrete operation variants", 
       assert.ok(!names.includes(name), `${candidate.name}: leaked ${name}`);
   }
 
+  const noConverterCases = [
+    {
+      symbol: "_measure_distance_minimum_invalid_options",
+      check: check("measure.distance", {
+        a: { kind: "face", token: "face-a" },
+        b: { kind: "face", token: "face-b" },
+        direction: "x",
+      }),
+    },
+    {
+      symbol: "_measure_distance_projected_invalid_space",
+      check: check("measure.distance", {
+        a: [0, 0, 0],
+        b: [1, 0, 0],
+        mode: "projected",
+        space: "assembly",
+      }),
+    },
+    {
+      symbol: "_measure_distance_unsupported_mode",
+      check: check("measure.distance", {
+        a: { kind: "face", token: "face-a" },
+        b: { kind: "face", token: "face-b" },
+        mode: "globalMinimum",
+      }),
+    },
+    {
+      symbol: "_measure_area_unsupported_kind",
+      check: check("measure.area", {
+        ref: { kind: "sketch", token: "sketch-token" },
+      }),
+    },
+    {
+      symbol: "_volume_unsupported_kind",
+      check: check("measure.volume", {
+        ref: { kind: "face", token: "face-token" },
+      }),
+    },
+    {
+      symbol: "_mass_unsupported_kind",
+      check: check("measure.mass", {
+        ref: { kind: "face", token: "face-token" },
+      }),
+    },
+    {
+      symbol: "_measure_thickness_unsupported_mode",
+      check: check("measure.thickness", {
+        a: { kind: "face", token: "face-a" },
+        b: { kind: "face", token: "face-b" },
+        mode: "globalMinimum",
+      }),
+    },
+  ] as const;
+  const acceptanceHelpers = [
+    "_measure_check_min",
+    "_measure_check_max",
+    "_measure_check_min_max",
+    "_measure_check_expected",
+    "_measure_check_expected_tolerance",
+  ];
+  for (const { symbol, check: candidate } of noConverterCases) {
+    const prepared = prepare([candidate]);
+    const names = measureFunctions(prepared.request.code);
+    assert.ok(names.includes(symbol), `missing ${symbol}`);
+    assert.ok(!names.includes("_measure_check_value"));
+    assert.ok(!names.some((name) => acceptanceHelpers.includes(name)));
+    assert.doesNotMatch(
+      prepared.request.code,
+      /^import math as _measure_check_math$/m
+    );
+    assert.doesNotMatch(prepared.request.code, /convert\(0\)/);
+    assert.ok(
+      prepared.request.code.includes(
+        `results.append(${symbol}(ctx, _cad_cast("JsonObject"`
+      )
+    );
+    await checkAdmission(
+      admission,
+      `${fixtureTypePrelude(prepared)}\n${prepared.request.code}`
+    );
+  }
+
   const expectedOnly = prepare([
     check(
       "measure.length",
@@ -667,6 +751,7 @@ test("check/measure closure is the exact union of concrete operation variants", 
   );
 
   const allVariants = prepare(cases.map(({ check: candidate }) => candidate));
+  assert.doesNotMatch(allVariants.request.code, /convert\(0\)/);
   await checkAdmission(
     admission,
     `${fixtureTypePrelude(allVariants)}\n${allVariants.request.code}`
@@ -883,7 +968,6 @@ test("pinned check oracle and validation/measurement ordering are preserved", ()
   ]);
   assertLineOrder(code, "_measure_distance_minimum", [
     /_measure_check_fields\(/,
-    /convert\(0\)/,
     /ctx\.resolve\(data\[key\]\)/,
     /app\.measureManager\.measureMinimumDistance/,
   ]);

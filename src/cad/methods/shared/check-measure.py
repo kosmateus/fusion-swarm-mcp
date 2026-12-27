@@ -316,7 +316,6 @@ def _measure_diameter(
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    convert(0)
     geometry = _measure_geometry(entity)
     geometry_type = geometry.objectType.split("::")[-1]
     if geometry_type not in ("Cylinder", "Circle3D", "Arc3D", "Sphere"):
@@ -341,7 +340,6 @@ def _measure_radius(
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    convert(0)
     geometry = _measure_geometry(entity)
     geometry_type = geometry.objectType.split("::")[-1]
     if geometry_type not in ("Cylinder", "Circle3D", "Arc3D", "Sphere"):
@@ -363,7 +361,6 @@ def _measure_distance_minimum(
     convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("a", "b"), ("mode", "direction", "units", "space"))
-    convert(0)
     entities = [ctx.resolve(data[key]) for key in ("a", "b")]
     context = _measure_space(ctx, entities)
     arguments, occurrence = _measure_manager_arguments(ctx, entities)
@@ -397,12 +394,10 @@ def _measure_distance_minimum(
 def _measure_distance_minimum_invalid_options(
     ctx: "_MeasureContext",
     data: "JsonObject",
-    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(
         data, ("a", "b"), ("mode", "direction", "units", "space")
     )
-    convert(0)
     raise ValueError(
         "Minimum mode uses entity contexts; direction/space only apply to point projection modes"
     )
@@ -541,7 +536,6 @@ def _measure_distance_projected_coordinates_coordinates_assembly(
     _measure_check_fields(
         data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
-    convert(0)
     point_a, _ = _measure_point_coordinates(ctx, data["a"])
     point_b, _ = _measure_point_coordinates(ctx, data["b"])
     context = _measure_projected_context_coordinates_assembly(ctx)
@@ -556,7 +550,6 @@ def _measure_distance_projected_coordinates_coordinates_component_local(
     _measure_check_fields(
         data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
-    convert(0)
     point_a, _ = _measure_point_coordinates(ctx, data["a"])
     point_b, _ = _measure_point_coordinates(ctx, data["b"])
     context = _measure_projected_context_coordinates_component_local(ctx)
@@ -571,7 +564,6 @@ def _measure_distance_projected_coordinates_reference_assembly(
     _measure_check_fields(
         data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
-    convert(0)
     point_a, _ = _measure_point_coordinates(ctx, data["a"])
     point_b, entity = _measure_point_reference(ctx, data["b"])
     context = _measure_projected_context_one_assembly(ctx, entity)
@@ -586,7 +578,6 @@ def _measure_distance_projected_coordinates_reference_component_local(
     _measure_check_fields(
         data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
-    convert(0)
     point_a, _ = _measure_point_coordinates(ctx, data["a"])
     point_b, entity = _measure_point_reference(ctx, data["b"])
     context = _measure_projected_context_one_component_local(ctx, entity)
@@ -601,7 +592,6 @@ def _measure_distance_projected_reference_coordinates_assembly(
     _measure_check_fields(
         data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
-    convert(0)
     point_a, entity = _measure_point_reference(ctx, data["a"])
     point_b, _ = _measure_point_coordinates(ctx, data["b"])
     context = _measure_projected_context_one_assembly(ctx, entity)
@@ -616,7 +606,6 @@ def _measure_distance_projected_reference_coordinates_component_local(
     _measure_check_fields(
         data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
-    convert(0)
     point_a, entity = _measure_point_reference(ctx, data["a"])
     point_b, _ = _measure_point_coordinates(ctx, data["b"])
     context = _measure_projected_context_one_component_local(ctx, entity)
@@ -631,7 +620,6 @@ def _measure_distance_projected_reference_reference_assembly(
     _measure_check_fields(
         data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
-    convert(0)
     point_a, entity_a = _measure_point_reference(ctx, data["a"])
     point_b, entity_b = _measure_point_reference(ctx, data["b"])
     context = _measure_projected_context_two_assembly(ctx, [entity_a, entity_b])
@@ -646,7 +634,6 @@ def _measure_distance_projected_reference_reference_component_local(
     _measure_check_fields(
         data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
-    convert(0)
     point_a, entity_a = _measure_point_reference(ctx, data["a"])
     point_b, entity_b = _measure_point_reference(ctx, data["b"])
     context = _measure_projected_context_two_component_local(
@@ -663,7 +650,6 @@ def _measure_distance_axial_coordinates_coordinates_assembly(
     _measure_check_fields(
         data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
-    convert(0)
     point_a, _ = _measure_point_coordinates(ctx, data["a"])
     point_b, _ = _measure_point_coordinates(ctx, data["b"])
     context = _measure_projected_context_coordinates_assembly(ctx)
@@ -678,7 +664,6 @@ def _measure_distance_axial_coordinates_coordinates_component_local(
     _measure_check_fields(
         data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
-    convert(0)
     point_a, _ = _measure_point_coordinates(ctx, data["a"])
     point_b, _ = _measure_point_coordinates(ctx, data["b"])
     context = _measure_projected_context_coordinates_component_local(ctx)
@@ -693,7 +678,6 @@ def _measure_distance_axial_coordinates_reference_assembly(
     _measure_check_fields(
         data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
-    convert(0)
     point_a, _ = _measure_point_coordinates(ctx, data["a"])
     point_b, entity = _measure_point_reference(ctx, data["b"])
     context = _measure_projected_context_one_assembly(ctx, entity)
@@ -708,7 +692,6 @@ def _measure_distance_axial_coordinates_reference_component_local(
     _measure_check_fields(
         data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
-    convert(0)
     point_a, _ = _measure_point_coordinates(ctx, data["a"])
     point_b, entity = _measure_point_reference(ctx, data["b"])
     context = _measure_projected_context_one_component_local(ctx, entity)
@@ -723,7 +706,6 @@ def _measure_distance_axial_reference_coordinates_assembly(
     _measure_check_fields(
         data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
-    convert(0)
     point_a, entity = _measure_point_reference(ctx, data["a"])
     point_b, _ = _measure_point_coordinates(ctx, data["b"])
     context = _measure_projected_context_one_assembly(ctx, entity)
@@ -738,7 +720,6 @@ def _measure_distance_axial_reference_coordinates_component_local(
     _measure_check_fields(
         data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
-    convert(0)
     point_a, entity = _measure_point_reference(ctx, data["a"])
     point_b, _ = _measure_point_coordinates(ctx, data["b"])
     context = _measure_projected_context_one_component_local(ctx, entity)
@@ -753,7 +734,6 @@ def _measure_distance_axial_reference_reference_assembly(
     _measure_check_fields(
         data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
-    convert(0)
     point_a, entity_a = _measure_point_reference(ctx, data["a"])
     point_b, entity_b = _measure_point_reference(ctx, data["b"])
     context = _measure_projected_context_two_assembly(ctx, [entity_a, entity_b])
@@ -768,7 +748,6 @@ def _measure_distance_axial_reference_reference_component_local(
     _measure_check_fields(
         data, ("a", "b", "mode", "direction", "space"), ("units",)
     )
-    convert(0)
     point_a, entity_a = _measure_point_reference(ctx, data["a"])
     point_b, entity_b = _measure_point_reference(ctx, data["b"])
     context = _measure_projected_context_two_component_local(
@@ -780,10 +759,8 @@ def _measure_distance_axial_reference_reference_component_local(
 def _measure_distance_projected_invalid_space(
     ctx: "_MeasureContext",
     data: "JsonObject",
-    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("a", "b"), ("mode", "direction", "units", "space"))
-    convert(0)
     raise ValueError(
         "Point projection requires direction and explicit space: assembly or component local"
     )
@@ -792,10 +769,8 @@ def _measure_distance_projected_invalid_space(
 def _measure_distance_unsupported_mode(
     ctx: "_MeasureContext",
     data: "JsonObject",
-    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("a", "b"), ("mode", "direction", "units", "space"))
-    convert(0)
     raise ValueError(
         "Distance mode must be minimum, projected (unsigned), or axial (signed point separation)"
     )
@@ -807,7 +782,6 @@ def _measure_angle_two_points(
     convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("a", "b"), ("c", "units"))
-    convert(0)
     entities = [ctx.resolve(data[key]) for key in ("a", "b")]
     context = _measure_space(ctx, entities)
     arguments, _ = _measure_manager_arguments(ctx, entities)
@@ -829,7 +803,6 @@ def _measure_angle_three_points(
     convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("a", "b", "c"), ("units",))
-    convert(0)
     entities = [ctx.resolve(data[key]) for key in ("a", "b", "c")]
     context = _measure_space(ctx, entities)
     arguments, _ = _measure_manager_arguments(ctx, entities)
@@ -853,7 +826,6 @@ def _measure_length(
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    convert(0)
     if _cad_kind(entity) == "edge" or (
         hasattr(entity, "parentSketch") and hasattr(entity, "length")
     ):
@@ -877,7 +849,6 @@ def _measure_length_edge(
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    convert(0)
     return _measure_scalar_result(
         ctx,
         entity,
@@ -895,7 +866,6 @@ def _measure_area_face(
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    convert(0)
     return _measure_scalar_result(
         ctx,
         entity,
@@ -913,7 +883,6 @@ def _measure_area_profile(
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    convert(0)
     profile = _cad_cast("adsk.fusion.Profile", entity)
     value = profile.areaProperties(
         _cad_cast(
@@ -938,7 +907,6 @@ def _measure_area_physical(
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    convert(0)
     physical_properties = _cad_cast(
         "Callable[[adsk.fusion.CalculationAccuracy], adsk.fusion.PhysicalProperties]",
         getattr(entity, "getPhysicalProperties"),
@@ -966,7 +934,6 @@ def _measure_area_by_entity_kind(
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    convert(0)
     kind = _cad_kind(entity)
     if kind == "face":
         value = _cad_cast("float", getattr(entity, "area"))
@@ -1002,12 +969,10 @@ def _measure_area_by_entity_kind(
 def _measure_area_unsupported_kind(
     ctx: "_MeasureContext",
     data: "JsonObject",
-    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    convert(0)
     raise ValueError("area requires a face, profile, body, component, or occurrence")
 
 
@@ -1019,7 +984,6 @@ def _measure_volume(
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    convert(0)
     physical_properties = _cad_cast(
         "Callable[[adsk.fusion.CalculationAccuracy], adsk.fusion.PhysicalProperties]",
         getattr(entity, "getPhysicalProperties"),
@@ -1047,7 +1011,6 @@ def _volume_by_entity_kind(
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    convert(0)
     kind = _cad_kind(entity)
     if kind not in ("body", "component", "occurrence"):
         raise ValueError("volume requires a body, component, or occurrence")
@@ -1073,12 +1036,10 @@ def _volume_by_entity_kind(
 def _volume_unsupported_kind(
     ctx: "_MeasureContext",
     data: "JsonObject",
-    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     _measure_space(ctx, [entity])
-    convert(0)
     raise ValueError("volume requires a body, component, or occurrence")
 
 
@@ -1090,7 +1051,6 @@ def _measure_mass(
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    convert(0)
     physical_properties = _cad_cast(
         "Callable[[adsk.fusion.CalculationAccuracy], adsk.fusion.PhysicalProperties]",
         getattr(entity, "getPhysicalProperties"),
@@ -1122,7 +1082,6 @@ def _mass_by_entity_kind(
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     context = _measure_space(ctx, [entity])
-    convert(0)
     kind = _cad_kind(entity)
     if kind not in ("body", "component", "occurrence"):
         raise ValueError("mass requires a body, component, or occurrence")
@@ -1152,12 +1111,10 @@ def _mass_by_entity_kind(
 def _mass_unsupported_kind(
     ctx: "_MeasureContext",
     data: "JsonObject",
-    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(data, ("ref",), ("units",))
     entity = ctx.resolve(data["ref"])
     _measure_space(ctx, [entity])
-    convert(0)
     raise ValueError("mass requires a body, component, or occurrence")
 
 
@@ -1241,7 +1198,6 @@ def _measure_thickness_parallel_planes(
 def _measure_thickness_unsupported_mode(
     ctx: "_MeasureContext",
     data: "JsonObject",
-    convert: "Callable[[float], JsonObject]",
 ) -> "JsonObject":
     _measure_check_fields(
         data,

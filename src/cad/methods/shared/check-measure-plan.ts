@@ -119,7 +119,7 @@ export interface CadMeasureCheckEntry {
   readonly dimension: MeasureDimension;
   readonly internalUnits: string;
   readonly symbol: string;
-  readonly checkSymbol: string;
+  readonly checkSymbol: string | undefined;
   readonly outputUnit: string;
   readonly outputFactor: number;
   readonly check: Readonly<Record<string, JsonValue>>;
@@ -337,6 +337,16 @@ const variantSymbol = (
   }
   return operations[operation].symbol;
 };
+
+const measurementVariantsWithoutValue = new Set([
+  "_measure_distance_minimum_invalid_options",
+  "_measure_distance_projected_invalid_space",
+  "_measure_distance_unsupported_mode",
+  "_measure_area_unsupported_kind",
+  "_volume_unsupported_kind",
+  "_mass_unsupported_kind",
+  "_measure_thickness_unsupported_mode",
+]);
 
 const sourceDependencies: Record<string, readonly string[]> = {
   _measure_check_fields: ["_cad_cast"],
@@ -604,9 +614,13 @@ const rootsFor = (
 ): readonly string[] => {
   if (!entries.length) return [];
   return [
-    "_measure_check_value",
+    ...(entries.some(({ checkSymbol }) => checkSymbol !== undefined)
+      ? ["_measure_check_value"]
+      : []),
     ...new Set(
-      entries.flatMap(({ symbol, checkSymbol }) => [checkSymbol, symbol])
+      entries.flatMap(({ symbol, checkSymbol }) =>
+        checkSymbol === undefined ? [symbol] : [checkSymbol, symbol]
+      )
     ),
   ];
 };
@@ -701,12 +715,15 @@ export const cadMeasureCheckPlan = (
     const definition = operations[operation];
     exactFields(data, definition.required, definition.optional, operation);
     const outputUnit = outputUnitFor(dimension, data);
+    const symbol = variantSymbol(operation, data, aliases);
     return {
       operation,
       dimension,
       internalUnits,
-      symbol: variantSymbol(operation, data, aliases),
-      checkSymbol: checkSymbol(value),
+      symbol,
+      checkSymbol: measurementVariantsWithoutValue.has(symbol)
+        ? undefined
+        : checkSymbol(value),
       outputUnit: outputUnit.unit,
       outputFactor: outputUnit.factor,
       check: value,
