@@ -245,6 +245,33 @@ def _measure_space(
     }
 
 
+def _measure_space_one(
+    ctx: "_MeasureContext", entity: "CadEntity"
+) -> "JsonObject":
+    root = _cad_cast("adsk.fusion.Component", getattr(ctx, "root"))
+    ref = _cad_cast(
+        "Callable[[adsk.core.Base], JsonRecord]", getattr(ctx, "ref")
+    )
+    occurrence = (
+        entity
+        if _cad_kind(entity) == "occurrence"
+        else getattr(entity, "assemblyContext", None)
+    )
+    if occurrence is not None:
+        if occurrence not in _cad_items(root.allOccurrences):
+            raise ValueError(
+                "Assembly context must be a root-context occurrence; resolve its full occurrence path"
+            )
+        return {"space": "assembly", "component": ref(root)}
+    owner = _cad_owner(entity)
+    if owner is None:
+        return {"space": "component local", "component": ref(root)}
+    return {
+        "space": "assembly" if owner == root else "component local",
+        "component": ref(owner),
+    }
+
+
 def _measure_geometry(entity: "CadEntity") -> "adsk.core.Base":
     return _cad_cast(
         "adsk.core.Base",
@@ -445,7 +472,7 @@ def _measure_projected_context_coordinates_component_local(
 def _measure_projected_context_one_assembly(
     ctx: "_MeasureContext", entity: "CadEntity"
 ) -> "JsonObject":
-    context = _measure_space(ctx, [entity])
+    context = _measure_space_one(ctx, entity)
     if context["space"] != "assembly":
         raise ValueError("Explicit point space disagrees with reference context")
     return context
@@ -454,7 +481,7 @@ def _measure_projected_context_one_assembly(
 def _measure_projected_context_one_component_local(
     ctx: "_MeasureContext", entity: "CadEntity"
 ) -> "JsonObject":
-    context = _measure_space(ctx, [entity])
+    context = _measure_space_one(ctx, entity)
     if context["space"] != "component local":
         raise ValueError("Explicit point space disagrees with reference context")
     component = _cad_cast("adsk.fusion.Component", getattr(ctx, "component"))

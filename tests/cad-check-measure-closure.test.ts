@@ -363,6 +363,7 @@ test("check/measure closure is the exact union of concrete operation variants", 
         "_measure_point_coordinates",
         "_measure_point_reference",
         "_measure_projected_context_one_assembly",
+        "_measure_space_one",
       ],
       forbidden: [
         "_measure_distance_minimum",
@@ -370,6 +371,26 @@ test("check/measure closure is the exact union of concrete operation variants", 
         "_measure_distance_projected_coordinates_coordinates_assembly",
         "_measure_projected_context_two_assembly",
         "_measure_projected_context_coordinates_assembly",
+        "_measure_space",
+      ],
+    },
+    {
+      name: "distance projected reference/coordinates component local",
+      check: check("measure.distance", {
+        mode: "projected",
+        a: { kind: "point", token: "point-token" },
+        b: ["0 mm", "0 mm", "0 mm"],
+        direction: [1, 0, 0],
+        space: "component local",
+      }),
+      required: [
+        "_measure_distance_projected_reference_coordinates_component_local",
+        "_measure_projected_context_one_component_local",
+        "_measure_space_one",
+      ],
+      forbidden: [
+        "_measure_space",
+        "_measure_projected_context_two_component_local",
       ],
     },
     {
@@ -501,6 +522,26 @@ test("check/measure closure is the exact union of concrete operation variants", 
     for (const name of candidate.forbidden)
       assert.ok(!names.includes(name), `${candidate.name}: leaked ${name}`);
   }
+
+  const oneReferenceSpace = prepare([cases[3]!.check]);
+  const oneSpaceBody = functionBody(
+    oneReferenceSpace.request.code,
+    "_measure_space_one"
+  );
+  assert.match(
+    oneSpaceBody,
+    /occurrence not in _cad_items\(root\.allOccurrences\)/
+  );
+  assert.match(oneSpaceBody, /owner == root/);
+  assert.doesNotMatch(oneSpaceBody, /len\(owners\) > 1/);
+  const oneReferenceLocal = prepare([cases[4]!.check]);
+  assert.match(
+    functionBody(
+      oneReferenceLocal.request.code,
+      "_measure_projected_context_one_component_local"
+    ),
+    /_cad_owner\(entity\) != component/
+  );
 
   const noConverterCases = [
     {
@@ -763,7 +804,7 @@ test("check/measure closure is the exact union of concrete operation variants", 
   assert.match(diameterBody, /getattr\(geometry, "radius"\).*\* 2/);
   assert.doesNotMatch(diameterBody, /measureManager|getPhysicalProperties/);
 
-  const faceAreaCode = prepare([cases[8]!.check]).request.code;
+  const faceAreaCode = prepare([cases[9]!.check]).request.code;
   const faceAreaBody = functionBody(faceAreaCode, "_measure_area_face");
   assert.match(faceAreaBody, /getattr\(entity, "area"\)/);
   assert.doesNotMatch(
@@ -772,14 +813,14 @@ test("check/measure closure is the exact union of concrete operation variants", 
   );
   assert.doesNotMatch(faceAreaCode, /^import adsk(?:\.|$)/m);
 
-  const volumeCode = prepare([cases[11]!.check]).request.code;
+  const volumeCode = prepare([cases[12]!.check]).request.code;
   const volumeBody = functionBody(volumeCode, "_measure_volume");
   assert.match(volumeBody, /getPhysicalProperties/);
   assert.match(volumeBody, /properties\.volume/);
   assert.doesNotMatch(volumeBody, /properties\.(?:area|mass)|_cad_kind/);
   assert.match(volumeCode, /^import adsk\.fusion$/m);
 
-  const mixed = prepare([cases[0]!.check, cases[8]!.check, cases[12]!.check]);
+  const mixed = prepare([cases[0]!.check, cases[9]!.check, cases[13]!.check]);
   const mixedFunctions = measureFunctions(mixed.request.code);
   assert.ok(mixedFunctions.includes("_measure_diameter"));
   assert.ok(mixedFunctions.includes("_measure_area_face"));
