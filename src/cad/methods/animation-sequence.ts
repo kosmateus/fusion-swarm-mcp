@@ -1,4 +1,36 @@
 import type { JsonValue } from "../../contracts";
+import { createCadRuntime } from "../compiler";
+import { cadAliasObservationGuardLines } from "../alias-observation-preparer";
+import {
+  cadObservedBasicReferenceSourcePlan,
+  type CadBasicReferenceSourcePlan,
+} from "../basic-reference-plan";
+import {
+  cadObservedChildRequestId,
+  type CadObservedPlanner,
+  type CadObservedRoot,
+} from "../observed-advance";
+import type { CadObservedBuildFence } from "../observed-build";
+import { reduceCadObservedAliasBatchPrefix } from "../observed-alias-prefix";
+import {
+  cadObservedReferenceQueryComposition,
+  type CadReferenceQueryComposition,
+} from "./shared/reference-query-composer";
+import {
+  cadEntityContextMethodProjection,
+  type CadEntityContextProjection,
+} from "./shared/entity-context";
+import { planPayloadDependencies } from "../source-registry";
+import type { CadAliasSnapshot } from "../routing/alias-observations";
+import {
+  cadDocumentPinDefinitions,
+  cadDocumentPinSources,
+} from "./shared/document";
+import {
+  cadEntityAliasDefinitions,
+  cadEntityAliasSources,
+  cadEntityRootBodyContextPlan,
+} from "./shared/entity-context";
 import type {
   CadMethodBuildInput,
   CadMethodModule,
@@ -8,6 +40,24 @@ import type {
 
 const filename = "src/cad/methods/animation-sequence.py";
 const sourceId = (symbol: string) => `animation.sequence.${symbol}`;
+const animationSequenceTypingSources: readonly CadSourceReference[] = [
+  {
+    id: sourceId("type.adsk-core"),
+    filename,
+    symbol: "adsk",
+    importName: "adsk.core",
+    guard: "_ANIMATION_SEQUENCE_TYPE_CHECKING",
+    typeOnly: true,
+  },
+  {
+    id: sourceId("type.adsk-fusion"),
+    filename,
+    symbol: "adsk",
+    importName: "adsk.fusion",
+    guard: "_ANIMATION_SEQUENCE_TYPE_CHECKING",
+    typeOnly: true,
+  },
+];
 
 type JsonObject = { readonly [key: string]: JsonValue };
 type TrackKind = "camera" | "visibility" | "section" | "joint" | "occurrence";
@@ -115,24 +165,25 @@ const point = (value: JsonValue, label: string): void => {
   );
 };
 
-const occurrenceTokenReference = (value: JsonValue): void => {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new Error(
-      "animation.sequence occurrence refs require an exact token reference"
-    );
-  const reference = value as JsonObject;
+const occurrenceReference = (value: JsonValue): void => {
+  if ((typeof value === "string" && value.trim()) || isJsonObject(value))
+    return;
+  throw new Error(
+    "animation.sequence occurrence refs require a name or reference object"
+  );
+};
+
+const isExactOccurrenceTokenReference = (value: JsonValue): boolean => {
+  if (!isJsonObject(value)) return false;
   const allowed = ["token", "kind", "path"];
-  if (
-    Object.keys(reference).some((key) => !allowed.includes(key)) ||
-    typeof reference["token"] !== "string" ||
-    !reference["token"].trim() ||
-    (reference["kind"] !== undefined && reference["kind"] !== "occurrence") ||
-    (reference["path"] !== undefined &&
-      (typeof reference["path"] !== "string" || !reference["path"].trim()))
-  )
-    throw new Error(
-      "animation.sequence occurrence refs require a token, with optional occurrence kind and exact path"
-    );
+  return (
+    Object.keys(value).every((key) => allowed.includes(key)) &&
+    typeof value["token"] === "string" &&
+    Boolean(value["token"].trim()) &&
+    (value["kind"] === undefined || value["kind"] === "occurrence") &&
+    (value["path"] === undefined ||
+      (typeof value["path"] === "string" && Boolean(value["path"].trim())))
+  );
 };
 
 const parseSequence = (data: JsonValue): ParsedSequence => {
@@ -225,7 +276,7 @@ const parseSequence = (data: JsonValue): ParsedSequence => {
         if (!Object.hasOwn(track, key))
           throw new Error(`occurrence tracks require ref, axis and distance`);
       }
-      occurrenceTokenReference(track["ref"]!);
+      occurrenceReference(track["ref"]!);
       direction(track["axis"]!, "occurrence axis");
       unitExpression(track["distance"]!, "occurrence distance");
     } else if (kind === "visibility") {
@@ -290,6 +341,12 @@ const functions: Readonly<Record<string, string>> = {
   _animation_sequence_ref_key: sourceId("_animation_sequence_ref_key"),
   _animation_sequence_joint: sourceId("_animation_sequence_joint"),
   _animation_sequence_occurrence: sourceId("_animation_sequence_occurrence"),
+  _animation_sequence_occurrence_apply: sourceId(
+    "_animation_sequence_occurrence_apply"
+  ),
+  _animation_sequence_occurrence_resolved: sourceId(
+    "_animation_sequence_occurrence_resolved"
+  ),
   _animation_sequence_occurrence_reference: sourceId(
     "_animation_sequence_occurrence_reference"
   ),
@@ -423,6 +480,30 @@ const definitions: readonly CadSourceDefinition[] = [
       { symbol: "_animation_sequence_dimension" },
       { symbol: "_animation_sequence_occurrence_reference" },
       { symbol: "_animation_sequence_ref_key" },
+      { symbol: "_animation_sequence_occurrence_apply" },
+    ],
+  },
+  {
+    symbol: "_animation_sequence_occurrence_apply",
+    sourceId: sourceFor("_animation_sequence_occurrence_apply"),
+    dependencies: [
+      { symbol: "_animation_sequence_cast" },
+      { symbol: "_animation_sequence_direction" },
+      { symbol: "_animation_sequence_dimension" },
+      { symbol: "_animation_sequence_occurrence_reference" },
+      { symbol: "_animation_sequence_ref_key" },
+    ],
+  },
+  {
+    symbol: "_animation_sequence_occurrence_resolved",
+    sourceId: sourceFor("_animation_sequence_occurrence_resolved"),
+    dependencies: [
+      { symbol: "_animation_sequence_cast" },
+      { symbol: "_animation_sequence_direction" },
+      { symbol: "_animation_sequence_dimension" },
+      { symbol: "_animation_sequence_occurrence_reference" },
+      { symbol: "_animation_sequence_ref_key" },
+      { symbol: "_animation_sequence_occurrence_apply" },
     ],
   },
   {
@@ -475,8 +556,29 @@ const easingFunction = (name: string): string => {
   }
 };
 
-const buildWrapper = ({ data }: CadMethodBuildInput): string => {
+interface OccurrenceReferenceResolution {
+  readonly basicPlan?: CadBasicReferenceSourcePlan;
+  readonly queryComposition?: CadReferenceQueryComposition;
+  readonly contextProjection: CadEntityContextProjection;
+}
+
+const buildWrapper = (
+  { data }: CadMethodBuildInput,
+  referenceResolution?: OccurrenceReferenceResolution
+): string => {
   const parsed = parseSequence(data);
+  const occurrenceReferences = parsed.tracks
+    .filter(({ kind }) => kind === "occurrence")
+    .map(({ track }) => track["ref"]!);
+  if (
+    referenceResolution === undefined &&
+    occurrenceReferences.some(
+      (reference) => !isExactOccurrenceTokenReference(reference)
+    )
+  )
+    throw new Error(
+      "Non-token animation.sequence occurrence refs require host-owned observed planning."
+    );
   const needsDesign = parsed.tracks.some(({ kind }) =>
     ["camera", "joint", "occurrence"].includes(kind)
   );
@@ -488,7 +590,9 @@ const buildWrapper = ({ data }: CadMethodBuildInput): string => {
         : kind === "joint"
           ? "_animation_sequence_joint"
           : kind === "occurrence"
-            ? "_animation_sequence_occurrence"
+            ? referenceResolution === undefined
+              ? "_animation_sequence_occurrence"
+              : "_animation_sequence_occurrence_resolved"
             : kind === "visibility"
               ? "_animation_sequence_visibility"
               : "_animation_sequence_section";
@@ -505,68 +609,456 @@ const buildWrapper = ({ data }: CadMethodBuildInput): string => {
       );
     } else if (kind === "camera" || kind === "occurrence") {
       args.push(easingFunction(parsed.easing));
+      if (kind === "occurrence" && referenceResolution !== undefined)
+        args.push("ctx.resolve");
     } else {
       args.push(String(parsed.fps));
     }
     return `(${sourceFunction}, ${pythonLiteral(track)}, ${phase}, (${args.join(", ")}${args.length === 1 ? "," : ""}))`;
   });
 
+  const hasBasicResolver = referenceResolution?.basicPlan !== undefined;
+  const hasQueryResolver = referenceResolution?.queryComposition !== undefined;
+  const referenceClosure =
+    referenceResolution === undefined
+      ? new Set<string>()
+      : new Set(
+          planPayloadDependencies(
+            uniqueDefinitions(
+              referenceResolution.basicPlan?.definitions ?? [],
+              referenceResolution.queryComposition?.definitions ?? [],
+              referenceResolution.contextProjection.definitions
+            ),
+            [
+              ...(referenceResolution.basicPlan?.roots ?? []),
+              ...(referenceResolution.queryComposition?.roots ?? []),
+              ...referenceResolution.contextProjection.roots,
+            ],
+            referenceResolution.basicPlan?.conditions ?? {}
+          )
+        );
+  const hasJsonImport = hasQueryResolver || referenceClosure.has("json");
+  const referencePrelude =
+    referenceResolution === undefined
+      ? []
+      : [
+          referenceResolution.basicPlan?.resolverSource ?? "",
+          referenceResolution.queryComposition?.resolverSource ?? "",
+          ...(hasBasicResolver && hasQueryResolver
+            ? [
+                [
+                  "def _animation_sequence_reference_resolver(ctx: 'CadContext', reference: object, kind: 'str | None') -> 'CadEntity':",
+                  "    reference_value = _animation_sequence_cast('JsonValue', reference)",
+                  "    if isinstance(reference_value, dict) and 'query' in reference_value:",
+                  "        return _reference_query_resolve_composed(ctx, reference_value, kind)",
+                  "    return _cad_basic_reference_resolver(ctx, reference_value, kind)",
+                  "",
+                ].join("\n"),
+              ]
+            : []),
+          ...(hasQueryResolver
+            ? [
+                [
+                  "def _animation_sequence_reference_serializer(ctx: 'CadContext', entity: 'adsk.core.Base') -> 'JsonRecord':",
+                  "    return {'token': _animation_sequence_cast('str | None', getattr(entity, 'entityToken', None))}",
+                  "",
+                ].join("\n"),
+              ]
+            : []),
+        ];
+  const contextClass =
+    referenceResolution?.contextProjection.roots[0] ?? "CadContext";
+  const resolverArgument =
+    hasBasicResolver && hasQueryResolver
+      ? "_animation_sequence_reference_resolver"
+      : hasBasicResolver
+        ? "_cad_basic_reference_resolver"
+        : "_animation_sequence_cast('Callable[[CadContext, object, str | None], CadEntity]', _reference_query_resolve_composed)";
+  const serializerArgument = !hasQueryResolver
+    ? "_animation_sequence_cast('Callable[[CadContext, adsk.core.Base], JsonRecord]', None)"
+    : "_animation_sequence_reference_serializer";
+  const contextArguments =
+    referenceResolution === undefined
+      ? []
+      : [
+          resolverArgument,
+          serializerArgument,
+          ...(referenceResolution.basicPlan?.aliasSnapshotExpression ===
+            undefined && !referenceResolution.basicPlan?.trackProfileSelections
+            ? []
+            : [
+                referenceResolution.basicPlan?.aliasSnapshotExpression ??
+                  "None",
+              ]),
+          ...(referenceResolution.basicPlan?.trackProfileSelections
+            ? ["True"]
+            : []),
+        ];
   return [
-    "import json",
-    'doc = globals()["__swarm_document__"]',
+    ...(hasJsonImport ? [] : ["import json"]),
+    ...referencePrelude,
+    'doc = _animation_sequence_cast("adsk.core.Document", globals()["__swarm_document__"])',
     ...(needsDesign
       ? ["design = _animation_sequence_design(doc)"]
       : ["design = None"]),
+    ...(referenceResolution === undefined
+      ? []
+      : [
+          `ctx = ${contextClass}(doc, design, ${contextArguments.join(", ")})`,
+          "ctx.assert_identity()",
+        ]),
     `result = _animation_sequence(doc, design, ${parsed.duration}, ${parsed.fps}, ${pythonLiteral(parsed.phaseNames as unknown as JsonValue)}, ${JSON.stringify(parsed.easing)}, [${trackSpecs.join(", ")}])`,
+    ...(referenceResolution === undefined ? [] : ["ctx.assert_identity()"]),
     "print(json.dumps(result, allow_nan=False))",
     "",
   ].join("\n");
 };
 
+const animationRoots = (
+  input: CadMethodBuildInput,
+  resolveOccurrences = false
+): readonly string[] => {
+  const parsed = parseSequence(input.data);
+  return [
+    "_animation_sequence",
+    ...(parsed.tracks.some(({ kind }) =>
+      ["camera", "joint", "occurrence"].includes(kind)
+    )
+      ? ["_animation_sequence_design"]
+      : []),
+    ...new Set(
+      parsed.tracks.flatMap(({ kind, jointAxes }) => {
+        const symbols = [
+          kind === "camera"
+            ? "_animation_sequence_camera"
+            : kind === "joint"
+              ? "_animation_sequence_joint"
+              : kind === "occurrence"
+                ? resolveOccurrences
+                  ? "_animation_sequence_occurrence_resolved"
+                  : "_animation_sequence_occurrence"
+                : kind === "visibility"
+                  ? "_animation_sequence_visibility"
+                  : "_animation_sequence_section",
+        ];
+        if (kind === "camera") symbols.push(easingFunction(parsed.easing));
+        if (kind === "joint") {
+          symbols.push(easingFunction(parsed.easing));
+          for (const axis of jointAxes ?? [])
+            symbols.push(`_animation_sequence_joint_${axis}`);
+        }
+        if (kind === "occurrence") symbols.push(easingFunction(parsed.easing));
+        return symbols;
+      })
+    ),
+  ];
+};
+
+const uniqueDefinitions = (
+  ...groups: readonly (readonly CadSourceDefinition[])[]
+): readonly CadSourceDefinition[] => {
+  const selected = new Map<string, CadSourceDefinition>();
+  for (const definition of groups.flat())
+    selected.set(definition.symbol, definition);
+  return [...selected.values()];
+};
+
+const uniqueSources = (
+  ...groups: readonly (readonly CadSourceReference[])[]
+): readonly CadSourceReference[] => {
+  const selected = new Map<string, CadSourceReference>();
+  for (const source of groups.flat()) selected.set(source.id, source);
+  return [...selected.values()];
+};
+
+const aliasObservationMethod = (
+  names: readonly string[],
+  previous: CadAliasSnapshot
+): CadMethodModule => {
+  const previousValues = Object.values(previous);
+  const aliasRoots = [
+    "_cad_alias_snapshot",
+    ...(previousValues.some((value) => value !== null)
+      ? ["_cad_alias_assert_current"]
+      : []),
+    ...(previousValues.includes(null) ? ["_cad_alias_assert_absent"] : []),
+  ];
+  const identityDefinitions = cadEntityRootBodyContextPlan.definitions.filter(
+    ({ symbol }) => symbol === "_CadDocumentContext"
+  );
+  const identitySources = cadEntityRootBodyContextPlan.sources.filter(
+    ({ symbol }) => symbol === "_CadDocumentContext"
+  );
+  const wrapper = [
+    "import json",
+    'doc = _cad_document_cast("adsk.core.Document", globals()["__swarm_document__"])',
+    'product = _cad_document_cast("adsk.core.Product | None", doc.products.itemByProductType("DesignProductType"))',
+    "if product is None:",
+    "    raise ValueError('Document has no Fusion Design product: ' + doc.name)",
+    'design = _cad_document_cast("adsk.fusion.Design", product)',
+    "ctx = _CadDocumentContext(doc, design)",
+    "ctx.assert_identity()",
+    ...cadAliasObservationGuardLines(previous),
+    `aliases = {${names
+      .map(
+        (name) =>
+          `${JSON.stringify(name)}: _cad_alias_snapshot(ctx.root, ${JSON.stringify(name)})`
+      )
+      .join(", ")}}`,
+    "ctx.assert_identity()",
+    "print(json.dumps({'version': 1, 'document': {'name': doc.name, 'creationId': doc.creationId}, 'aliases': aliases}, allow_nan=False))",
+    "",
+  ].join("\n");
+  return {
+    operation: "cad.alias.observe",
+    resultMode: "none",
+    activateDocument: false,
+    documentBinding: "__swarm_document__",
+    roots: ["_cad_document_cast", "_CadDocumentContext", ...aliasRoots],
+    conditions: {},
+    definitions: uniqueDefinitions(
+      cadDocumentPinDefinitions,
+      cadEntityAliasDefinitions,
+      identityDefinitions
+    ),
+    sources: uniqueSources(
+      cadDocumentPinSources,
+      cadEntityAliasSources,
+      identitySources
+    ),
+    typeCheckSources: uniqueSources(cadEntityRootBodyContextPlan.typingSources),
+    buildWrapper: () => wrapper,
+  };
+};
+
+const createOccurrenceReferenceResolution = (
+  references: readonly JsonValue[],
+  snapshot: CadAliasSnapshot,
+  queries: readonly JsonValue[]
+): OccurrenceReferenceResolution => {
+  const referenceSlots = references.map((reference) => ({
+    reference,
+    expectedKind: "occurrence",
+  }));
+  const queryComposition =
+    queries.length === 0
+      ? undefined
+      : cadObservedReferenceQueryComposition(referenceSlots, snapshot, {
+          occurrence: "none",
+        });
+  const queryClosure =
+    queryComposition === undefined
+      ? new Set<string>()
+      : new Set(
+          planPayloadDependencies(
+            [...queryComposition.definitions],
+            queryComposition.roots,
+            {}
+          )
+        );
+  const contextMembers = new Set(["resolve"]);
+  if (queryComposition !== undefined) contextMembers.add("ref");
+  if (queryClosure.has("_cad_context_scope")) contextMembers.add("_scope");
+  if (queryClosure.has("_cad_context_proxy")) contextMembers.add("proxy");
+  if (queryClosure.has("_cad_context_entities")) contextMembers.add("entities");
+  const queryContextMethods = [
+    ...(queryClosure.has("_reference_query_context_length") ? ["length"] : []),
+    ...(queryClosure.has("_reference_query_context_angle") ? ["angle"] : []),
+    ...(queryClosure.has("_reference_query_context_point") ? ["point"] : []),
+  ];
+  let contextProjection: CadEntityContextProjection | undefined;
+  const projectContext = (
+    requestedMembers: readonly string[],
+    constructorBindings: Readonly<Record<string, null>> = {}
+  ): CadEntityContextProjection => {
+    const adjustedBindings = { ...constructorBindings };
+    if (queryComposition !== undefined || contextMembers.has("_scope"))
+      delete adjustedBindings["track_reference_scope"];
+    const projection = cadEntityContextMethodProjection(
+      [...new Set([...requestedMembers, ...contextMembers])],
+      adjustedBindings,
+      queryContextMethods
+    );
+    contextProjection = projection;
+    return projection;
+  };
+  const candidatePlan =
+    references.length === 0
+      ? undefined
+      : cadObservedBasicReferenceSourcePlan(
+          references,
+          snapshot,
+          projectContext,
+          "occurrence",
+          false,
+          { useRootCandidateSources: true }
+        );
+  const basicPlan =
+    candidatePlan !== undefined && candidatePlan.branches.length > 0
+      ? candidatePlan
+      : undefined;
+  contextProjection ??= projectContext(
+    ["resolve", ...(queryComposition === undefined ? [] : ["ref"])],
+    {}
+  );
+  return {
+    ...(basicPlan === undefined ? {} : { basicPlan }),
+    ...(queryComposition === undefined ? {} : { queryComposition }),
+    contextProjection,
+  };
+};
+
+const createAnimationSequenceObservedPlanner = (
+  sourceRoot: string,
+  build: CadObservedBuildFence,
+  baseMethod: CadMethodModule
+): CadObservedPlanner => {
+  const compile = (
+    root: CadObservedRoot,
+    index: number,
+    method: CadMethodModule
+  ) => {
+    const prepared = createCadRuntime({
+      sourceRoot,
+      methods: [method],
+      detachTypeCheckSources: true,
+    }).prepare({
+      operation: method.operation,
+      data: root.input.data,
+      document: root.input.document,
+      requestId: cadObservedChildRequestId(root, index),
+      ...(root.input.timeoutMs === undefined
+        ? {}
+        : { timeoutMs: root.input.timeoutMs }),
+    });
+    return {
+      request: prepared.request,
+      sourceHash: prepared.sourceHash,
+      ...(prepared.typeCheckPrelude === undefined
+        ? {}
+        : { typeCheckPrelude: prepared.typeCheckPrelude }),
+    };
+  };
+  return {
+    currentBuildId: () => build.currentBuildId(),
+    withBuild: (expected, admit) => build.withBuild(expected, admit),
+    next: (root, observations) => {
+      if (root.input.operation !== baseMethod.operation)
+        throw new Error(
+          "Observed input is not the catalog animation.sequence operation."
+        );
+      if (!root.input.document.creationId?.trim())
+        throw new Error(
+          "animation.sequence observed planning requires a creationId-pinned document."
+        );
+      const parsed = parseSequence(root.input.data);
+      const references = parsed.tracks
+        .filter(({ kind }) => kind === "occurrence")
+        .map(({ track }) => track["ref"]!);
+      const slots = references.map((reference) => ({
+        reference,
+        expectedKind: "occurrence",
+      }));
+      const prefix = reduceCadObservedAliasBatchPrefix(
+        slots,
+        root.input.document,
+        observations
+      );
+      if (prefix.kind === "observe")
+        return {
+          kind: "observe",
+          prepared: compile(
+            root,
+            observations.length,
+            aliasObservationMethod(prefix.names, prefix.snapshot)
+          ),
+        };
+      if (prefix.consumed !== observations.length)
+        throw new Error(
+          "animation.sequence received an unexpected observed alias suffix."
+        );
+      if (
+        references.every(isExactOccurrenceTokenReference) ||
+        references.length === 0
+      )
+        return {
+          kind: "execute",
+          prepared: compile(root, prefix.consumed, baseMethod),
+        };
+
+      const resolution = createOccurrenceReferenceResolution(
+        references,
+        prefix.snapshot,
+        prefix.queries
+      );
+      const baseTypeCheckSources =
+        typeof baseMethod.typeCheckSources === "function"
+          ? baseMethod.typeCheckSources({
+              data: root.input.data,
+              document: root.input.document,
+            })
+          : (baseMethod.typeCheckSources ?? []);
+      const baseTypingSources =
+        typeof baseMethod.typingSources === "function"
+          ? baseMethod.typingSources({
+              data: root.input.data,
+              document: root.input.document,
+            })
+          : (baseMethod.typingSources ?? []);
+      const method: CadMethodModule = {
+        ...baseMethod,
+        roots: (input) => [
+          ...animationRoots(input, true),
+          ...(resolution.basicPlan?.roots ?? []),
+          ...(resolution.queryComposition?.roots ?? []),
+          ...resolution.contextProjection.roots,
+        ],
+        definitions: uniqueDefinitions(
+          baseMethod.definitions,
+          resolution.queryComposition?.definitions ?? [],
+          resolution.basicPlan?.definitions ?? [],
+          resolution.contextProjection.definitions
+        ),
+        sources: uniqueSources(
+          baseMethod.sources,
+          resolution.queryComposition?.sources ?? [],
+          resolution.basicPlan?.sources ?? [],
+          resolution.contextProjection.sources
+        ),
+        typeCheckSources: uniqueSources(
+          baseTypingSources,
+          baseTypeCheckSources,
+          animationSequenceTypingSources,
+          resolution.queryComposition?.typingSources ?? [],
+          resolution.basicPlan?.typeCheckSources ?? [],
+          resolution.contextProjection.typeCheckSources
+        ),
+        typingSources: [],
+        buildWrapper: (input) => buildWrapper(input, resolution),
+      };
+      const prepared = compile(root, prefix.consumed, method);
+      if (prepared.typeCheckPrelude === undefined)
+        throw new Error(
+          "animation.sequence observed references require host-owned Python type admission."
+        );
+      return { kind: "execute", prepared };
+    },
+  };
+};
+
 export const cadMethod: CadMethodModule = {
   operation: "animation.sequence",
+  createObservedPlanner: ({ sourceRoot, build }) =>
+    createAnimationSequenceObservedPlanner(sourceRoot, build, cadMethod),
   resultMode: "none",
   activateDocument: false,
   documentBinding: "__swarm_document__",
-  roots: (input) => {
-    const parsed = parseSequence(input.data);
-    return [
-      "_animation_sequence",
-      ...(parsed.tracks.some(({ kind }) =>
-        ["camera", "joint", "occurrence"].includes(kind)
-      )
-        ? ["_animation_sequence_design"]
-        : []),
-      ...new Set(
-        parsed.tracks.flatMap(({ kind, jointAxes }) => {
-          const symbols = [
-            kind === "camera"
-              ? "_animation_sequence_camera"
-              : kind === "joint"
-                ? "_animation_sequence_joint"
-                : kind === "occurrence"
-                  ? "_animation_sequence_occurrence"
-                  : kind === "visibility"
-                    ? "_animation_sequence_visibility"
-                    : "_animation_sequence_section",
-          ];
-          if (kind === "camera") symbols.push(easingFunction(parsed.easing));
-          if (kind === "joint") {
-            symbols.push(easingFunction(parsed.easing));
-            for (const axis of jointAxes ?? [])
-              symbols.push(`_animation_sequence_joint_${axis}`);
-          }
-          if (kind === "occurrence")
-            symbols.push(easingFunction(parsed.easing));
-          return symbols;
-        })
-      ),
-    ];
-  },
+  roots: animationRoots,
   conditions: {},
   definitions,
   sources,
   typingSources: [
+    ...animationSequenceTypingSources,
     {
       id: sourceId("type.callable"),
       filename,

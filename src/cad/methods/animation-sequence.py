@@ -4,6 +4,11 @@ import math
 import re
 from typing import cast as _animation_sequence_cast
 from collections.abc import Callable
+from typing import TYPE_CHECKING as _ANIMATION_SEQUENCE_TYPE_CHECKING
+
+if _ANIMATION_SEQUENCE_TYPE_CHECKING:
+    import adsk.core
+    import adsk.fusion
 
 
 def _ANIMATION_SEQUENCE_LIMITATIONS() -> list[str]:
@@ -15,20 +20,24 @@ def _ANIMATION_SEQUENCE_LIMITATIONS() -> list[str]:
     ]
 
 
-def _animation_sequence_design(document: object) -> object:
-    products = getattr(document, "products")
-    design = products.itemByProductType("DesignProductType")
-    if design is None:
+def _animation_sequence_design(
+    document: "adsk.core.Document",
+) -> "adsk.fusion.Design":
+    product = _animation_sequence_cast(
+        "adsk.core.Product | None",
+        document.products.itemByProductType("DesignProductType"),
+    )
+    if product is None:
         raise ValueError(
             "Document has no Fusion Design product: "
-            + str(getattr(document, "name", ""))
+            + document.name
         )
-    return design
+    return _animation_sequence_cast("adsk.fusion.Design", product)
 
 
 def _animation_sequence(
-    document: object,
-    design: object | None,
+    document: "adsk.core.Document",
+    design: "adsk.fusion.Design | None",
     duration: float,
     fps: int,
     phase_names: list[str],
@@ -42,10 +51,12 @@ def _animation_sequence(
         ]
     ],
 ) -> dict[str, object]:
-    creation_id = getattr(document, "creationId", None)
-    if not getattr(document, "isValid", False) or not isinstance(creation_id, str):
+    creation_id = _animation_sequence_cast(
+        "object", getattr(document, "creationId", None)
+    )
+    if not document.isValid or not isinstance(creation_id, str):
         raise RuntimeError("Pinned document is invalid before animation sequence planning")
-    if design is not None and getattr(design, "parentDocument", None) != document:
+    if design is not None and design.parentDocument != document:
         raise RuntimeError("Design no longer belongs to the pinned document")
 
     frame_count = int(math.floor(duration * fps)) + 1
@@ -88,12 +99,9 @@ def _animation_sequence(
         frames.append(frame)
 
     if (
-        not getattr(document, "isValid", False)
-        or getattr(document, "creationId", None) != creation_id
-        or (
-            design is not None
-            and getattr(design, "parentDocument", None) != document
-        )
+        not document.isValid
+        or document.creationId != creation_id
+        or (design is not None and design.parentDocument != document)
     ):
         raise RuntimeError("Pinned document identity changed during animation sequence planning")
 
@@ -104,7 +112,7 @@ def _animation_sequence(
         "success": True,
         "documentIdentity": {
             "creationId": creation_id,
-            "name": getattr(document, "name", None),
+            "name": document.name,
         },
         "units": {"length": "cm", "angle": "rad", "time": "s"},
         "frame": {
@@ -133,14 +141,14 @@ def _animation_sequence(
 
 
 def _animation_sequence_dimension(
-    design: object, expression: object, units: str
+    design: "adsk.fusion.Design", expression: object, units: str
 ) -> float:
     if not isinstance(expression, str) or not expression.strip():
         raise ValueError(
             "Dimension expressions must be nonempty strings with units or parameter references"
         )
     expression = expression.strip()
-    words = re.findall(
+    words: list[str] = re.findall(
         r"[A-Za-z_][A-Za-z_0-9]*",
         re.sub(
             r"(?<![A-Za-z_0-9])(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?",
@@ -175,7 +183,7 @@ def _animation_sequence_dimension(
             "Explicit units or a parameter reference are required: " + expression
         )
 
-    manager = getattr(design, "unitsManager")
+    manager = design.unitsManager
     if not manager.isValidExpression(expression, units):
         raise ValueError(
             "Invalid or incompatible expression %r for units %r"
@@ -191,23 +199,38 @@ def _animation_sequence_dimension(
     return value
 
 
-def _animation_sequence_point(design: object, value: object) -> list[float]:
-    if not isinstance(value, (list, tuple)) or len(value) != 3:
+def _animation_sequence_point(
+    design: "adsk.fusion.Design", value: object
+) -> list[float]:
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("camera eye/target require three length expressions")
+    coordinates = _animation_sequence_cast(
+        "list[object] | tuple[object, ...]", value
+    )
+    if len(coordinates) != 3:
         raise ValueError("camera eye/target require three length expressions")
     return [
         _animation_sequence_dimension(design, coordinate, "cm")
-        for coordinate in value
+        for coordinate in coordinates
     ]
 
 
 def _animation_sequence_direction(value: object) -> list[float]:
-    if not isinstance(value, (list, tuple)) or len(value) != 3:
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("axis must be three finite unitless numbers")
+    coordinates = _animation_sequence_cast(
+        "list[object] | tuple[object, ...]", value
+    )
+    if len(coordinates) != 3:
         raise ValueError("axis must be three finite unitless numbers")
     components: list[float] = []
-    for component in value:
-        if type(component) not in (int, float) or not math.isfinite(component):
+    for component in coordinates:
+        if type(component) not in (int, float):
             raise ValueError("axis must be three finite unitless numbers")
-        components.append(float(component))
+        numeric = _animation_sequence_cast("int | float", component)
+        if not math.isfinite(numeric):
+            raise ValueError("axis must be three finite unitless numbers")
+        components.append(float(numeric))
     norm = math.hypot(*components)
     if norm == 0:
         raise ValueError("axis cannot be zero")
@@ -248,7 +271,7 @@ def _animation_sequence_ease_in_out(fraction: float) -> float:
 
 
 def _animation_sequence_camera(
-    design: object,
+    design: "adsk.fusion.Design",
     track: dict[str, object],
     phase: int,
     phase_span: float,
@@ -281,24 +304,24 @@ def _animation_sequence_camera(
             "eye": [
                 round(value, 9)
                 for value in _animation_sequence_lerp(
-                    _animation_sequence_cast("list[float]", start["eye"]),
-                    _animation_sequence_cast("list[float]", end["eye"]),
+                    start["eye"],
+                    end["eye"],
                     fraction,
                 )
             ],
             "target": [
                 round(value, 9)
                 for value in _animation_sequence_lerp(
-                    _animation_sequence_cast("list[float]", start["target"]),
-                    _animation_sequence_cast("list[float]", end["target"]),
+                    start["target"],
+                    end["target"],
                     fraction,
                 )
             ],
             "up": [
                 round(value, 9)
                 for value in _animation_sequence_lerp(
-                    _animation_sequence_cast("list[float]", start["up"]),
-                    _animation_sequence_cast("list[float]", end["up"]),
+                    start["up"],
+                    end["up"],
                     fraction,
                 )
             ],
@@ -307,7 +330,9 @@ def _animation_sequence_camera(
     return apply
 
 
-def _animation_sequence_joint_rotation(design: object, value: object) -> tuple[float, float]:
+def _animation_sequence_joint_rotation(
+    design: "adsk.fusion.Design", value: object
+) -> tuple[float, float]:
     value = _animation_sequence_cast("dict[str, object]", value)
     return (
         _animation_sequence_dimension(design, value["from"], "rad"),
@@ -315,7 +340,9 @@ def _animation_sequence_joint_rotation(design: object, value: object) -> tuple[f
     )
 
 
-def _animation_sequence_joint_slide(design: object, value: object) -> tuple[float, float]:
+def _animation_sequence_joint_slide(
+    design: "adsk.fusion.Design", value: object
+) -> tuple[float, float]:
     value = _animation_sequence_cast("dict[str, object]", value)
     return (
         _animation_sequence_dimension(design, value["from"], "cm"),
@@ -325,14 +352,17 @@ def _animation_sequence_joint_slide(design: object, value: object) -> tuple[floa
 
 def _animation_sequence_ref_key(reference: object) -> str:
     if isinstance(reference, dict):
-        token = reference.get("token")
-        name = reference.get("name")
-        return str(token or name or str(reference))
+        reference_object = _animation_sequence_cast(
+            "dict[str, object]", reference
+        )
+        token = reference_object.get("token")
+        name = reference_object.get("name")
+        return str(token or name or reference_object)
     return str(reference)
 
 
 def _animation_sequence_joint(
-    design: object,
+    design: "adsk.fusion.Design",
     track: dict[str, object],
     phase: int,
     phase_span: float,
@@ -369,7 +399,7 @@ def _animation_sequence_joint(
 
 
 def _animation_sequence_occurrence(
-    design: object,
+    design: "adsk.fusion.Design",
     track: dict[str, object],
     phase: int,
     phase_span: float,
@@ -379,35 +409,57 @@ def _animation_sequence_occurrence(
         "dict[str, object]", track["ref"]
     )
     token = _animation_sequence_cast("str", reference["token"])
-    find_by_token = getattr(design, "findEntityByToken")
-    candidates = [
-        entity
-        for entity in find_by_token(token)
-        if isinstance(getattr(entity, "objectType", None), str)
-        and getattr(entity, "objectType").split("::")[-1] == "Occurrence"
-    ]
+    find_by_token = design.findEntityByToken
+    candidates: list["adsk.core.Base"] = []
+    for entity in find_by_token(token):
+        object_type = _animation_sequence_cast(
+            "object", getattr(entity, "objectType", None)
+        )
+        if (
+            isinstance(object_type, str)
+            and object_type.split("::")[-1] == "Occurrence"
+        ):
+            candidates.append(entity)
     path = reference.get("path")
     if path is not None:
         candidates = [
             entity
             for entity in candidates
-            if getattr(entity, "fullPathName", None) == path
+                if _animation_sequence_cast(
+                    "adsk.fusion.Occurrence", entity
+                ).fullPathName
+                == path
         ]
     if len(candidates) != 1:
         raise ValueError(
             "Occurrence token must resolve to one exact occurrence; include path when ambiguous"
         )
-    occurrence = candidates[0]
+    occurrence = _animation_sequence_cast(
+        "adsk.fusion.Occurrence", candidates[0]
+    )
+    easing = _animation_sequence_cast("Callable[[float], float]", builder_args[0])
+    return _animation_sequence_occurrence_apply(
+        design, occurrence, track, phase, phase_span, easing
+    )
+
+
+def _animation_sequence_occurrence_apply(
+    design: "adsk.fusion.Design",
+    occurrence: "adsk.fusion.Occurrence",
+    track: dict[str, object],
+    phase: int,
+    phase_span: float,
+    easing: "Callable[[float], float]",
+) -> "Callable[..., None]":
     reference_key = _animation_sequence_ref_key(
         _animation_sequence_occurrence_reference(occurrence, design)
     )
-    matrix = getattr(getattr(occurrence, "transform2"), "asArray")()
+    matrix = occurrence.transform2.asArray()
     origin = [float(matrix[3]), float(matrix[7]), float(matrix[11])]
     axis = _animation_sequence_direction(track["axis"])
     distance = _animation_sequence_dimension(design, track["distance"], "cm")
     if distance < 0:
         raise ValueError("distance must be nonnegative")
-    easing = _animation_sequence_cast("Callable[[float], float]", builder_args[0])
 
     def apply(
         time: float,
@@ -430,25 +482,48 @@ def _animation_sequence_occurrence(
     return apply
 
 
+def _animation_sequence_occurrence_resolved(
+    design: "adsk.fusion.Design",
+    track: dict[str, object],
+    phase: int,
+    phase_span: float,
+    builder_args: tuple[object, ...],
+):
+    resolve_reference = _animation_sequence_cast(
+        "Callable[[JsonValue, str | None], CadEntity]", builder_args[1]
+    )
+    occurrence = _animation_sequence_cast(
+        "adsk.fusion.Occurrence",
+        resolve_reference(
+            _animation_sequence_cast("JsonValue", track["ref"]),
+            "occurrence",
+        ),
+    )
+    easing = _animation_sequence_cast("Callable[[float], float]", builder_args[0])
+    return _animation_sequence_occurrence_apply(
+        design, occurrence, track, phase, phase_span, easing
+    )
+
+
 def _animation_sequence_occurrence_reference(
-    occurrence: object, design: object
+    occurrence: "adsk.fusion.Occurrence", design: "adsk.fusion.Design"
 ) -> dict[str, object]:
-    component = getattr(occurrence, "component")
-    root_component = getattr(design, "rootComponent")
+    component = occurrence.component
+    root_component = design.rootComponent
     if component == root_component:
         component_reference = {"kind": "component", "name": "root"}
     else:
         component_reference = {
-            "token": getattr(component, "entityToken"),
+            "token": component.entityToken,
             "kind": "component",
-            "name": getattr(component, "name"),
+            "name": component.name,
         }
     return {
-        "token": getattr(occurrence, "entityToken"),
+        "token": occurrence.entityToken,
         "kind": "occurrence",
-        "name": getattr(occurrence, "name"),
+        "name": occurrence.name,
         "component": component_reference,
-        "path": getattr(occurrence, "fullPathName"),
+        "path": occurrence.fullPathName,
     }
 
 

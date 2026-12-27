@@ -14,11 +14,16 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { createCadRuntime, loadCadMethodModules } from "../src/cad";
 import { cadMethod } from "../src/cad/methods/animation-sequence";
-import type { CadMethodBuildInput } from "../src/cad/types";
+import type {
+  CadMethodBuildInput,
+  PreparedCadOperation,
+} from "../src/cad/types";
 import type { DocumentPin, JsonValue } from "../src/contracts";
 import { decodeBrokerIpcRequest } from "../src/ipc/protocol";
 import { createPythonAdmission } from "../src/python";
 import { preparePinnedPython } from "../src/runtime/python";
+import { createCadObservedBuildFence } from "../src/cad/observed-build";
+import type { CadObservedRoot } from "../src/cad/observed-advance";
 
 const sourceRoot = resolve(__dirname, "../..");
 const document: DocumentPin = {
@@ -26,6 +31,9 @@ const document: DocumentPin = {
   creationId: "animation-sequence-owned",
 };
 const runtime = createCadRuntime({ sourceRoot, methods: [cadMethod] });
+const pythonAdmission = createPythonAdmission({
+  typingRoot: join(sourceRoot, "runtime/python/typing"),
+});
 
 const prepare = (data: JsonValue) =>
   runtime.prepare({
@@ -95,9 +103,14 @@ const assertPayloadSymbols = (
   assert.deepEqual(moduleSymbols(prepared.request.code), [...expected].sort());
 };
 
-const offlineHarness = (code: string, native = false): string => String.raw`
+const offlineHarness = (
+  code: string,
+  native = false,
+  aliasValues: Readonly<Record<string, string>> = {}
+): string => String.raw`
 import contextlib, io, json, math, re, sys, types
 
+alias_values = json.loads(${JSON.stringify(JSON.stringify(aliasValues))})
 adsk = types.ModuleType("adsk")
 adsk.__path__ = []
 adsk.core = types.ModuleType("adsk.core")
@@ -146,6 +159,13 @@ occurrence = types.SimpleNamespace(
     component=root_component,
     transform2=types.SimpleNamespace(asArray=lambda: list(matrix_values)),
 )
+root_component.allOccurrences = Items([occurrence])
+class Attributes:
+    def itemByName(self, group, name):
+        if name not in alias_values:
+            return None
+        return types.SimpleNamespace(value=alias_values[name])
+root_component.attributes = Attributes()
 
 class Design:
     def __init__(self):
@@ -222,10 +242,14 @@ outcome["closed"] = not target.isValid
 print(json.dumps(outcome))
 `;
 
-const runPython = (code: string, native = false) =>
+const runPython = (
+  code: string,
+  native = false,
+  aliasValues: Readonly<Record<string, string>> = {}
+) =>
   spawnSync(
     process.env["PYTHON"] ?? "python3",
-    ["-I", "-S", "-B", "-c", offlineHarness(code, native)],
+    ["-I", "-S", "-B", "-c", offlineHarness(code, native, aliasValues)],
     { encoding: "utf8", timeout: 15_000, maxBuffer: 8 * 1024 * 1024 }
   );
 
@@ -393,6 +417,7 @@ test("animation.sequence occurrence tracks retain exact-token readback and manif
     "_animation_sequence_dimension",
     "_animation_sequence_ease_smoothstep",
     "_animation_sequence_occurrence",
+    "_animation_sequence_occurrence_apply",
     "_animation_sequence_occurrence_reference",
     "_animation_sequence_ref_key",
     "_animation_sequence_section",
@@ -456,6 +481,329 @@ test("animation.sequence occurrence tracks retain exact-token readback and manif
   assert.equal(outcome.closed, true);
 });
 
+const observedRoot = (data: JsonValue, requestId: string): CadObservedRoot => ({
+  clientId: "animation-sequence-observed-client",
+  requestId,
+  buildId: "animation-sequence-build",
+  input: { operation: "animation.sequence", data, document },
+});
+
+const aliasObservation = (
+  aliases: Readonly<Record<string, string | null>>
+): JsonValue => ({
+  stdout: JSON.stringify({
+    version: 1,
+    document,
+    aliases,
+  }),
+  stderr: "",
+  returnValue: null,
+});
+
+const observedPlanner = () => {
+  const createPlanner = cadMethod.createObservedPlanner;
+  assert.ok(
+    createPlanner,
+    "non-token occurrence refs require observed planning"
+  );
+  return createPlanner({
+    sourceRoot,
+    build: createCadObservedBuildFence("animation-sequence-build"),
+  });
+};
+
+type PreparedObservedAdmission = {
+  readonly request: PreparedCadOperation["request"];
+  readonly typeCheckPrelude?: string;
+};
+
+const strictAdmit = async (
+  prepared: PreparedObservedAdmission,
+  requirePrelude = true
+) => {
+  if (requirePrelude) assert.ok(prepared.typeCheckPrelude);
+  const native = preparePinnedPython(
+    prepared.request.code,
+    prepared.request.document,
+    prepared.request.resultMode,
+    prepared.request.activateDocument,
+    prepared.request.documentBinding,
+    [],
+    prepared.typeCheckPrelude
+  );
+  const checked = await pythonAdmission.check(
+    pythonAdmission.prepare(native.admissionCode)
+  );
+  assert.equal(checked.report.status, "passed");
+  assert.deepEqual(checked.report.diagnostics, []);
+};
+
+test("animation.sequence observes object and string names with only their resolver", async () => {
+  const planner = observedPlanner();
+  let nameSymbols: readonly string[] | undefined;
+  for (const { label, ref } of [
+    { label: "object", ref: { kind: "occurrence", name: "Occurrence1" } },
+    { label: "string", ref: "Occurrence1" },
+  ]) {
+    const root = observedRoot(
+      sequence([
+        {
+          type: "occurrence",
+          ref,
+          axis: [0, 0, 1],
+          distance: "2 cm",
+        },
+      ]),
+      `animation-sequence-occurrence-name-${label}`
+    );
+    const first = planner.next(root, []);
+    assert.equal(first.kind, "observe");
+    assert.match(first.prepared.request.code, /"Occurrence1"/);
+    assert.match(first.prepared.request.code, /assert_identity/);
+    assert.doesNotMatch(first.prepared.request.code, /reference_query_variant/);
+
+    const final = planner.next(root, [aliasObservation({ Occurrence1: null })]);
+    assert.equal(final.kind, "execute");
+    assert.match(
+      final.prepared.request.code,
+      /def _cad_basic_reference_name_candidates_occurrences\(/
+    );
+    assert.match(
+      final.prepared.request.code,
+      /_animation_sequence_occurrence_resolved/
+    );
+    assert.match(
+      final.prepared.request.code,
+      /_cad_basic_reference_name_absent_snapshot/
+    );
+    assert.doesNotMatch(
+      final.prepared.request.code,
+      /_reference_query_variant_/
+    );
+    assert.doesNotMatch(
+      final.prepared.request.code,
+      /def _animation_sequence_occurrence\(/
+    );
+    const symbols = moduleSymbols(final.prepared.request.code);
+    if (nameSymbols === undefined) nameSymbols = symbols;
+    else assert.deepEqual(symbols, nameSymbols);
+
+    const result = runPython(final.prepared.request.code);
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    const outcome = JSON.parse(result.stdout) as {
+      errorType?: string;
+      error?: string;
+      result?: {
+        frames: readonly {
+          occurrences: Readonly<Record<string, readonly number[]>>;
+        }[];
+      };
+    };
+    assert.equal(outcome.errorType, undefined, outcome.error);
+    assert.deepEqual(
+      outcome.result?.frames[0]?.occurrences["occ-token"],
+      [0, 0, 3]
+    );
+    await strictAdmit(final.prepared);
+  }
+});
+
+test("animation.sequence guards every step of an occurrence alias chain", async () => {
+  const root = observedRoot(
+    sequence([
+      {
+        type: "occurrence",
+        ref: { kind: "occurrence", name: "AliasOccurrence" },
+        axis: [0, 0, 1],
+        distance: "2 cm",
+      },
+    ]),
+    "animation-sequence-occurrence-alias-chain"
+  );
+  const planner = observedPlanner();
+  const first = planner.next(root, []);
+  assert.equal(first.kind, "observe");
+  const aliasTarget = JSON.stringify({
+    kind: "occurrence",
+    name: "Occurrence1",
+  });
+  const second = planner.next(root, [
+    aliasObservation({ AliasOccurrence: aliasTarget }),
+  ]);
+  assert.equal(second.kind, "observe");
+  assert.match(second.prepared.request.code, /_cad_alias_assert_current/);
+  await strictAdmit(second.prepared);
+  const final = planner.next(root, [
+    aliasObservation({ AliasOccurrence: aliasTarget }),
+    aliasObservation({ Occurrence1: null }),
+  ]);
+  assert.equal(final.kind, "execute");
+  assert.match(
+    final.prepared.request.code,
+    /_cad_basic_reference_name_present_snapshot/
+  );
+  assert.match(
+    final.prepared.request.code,
+    /_cad_basic_reference_name_absent_snapshot/
+  );
+  const result = runPython(final.prepared.request.code, false, {
+    AliasOccurrence: aliasTarget,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const outcome = JSON.parse(result.stdout) as {
+    errorType?: string;
+    error?: string;
+    result?: {
+      frames: readonly {
+        occurrences: Readonly<Record<string, readonly number[]>>;
+      }[];
+    };
+  };
+  assert.equal(outcome.errorType, undefined, outcome.error);
+  assert.deepEqual(
+    outcome.result?.frames.at(-1)?.occurrences["occ-token"],
+    [0, 0, 5]
+  );
+  await strictAdmit(final.prepared);
+});
+
+test("animation.sequence composes an occurrence query and an observed query alias", async () => {
+  const query = {
+    kind: "occurrence",
+    filters: { name: "Occurrence1" },
+  };
+  const queryInput = (reference: JsonValue): JsonValue =>
+    sequence([
+      {
+        type: "occurrence",
+        ref: reference,
+        axis: [0, 0, 1],
+        distance: "2 cm",
+      },
+    ]);
+
+  const directRoot = observedRoot(
+    queryInput({ query }),
+    "animation-sequence-occurrence-query"
+  );
+  const planner = observedPlanner();
+  const direct = planner.next(directRoot, []);
+  assert.equal(direct.kind, "execute");
+  assert.match(direct.prepared.request.code, /_reference_query_variant_0/);
+  assert.match(
+    direct.prepared.request.code,
+    /Reference query changed after observed planning/
+  );
+  assert.doesNotMatch(
+    direct.prepared.request.code,
+    /_reference_query_filter_radius_reasons/
+  );
+  assert.doesNotMatch(
+    direct.prepared.request.code,
+    /def _cad_basic_reference_resolver\(/
+  );
+  assert.doesNotMatch(
+    direct.prepared.request.code,
+    /_cad_basic_reference_name_candidates_/
+  );
+  assert.doesNotMatch(
+    direct.prepared.request.code,
+    /def _animation_sequence_occurrence\(/
+  );
+  assert.match(
+    direct.prepared.request.code,
+    /def _animation_sequence_occurrence_resolved\(/
+  );
+
+  const aliasRoot = observedRoot(
+    queryInput({ kind: "occurrence", name: "AliasOccurrence" }),
+    "animation-sequence-occurrence-query-alias"
+  );
+  const aliasFirst = planner.next(aliasRoot, []);
+  assert.equal(aliasFirst.kind, "observe");
+  const alias = planner.next(aliasRoot, [
+    aliasObservation({
+      AliasOccurrence: JSON.stringify({ query }),
+    }),
+  ]);
+  assert.equal(alias.kind, "execute");
+  assert.match(
+    alias.prepared.request.code,
+    /_cad_basic_reference_name_present_snapshot/
+  );
+  assert.match(alias.prepared.request.code, /_reference_query_variant_0/);
+  assert.match(
+    alias.prepared.request.code,
+    /def _cad_basic_reference_name_candidates_occurrences\(/
+  );
+  assert.doesNotMatch(
+    alias.prepared.request.code,
+    /_cad_basic_reference_name_candidates_bodies/
+  );
+  const result = runPython(alias.prepared.request.code, false, {
+    AliasOccurrence: JSON.stringify({ query }),
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const outcome = JSON.parse(result.stdout) as {
+    errorType?: string;
+    error?: string;
+    result?: {
+      frames: readonly {
+        occurrences: Readonly<Record<string, readonly number[]>>;
+      }[];
+    };
+  };
+  assert.equal(outcome.errorType, undefined, outcome.error);
+  assert.deepEqual(
+    outcome.result?.frames.at(-1)?.occurrences["occ-token"],
+    [0, 0, 5]
+  );
+
+  for (const stage of [direct.prepared, aliasFirst.prepared, alias.prepared])
+    await strictAdmit(stage);
+});
+
+test("animation.sequence observed name and query resolvers preserve occurrence manifests", () => {
+  const root = observedRoot(
+    sequence([
+      {
+        type: "occurrence",
+        ref: {
+          query: { kind: "occurrence", filters: { name: "Occurrence1" } },
+        },
+        axis: [0, 0, 1],
+        distance: "2 cm",
+      },
+    ]),
+    "animation-sequence-occurrence-query-offline"
+  );
+  const prepared = observedPlanner().next(root, []).prepared;
+  const result = runPython(prepared.request.code);
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const outcome = JSON.parse(result.stdout) as {
+    errorType?: string;
+    error?: string;
+    result?: {
+      frames: readonly {
+        occurrences: Readonly<Record<string, readonly number[]>>;
+      }[];
+    };
+  };
+  assert.equal(outcome.errorType, undefined, outcome.error);
+  assert.deepEqual(
+    outcome.result?.frames[0]?.occurrences["occ-token"],
+    [0, 0, 3]
+  );
+  assert.deepEqual(
+    outcome.result?.frames.at(-1)?.occurrences["occ-token"],
+    [0, 0, 5]
+  );
+});
+
 test("animation.sequence joint rotation and slide ranges interpolate in declared units", () => {
   const prepared = prepare(
     sequence(
@@ -494,6 +842,41 @@ test("animation.sequence joint rotation and slide ranges interpolate in declared
     1.570796327
   );
   assert.equal(outcome.result?.frames.at(-1)?.joints["joint-token"]?.slide, 2);
+});
+
+test("animation.sequence combined track payload passes strict Python admission", async () => {
+  await strictAdmit(
+    prepare(
+      sequence(
+        [
+          cameraTrack,
+          {
+            type: "joint",
+            phase: "reveal",
+            ref: { token: "joint-token" },
+            rotation: { from: "0 deg", to: "90 deg" },
+            slide: { from: "0 mm", to: "20 mm" },
+          },
+          {
+            type: "occurrence",
+            phase: "reveal",
+            ref: { token: "occ-token", kind: "occurrence" },
+            axis: [0, 0, 1],
+            distance: "2 cm",
+          },
+          {
+            type: "visibility",
+            phase: "reveal",
+            ref: "Sketch1",
+            visible: false,
+          },
+          { type: "section", name: "Cut", isLightBulbOn: false },
+        ],
+        { phases: ["intro", "reveal"] }
+      )
+    ),
+    false
+  );
 });
 
 test("animation.sequence offline qualification binds caller, Native, and RPC hashes without a live grant", async () => {
@@ -668,7 +1051,7 @@ test("animation.sequence rejects unqualified occurrence refs and invalid declare
           },
         ])
       ),
-    /exact token reference/
+    /host-owned observed planning/
   );
   const invalidCases: readonly {
     readonly data: JsonValue;
