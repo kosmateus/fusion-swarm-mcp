@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -1104,7 +1105,7 @@ test("animation.sequence exact-payload oracle detects a missing required helper 
   assert.notEqual(withoutPoint, original);
 
   const temporaryRoot = mkdtempSync(
-    join("/tmp/opencode", "animation-sequence-mutation-")
+    join(tmpdir(), "animation-sequence-mutation-")
   );
   try {
     const copy = (relativePath: string) => {
