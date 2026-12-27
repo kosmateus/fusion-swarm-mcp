@@ -252,11 +252,7 @@ def _measure_space_one(
     ref = _cad_cast(
         "Callable[[adsk.core.Base], JsonRecord]", getattr(ctx, "ref")
     )
-    occurrence = (
-        entity
-        if _cad_kind(entity) == "occurrence"
-        else getattr(entity, "assemblyContext", None)
-    )
+    occurrence = getattr(entity, "assemblyContext", None)
     if occurrence is not None:
         if occurrence not in _cad_items(root.allOccurrences):
             raise ValueError(

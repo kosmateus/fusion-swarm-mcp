@@ -532,6 +532,8 @@ test("check/measure closure is the exact union of concrete operation variants", 
     oneSpaceBody,
     /occurrence not in _cad_items\(root\.allOccurrences\)/
   );
+  assert.match(oneSpaceBody, /getattr\(entity, "assemblyContext", None\)/);
+  assert.doesNotMatch(oneSpaceBody, /_cad_kind\(entity\)/);
   assert.match(oneSpaceBody, /owner == root/);
   assert.doesNotMatch(oneSpaceBody, /len\(owners\) > 1/);
   const oneReferenceLocal = prepare([cases[4]!.check]);
