@@ -188,19 +188,29 @@ class Design:
         self.rootComponent.parentDesign = self
         self.nestedComponent = Component()
         self.nestedComponent.parentDesign = self
-        self.body = Body(
-            self.nestedComponent if request.get("instanceValue") else self.rootComponent
-        )
+        if request.get("mixedValue"):
+            self.rootBody = Body(self.rootComponent)
+            self.rootBody.entityToken = "root-body-token"
+            self.nestedBody = Body(self.nestedComponent)
+            self.nestedBody.entityToken = "nested-body-token"
+            self.bodies = [self.rootBody, self.nestedBody]
+            self.body = self.rootBody
+        else:
+            self.body = Body(
+                self.nestedComponent if request.get("instanceValue") else self.rootComponent
+            )
+            self.bodies = [self.body]
         self.occurrence = Occurrence(self.nestedComponent)
-        if request.get("instanceValue"):
+        if request.get("instanceValue") or request.get("mixedValue"):
             self.rootComponent.allOccurrences = Collection([self.occurrence])
         elif request.get("pathValue"):
             self.rootComponent.allOccurrences = Collection(
                 [BodyPathProxy(self.body)]
             )
     def findEntityByToken(self, token):
-        assert token == self.body.entityToken
-        return [self.body]
+        matches = [body for body in self.bodies if body.entityToken == token]
+        assert matches
+        return matches
     @staticmethod
     def cast(value):
         return value if isinstance(value, Design) else None
@@ -359,6 +369,61 @@ test("captures instance-qualified bindings with the root occurrence pose", async
   });
 });
 
+test("captures mixed root and instance bindings with their distinct poses", async () => {
+  const instance = ["Root:1", "Housing:2"];
+  const data = {
+    scope: {
+      kind: "explicit-bindings",
+      document: {
+        creationId: document.creationId,
+        fileId: document.fileId,
+        version: document.version,
+      },
+    },
+    bindings: [
+      {
+        role: "root-housing",
+        sourceId: "root-housing-definition",
+        ref: { kind: "body", token: "root-body-token" },
+        instance: [],
+      },
+      {
+        role: "nested-housing",
+        sourceId: "nested-housing-definition",
+        ref: { kind: "body", token: "nested-body-token" },
+        instance,
+      },
+    ],
+  } satisfies JsonValue;
+  const prepared = prepare(data);
+  await strictAdmit(prepared);
+
+  const executed = spawnSync(python, ["-I", "-S", "-B", "-c", pythonHarness], {
+    encoding: "utf8",
+    input: JSON.stringify({
+      code: prepared.request.code,
+      document: prepared.request.document,
+      mixedValue: true,
+    }),
+  });
+  assert.equal(executed.status, 0, executed.stderr);
+  const snapshot = JSON.parse(executed.stdout) as {
+    entities: Array<Record<string, unknown>>;
+  };
+  assert.deepEqual(
+    snapshot.entities.map((entity) => entity["role"]),
+    ["root-housing", "nested-housing"]
+  );
+  assert.deepEqual(
+    snapshot.entities[0]?.["pose"],
+    [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+  );
+  assert.deepEqual(
+    snapshot.entities[1]?.["pose"],
+    [1, 0, 0, 10, 0, 1, 0, 20, 0, 0, 1, 30, 0, 0, 0, 1]
+  );
+});
+
 test("normalizes segment-array reference paths before resolving body tokens", async () => {
   const path = ["Root:1", "Housing:2"];
   const data = {
@@ -459,6 +524,53 @@ test("resolves an observed alias while guarding its exact raw bytes", async () =
       code: prepared.request.code,
       document: prepared.request.document,
       aliasValue,
+    }),
+  });
+  assert.equal(executed.status, 0, executed.stderr);
+  const snapshot = JSON.parse(executed.stdout) as {
+    entities: Array<Record<string, unknown>>;
+  };
+  assert.equal(snapshot.entities[0]?.["role"], "housing");
+  assert.deepEqual(snapshot.entities[0]?.["observedTokens"], {
+    body: "body-token-17",
+    occurrence: null,
+  });
+});
+
+test("normalizes segment-array paths in observed alias targets", async () => {
+  const aliasValue = JSON.stringify({
+    kind: "body",
+    token: "body-token-17",
+    path: ["Root:1", "Housing:2"],
+  });
+  const data = {
+    scope: {
+      kind: "explicit-bindings",
+      document: {
+        creationId: document.creationId,
+        fileId: document.fileId,
+        version: document.version,
+      },
+    },
+    bindings: [
+      {
+        role: "housing",
+        sourceId: "housing-definition-v3",
+        ref: "HousingAlias",
+        instance: [],
+      },
+    ],
+  } satisfies JsonValue;
+  const prepared = prepare(data, { HousingAlias: aliasValue });
+  await strictAdmit(prepared);
+
+  const executed = spawnSync(python, ["-I", "-S", "-B", "-c", pythonHarness], {
+    encoding: "utf8",
+    input: JSON.stringify({
+      code: prepared.request.code,
+      document: prepared.request.document,
+      aliasValue,
+      pathValue: ["Root:1", "Housing:2"],
     }),
   });
   assert.equal(executed.status, 0, executed.stderr);

@@ -142,6 +142,10 @@ test("snapshot.capture_v2 has one document-target method and a narrow root-body 
     code,
     /_semantic_diff|_semantic_frame_audit|snapshot\.diff_v2/
   );
+  assert.doesNotMatch(
+    code,
+    /occurrence\.entityToken|occurrence\.transform2|if occurrence/
+  );
   assert.match(code, /_cad_basic_reference_token/);
   assert.doesNotMatch(
     code,
@@ -282,5 +286,83 @@ test("reference path normalization is emitted only for observed nested path refe
   assert.match(code, /def _snapshot_capture_pair_instance\(/);
   assert.doesNotMatch(code, /def _snapshot_capture_pair_root\(/);
   assert.doesNotMatch(code, /def _reference_query_variant_/);
+  await strictAdmit(prepared);
+});
+
+test("alias target segment paths select the reference path normalizer", async () => {
+  const data = {
+    scope: tokenData.scope,
+    bindings: [
+      {
+        role: "housing",
+        sourceId: "housing-definition-v3",
+        ref: "HousingAlias",
+        instance: [],
+      },
+    ],
+  };
+  const prepared = observeAliases(snapshotMethod, root(data).input, {
+    HousingAlias: JSON.stringify({
+      kind: "body",
+      token: "housing-body-token",
+      path: ["Root:1", "Housing:2"],
+    }),
+  });
+  const code = prepared.request.code;
+
+  assert.match(code, /def _snapshot_capture_normalize_reference\(/);
+  assert.match(code, /reference\.get\('path'\), list/);
+  await strictAdmit(prepared);
+});
+
+test("instance-only payloads omit root pose and visibility branches", async () => {
+  const data = {
+    scope: tokenData.scope,
+    bindings: [
+      {
+        role: "housing",
+        sourceId: "housing-definition-v3",
+        ref: { kind: "body", token: "housing-body-token" },
+        instance: ["Root:1", "Housing:2"],
+      },
+    ],
+  };
+  const prepared = observeAliases(snapshotMethod, root(data).input, {});
+  const code = prepared.request.code;
+
+  assert.match(code, /def _snapshot_capture_pair_instance\(/);
+  assert.doesNotMatch(code, /def _snapshot_capture_pair_root\(/);
+  assert.match(code, /occurrence\.entityToken/);
+  assert.match(code, /occurrence\.transform2\.asArray\(\)/);
+  assert.doesNotMatch(
+    code,
+    /occurrence\.entityToken if occurrence else None|occurrence\.transform2\.asArray\(\)\s+if occurrence else/
+  );
+  await strictAdmit(prepared);
+});
+
+test("mixed binding payloads select both shape-specific handlers", async () => {
+  const data = {
+    scope: tokenData.scope,
+    bindings: [
+      {
+        role: "root-housing",
+        sourceId: "root-housing-definition",
+        ref: { kind: "body", token: "root-body-token" },
+        instance: [],
+      },
+      {
+        role: "nested-housing",
+        sourceId: "nested-housing-definition",
+        ref: { kind: "body", token: "nested-body-token" },
+        instance: ["Root:1", "Housing:2"],
+      },
+    ],
+  };
+  const prepared = observeAliases(snapshotMethod, root(data).input, {});
+  const code = prepared.request.code;
+
+  assert.match(code, /def _snapshot_capture_pair_root\(/);
+  assert.match(code, /def _snapshot_capture_pair_instance\(/);
   await strictAdmit(prepared);
 });

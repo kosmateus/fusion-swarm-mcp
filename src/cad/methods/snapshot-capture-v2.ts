@@ -49,7 +49,10 @@ const snapshotDefinitions: readonly CadSourceDefinition[] = [
   {
     symbol: "_snapshot_capture_pair_root",
     sourceId: sourceId("pair-root"),
-    dependencies: [{ symbol: "_cad_document_cast" }],
+    dependencies: [
+      { symbol: "_cad_document_cast" },
+      { symbol: "_snapshot_capture_entity" },
+    ],
   },
   {
     symbol: "_snapshot_capture_pair_instance",
@@ -57,6 +60,7 @@ const snapshotDefinitions: readonly CadSourceDefinition[] = [
     dependencies: [
       { symbol: "_cad_document_cast" },
       { symbol: "_snapshot_capture_occurrence" },
+      { symbol: "_snapshot_capture_entity" },
     ],
   },
   {
@@ -70,13 +74,18 @@ const snapshotDefinitions: readonly CadSourceDefinition[] = [
     dependencies: [],
   },
   {
-    symbol: "_snapshot_capture_v2",
-    sourceId: sourceId("handler"),
+    symbol: "_snapshot_capture_entity",
+    sourceId: sourceId("entity"),
     dependencies: [
       { symbol: "_snapshot_capture_document" },
       { symbol: "_snapshot_capture_xyz" },
       { symbol: "_snapshot_capture_attributes" },
     ],
+  },
+  {
+    symbol: "_snapshot_capture_v2",
+    sourceId: sourceId("handler"),
+    dependencies: [{ symbol: "_snapshot_capture_document" }],
   },
   {
     symbol: "_snapshot_capture_v2_empty",
@@ -289,6 +298,16 @@ const hasArrayPath = (value: JsonValue): boolean => {
   );
 };
 
+const hasObservedAliasPath = (aliases: CadAliasSnapshot): boolean =>
+  Object.values(aliases).some((value) => {
+    if (value === null) return false;
+    try {
+      return hasArrayPath(JSON.parse(value) as JsonValue);
+    } catch {
+      return false;
+    }
+  });
+
 const dataReferences = (input: CadMethodBuildInput): JsonValue[] =>
   snapshotData(input).bindings.map(({ ref }) => ref);
 
@@ -387,7 +406,10 @@ const executionPlan = (
   )
     ? ["_snapshot_capture_pair_root"]
     : [];
-  const normalizePaths = hasArrayPath(input.data) || queries.some(hasArrayPath);
+  const normalizePaths =
+    hasArrayPath(input.data) ||
+    queries.some(hasArrayPath) ||
+    hasObservedAliasPath(aliases);
   const queryContext = queryComposition !== undefined;
   const methodDefinitions = [
     ...cadDocumentPinDefinitions,
@@ -417,8 +439,6 @@ const executionPlan = (
     "_cad_document_design",
     "_snapshot_capture_v2",
     "_snapshot_capture_document",
-    "_snapshot_capture_xyz",
-    "_snapshot_capture_attributes",
     ...rootRoots,
     ...instanceRoots,
     ...basic.roots,
@@ -475,14 +495,14 @@ const executionPlan = (
             "ctx.assert_identity()",
           ]),
     ...cadAliasObservationGuardLines(aliases),
-    `pair_resolvers = [${parsed.bindings
+    `binding_resolvers = [${parsed.bindings
       .map(({ instance }) =>
         instance.length
           ? "_snapshot_capture_pair_instance"
           : "_snapshot_capture_pair_root"
       )
       .join(", ")}]`,
-    "result = _snapshot_capture_v2(ctx, data, pair_resolvers)",
+    "result = _snapshot_capture_v2(ctx, data, binding_resolvers)",
     "print(_snapshot_json.dumps(result, allow_nan=False))",
     "",
   ].join("\n");
