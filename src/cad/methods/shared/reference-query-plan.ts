@@ -1224,7 +1224,7 @@ export const cadReferenceQueryCandidateResolverSource = (
     lines.push(
       `        return ${plan.candidateSymbol}(ctx, component, occurrence, target, ${pythonLiteral(plan.candidateArgument)})`
     );
-  } else {
+  } else if (plan.candidateRunnerSymbol !== undefined) {
     lines.push(`    _reference_query_select = ${plan.candidateSymbol}`);
   }
 
