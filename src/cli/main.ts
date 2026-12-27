@@ -271,6 +271,7 @@ export const main = async (source: SourceFence) => {
       createCoordinatorPort: (clientId) =>
         createCoordinatorPort({
           broker,
+          operations,
           clientId,
           sourceRoot: path.resolve(__dirname, "../.."),
         }),
@@ -284,6 +285,7 @@ export const main = async (source: SourceFence) => {
     command === "coordinator"
       ? createCoordinatorPort({
           broker,
+          operations,
           clientId,
           sourceRoot: path.resolve(__dirname, "../.."),
         })
