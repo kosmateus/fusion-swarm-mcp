@@ -1,0 +1,174 @@
+{
+  "document": {
+    "name": "Surface trim oracle",
+    "creationId": "surface-trim-oracle"
+  },
+  "cases": {
+    "origin_plan": {
+      "input": {
+        "schemaVersion": 1,
+        "frame": "component",
+        "tool": "XZ",
+        "mode": "plan"
+      },
+      "result": {
+        "schemaVersion": 1,
+        "operation": "surface.trim",
+        "status": "pass",
+        "success": true,
+        "documentIdentity": {
+          "creationId": "surface-trim-oracle",
+          "name": "Surface trim oracle"
+        },
+        "units": {
+          "length": "cm",
+          "angle": "rad",
+          "curvature": "1/cm"
+        },
+        "frame": {
+          "space": "component",
+          "component": {
+            "kind": "component",
+            "name": "root"
+          }
+        },
+        "associativity": "snapshot",
+        "warnings": [
+          "Planning started a native partial compute and cancelled it; the operation is not read-only."
+        ],
+        "method": "Public Fusion surface feature SDK with explicit availability gates (GM08)",
+        "limitations": [
+          "Native acceptance pending; kernel feasibility is not proven by this contract.",
+          "Continuity labels requested at creation are conditions, not measurements; surface.check measures seams separately.",
+          "No automatic retry, rollback, styling inference or implicit solid substitution."
+        ],
+        "provenance": {
+          "requirement": "GM08",
+          "source": "docs/SURFACE.md"
+        },
+        "affected": [],
+        "plan": {
+          "schemaVersion": 1,
+          "operation": "surface.trim",
+          "documentIdentity": {
+            "creationId": "surface-trim-oracle",
+            "name": "Surface trim oracle"
+          },
+          "tool": {
+            "token": "plane-xz",
+            "kind": "ConstructionPlane",
+            "name": "XZ"
+          },
+          "cells": [
+            {
+              "index": 0,
+              "selected": false
+            },
+            {
+              "index": 1,
+              "selected": false
+            }
+          ],
+          "cellCount": 2
+        }
+      },
+      "trace": ["createInput", "cancel"]
+    },
+    "origin_apply": {
+      "input": {
+        "schemaVersion": 1,
+        "frame": "component",
+        "tool": "XZ",
+        "mode": "apply",
+        "plan": {
+          "schemaVersion": 1,
+          "operation": "surface.trim",
+          "documentIdentity": {
+            "creationId": "surface-trim-oracle",
+            "name": "Surface trim oracle"
+          },
+          "tool": {
+            "token": "plane-xz",
+            "kind": "ConstructionPlane",
+            "name": "XZ"
+          },
+          "cells": [
+            {
+              "index": 0,
+              "selected": false
+            },
+            {
+              "index": 1,
+              "selected": false
+            }
+          ],
+          "cellCount": 2
+        },
+        "removeCells": [1],
+        "name": "Trimmed surface"
+      },
+      "result": {
+        "schemaVersion": 1,
+        "operation": "surface.trim",
+        "status": "pass",
+        "success": true,
+        "documentIdentity": {
+          "creationId": "surface-trim-oracle",
+          "name": "Surface trim oracle"
+        },
+        "units": {
+          "length": "cm",
+          "angle": "rad",
+          "curvature": "1/cm"
+        },
+        "frame": {
+          "space": "component",
+          "component": {
+            "kind": "component",
+            "name": "root"
+          }
+        },
+        "associativity": "nativeExpression",
+        "warnings": [],
+        "method": "Public Fusion surface feature SDK with explicit availability gates (GM08)",
+        "limitations": [
+          "Native acceptance pending; kernel feasibility is not proven by this contract.",
+          "Continuity labels requested at creation are conditions, not measurements; surface.check measures seams separately.",
+          "No automatic retry, rollback, styling inference or implicit solid substitution.",
+          "Cell identity is positional per plan; replan after any geometry change."
+        ],
+        "provenance": {
+          "requirement": "GM08",
+          "source": "docs/SURFACE.md"
+        },
+        "affected": [],
+        "feature": {
+          "token": "trim-feature",
+          "kind": "TrimFeature",
+          "name": "Trimmed surface"
+        },
+        "before": [
+          {
+            "index": 0,
+            "selected": false
+          },
+          {
+            "index": 1,
+            "selected": false
+          }
+        ],
+        "removedCells": [1],
+        "bodies": [
+          {
+            "token": "trimmed-body",
+            "kind": "BRepBody",
+            "name": "Trimmed body"
+          }
+        ],
+        "healthState": 0,
+        "message": ""
+      },
+      "trace": ["createInput", "select:1", "add"]
+    }
+  }
+}
