@@ -1,0 +1,149 @@
+{
+  "cases": {
+    "cartesian_extremes": {
+      "input": {
+        "schemaVersion": 1,
+        "length": "100 mm",
+        "pan": { "min": "-45 deg", "max": "45 deg" },
+        "tilt": { "min": "-30 deg", "max": "30 deg" },
+        "minBendRadius": "5 mm"
+      },
+      "expected": {
+        "length": 10,
+        "minBendRadius": 0.5,
+        "declaredState": "numerically-solved",
+        "lengthPreserved": true,
+        "extremeCoverage": "cartesian product of PAN and TILT extremes, not a synchronous diagonal",
+        "states": [
+          {
+            "pan": -0.7853981633974483,
+            "tilt": -0.5235987755982988,
+            "length": 10,
+            "lengthPreserved": true,
+            "requiredBendRadius": 7.639437268410976,
+            "fits": true,
+            "state": "numerically-solved"
+          },
+          {
+            "pan": -0.7853981633974483,
+            "tilt": 0.5235987755982988,
+            "length": 10,
+            "lengthPreserved": true,
+            "requiredBendRadius": 7.639437268410976,
+            "fits": true,
+            "state": "numerically-solved"
+          },
+          {
+            "pan": 0.7853981633974483,
+            "tilt": -0.5235987755982988,
+            "length": 10,
+            "lengthPreserved": true,
+            "requiredBendRadius": 7.639437268410976,
+            "fits": true,
+            "state": "numerically-solved"
+          },
+          {
+            "pan": 0.7853981633974483,
+            "tilt": 0.5235987755982988,
+            "length": 10,
+            "lengthPreserved": true,
+            "requiredBendRadius": 7.639437268410976,
+            "fits": true,
+            "state": "numerically-solved"
+          }
+        ]
+      }
+    },
+    "explicit_set": {
+      "input": {
+        "schemaVersion": 1,
+        "length": "100 mm",
+        "representation": "recipe",
+        "frame": "offline-only-ignored",
+        "poses": [{ "pan": "0 deg", "tilt": "0 deg", "bendRadius": "8 mm" }]
+      },
+      "expected": {
+        "length": 10,
+        "minBendRadius": null,
+        "declaredState": "numerically-solved",
+        "lengthPreserved": true,
+        "extremeCoverage": "cartesian product of PAN and TILT extremes, not a synchronous diagonal",
+        "states": [
+          {
+            "pan": 0,
+            "tilt": 0,
+            "length": 10,
+            "lengthPreserved": true,
+            "requiredBendRadius": 0.8,
+            "fits": true,
+            "state": "set"
+          }
+        ]
+      }
+    },
+    "numeric_native_dependent": {
+      "input": {
+        "schemaVersion": 1,
+        "length": "100 mm",
+        "state": "native-dependent",
+        "minBendRadius": "60 mm",
+        "poses": [
+          { "pan": 0.25, "tilt": -0.5 },
+          { "pan": "90 deg", "tilt": 0.5, "bendRadius": "5 mm" }
+        ]
+      },
+      "expected": {
+        "length": 10,
+        "minBendRadius": 6,
+        "declaredState": "native-dependent",
+        "lengthPreserved": true,
+        "extremeCoverage": "cartesian product of PAN and TILT extremes, not a synchronous diagonal",
+        "states": [
+          {
+            "pan": 0.25,
+            "tilt": -0.5,
+            "length": 10,
+            "lengthPreserved": true,
+            "requiredBendRadius": 13.333333333333334,
+            "fits": true,
+            "state": "native-dependent"
+          },
+          {
+            "pan": 1.5707963267948966,
+            "tilt": 0.5,
+            "length": 10,
+            "lengthPreserved": true,
+            "requiredBendRadius": 0.5,
+            "fits": false,
+            "state": "set"
+          }
+        ]
+      }
+    },
+    "zero_motion": {
+      "input": {
+        "schemaVersion": 1,
+        "length": "100 mm",
+        "poses": [{}]
+      },
+      "expected": {
+        "length": 10,
+        "minBendRadius": null,
+        "declaredState": "numerically-solved",
+        "lengthPreserved": true,
+        "extremeCoverage": "cartesian product of PAN and TILT extremes, not a synchronous diagonal",
+        "states": [
+          {
+            "pan": 0,
+            "tilt": 0,
+            "length": 10,
+            "lengthPreserved": true,
+            "requiredBendRadius": null,
+            "fits": true,
+            "state": "numerically-solved"
+          }
+        ]
+      }
+    }
+  }
+}
