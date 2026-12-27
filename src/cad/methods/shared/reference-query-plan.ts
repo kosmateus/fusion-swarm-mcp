@@ -1120,8 +1120,11 @@ const componentCandidateCall = (
 export const cadReferenceQueryCandidateResolverSource = (
   plan: CadReferenceQueryPlan
 ): string => {
+  const rootScope =
+    plan.scopeSymbol === "_reference_query_scope_root" ||
+    plan.scopeSymbol === "_component_scope_root";
   const lines = [
-    `def _reference_query_candidates_for_plan(${plan.scopeSymbol === "_reference_query_scope_root" ? "ctx: object" : 'ctx: object, data: "JsonObject"'}) -> "list[adsk.core.Base]":`,
+    `def _reference_query_candidates_for_plan(${rootScope ? "ctx: object" : 'ctx: object, data: "JsonObject"'}) -> "list[adsk.core.Base]":`,
   ];
   if (plan.componentSelection) {
     const selection = plan.componentSelection;
